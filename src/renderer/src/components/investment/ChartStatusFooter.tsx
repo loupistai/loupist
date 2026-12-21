@@ -33,7 +33,6 @@ export function ChartStatusFooter({
   barsCount,
   events,
   drawings,
-  agents,
   revision
 }: {
   tool: Tool
@@ -41,7 +40,6 @@ export function ChartStatusFooter({
   barsCount: number
   events: ChartView['events']
   drawings: ChartView['drawings']
-  agents: boolean
   revision: number
 }) {
   const t = useTranslate()
@@ -59,12 +57,7 @@ export function ChartStatusFooter({
                 : t('investment.chart.priceStep', 'Click the price chart to place')
           : snapshot
             ? `${chartBarCount(t, barsCount)} · ${t('investment.version', 'v{{number}}', { number: revision })}`
-            : [
-                ...events,
-                ...drawings.flatMap((d) =>
-                  (agents || d.author === 'user') && d.event ? [d.event] : []
-                )
-              ]
+            : [...events, ...drawings.flatMap((d) => (d.event ? [d.event] : []))]
                 .map((e) => (e.eventDate ? `${e.text} (${e.eventDate})` : e.text))
                 .join(' · ') || chartBarCount(t, barsCount)}
       </span>

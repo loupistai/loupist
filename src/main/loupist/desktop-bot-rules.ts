@@ -14,7 +14,6 @@ import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-sc
 import type { Bot } from '../../shared/bot-types'
 import type { mainProcessState } from '../startup/main-process-state'
 import { requireThat } from './contract'
-import { focused } from './desktop-controls'
 import { workspaceRoomAccess, type Access } from './workspace-access'
 import { chartScope } from './investment-storage'
 import { programTarget } from './program-process'
@@ -170,9 +169,6 @@ export function registerBotRules(
           a.current() && state.store === store && state.core.runtime === runtime,
           'denied'
         )
-        if (source.kind === 'program' && (req.action === 'create' || req.action === 'enable')) {
-          focused()
-        }
       }
       const digest =
         source.kind === 'program' && (req.action === 'create' || rules().length)

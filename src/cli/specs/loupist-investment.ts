@@ -30,9 +30,16 @@ export const chartFlags = {
   draw: ['kind', 'points', 'text'],
   mark: ['kind', 'points', 'text', 'event-date', 'published-at'],
   zone: ['points', 'text'],
-  clear: [],
+  'draw-update': ['id', 'patch', 'expected-layout'],
+  'draw-delete': ['id', 'expected-layout'],
+  clear: ['scope', 'expected-layout'],
+  undo: ['expected-layout'],
+  redo: ['expected-layout'],
+  layout: ['layout', 'expected-layout'],
+  select: ['from', 'to', 'tf', 'revision', 'expected-layout'],
+  'restart-replay': [],
   'read-selection': ['revision'],
-  load: ['tf', 'source', 'symbol', 'mode'],
+  load: ['tf', 'source', 'symbol', 'mode', 'expected-cursor'],
   stream: ['stream-id', 'seq', 'tf', 'targets']
 }
 const patchFlags = ['params', 'styles', 'label', 'visible', 'timeframes']
@@ -100,8 +107,9 @@ export const studyCommands = [
     'study update',
     'Edit one indicator by ID. Use --type to change a single moving average.',
     ['id', 'expected-layout'],
-    [...patchFlags, 'type']
+    [...patchFlags, 'type', 'signal']
   ],
+  ['study move', 'Move a pane up or down.', ['id', 'direction', 'expected-layout'], []],
   ['study remove', 'Remove one indicator by ID.', ['id', 'expected-layout'], []],
   [
     'study values',
@@ -169,13 +177,20 @@ const chartHelp: Record<string, string> = {
   open: 'Request a chart beside the active group or a selected session. Check placement to see whether it opened or was reused.',
   rename: 'Change the display name. Links, Watchlist IDs and pinned citations stay intact.',
   delete:
-    'Delete all chart resolutions and drawings using the cursor from chart list. Citations and Watchlist entries remain. Delete charts with protected user edits in Loupist. Stop linked code first to prevent re-creation.',
+    'Delete all chart resolutions and drawings using the cursor from chart list. Citations and Watchlist entries remain. Stop linked code first to prevent re-creation.',
+  clear: 'Clear agent drawings. Pass --scope all with --expected-layout to clear every drawing.',
+  'draw-update': 'Edit a drawing by ID with a JSON patch.',
+  'draw-delete': 'Remove a drawing by ID.',
+  layout: 'Apply a JSON pane layout.',
+  select: 'Pin a range using the current data and layout revisions.',
+  'restart-replay': 'Restart the sample replay.',
   mode: 'Set live, batch or fixed. Switching away from Live disconnects the stream. Schedule periodic loads in My code for Batch.'
 }
 
 function chart(action: string, extra: string[]): CommandSpec {
   const values = ['workspace', 'object', ...extra]
-  const booleanFlags = action === 'load' ? ['synthetic'] : action === 'stream' ? ['recovery'] : []
+  const booleanFlags =
+    action === 'load' ? ['synthetic', 'replace'] : action === 'stream' ? ['recovery'] : []
   return {
     path: ['chart', action],
     summary:
@@ -191,7 +206,7 @@ function chart(action: string, extra: string[]): CommandSpec {
       'loupist chart',
       action,
       action !== 'list' && action !== 'stream' && '--object <id>',
-      action === 'load' && '[--synthetic]',
+      action === 'load' && '[--synthetic] [--replace]',
       ...(action === 'stream'
         ? [
             '(--object <id> --stream-id <value> [--seq <n>] [--tf <interval>] [--recovery] | --targets <json>)'
@@ -200,7 +215,16 @@ function chart(action: string, extra: string[]): CommandSpec {
           ? ['(--add <study> | --remove <study>)']
           : extra.map((f) =>
               ['stream-id', 'points', 'kind', 'source'].includes(f) ||
-              ['timeframe', 'rename', 'delete', 'mode'].includes(action)
+              [
+                'timeframe',
+                'rename',
+                'delete',
+                'mode',
+                'select',
+                'layout',
+                'draw-update',
+                'draw-delete'
+              ].includes(action)
                 ? `--${f} <value>`
                 : `[--${f} <value>]`
             )),

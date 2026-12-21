@@ -11,7 +11,6 @@ import {
   type BotLaunchedTools
 } from '../bots/bot-tools-revision'
 import { blockedUpstream } from '../network/upstream-policy'
-import { macLocalQa } from '../startup/mac-local-build'
 import { onMcpHostListSignInChanged } from './mcp-host-list-sign-in'
 import { botToolRelay, type BotToolRelay } from '../bots/tool-relay/bot-tool-relay'
 import {
@@ -110,10 +109,6 @@ export async function sessionMcpLaunchTools(
     workspaceKey?: string | null
   } = {}
 ): Promise<{ tools: SessionMcpTools; launched: SessionLaunchedTools | null }> {
-  // An offline QA bot cannot use the relay. Keep its identity without consulting either tool list.
-  if (macLocalQa && bot) {
-    return { tools: SessionMcpTools.emptyForBot(bot.id), launched: null }
-  }
   const relay = deps.relay ?? botToolRelay
   // Only an agent the terminal daemon runs may outlive the app, so only its tools reach a front.
   const keep =

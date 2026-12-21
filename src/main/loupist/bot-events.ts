@@ -23,7 +23,7 @@ export type BotEvent = BotSource & {
   current: () => boolean
 }
 
-export type Delivery = 'limited' | 'recorded' | 'unavailable'
+export type Delivery = 'recorded' | 'unavailable'
 type Receiver = {
   interested: (workspace: string, kind: BotSource['kind'], project?: string) => boolean
   deliver: (event: BotEvent) => Promise<Delivery>
@@ -41,18 +41,39 @@ export function registerBotEvents(next: Receiver) {
 
 export function hasBotEvent(workspace: string, kind: BotSource['kind'], project?: string) {
   try {
-    return receiver?.interested(workspace, kind, project) ?? false
+    if (receiver) {
+      return receiver.interested(workspace, kind, project)
+    }
   } catch {
-    return false
+    console.warn('[Loupist] Could not list bot rules.', { kind })
+    return true
   }
+  console.warn('[Loupist] Bot event service is unavailable.', { kind })
+  return false
 }
 
-export function sendBotEvent(event: BotEvent) {
-  return receiver?.deliver(event) ?? Promise.resolve<Delivery>('unavailable')
+export async function sendBotEvent(event: BotEvent): Promise<Delivery> {
+  try {
+    const outcome = await receiver?.deliver(event)
+    if (outcome === 'recorded') {
+      return outcome
+    }
+  } catch {
+    console.warn('[Loupist] Bot event delivery failed.', {
+      kind: event.kind,
+      eventKey: key('bot-event', event.id)
+    })
+    return 'unavailable'
+  }
+  console.warn('[Loupist] No bot run recorded.', {
+    kind: event.kind,
+    eventKey: key('bot-event', event.id)
+  })
+  return 'unavailable'
 }
 
 export function publishBotEvent(event: BotEvent) {
-  void sendBotEvent(event).catch(() => console.warn('[Loupist] Could not deliver a bot event.'))
+  void sendBotEvent(event)
 }
 
 export function sourceBinding(scope: string, source: BotSource) {
@@ -121,10 +142,9 @@ export function canReceive(
 
 export function admittedDraftTask(
   automation: Automation | undefined,
-  run: Pick<AutomationRun, 'id' | 'definitionHash'> | null | undefined,
-  action: 'portfolio-draft' | 'lens-check'
+  run: Pick<AutomationRun, 'id' | 'definitionHash'> | null | undefined
 ) {
-  if (!automation || !run?.definitionHash || !savedDraftTask(automation.prompt, action)) {
+  if (!automation?.allowPortfolioDrafts || !run?.definitionHash) {
     return false
   }
   // Dispatch turns off its own one-shot rule while the admitted work continues.
@@ -134,21 +154,5 @@ export function admittedDraftTask(
     automation.requestReceipts?.some((r) => r.runId === run.id && !r.dedupOnly)
   return (
     run.definitionHash === definitionHash(spent ? { ...automation, enabled: true } : automation)
-  )
-}
-
-// Only the saved task can opt a brief into drafts. Event text never participates.
-export function savedDraftTask(
-  prompt: string | undefined,
-  action: 'portfolio-draft' | 'lens-check'
-) {
-  return (
-    prompt
-      ?.split(/\r?\n/)
-      .some(
-        (line) =>
-          line.trim() ===
-          (action === 'portfolio-draft' ? 'Allow: portfolio propose' : 'Allow: lens check upsert')
-      ) === true
   )
 }

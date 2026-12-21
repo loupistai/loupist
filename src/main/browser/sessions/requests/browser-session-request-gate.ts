@@ -1,4 +1,4 @@
-import { blockedUpstream, offlineMacRequest } from '../../../network/upstream-policy'
+import { blockedUpstream } from '../../../network/upstream-policy'
 import { macLocalBuild } from '../../../startup/mac-local-build'
 import type { Session } from 'electron'
 
@@ -149,7 +149,7 @@ export function setBrowserSessionRedirectUnspecifiedToLoopback(
 
 function listen(session: Session): () => void {
   return holdBrowserSessionWebRequest(session, 'onBeforeRequest', (details, callback) => {
-    if (blockedUpstream(details.url) || offlineMacRequest(details.url)) {
+    if (blockedUpstream(details.url)) {
       callback({ cancel: true })
       return
     }

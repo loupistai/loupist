@@ -20,6 +20,8 @@ export function canWakeFromSignal(
   return !runs.some(
     (run) =>
       !isFinalAutomationRunStatus(run.status) ||
-      (run.trigger === 'event' && now - run.createdAt < 5 * 60_000)
+      (run.trigger === 'event' &&
+        run.status !== 'skipped_unavailable' &&
+        now - run.createdAt < 5 * 60_000)
   )
 }

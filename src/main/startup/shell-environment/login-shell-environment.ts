@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { delimiter, win32 as pathWin32 } from 'node:path'
 import { spawnProcess } from '@orca/process-host'
-import { macLocalQa } from '../mac-local-build'
 import { resolveWindowsShellStartupFamily } from '../../../shared/shell/launch/windows-terminal-shell'
 import {
   PROBE_MARKER_ENV_VAR,
@@ -214,9 +213,6 @@ export type ResolveLoginShellEnvironmentOptions = {
 export function captureLoginShellEnvironment(
   options: ResolveLoginShellEnvironmentOptions = {}
 ): Promise<LoginShellEnvironmentCapture> {
-  if (macLocalQa) {
-    return Promise.resolve({ status: 'fallback', env: {} })
-  }
   const shell =
     options.shellOverride !== undefined ? options.shellOverride : resolveProfileLoadingShell()
   const fallback = options.shellOverride === undefined ? resolveProfileLoadingFallbackShell() : null

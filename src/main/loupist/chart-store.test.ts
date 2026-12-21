@@ -317,15 +317,12 @@ it('keeps a Watchlist ID and immutable citation through rename and deletion, fen
     ])
     const remove = { action: 'delete', expectedCursor: renamed.cursor } satisfies ChartCommand
     expect(() =>
-      store.run('work', { selector: 'id:work', objectId: 'watch:abc', command: remove }, 'agent')
-    ).toThrow('user edits')
-    expect(() =>
       run(remove, () => {
         throw new Error('detached')
       })
     ).toThrow('detached')
     expect(run({ action: 'list' }).objects).toEqual(['watch:abc'])
-    run(remove)
+    store.run('work', { selector: 'id:work', objectId: 'watch:abc', command: remove }, 'agent')
     expect(run({ action: 'open', revision }).state?.bars[0].close).toBe(41)
     expect(() => run({ action: 'open' })).toThrow('Unknown chart')
     expect(() => run({ action: 'timeframe', tf: '1D' })).toThrow('Unknown chart')

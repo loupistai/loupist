@@ -91,7 +91,7 @@ it('migrates the legacy layout without rewriting immutable citations or losing t
   }
 })
 
-it('keeps templates and layout writes atomic and protects adopted studies through every edit path', () => {
+it('keeps templates and layout writes atomic and checks revisions when editing adopted studies', () => {
   const store = new ChartStore(':memory:')
   const run = (command: ChartCommand, author: 'user' | 'agent' = 'agent', check?: () => void) =>
     store.run('a', ChartParams.parse({ ...target, command }), author, check).state!
@@ -139,11 +139,12 @@ it('keeps templates and layout writes atomic and protects adopted studies throug
       adoptedByUser: true,
       visible: false
     })
-    expect(() => run({ ...apply, layoutRevision: 4 })).toThrow('protected')
-    expect(() => run({ action: 'indicator', study: 'EMA', enabled: false })).toThrow('protected')
-    expect(() =>
-      run({ action: 'study-remove', layoutRevision: 4, id: applied.studies[1].id })
-    ).toThrow('protected')
+    expect(() => run({ ...apply, layoutRevision: 4, templateVersion: 0 })).toThrow(
+      'Templates changed'
+    )
+    expect(
+      run({ action: 'study-remove', layoutRevision: 4, id: applied.studies[1].id }).studies
+    ).toHaveLength(1)
     store.run(
       'a',
       {

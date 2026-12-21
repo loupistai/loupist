@@ -129,7 +129,7 @@ export function mergeAutomationUpdate(
       Object.entries(updates).some(
         ([key, value]) =>
           value !== undefined &&
-          !['enabled', 'name', 'prompt'].includes(key) &&
+          !['enabled', 'name', 'prompt', 'allowPortfolioDrafts'].includes(key) &&
           key !== 'agentId' &&
           !(key === 'workspaceId' && value === current.workspaceId)
       ))

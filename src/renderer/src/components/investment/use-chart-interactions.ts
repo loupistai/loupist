@@ -16,7 +16,7 @@ export function useChartInteractions(
   const [tool, choose] = useState<Tool>('pan')
   const [magnet, setMagnet] = useState<Magnet>('normal')
   const [note, setNote] = useState('')
-  const [agents, setAgents] = useState(true)
+  const [agents, showAgents] = useState(true)
   const [selected, select] = useState<string>()
   const [agent, hoverAgent] = useState<string>()
   const [local, setLocal] = useState<ChartLayout>()
@@ -75,8 +75,19 @@ export function useChartInteractions(
       )
     }
   }
-  const drawing = data?.drawings.find((d) => d.id === selected && (d.author === 'user' || agents))
-  const hovered = agents && !drawing ? data?.drawings.find((d) => d.id === agent) : undefined
+  const visible = useMemo(
+    () =>
+      !data || agents
+        ? data
+        : {
+            ...data,
+            studies: data.studies.filter((s) => s.author !== 'agent'),
+            drawings: data.drawings.filter((d) => d.author !== 'agent')
+          },
+    [data, agents]
+  )
+  const drawing = visible?.drawings.find((d) => d.id === selected)
+  const hovered = !drawing ? visible?.drawings.find((d) => d.id === agent) : undefined
   return {
     tool,
     setTool,
@@ -85,7 +96,16 @@ export function useChartInteractions(
     note,
     setNote,
     agents,
-    setAgents,
+    visible,
+    setAgents(enabled: boolean) {
+      if (!enabled) {
+        hoverAgent(undefined)
+        if (drawing?.author === 'agent') {
+          select(undefined)
+        }
+      }
+      showAgents(enabled)
+    },
     drawing,
     hovered,
     gestures,

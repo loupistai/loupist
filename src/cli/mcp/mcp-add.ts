@@ -1,7 +1,4 @@
-import {
-  readInjectedBotToken,
-  REMOTE_RUNTIME_SELECTOR_ENV_KEYS
-} from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
+import { REMOTE_RUNTIME_SELECTOR_ENV_KEYS } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import type { McpServer } from '../../shared/mcp-servers/mcp-servers'
 import { McpServerRequestAdd } from '../../shared/rpc-contract/mcp-servers-params'
 import {
@@ -25,8 +22,7 @@ export const MCP_ADD_HANDLERS: Record<string, CommandHandler> = {
       client.isRemote ||
       process.env.ORCA_CLI_CWD ||
       REMOTE_RUNTIME_SELECTOR_ENV_KEYS.some((key) => process.env[key]?.trim()) ||
-      isLaunchedByAnotherRuntime(process.env, client.userDataPath) ||
-      readInjectedBotToken()
+      isLaunchedByAnotherRuntime(process.env, client.userDataPath)
     ) {
       throw new RuntimeClientError(
         'invalid_argument',

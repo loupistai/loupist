@@ -1,4 +1,4 @@
-import { isolatedDesktop, macLocalQa } from '../mac-local-build'
+import { isolatedDesktop } from '../mac-local-build'
 import {
   desktopWorkspaceSleepPlatform,
   installDesktopWorkspaceVmWaker,
@@ -138,14 +138,12 @@ export function initializeMainProcessRuntime(
     }
   })
   // Both desktop and headless serve own a host-local search service.
-  const sessionSearch = macLocalQa
-    ? null
-    : installChildSessionSearchService({
-        dataRoot: getCanonicalUserDataPath(),
-        getSettings: () => store.getSettings(),
-        // Read the host catalog per search so added repos/renamed workspaces are immediately in scope.
-        getScopeCatalog: () => sessionSearchScopeCatalogFromStore(store, LOCAL_EXECUTION_HOST_ID)
-      })
+  const sessionSearch = installChildSessionSearchService({
+    dataRoot: getCanonicalUserDataPath(),
+    getSettings: () => store.getSettings(),
+    // Read the host catalog per search so added repos/renamed workspaces are immediately in scope.
+    getScopeCatalog: () => sessionSearchScopeCatalogFromStore(store, LOCAL_EXECUTION_HOST_ID)
+  })
   deps.registerCleanup(() => sessionSearch?.dispose())
   // Desktop and headless hosts each evaluate their own panes' rules.
   startAgentStateRulesLiveUpdates(store, (rules) =>

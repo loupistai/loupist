@@ -79,13 +79,11 @@ export class RuntimeAutomationController {
   }
 
   list(): Automation[] {
-    return this.store?.listAutomations ? this.store.listAutomations() : this.unavailable()
+    return this.store?.listAutomations?.() ?? this.unavailable()
   }
 
   listRuns(automationId?: string) {
-    return this.store?.listAutomationRuns
-      ? this.store.listAutomationRuns(automationId)
-      : this.unavailable()
+    return this.store?.listAutomationRuns?.(automationId) ?? this.unavailable()
   }
 
   listRunsByAutomation(automationIds: readonly string[]) {
@@ -165,6 +163,7 @@ export class RuntimeAutomationController {
           creationKey: input.creationKey,
           name: input.name,
           prompt: input.prompt,
+          allowPortfolioDrafts: input.allowPortfolioDrafts,
           precheck: input.precheck,
           agentId: bot ? botAutomationAgent(botTarget, bot) : input.agentId,
           extraAgentArgs: input.extraAgentArgs,

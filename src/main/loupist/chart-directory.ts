@@ -1,6 +1,5 @@
 import { isChartReplay, initialChart } from '../../shared/chart-sample'
-import { canEdit, normalizeLayout, type Actor } from './chart-layout'
-import { requireThat } from './contract'
+import { normalizeLayout } from './chart-layout'
 import type { ChartResult, ChartSummary, CitationSnapshot } from '../../shared/chart'
 import type Database from '../sqlite/sync-database'
 import type { StoredChart } from './chart-drawings'
@@ -78,14 +77,7 @@ export function chartSummaries(db: Database, scope: string, ids?: string[]): Cha
   return summaries
 }
 
-export function deleteChart(db: Database, scope: string, state: StoredChart, author: Actor) {
-  requireThat(
-    author === 'user' ||
-      (!state.signalLinks?.length &&
-        state.drawings.every((d) => d.author === 'agent') &&
-        state.studies.every((s) => canEdit(s, author))),
-    'This chart contains user edits. Delete it from Charts in Loupist.'
-  )
+export function deleteChart(db: Database, scope: string, state: StoredChart) {
   const { id } = state.objectRef
   const cursor = state.cursor + 1
   // Keep only version fences so stale edits cannot apply to a recreated ID.

@@ -1,4 +1,3 @@
-import { needsProgramReview } from './program-controls'
 import { linkedProgramAllowed, programResults, type ProgramBinding } from './program-view'
 import { onRestartCheck } from './updates/drain'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
@@ -11,7 +10,7 @@ import {
 import type { mainProcessState } from '../startup/main-process-state'
 import type { RpcContext } from '../runtime/rpc/core'
 import { requireThat } from './contract'
-import { focused, notify } from './desktop-controls'
+import { notify } from './desktop-controls'
 import { desktopKnowledgeSignal } from './lifetime'
 import type { StorageClient } from './storage/client'
 import { workspaceAccess, type Access } from './workspace-access'
@@ -55,17 +54,12 @@ export function desktopPrograms(
       .catch(() => console.warn('[Loupist] Could not check login restoration for My code.'))
   }
   const createPrograms = () =>
-    localPrograms(
-      storage,
-      (workspace) => notify({ workspace, domain: 'programs' }),
-      approveProgram,
-      {
-        available: canProgramLogin,
-        backgroundOnly: isProgramBackground,
-        login: setProgramLogin,
-        reconcileLogin
-      }
-    )
+    localPrograms(storage, (workspace) => notify({ workspace, domain: 'programs' }), undefined, {
+      available: canProgramLogin,
+      backgroundOnly: isProgramBackground,
+      login: setProgramLogin,
+      reconcileLogin
+    })
   let programs = createPrograms()
   const retiring = new Set<Promise<void>>()
   const releaseCheck = onRestartCheck((intent) => programs.busy(intent) || retiring.size > 0)
@@ -212,18 +206,20 @@ export function desktopPrograms(
     const request = DesktopProgramControl.parse(input)
     const sender = await programOwner(request.selector, event)
     const owner = await programOwner(request.selector)
-    return programs.control(owner, request, () => {
-      requireThat(
-        sender.current() &&
-          owner.current() &&
-          owner.scope === sender.scope &&
-          owner.workspace === sender.workspace,
-        'denied'
-      )
-      if (needsProgramReview(request)) {
-        focused()
-      }
-    })
+    return programs.control(
+      owner,
+      request,
+      () => {
+        requireThat(
+          sender.current() &&
+            owner.current() &&
+            owner.scope === sender.scope &&
+            owner.workspace === sender.workspace,
+          'denied'
+        )
+      },
+      approveProgram(event.sender)
+    )
   })
 
   function reset() {
@@ -254,7 +250,7 @@ export function desktopPrograms(
     },
     async linked(access: Access, req: ProgramRequest) {
       requireThat(linkedProgramAllowed(req, access.direct), 'denied')
-      const result = await programs.request(withProgramAccess(access), req)
+      const result = await programs.request(withProgramAccess(access), req, true)
       requireThat(access.current(), 'denied')
       return programResults(result, req)
     },

@@ -52,8 +52,7 @@ it('commits one wake per new signal edge across retries, rollback, restart and r
       patch: {},
       signal: { key: 'high', automationId }
     } satisfies ChartCommand
-    expect(() => run(link)).toThrow('denied')
-    run(link, 'user')
+    run(link)
     expect(run(tick(1, 2)).signals).toBeUndefined()
     expect(() =>
       run(tick(2, 3), 'agent', () => {

@@ -102,17 +102,6 @@ export function checkLayout(state: ChartState, command: ChartCommand) {
   }
 }
 
-export function canEdit(study: StudyInstance, author: Actor) {
-  return author === 'user' || (study.author !== 'user' && !study.adoptedByUser)
-}
-export function editable(
-  study: StudyInstance | undefined,
-  author: Actor
-): asserts study is StudyInstance {
-  requireThat(study, 'Unknown study')
-  requireThat(canEdit(study, author), 'User study is protected')
-}
-
 export function editStudies(
   state: ChartState,
   c: Edit,
@@ -135,7 +124,6 @@ export function editStudies(
           return state
         }
         requireThat(matches.length === 1, 'Multiple studies match. Use study remove with an ID.')
-        editable(matches[0], author)
         studies.splice(studies.indexOf(matches[0]), 1)
       }
       break
@@ -163,7 +151,7 @@ export function editStudies(
     case 'study-move': {
       const i = studies.findIndex((s) => s.id === c.id)
       const current = studies[i]
-      editable(current, author)
+      requireThat(current, 'Unknown study')
       if (c.action === 'study-remove') {
         studies.splice(i, 1)
       } else {
@@ -193,7 +181,7 @@ export function editStudies(
           while (studies[target] && !hasPane(studies[target])) {
             target += step
           }
-          editable(studies[target], author)
+          requireThat(studies[target], 'Unknown study')
           studies[i] = studies[target]
           studies[target] = edited
         }
@@ -201,10 +189,6 @@ export function editStudies(
       break
     }
     case 'template-apply': {
-      requireThat(
-        studies.every((s) => canEdit(s, author)),
-        'User study is protected'
-      )
       const template = saved.find((t) => t.name === c.name)
       requireThat(template, 'Unknown template')
       const applied = template.studies.map((s) => {
@@ -213,12 +197,11 @@ export function editStudies(
         }
         const { origin, params, styles, timeframes, visible, label } = s
         const type = origin.kind === 'script' ? origin : origin.type
-        const owner = author === 'user' && s.author === 'agent' ? 'agent' : author
         const patch = { params, styles, timeframes, visible, label }
-        const study = createStudy(type, randomUUID(), owner, patch)
-        return { ...study, adoptedByUser: author === 'user' }
+        const study = createStudy(type, randomUUID(), s.author, patch)
+        return { ...study, adoptedByUser: author === 'user' || s.adoptedByUser }
       })
-      if (author === 'user' && template.layout) {
+      if (template.layout) {
         const layout = remapLayout(template.layout, applied, template.studies)
         return { ...state, studies: applied, layout }
       }
@@ -277,7 +260,6 @@ export function writeTemplates(
   if (c.action === 'template-save') {
     requireThat(index === -1, 'Template already exists')
     requireThat(templates.length < 32, 'Template limit reached')
-    requireThat(!c.legacyStudies || author === 'user', 'denied')
     templates.push({
       name: c.name,
       author,
@@ -286,10 +268,6 @@ export function writeTemplates(
     })
   } else {
     requireThat(index !== -1, 'Unknown template')
-    requireThat(
-      author === 'user' || templates[index].author === 'agent',
-      'User template is protected'
-    )
     templates.splice(index, 1)
   }
   const templateVersion = prior.templateVersion + 1

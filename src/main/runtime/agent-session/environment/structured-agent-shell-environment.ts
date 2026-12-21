@@ -1,4 +1,3 @@
-import { macLocalQa } from '../../../startup/mac-local-build'
 import { agentModelCatalogStore } from '../../../native-chat/agent-model-catalog/agent-model-catalog-store'
 import {
   loginShellEnvironmentRevision,
@@ -86,10 +85,6 @@ const SHELL_ENVIRONMENT_TTL_MS = 10_000
 
 /** Serve cached shell env immediately and refresh after TTL; Windows retains a loaded profile, retrying failures, and overlays saved installer PATH on reads. */
 export async function hostShellEnvironment(cachedOnly = false): Promise<NodeJS.ProcessEnv> {
-  if (macLocalQa) {
-    // Bootstrap has already replaced the environment. Never consult a login shell.
-    return { ...process.env }
-  }
   const windows = process.platform === 'win32'
   const env = await resolveLoginShellEnvironment({
     cachedOnly,
@@ -120,9 +115,6 @@ export function hostShellEnvironmentRevision(): number {
 
 /** After a missing-program lookup, await a capture (Windows: saved PATH read) started no earlier than askedAt; the shell timeout bounds it. */
 export async function refreshHostAgentBaseEnvironmentAfterMiss(askedAt: number): Promise<void> {
-  if (macLocalQa) {
-    return
-  }
   await (
     process.platform === 'win32'
       ? readPersistedWindowsPathSegmentsAsync({ forceRefresh: true, startedAfter: askedAt })
@@ -148,9 +140,6 @@ export async function captureHostShellEnvironment<T>(
   beforeCapture?: () => Promise<T>,
   startedAfter?: number
 ): Promise<T | undefined> {
-  if (macLocalQa) {
-    return beforeCapture?.()
-  }
   const cachedShell = resolveLoginShellEnvironment({ cachedOnly: true })
   const cachedPath = cachedPersistedWindowsPathSegments()
   const comparisons = [...servingEnvironmentCaptures].map((capture) => ({

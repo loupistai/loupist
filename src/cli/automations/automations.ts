@@ -47,6 +47,7 @@ import { getTimezoneFlags } from './automation-timezone-flag'
 import { AUTOMATION_RUN_CANCEL_HANDLERS } from './automation-run-cancel-cli'
 import {
   createBotAutomation,
+  portfolioDraftFlag,
   editedBotTarget,
   editNeedsBot,
   getBotAgentSetupEdit,
@@ -201,6 +202,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
     const updates = {
       name: getOptionalStringFlag(flags, 'name'),
       prompt: getOptionalPromptFlag(flags),
+      allowPortfolioDrafts: portfolioDraftFlag(flags),
       agentId: getOptionalProviderFlag(flags),
       extraAgentArgs: getExtraAgentArgsFlag(flags),
       ...(setupDecision !== undefined ? { setupDecision } : {}),

@@ -68,10 +68,7 @@ function editScript(db: Database, scope: string, state: ChartState, c: Edit, act
   const copyId = c.action === 'script-attach' ? c.copyId : undefined
   const prior = c.action === 'script-revise' ? state.studies.find((s) => s.id === c.id) : undefined
   if (c.action === 'script-revise') {
-    requireThat(
-      prior && (actor === 'user' || !state.signalLinks?.some((link) => link.studyId === prior.id)),
-      'Disconnect the chart signal before revising this script.'
-    )
+    requireThat(prior, 'Unknown study')
     requireThat(
       prior.origin.kind === 'script' &&
         prior.origin.slug === slug &&
@@ -132,7 +129,7 @@ function editScript(db: Database, scope: string, state: ChartState, c: Edit, act
     record =
       saved?.versionHash === versionHash
         ? saved
-        : (library.write(slug, expectedHash, actor, record, true) ?? record)
+        : (library.write(slug, expectedHash, record) ?? record)
   }
   return {
     state: { ...state, studies, layout: state.layout && remapLayout(state.layout, studies) },
@@ -190,19 +187,22 @@ export function scriptCommand(
     case 'script-restore':
     case 'script-put': {
       const library = readScripts(db, scope)
-      const source =
-        c.action === 'script-restore' ? library.archived(c.slug, c.versionHash).source : c.source
+      const archived =
+        c.action === 'script-restore' ? library.archived(c.slug, c.versionHash) : undefined
       let draft: ScriptRecord
       try {
-        draft = definition(source, c.slug, actor)
+        draft =
+          c.action === 'script-put'
+            ? definition(c.source, c.slug, actor)
+            : definition(archived!.source, c.slug, archived!.author)
       } catch (error) {
         return { script: { ok: false, diagnostic: scriptDiagnostic(error) } }
       }
-      const script = library.write(c.slug, c.expectedHash, actor, draft, c.action === 'script-put')
+      const script = library.write(c.slug, c.expectedHash, draft)
       return { script: { ok: true, script, versionHash: draft.versionHash } }
     }
     case 'script-delete':
-      readScripts(db, scope).write(c.slug, c.expectedHash, actor)
+      readScripts(db, scope).write(c.slug, c.expectedHash)
       return { script: { ok: true, versionHash: c.expectedHash } }
     case 'script-test':
     case 'script-preview': {

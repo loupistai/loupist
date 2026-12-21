@@ -46,7 +46,7 @@ import { connect } from '../storage/database'
 import { retireStorage, type StorageClient } from '../storage/client'
 import { openStorage } from '../cold-profile.test-fixture'
 import { type Access, workspaceAccess } from '../workspace-access'
-import { createChatKnowledgeStore } from './chat-knowledge-settings'
+import { createChatKnowledgeStore, readSessionKnowledgePolicy } from './chat-knowledge-settings'
 import { CHAT_KNOWLEDGE_DISABLED_ERROR } from './knowledge-access-policy'
 
 const tempDirs: string[] = []
@@ -97,6 +97,13 @@ const WRITE_REQUESTS: KnowledgeRequest[] = [
 ]
 
 describe('2-tier chat Knowledge persistence and RPC enforcement', () => {
+  it('keeps Knowledge off when no desktop policy is registered', async () => {
+    expect(await readSessionKnowledgePolicy('ws-1', 'chat')).toEqual({
+      enabled: false,
+      hasContent: false
+    })
+  })
+
   it('persists workspace default + per-session overrides in loupist.sqlite with proper precedence', async () => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), 'loupist-ck-')))
     tempDirs.push(dir)

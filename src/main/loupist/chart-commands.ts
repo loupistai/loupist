@@ -100,7 +100,8 @@ export function update(
         ),
         'Bars must be aligned and strictly ascending'
       )
-      const replace = author === 'user' && c.expectedCursor !== undefined
+      const replace = c.replace === true
+      requireThat(!replace || c.expectedCursor !== undefined, 'Chart changed before import')
       const mode = replace ? 'fixed' : (c.mode ?? state.mode)
       const series: NonNullable<StoredChart['series']> = replace ? {} : { ...state.series }
       const keepFeed = state.feed && state.resolution !== c.tf && (!mode || mode === 'live')
@@ -145,9 +146,7 @@ export function update(
     }
     case 'restart-replay': {
       requireThat(
-        author === 'user' &&
-          isChartReplay(state) &&
-          (!state.feed || state.feed.streamId === replayId),
+        isChartReplay(state) && (!state.feed || state.feed.streamId === replayId),
         'Not a sample replay'
       )
       return {
@@ -174,10 +173,10 @@ export function update(
       )
     case 'select': {
       requireThat(
-        author === 'user' && state.tf === c.tf && state.revision === c.revision,
+        state.tf === c.tf && state.revision === c.revision,
         'Chart changed. Select the bars again.'
       )
-      return { ...state, selection: captureRange(view(state, c.tf), c) }
+      return { ...state, selection: { ...captureRange(view(state, c.tf), c), selectedBy: author } }
     }
     case 'timeframe':
       requireThat(
@@ -188,7 +187,6 @@ export function update(
       )
       return { ...state, tf: c.tf }
     case 'layout':
-      requireThat(author === 'user', 'denied')
       return { ...state, layout: paneLayout(c.layout, state.studies) }
     case 'indicator':
     case 'study-add':

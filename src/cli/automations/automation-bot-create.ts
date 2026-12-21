@@ -173,6 +173,9 @@ export async function getBotTargetFlags(
   const agentEdit = getBotAgentSetupEdit(flags)
   if (!selector) {
     // Only a bot's automations start on events.
+    if (flags.has('allow-portfolio-drafts') || flags.has('deny-portfolio-drafts')) {
+      throw new RuntimeClientError('invalid_argument', 'Choose a bot for portfolio drafts.')
+    }
     if (flags.has('runs-in') || flags.has('results-to') || flags.has('on') || once) {
       throw new RuntimeClientError(
         'invalid_argument',
@@ -282,6 +285,7 @@ export async function createBotAutomation(
   const saved = await client.call<{ automation: Automation }>('automation.create', {
     name: getRequiredStringFlag(flags, 'name'),
     prompt: getPromptFlag(flags),
+    allowPortfolioDrafts: portfolioDraftFlag(flags),
     precheck: getPrecheckFlag(flags),
     agentId: botAutomationSetup(target, bot).agent,
     bot: target,
@@ -299,4 +303,13 @@ export async function createBotAutomation(
     await linkAutomationToItem(client, item, saved.result.automation.id)
   }
   return saved
+}
+
+export function portfolioDraftFlag(flags: ReadonlyMap<string, unknown>) {
+  const allow = flags.has('allow-portfolio-drafts')
+  const deny = flags.has('deny-portfolio-drafts')
+  if (allow && deny) {
+    throw new RuntimeClientError('invalid_argument', 'Choose one portfolio draft permission.')
+  }
+  return allow || deny ? allow : undefined
 }

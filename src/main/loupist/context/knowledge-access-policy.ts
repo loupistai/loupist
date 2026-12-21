@@ -50,6 +50,9 @@ export function lensWriteAction({ action, input, id }: LensWorkspaceRequest['len
       : 'source-record'
   }
   return [
+    'import',
+    'world.imports',
+    'world.import',
     'page.archive',
     'rules.set',
     'rules.toggle',

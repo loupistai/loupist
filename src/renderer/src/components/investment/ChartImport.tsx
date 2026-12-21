@@ -59,7 +59,8 @@ export function useChartImport(
           tf: '1D',
           source: series.source,
           bars: series.bars,
-          expectedCursor
+          expectedCursor,
+          replace: true
         }
       })
       model.openObject({ kind: 'chart', objectId })

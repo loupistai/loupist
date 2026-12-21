@@ -1,7 +1,7 @@
 import { addWslEnvKeys } from '../../../../shared/shell/wsl/wsl-env'
 import { detectExplicitPiAgentKindFromCommand } from '../../../../shared/agent-launch/catalog/pi-agent-kind'
 import { resolveSetupAgentSequenceLaunchCommand } from '../../../../shared/agent-launch/startup/setup-agent-sequencing'
-import { macLocalQa } from '../../../startup/mac-local-build'
+
 import { resolveLoginShellEnvironment } from '../../../startup/shell-environment/login-shell-environment'
 
 const OMP_DIRECTORY_ENV_KEYS = [
@@ -22,9 +22,6 @@ export async function inheritOmpLaunchEnvironment(
     explicitEnv?: Record<string, string>
   }
 ): Promise<void> {
-  if (macLocalQa) {
-    return
-  }
   if (options.isWsl) {
     const explicitEnv = options.explicitEnv ?? env
     const keys = OMP_DIRECTORY_ENV_KEYS.filter((key) => explicitEnv[key] !== undefined)

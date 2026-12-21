@@ -80,7 +80,8 @@ export async function patchBotAutomationUpdate(
   if (
     hasSignalTrigger(current) &&
     Object.entries(updates).some(
-      ([key, value]) => value !== undefined && !['enabled', 'name', 'prompt'].includes(key)
+      ([key, value]) =>
+        value !== undefined && !['enabled', 'name', 'prompt', 'allowPortfolioDrafts'].includes(key)
     )
   ) {
     throw new Error('To change the bot or source, replace this Loupist signal.')

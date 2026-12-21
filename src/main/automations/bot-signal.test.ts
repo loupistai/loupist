@@ -132,38 +132,30 @@ it.each([true, false])(
   }
 )
 
-it('never promotes a run to a draft writer after a prompt edit', async () => {
+it('never promotes a run to a draft writer after a change to draft permissions', async () => {
   const { automation, runtime, event } = await localSignal(false)
   const run = await runtime.runForEvent(automation.id, event, gate(event))
-  const edited = { ...automation, prompt: 'Allow: portfolio propose' }
+  const edited = { ...automation, allowPortfolioDrafts: true }
   expect(run?.definitionHash).toBeDefined()
-  expect(admittedDraftTask(edited, run, 'portfolio-draft')).toBe(false)
-  expect(
-    admittedDraftTask(
-      edited,
-      { id: 'new', definitionHash: definitionHash(edited) },
-      'portfolio-draft'
-    )
-  ).toBe(true)
-  expect(
-    admittedDraftTask(edited, { id: 'new', definitionHash: definitionHash(edited) }, 'lens-check')
-  ).toBe(false)
+  expect(admittedDraftTask(edited, run)).toBe(false)
+  expect(admittedDraftTask(edited, { id: 'new', definitionHash: definitionHash(edited) })).toBe(
+    true
+  )
+  expect(admittedDraftTask(automation, run)).toBe(false)
 })
 
 it('keeps only the admitted draft grant when its one-shot disables after dispatch', async () => {
   const { runtime, automation, event } = await localSignal(true)
-  await runtime.update(automation.id, { prompt: 'Allow: portfolio propose' })
+  await runtime.update(automation.id, { allowPortfolioDrafts: true })
   const run = await runtime.runForEvent(automation.id, event, gate(event))
   if (!run) {
     throw new Error('no run')
   }
   await runtime.update(automation.id, { enabled: false })
   const spent = runtime.show(automation.id)
-  expect(admittedDraftTask(spent, run, 'portfolio-draft')).toBe(true)
-  expect(admittedDraftTask(spent, { ...run, id: 'other' }, 'portfolio-draft')).toBe(false)
-  expect(
-    admittedDraftTask({ ...spent, prompt: 'Allow: lens check upsert' }, run, 'lens-check')
-  ).toBe(false)
+  expect(admittedDraftTask(spent, run)).toBe(true)
+  expect(admittedDraftTask(spent, { ...run, id: 'other' })).toBe(false)
+  expect(admittedDraftTask({ ...spent, prompt: 'Different task' }, run)).toBe(false)
 })
 
 it('keeps an active event from changing bot settings or memory in its run chat', async () => {
@@ -274,6 +266,31 @@ it.each(['world', 'lens', 'portfolio'] as const)(
       expect(await sendBotEvent({ ...event, workspace: 'three' })).toBe('unavailable')
       expect(await sendBotEvent(event)).toBe('recorded')
       expect(runtime.listRuns(automation.id)).toMatchObject([{ status: 'dispatched' }])
+      if (kind === 'world') {
+        for (let i = 1; i < 8; i++) {
+          await sendBotEvent({ ...event, id: String(i) })
+        }
+        const second = await runtime.create({
+          name: 'Independent rule',
+          prompt: 'Review a new source.',
+          agentId: automation.agentId,
+          bot: automation.bot,
+          on: [{ id: randomUUID(), source: 'loupist', event: 'signal', binding, origin }],
+          ...EVENT_ONLY_SCHEDULE
+        })
+        const next = { ...event, at: second.createdAt, id: 'next' }
+        await sendBotEvent(next)
+        expect(
+          runtime.listRuns(automation.id).filter((r) => r.status === 'dispatched')
+        ).toHaveLength(8)
+        expect(
+          runtime.listRuns(automation.id).filter((r) => r.status === 'skipped_unavailable')
+        ).toHaveLength(1)
+        expect(runtime.listRuns(second.id)).toMatchObject([{ status: 'dispatched' }])
+        await runtime.update(second.id, { enabled: false })
+        await sendBotEvent({ ...next, id: 'after-pause' })
+        expect(runtime.listRuns(second.id)).toHaveLength(1)
+      }
     } finally {
       stop()
     }

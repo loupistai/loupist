@@ -10,7 +10,6 @@ import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
 import { bindInvestmentAudience } from './investment-apps'
 import { investmentGrants } from './investment-apps/grants'
 import { investmentAudience } from './investment-apps/audience'
-import { macLocalQa } from '../startup/mac-local-build'
 import { confirm } from './investment-apps/desktop'
 import { setDesktopOrderReview } from './investment-apps/orders'
 import { requireThat } from './contract'
@@ -18,7 +17,7 @@ import { registerDesktopAssets } from './desktop-assets'
 import type { RpcContext } from '../runtime/rpc/core'
 import type { mainProcessState } from '../startup/main-process-state'
 import { bindChatKnowledge } from './desktop-chat-knowledge'
-import { control, focused, notify, worldQueueControl } from './desktop-controls'
+import { control, notify, worldQueueControl } from './desktop-controls'
 import { worldProcessor } from './knowledge/desktop-processor'
 import { watchRoomCommits } from './desktop-knowledge-events'
 import { bindDesktopCharts } from './desktop-charts'
@@ -63,7 +62,7 @@ function bind(
     const store = state.store
     const live = () =>
       store === state.store && current() && trusted(event) && runtime === state.core.runtime
-    requireThat(!macLocalQa && live() && runtime && store, 'denied')
+    requireThat(live() && runtime && store, 'denied')
     return investmentGrants(runtime, store, input, live, lifetime.signal)
   })
   const storage = profileStorage(directory)
@@ -143,18 +142,24 @@ function bind(
       caller.kind !== 'peer' &&
       botOfHomeWorkspace(ctx.runtime.requireStore().getBots?.() ?? [], caller.workspaceId)
     if ('server' in req) {
-      requireThat(!home && !ctx.signal?.aborted, 'denied')
+      requireThat(!ctx.signal?.aborted, 'denied')
       const active = lifetime
-      const access = await workspaceAccess(
-        state,
-        `id:${req.workspaceId}`,
-        () => active === lifetime && current(),
-        { ...ctx, signal: undefined },
-        () => true
+      const attached = () => active === lifetime && current()
+      const reviewContext = { ...ctx, signal: undefined }
+      const access = home
+        ? await workspaceRoomAccess(state, 'id:@source', attached, reviewContext, 'source-update')
+        : await workspaceAccess(state, `id:${req.workspaceId}`, attached, reviewContext, () => true)
+      requireThat(
+        !home ||
+          (caller &&
+            caller.kind !== 'peer' &&
+            access.direct &&
+            (req.workspaceId === caller.workspaceId || req.workspaceId === access.workspace)),
+        'denied'
       )
       const { addWorkspaceMcpServer } = await import('./desktop-mcp')
       return addWorkspaceMcpServer(
-        req,
+        { ...req, workspaceId: access.workspace },
         access,
         AbortSignal.any([active.signal, ...(ctx.signal ? [ctx.signal] : [])]),
         undefined,
@@ -163,10 +168,7 @@ function bind(
     }
     if ('program' in req) {
       if (home) {
-        requireThat(
-          req.selector === 'id:@source' && req.program !== 'remove',
-          'Use the linked project for My code.'
-        )
+        requireThat(req.selector === 'id:@source', 'Use the linked project for My code.')
         const active = lifetime
         const status = req.program === 'list' || req.program === 'show'
         const a = await workspaceRoomAccess(
@@ -221,9 +223,6 @@ function bind(
     const { selector, cancelRunId } = worldQueueControl.parse(input)
     const { a } = await resolve(selector, event)
     return desktopReader(a, lifetime.signal)('world', (context) => {
-      if (cancelRunId) {
-        focused()
-      }
       return worldProcessor.activity(context, cancelRunId)
     })
   })
@@ -233,7 +232,7 @@ function bind(
     const valid = () => active === lifetime && current() && trusted(event)
     requireThat(valid() && typeof id === 'string' && typeof workspace === 'string', 'denied')
     const { resumeWorkspaceMcpReview } = await import('./desktop-mcp')
-    await resumeWorkspaceMcpReview(id, workspace, valid)
+    await resumeWorkspaceMcpReview(id, workspace, valid, event.sender)
     state.core.runtime?.notifyMcpServersChanged()
     return true
   })
@@ -246,7 +245,7 @@ function bind(
   ipcMain.handle('loupist:control', async (event, input) => {
     const request = control.parse(input)
     const { target, a } = await resolve(request.selector, event)
-    const status = await target.manage(request)
+    const status = await target.manage(request, event.sender)
     requireThat(a.current(), 'denied')
     return status
   })

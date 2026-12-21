@@ -202,7 +202,12 @@ export const ChartParams = lazyZodSchema(() => {
       z.strictObject({ action: z.literal('draw-delete'), id: label, layoutRevision }),
       z.strictObject({ action: z.literal('draw-dismiss'), id: label, layoutRevision }),
       z.strictObject({
-        action: z.enum(['undo', 'redo', 'clear']),
+        action: z.literal('clear'),
+        scope: z.literal('all').optional(),
+        layoutRevision: layoutRevision.optional()
+      }),
+      z.strictObject({
+        action: z.enum(['undo', 'redo']),
         layoutRevision: layoutRevision.optional()
       }),
       z.strictObject({ action: z.literal('restart-replay') }),
@@ -215,6 +220,7 @@ export const ChartParams = lazyZodSchema(() => {
         source: z.string().trim().min(1).max(512),
         synthetic: z.boolean().optional(),
         expectedCursor: z.int().nonnegative().optional(),
+        replace: z.literal(true).optional(),
         events: z.array(event).max(128).optional()
       }),
       z.strictObject({

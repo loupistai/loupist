@@ -160,7 +160,6 @@ it('restores a replaced or deleted library version without moving charts or temp
     }).script!.versionHash!
     const restore = { action: 'script-restore', slug, versionHash, expectedHash: second } as const
     expect(() => run({ ...restore, expectedHash: versionHash })).toThrow('Script changed')
-    expect(() => run(restore, 'agent')).toThrow('User script is protected')
     expect(() =>
       run(restore, 'user', () => {
         throw new Error('denied')
@@ -180,7 +179,7 @@ it('restores a replaced or deleted library version without moving charts or temp
     expect(() =>
       store.run('other', request({ action: 'script-get', slug, versionHash }), 'user')
     ).toThrow('Unknown script')
-    expect(run(restore).script?.script?.source).toBe(source)
+    expect(run(restore, 'agent').script?.script?.source).toBe(source)
     run({ action: 'script-delete', slug, expectedHash: versionHash })
     expect(run({ action: 'script-list' }).script?.scripts).toEqual([])
     expect(run({ action: 'script-get', id }).script?.script?.source).toBe(source)

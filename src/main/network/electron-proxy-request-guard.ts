@@ -1,4 +1,4 @@
-import { blockedUpstream, offlineMacRequest } from './upstream-policy'
+import { blockedUpstream } from './upstream-policy'
 import type { Session } from 'electron'
 import { getProxySessionApplicationReadiness } from './proxy-settings'
 
@@ -8,7 +8,7 @@ export function installElectronProxyRequestGuard(
   allowRequest?: (url: string) => boolean
 ): void {
   proxySession.webRequest.onBeforeRequest((details, callback) => {
-    if (blockedUpstream(details.url) || offlineMacRequest(details.url)) {
+    if (blockedUpstream(details.url)) {
       callback({ cancel: true })
       return
     }

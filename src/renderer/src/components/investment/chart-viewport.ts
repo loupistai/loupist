@@ -29,7 +29,6 @@ export type ChartGestures = {
 }
 export type ChartMarks = {
   data: ChartView
-  agents: boolean
   tool: Tool
   magnet: Magnet
   note: string

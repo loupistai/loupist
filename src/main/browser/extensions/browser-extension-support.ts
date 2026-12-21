@@ -1,4 +1,3 @@
-import { macLocalQa } from '../../startup/mac-local-build'
 import { access, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, ipcMain } from 'electron'
@@ -15,7 +14,7 @@ let deferredStartupPending = false
 let deferredStartupPromise: Promise<void> | null = null
 
 export function setBrowserExtensionSupportEnabled(enabled: boolean): void {
-  supportEnabled = !macLocalQa && enabled
+  supportEnabled = enabled
   if (!supportEnabled) {
     deferredStartupPending = false
   }
@@ -89,7 +88,7 @@ export async function initializeBrowserExtensionSupportIfEnabled(options: {
   enabled: boolean
   savedBrowserTabs?: SavedBrowserTabsSource
 }): Promise<void> {
-  if (!macLocalQa && options.enabled) {
+  if (options.enabled) {
     if (await hasPersistedExtensionFiles()) {
       deferredStartupPending = false
       const { initializeBrowserExtensionSupport } = await import('./browser-extension-startup')

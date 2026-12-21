@@ -1,4 +1,4 @@
-import { isolatedDesktop, macLocalQa } from '../mac-local-build'
+import { isolatedDesktop } from '../mac-local-build'
 import type { BrowserWindow } from 'electron'
 import { registerCoreHandlers } from '../../ipc/register-core-handlers/register-core-handlers'
 import { attachMainWindowServices } from '../../window/attach-main-window-services'
@@ -161,9 +161,7 @@ async function installMainWindowCoreServices(
   if (window.isDestroyed() || mainWindow() !== window || state.isQuitting) {
     throw new Error('Main window closed while preparing services')
   }
-  if (!macLocalQa) {
-    automations.start()
-  }
+  automations.start()
   await attachMainWindowServices(
     window,
     store,
@@ -208,9 +206,7 @@ async function installMainWindowCoreServices(
   if (!isolatedDesktop) {
     initTccPromptNotice(window, { deferWatchUntilReadyToShow: true })
   }
-  if (!macLocalQa) {
-    rateLimits.attach(window, (rateLimitState) => {
-      sendToAllFullWindows('rateLimits:update', rateLimitState)
-    })
-  }
+  rateLimits.attach(window, (rateLimitState) => {
+    sendToAllFullWindows('rateLimits:update', rateLimitState)
+  })
 }

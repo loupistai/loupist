@@ -7,11 +7,9 @@ import { isProgramBackground } from './program-mode'
 import type { ChartRequest } from '../../shared/rpc-contract/chart-params'
 import type { mainProcessState } from '../startup/main-process-state'
 import { requireThat } from './contract'
-import { focused } from './desktop-controls'
 import { boundRule, sendBotEvent, sourceBinding } from './bot-events'
 
 export function createChartSignals(state: typeof mainProcessState) {
-  let starts: number[] = []
   type Outcome = NonNullable<NonNullable<ChartSignalLink['lastWake']>['outcome']>
   const results = new Map<string, Outcome>()
   function note(signalId: string, outcome: Outcome) {
@@ -30,7 +28,6 @@ export function createChartSignals(state: typeof mainProcessState) {
   ) {
     const { store, core } = state
     const now = Date.now()
-    starts = starts.filter((at) => now - at < 60_000)
     if (!store || !core.automations?.wakeGate.settled()) {
       return note(signalId, 'unavailable')
     }
@@ -38,9 +35,6 @@ export function createChartSignals(state: typeof mainProcessState) {
     if (automation?.bot) {
       if (isProgramBackground()) {
         return note(signalId, 'background')
-      }
-      if (!canWakeFromSignal(store.listAutomationRuns(id), now)) {
-        return note(signalId, 'busy')
       }
       const closed = links?.find((link) => link.lastWake?.signalId === signalId)
       const detail = closed
@@ -58,9 +52,6 @@ export function createChartSignals(state: typeof mainProcessState) {
       })
       return note(signalId, outcome)
     }
-    if (starts.length >= 8) {
-      return note(signalId, 'limited')
-    }
     if (!automation || !acceptsWorkspaceSignal(automation, workspace)) {
       return note(signalId, 'unavailable')
     }
@@ -75,25 +66,17 @@ export function createChartSignals(state: typeof mainProcessState) {
       expectedOwner: { selector: { kind: 'self' } },
       operation: 'execute'
     })
-    starts.push(now)
     // runNow writes the pending row before its first await, closing concurrent admission.
     await core.automations.runNow(id, undefined, 'event', { signalId })
     note(signalId, 'recorded')
   }
 
   return {
-    check(
-      { command, objectId }: ChartRequest,
-      author: 'user' | 'agent',
-      workspace: string,
-      scope: string
-    ) {
+    check({ command, objectId }: ChartRequest, workspace: string, scope: string) {
       if (command.action !== 'study-update' || command.signal === undefined) {
         return
       }
-      requireThat(author === 'user', 'denied')
       if (command.signal) {
-        focused()
         const automation = state.core.runtime?.showAutomation(command.signal.automationId, {
           selector: { kind: 'self' }
         })

@@ -1,4 +1,4 @@
-import { blockedUpstream, offlineMacRequest } from './upstream-policy'
+import { blockedUpstream } from './upstream-policy'
 import type { Session } from 'electron'
 import {
   buildConfiguredProxyEnv,
@@ -72,9 +72,6 @@ const nodeHttpClient: MainHttpClient = {
 
 function guard(client: MainHttpClient): MainHttpClient {
   function check(url: string) {
-    if (offlineMacRequest(url)) {
-      throw new Error('External networking disabled in Loupist QA')
-    }
     if (blockedUpstream(url)) {
       throw new Error('Upstream service disabled in Loupist')
     }

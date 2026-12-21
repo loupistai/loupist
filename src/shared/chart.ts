@@ -80,6 +80,7 @@ export type ChartView = {
   events: ChartEvent[]
 }
 export type CitationSnapshot = ChartView & {
+  selectedBy?: 'agent' | 'user'
   id: string
   from: number
   to: number

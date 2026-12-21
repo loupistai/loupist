@@ -37,7 +37,6 @@ export default function ChartCanvas({
   hovered,
   tool,
   note,
-  agents,
   range,
   hover,
   pinned,
@@ -56,7 +55,6 @@ export default function ChartCanvas({
   gestures: ChartGestures
   tool: Tool
   note: string
-  agents: boolean
   range?: [number, number]
   hover: (i: number) => void
   pinned: boolean
@@ -138,7 +136,6 @@ export default function ChartCanvas({
   const paint = useEffectEvent((frame: ChartView) => {
     mounted.current?.viewport.paint({
       data: frame,
-      agents,
       tool,
       note,
       magnet,
@@ -152,7 +149,7 @@ export default function ChartCanvas({
     if (frame) {
       paint(frame)
     }
-  }, [agents, preview, tool, range, magnet, note, pinned, t])
+  }, [preview, tool, range, magnet, note, pinned, t])
 
   useLayoutEffect(() => {
     const current = mounted.current!

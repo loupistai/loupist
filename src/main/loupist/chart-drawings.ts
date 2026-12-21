@@ -59,14 +59,20 @@ function changeFor(
     case 'redo':
       return stack[command.action].at(-1)
     case 'clear':
-      return { drop: drawings.filter((d) => d.author === author).map((d) => d.id), put: [] }
+      requireThat(!command.scope || command.layoutRevision !== undefined, 'Chart layout changed')
+      return {
+        drop: drawings
+          .filter((d) => command.scope === 'all' || d.author === author)
+          .map((d) => d.id),
+        put: []
+      }
     case 'draw': {
       const { layoutRevision: _, ...drawing } = command
       return { drop: [], put: [{ ...drawing, author, id: randomUUID() }] }
     }
     case 'draw-delete':
     case 'draw-update': {
-      const drawing = drawings.find((d) => d.id === command.id && d.author === author)
+      const drawing = drawings.find((d) => d.id === command.id)
       requireThat(drawing, 'Unknown drawing')
       if (command.action === 'draw-delete') {
         return { drop: [drawing.id], put: [] }
@@ -115,12 +121,12 @@ export function editDrawings(state: StoredChart, command: Edit, author: Actor): 
   const byId = new Map(drawings.map((d) => [d.id, d]))
   const removed = change.drop.map((id) => {
     const drawing = byId.get(id)
-    requireThat(drawing?.author === author, 'Invalid drawing history')
+    requireThat(drawing, 'Invalid drawing history')
     byId.delete(id)
     return drawing
   })
   for (const drawing of change.put) {
-    requireThat(drawing.author === author && !byId.has(drawing.id), 'Invalid drawing history')
+    requireThat(!byId.has(drawing.id), 'Invalid drawing history')
     byId.set(drawing.id, drawing)
   }
   requireThat(byId.size <= 256, 'Drawing limit reached')
@@ -133,6 +139,15 @@ export function editDrawings(state: StoredChart, command: Edit, author: Actor): 
           undo: [...stack.undo, inverse].slice(-maxEdits),
           redo: command.action === 'redo' ? stack.redo.slice(0, -1) : []
         }
+  // An older inverse from the other editor must never overwrite this edit.
+  const other = author === 'user' ? 'agent' : 'user'
+  const touched = new Set([...change.drop, ...inverse.drop])
+  const independent = (entry: Change) =>
+    !entry.drop.some((id) => touched.has(id)) && !entry.put.some((d) => touched.has(d.id))
+  history[other] = {
+    undo: prior[other].undo.filter(independent),
+    redo: prior[other].redo.filter(independent)
+  }
   // Preserve z-order across interleaved undo/redo, retaining only restorable IDs.
   const retained = new Set(byId.keys())
   for (const side of [history.agent, history.user]) {

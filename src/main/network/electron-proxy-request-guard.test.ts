@@ -5,8 +5,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { installElectronProxyRequestGuard } from './electron-proxy-request-guard'
 import { getMainHttpClient, setMainHttpClient } from './http-client'
 
-vi.mock('../startup/mac-local-build', () => ({ macLocalBuild: true, macLocalQa: false }))
-
 afterEach(() => {
   vi.unstubAllEnvs()
   setMainHttpClient(null)
@@ -36,37 +34,30 @@ const live = [
   'ftp://example.org/data'
 ]
 
-it('admits provider and feed requests while denying upstream services on Finder launches', async () => {
-  vi.stubEnv('ORCA_BACKGROUND_LAUNCH', undefined)
-  setMainHttpClient({ fetch: async () => new Response('ok'), proxySession: () => null })
-  for (const url of live) {
-    expect(await request(url)).toEqual({})
-    expect((await getMainHttpClient().fetch(url)).ok).toBe(true)
+it.each(['1', undefined])(
+  'admits provider and feed requests while denying upstream services (background %s)',
+  async (background) => {
+    vi.stubEnv('ORCA_BACKGROUND_LAUNCH', background)
+    setMainHttpClient({ fetch: async () => new Response('ok'), proxySession: () => null })
+    for (const url of live) {
+      expect(await request(url)).toEqual({})
+      expect((await getMainHttpClient().fetch(url)).ok).toBe(true)
+    }
+    for (const url of [
+      'https://onorca.dev',
+      'wss://api.orca.dev',
+      'https://stablyai.com',
+      'https://stably.ai',
+      'https://us.i.posthog.com',
+      'https://ingest.sentry.io',
+      'https://github.com/StablyAI/orca',
+      'https://api.github.com/repos/stablyai/orca'
+    ]) {
+      expect(await request(url)).toEqual({ cancel: true })
+      await expect(getMainHttpClient().fetch(url)).rejects.toThrow(/Upstream/)
+    }
   }
-  for (const url of [
-    'https://onorca.dev',
-    'wss://api.orca.dev',
-    'https://stablyai.com',
-    'https://stably.ai',
-    'https://us.i.posthog.com',
-    'https://ingest.sentry.io',
-    'https://github.com/StablyAI/orca',
-    'https://api.github.com/repos/stablyai/orca'
-  ]) {
-    expect(await request(url)).toEqual({ cancel: true })
-    await expect(getMainHttpClient().fetch(url)).rejects.toThrow(/Upstream/)
-  }
-})
-
-it('keeps the QA profile offline while allowing bundled content', async () => {
-  vi.stubEnv('ORCA_BACKGROUND_LAUNCH', '1')
-  setMainHttpClient({ fetch: async () => new Response('ok'), proxySession: () => null })
-  for (const url of live) {
-    expect(await request(url)).toEqual({ cancel: true })
-    await expect(getMainHttpClient().fetch(url)).rejects.toThrow(/disabled/)
-  }
-  expect(await request('file:///app.asar/out/renderer/index.html')).toEqual({})
-})
+)
 
 type RequestGuard = (details: object, answer: (response: Electron.CallbackResponse) => void) => void
 

@@ -79,19 +79,18 @@ function handler(action: string): CommandHandler {
       }
     }
     const revision = flag('revision') === 'latest' ? undefined : flag('revision')
-    if (action.includes(' ')) {
-      const numberFlag = (name: string) =>
-        flag(name) === undefined ? undefined : Number(flag(name))
-      const field = (name: string) => {
-        const value = flag(name)
-        if (value === undefined) {
-          return
-        }
-        if (Buffer.byteLength(value) > 16384) {
-          invalid('Chart setting is too large')
-        }
-        return decode(value)
+    const numberFlag = (name: string) => (flag(name) === undefined ? undefined : Number(flag(name)))
+    const field = (name: string) => {
+      const value = flag(name)
+      if (value === undefined) {
+        return
       }
+      if (Buffer.byteLength(value) > 16384) {
+        invalid('Chart setting is too large')
+      }
+      return decode(value)
+    }
+    if (action.includes(' ')) {
       if (action.startsWith('script ')) {
         return send(await scriptInput(action, cwd, flag, field))
       }
@@ -130,12 +129,20 @@ function handler(action: string): CommandHandler {
           if (
             action === 'study update' &&
             !flag('type') &&
+            !flags.has('signal') &&
             Object.values(patch).every((value) => value === undefined)
           ) {
             invalid('Specify a setting to update.')
           }
-          return send({ ...edit, ...target, patch })
+          return send({
+            ...edit,
+            ...target,
+            patch,
+            ...(action === 'study update' && { signal: field('signal') })
+          })
         }
+        case 'study move':
+          return send({ ...edit, id: flag('id'), direction: flag('direction') })
         case 'study remove':
           return send({ ...edit, id: flag('id') })
         case 'template save':
@@ -150,6 +157,35 @@ function handler(action: string): CommandHandler {
       }
     }
     switch (action) {
+      case 'draw-update':
+        return send({
+          action,
+          id: flag('id'),
+          patch: field('patch'),
+          layoutRevision: numberFlag('expected-layout')
+        })
+      case 'draw-delete':
+        return send({ action, id: flag('id'), layoutRevision: numberFlag('expected-layout') })
+      case 'layout':
+        return send({
+          action,
+          layout: field('layout'),
+          layoutRevision: numberFlag('expected-layout')
+        })
+      case 'select':
+        return send({
+          action,
+          from: numberFlag('from'),
+          to: numberFlag('to'),
+          tf: flag('tf'),
+          revision: numberFlag('revision'),
+          layoutRevision: numberFlag('expected-layout')
+        })
+      case 'clear':
+        return send({ action, scope: flag('scope'), layoutRevision: numberFlag('expected-layout') })
+      case 'undo':
+      case 'redo':
+        return send({ action, layoutRevision: numberFlag('expected-layout') })
       case 'open': {
         const session = flag('session')
         await send({
@@ -215,6 +251,8 @@ function handler(action: string): CommandHandler {
             symbol: flag('symbol'),
             mode: flag('mode')?.toLowerCase(),
             bars: data?.bars ?? value,
+            expectedCursor: numberFlag('expected-cursor'),
+            replace: flags.has('replace') || undefined,
             source,
             ...(flags.has('synthetic') ? { synthetic: true } : {}),
             events: data && 'events' in data ? data.events : undefined

@@ -100,7 +100,7 @@ export function agentProgramView(program: Program, logs: boolean) {
 }
 
 export function linkedProgramAllowed(req: ProgramRequest, direct = false) {
-  return req.program === 'list' || req.program === 'show' || (direct && req.program !== 'remove')
+  return req.program === 'list' || req.program === 'show' || direct
 }
 
 export function programResults(programs: Program[], req: ProgramRequest) {

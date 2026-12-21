@@ -107,8 +107,9 @@ export async function runWikiCommand(
       expectedRevision: flags.has('expected-revision')
         ? Number(flag('expected-revision'))
         : undefined,
-      input:
-        action === 'forecast.history'
+      input: flags.has('preview')
+        ? { previewOnly: true }
+        : action === 'forecast.history'
           ? { asOf: getPresentStringFlag(flags, 'as-of'), brief: flags.has('brief') }
           : action === 'compare' && flags.has('discover')
             ? { ...stdin, discover: true }

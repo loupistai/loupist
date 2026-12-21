@@ -79,7 +79,7 @@ export function useChartSelection(
     }
     if (
       !pinned &&
-      drawing?.author === 'user' &&
+      drawing &&
       (e.target === e.currentTarget ||
         (e.target instanceof Element &&
           e.target.closest('[data-drawing-toolbar],[data-chart-canvas]'))) &&

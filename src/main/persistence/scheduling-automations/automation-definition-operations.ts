@@ -116,6 +116,7 @@ export function createAutomation(
     ...automationCreateIdentity(input),
     name: input.name.trim() || 'Untitled automation',
     prompt: input.prompt,
+    ...(input.allowPortfolioDrafts && { allowPortfolioDrafts: true }),
     precheck: normalizeAutomationPrecheck(input.precheck),
     agentId: input.agentId,
     ...(setup.surface ? { surface: setup.surface } : {}),

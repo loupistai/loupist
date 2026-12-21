@@ -100,19 +100,6 @@ function tokenMatchesRow(
   )
 }
 
-export function quoteContainsNumber(quote: string, value: string, lang = 'en'): boolean {
-  const expected = parseExpectedValue(value)
-  if (!expected) {
-    return false
-  }
-  return extractNumericTokens(normalizeQuoteChars(quote), figureLanguage(lang)).some(
-    (token) =>
-      !token.unresolvedSign &&
-      token.magnitude === expected.magnitude &&
-      (expected.magnitude === '0' || token.negative === expected.negative)
-  )
-}
-
 const smallCounts = 'zero one two three four five six seven eight nine ten'.split(' ')
 
 // Legal prose may repeat a count as “one (1) gigawatt”. Keep accounting parentheses elsewhere.

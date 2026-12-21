@@ -65,24 +65,6 @@ export function formatAuthorityLabel(rank: AuthorityRank, t: Translate, cited = 
   }
 }
 
-/** Compact authority label sized for 2D canvas cards. */
-export function formatCompactAuthority(rank: AuthorityRank, t: Translate): string {
-  switch (rank) {
-    case 50:
-      return t('investment.worldCanvas.authorityShort50', 'Filing')
-    case 40:
-      return t('investment.worldCanvas.authorityShort40', 'Verified')
-    case 30:
-      return t('investment.worldCanvas.authorityShort30', 'MCP')
-    case 20:
-      return t('investment.worldCanvas.authorityShort20', 'Web')
-    case 15:
-      return t('investment.worldCanvas.authorityShort15', 'Low')
-    case 10:
-      return t('investment.worldCanvas.authorityShort10', 'Unverified')
-  }
-}
-
 /** Summarizes origin flags without surfacing internal contract enum identifiers. */
 export function classifyOriginTaint(
   origins: Readonly<WorldHit['originTaintJson']>

@@ -7,7 +7,6 @@ import {
   localAutomationControlTarget,
   updateLocalAutomationControl
 } from '../persistence/loading-store/automation-state/automation-local-controls'
-import { focused } from './desktop-controls'
 import { requireThat } from './contract'
 import { canProgramLogin, registerAutomationLifetime, setProgramLogin } from './program-lifetime'
 import { admitWork } from './updates/drain'
@@ -82,9 +81,6 @@ export function registerBackgroundAutomations(
           automation.updatedAt === updatedAt,
         'stale'
       )
-      if (enabled) {
-        focused()
-      }
       writing = true
       try {
         if (enabled) {
@@ -93,7 +89,6 @@ export function registerBackgroundAutomations(
             state.store === store && current() && trusted(event) && canProgramLogin(),
             'stale'
           )
-          focused()
         }
         await updateLocalAutomationControl(
           store,

@@ -128,13 +128,22 @@ export async function executeLens(host: LensHost, input: unknown): Promise<unkno
     switch (request.action) {
       case 'world.export':
         return { bundle: await exportWorld(access, signal) }
-      case 'world.imports':
-        requireThat(host.actor === 'user', 'denied')
-        return listWorldImports(access, signal)
+      case 'world.imports': {
+        requireThat(host.actor === 'user' || access.direct, 'denied')
+        const worlds = await listWorldImports(access, signal)
+        return host.actor === 'user'
+          ? worlds
+          : worlds.map(({ sha256, entities, facts, observations }) => ({
+              sha256,
+              entities: entities.length,
+              facts: facts.length,
+              observations: observations.length
+            }))
+      }
       case 'world.import': {
+        requireThat(host.actor === 'user' || access.direct, 'denied')
         requireThat(request.bundle, 'invalid')
         if (request.input?.previewOnly === true) {
-          requireThat(host.actor === 'user', 'denied')
           const { sha256 } = decodeWorldBundle(request.bundle)
           const worlds = await listWorldImports(access, signal)
           return worlds.some((w) => w.sha256 === sha256) ? { imported: false } : { preview: true }

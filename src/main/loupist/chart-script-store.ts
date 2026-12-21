@@ -6,7 +6,6 @@ import { ScriptOriginSchema } from '../../shared/chart-script/schema'
 import type { StudyInstance } from '../../shared/chart-compute/model'
 import type Database from '../sqlite/sync-database'
 import type { Family } from './storage/protocol'
-import type { Actor } from './chart-layout'
 import { key, requireThat } from './contract'
 
 const family = 'chart_scripts' satisfies Family
@@ -121,22 +120,12 @@ export function readScripts(db: Database, scope: string) {
       requireThat(item, 'Unknown script')
       return item
     },
-    write(
-      slug: string,
-      expectedHash: string | undefined,
-      actor: Actor,
-      script?: ScriptRecord,
-      revision = false
-    ) {
+    write(slug: string, expectedHash: string | undefined, script?: ScriptRecord) {
       const prior = find(slug)
       requireThat(prior?.versionHash === expectedHash, 'Script changed')
       if (prior && prior.versionHash === script?.versionHash) {
         return prior
       }
-      requireThat(
-        !prior || actor === 'user' || prior.author === 'agent' || (revision && !!script),
-        'User script is protected'
-      )
       const next = items.filter((s) => s.slug !== slug)
       if (script) {
         next.unshift(script)

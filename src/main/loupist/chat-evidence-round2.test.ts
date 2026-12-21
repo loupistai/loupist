@@ -25,7 +25,7 @@ nativeTest(
       await prepare()
       let storage = await openStorage(directory)
       let ctx = start()
-      await initializeWorld(ctx, () => {})
+      await initializeWorld(ctx)
       let service = builtin(
         storage,
         'fixture',

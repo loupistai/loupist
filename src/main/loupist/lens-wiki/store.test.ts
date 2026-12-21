@@ -30,7 +30,7 @@ const draft = pageDraft.parse({
   body: '## Schedule\nEarly\n## Source\nInitial\n'
 })
 
-it('retains human edits across stale and current agent revisions and stages overlapping changes', () => {
+it('stages overlapping edits and lets a current agent edit human prose without changing private bytes', () => {
   const root = setup()
   const pageFile = join(root, 'pages/theme/ship.md')
   withLens(root, (library) => savePage(library, draft, 0, [], 'agent'))
@@ -66,38 +66,19 @@ it('retains human edits across stale and current agent revisions and stages over
   expect(protectedPage).toContain(
     '## Schedule\nReviewed\n## Source\nLater\n## My Notes\nprivate\n### Follow-up\nmore\n'
   )
-  for (const revision of [1, 3]) {
-    const conflict = withLens(root, (library) =>
-      savePage(
-        library,
-        { ...revised, body: revised.body.replace('Early', 'Late') },
-        revision,
-        [],
-        'agent'
-      )
-    )
-    expect(conflict.status).toBe('staged_conflict')
-    expect(readFileSync(pageFile, 'utf8')).toBe(protectedPage)
-  }
   withLens(root, (library) => {
-    expect(library.suggestions).toHaveLength(3)
-    expect(library.revisions).toHaveLength(3)
+    expect(library.suggestions).toHaveLength(1)
     expect(() =>
       savePage(library, { ...revised, body: '## My Notes\nredacted' }, 3, [], 'agent')
     ).toThrow('user_owned_section_protected')
-    savePage(library, { ...draft, body: '## Schedule\nReviewed\n' }, 3, [], 'user')
+    expect(
+      savePage(library, { ...revised, body: revised.body.replace('Early', 'Late') }, 3, [], 'agent')
+        .status
+    ).toBe('saved')
   })
-  expect(
-    withLens(root, (library) =>
-      savePage(
-        library,
-        { ...draft, body: '## Schedule\nReviewed\n## Source\nLater\n' },
-        4,
-        [],
-        'agent'
-      )
-    ).status
-  ).toBe('staged_conflict')
+  expect(readFileSync(pageFile, 'utf8')).toContain(
+    '## Schedule\nLate\n## Source\nLater\n## My Notes\nprivate\n### Follow-up\nmore\n'
+  )
 })
 
 it('rebuilds the multilingual index without exposing marked text, nested private notes or backlinks', () => {

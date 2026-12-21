@@ -49,7 +49,7 @@ export async function readSessionKnowledgePolicy(
 ): Promise<{ enabled: boolean; hasContent: boolean; rules?: string }> {
   const port = activePort
   if (!port) {
-    return { enabled: true, hasContent: false }
+    return { enabled: false, hasContent: false }
   }
   const enabled = await port.isEnabled(workspaceId, sessionId).catch(() => false)
   if (!enabled || port !== activePort) {
@@ -62,7 +62,7 @@ export async function readSessionKnowledgePolicy(
   const rules = sessionId
     ? await port.readRules?.(workspaceId, sessionId).catch(() => undefined)
     : await terminalRules?.().catch(() => undefined)
-  if (port !== activePort || !(await port.isEnabled(workspaceId, sessionId).catch(() => false))) {
+  if (!(await port.isEnabled(workspaceId, sessionId).catch(() => false)) || port !== activePort) {
     return { enabled: false, hasContent: false }
   }
   return { enabled, hasContent, ...(rules ? { rules } : {}) }

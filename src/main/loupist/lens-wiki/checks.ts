@@ -236,8 +236,7 @@ export function evaluateChecks(
       (result.state === 'triggered' ||
         (result.state === 'stale' && check.triggerWhen.op === 'stale') ||
         (result.state === 'contested' && check.triggerWhen.op === 'contested')) &&
-      save &&
-      check.createdBy === 'user'
+      save
     ) {
       onTriggered?.(check)
     }

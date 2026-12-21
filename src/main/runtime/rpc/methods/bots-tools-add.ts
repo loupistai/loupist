@@ -1,7 +1,6 @@
 import { addManagedTool } from '../../../bots/bot-tool-extensions'
 import { INVESTMENT_APPS } from '../../../../shared/loupist/investment-apps'
 import { editFromSettings, onHost } from './mcp-server-host'
-import { macLocalQa } from '../../../startup/mac-local-build'
 import { parseBotToolPaste } from '../../../../shared/bot-tool-paste'
 import { appendOrcaChatCard } from '../../orca-chat-card'
 import type { Bot } from '../../../../shared/bot-types'
@@ -48,7 +47,7 @@ export async function addRequestedTool(
   home: () => Promise<BotToolsHome>
 ) {
   if ('managedApp' in params) {
-    if (!macLocalQa && context.orchestrationCaller && credentialFreeFeed(params.managedApp)) {
+    if (context.orchestrationCaller && credentialFreeFeed(params.managedApp)) {
       const { marketReader } = await import('../../../loupist/bot-market-read')
       const reader = await marketReader(context, { action: 'source-list' })
       if (reader && 'bot' in reader && reader.bot.id === bot.id && reader.direct) {
@@ -65,7 +64,7 @@ export async function addRequestedTool(
         )
       }
     }
-    if (macLocalQa || context.orchestrationCaller || context.callerScope?.kind === 'bot-share') {
+    if (context.orchestrationCaller || context.callerScope?.kind === 'bot-share') {
       throw new InvalidArgumentError('Open this app in Loupist on the owner’s desktop.')
     }
     return editFromSettings(

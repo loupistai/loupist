@@ -220,13 +220,16 @@ nativeTest(
       )
       expect(existsSync(join(directory, 'loupist', 'knowledge-v1.sqlite'))).toBe(false)
       await expect(
-        initializeWorld(ctx, () => {
-          throw new Error('denied')
+        initializeWorld({
+          ...ctx,
+          check() {
+            throw new Error('denied')
+          }
         })
       ).rejects.toThrow('denied')
       expect(await Promise.all([status(), status()])).toEqual(['empty', 'empty'])
       expect(existsSync(join(directory, 'loupist', 'knowledge-v1.sqlite'))).toBe(true)
-      await expect(initializeWorld(ctx, () => {})).rejects.toThrow('conflict')
+      await expect(initializeWorld(ctx)).rejects.toThrow('conflict')
       const edit = {
         op: 'save',
         requestId: randomUUID(),
@@ -271,34 +274,16 @@ nativeTest(
         "INSERT INTO config(scope,revision,parent,document,rollback_from,preview_hash,approved_by,request_id) SELECT scope,2,1,document,NULL,preview_hash,approved_by,'second' FROM config"
       )
       await expect(authorized(revised, editor, revised.signal)).rejects.toThrow('setup-required')
-      await initializeWorld(
-        revised,
-        () => {},
-        async () => true
-      )
+      await initializeWorld(revised, async () => true)
       expect((await authorized(revised, editor, revised.signal)).revisions).toEqual(
         result.revisions
       )
       const revoked = await change('UPDATE scope_access SET enabled=0,epoch=2')
-      await expect(
-        initializeWorld(
-          revoked,
-          () => {},
-          async () => true
-        )
-      ).rejects.toThrow('denied')
+      await expect(initializeWorld(revoked, async () => true)).rejects.toThrow('denied')
       const granted = await change('UPDATE scope_access SET enabled=1,epoch=3')
-      await initializeWorld(
-        granted,
-        () => {},
-        async () => false
-      )
+      await initializeWorld(granted, async () => false)
       await expect(authorized(granted, editor, granted.signal)).rejects.toThrow('setup-required')
-      await initializeWorld(
-        granted,
-        () => {},
-        async () => true
-      )
+      await initializeWorld(granted, async () => true)
       expect((await authorized(granted, editor, granted.signal)).revisions).toEqual(
         result.revisions
       )
@@ -335,7 +320,7 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
         legacy.close()
       }
       chmodSync(path, 0o600)
-      await initializeWorld(ctx, () => {})
+      await initializeWorld(ctx)
       await closeProfileReceipts(directory)
       const store = join(directory, 'loupist', 'knowledge-v1.sqlite')
       const prior = new Database(store)
@@ -460,7 +445,7 @@ nativeTest(
       } finally {
         core.close()
       }
-      await initializeWorld(ctx, () => {})
+      await initializeWorld(ctx)
       await closeProfileReceipts(directory)
       const path = join(directory, 'loupist', 'knowledge-v1.sqlite')
       const viewer = ctx.identity.principal.viewerId

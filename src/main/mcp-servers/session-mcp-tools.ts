@@ -53,13 +53,6 @@ export class SessionMcpTools {
     true
   )
 
-  static emptyForBot(botId: string): SessionMcpTools {
-    if (!botId) {
-      throw new Error('Missing bot identity')
-    }
-    return new SessionMcpTools([], {}, {}, false, new Set(), null, botId)
-  }
-
   // A private member makes the type nominal: a plain object with the same fields isn't one.
   declare private readonly nominal: true
 

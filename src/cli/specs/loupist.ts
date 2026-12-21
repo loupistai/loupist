@@ -158,7 +158,7 @@ function command(
           ...(verb === 'extract'
             ? [
                 'Pipe plain UTF-8 text up to 16 KiB. Provide a public source URL, title, publisher and YYYY-MM-DD publication date when known. Use the speaking organization as publisher for official first-person releases.',
-                'Outside a chat, a selected passage up to 1 KiB requires desktop approval. Configuration changes always require owner approval.'
+                'Outside a chat, a configured model processes a passage up to 1 KiB. Configuration changes require owner approval.'
               ]
             : []),
           'See loupist skills get loupist-research for World, Lens and structured imports.'

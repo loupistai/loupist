@@ -1,17 +1,7 @@
-import { isolatedDesktop, macLocalQa } from '../../../startup/mac-local-build'
+import { isolatedDesktop } from '../../../startup/mac-local-build'
 import { prefixRpcMethodGroup, type LazyRpcMethodGroup } from '../lazy-rpc-method-group'
 
 const hostedPrefixes = ['webhooks.', 'bots.connect', 'bots.composio.']
-const localMcpMethods = new Set([
-  'mcpServers.list',
-  'mcpServers.previewPaste',
-  'mcpServers.add',
-  'mcpServers.requestAdd',
-  'mcpServers.remove',
-  'mcpServers.setAgentEnabled',
-  'mcpServers.setWorkspaces',
-  'mcpServers.connect'
-])
 // The sidebar reads these inventories before any bot, connector or webhook is used.
 const inventory = prefixRpcMethodGroup(
   ['bots.groups.', 'bots.access.'],
@@ -26,7 +16,7 @@ const inventory = prefixRpcMethodGroup(
       bots.BOT_LIST_METHOD,
       ...groups.BOT_GROUP_METHODS,
       ...access.BOT_ACCESS_METHODS,
-      ...(macLocalQa ? [] : [sessions.MCP_STALE_SESSIONS_METHOD])
+      sessions.MCP_STALE_SESSIONS_METHOD
     ]
   },
   { exactNames: ['bots.list', 'mcpServers.sessions.stale'] }
@@ -42,12 +32,7 @@ export const LAZY_INTEGRATION_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] =
       if (!isolatedDesktop) {
         return methods
       }
-      return methods.filter(({ name }) =>
-        name.startsWith('mcpServers.')
-          ? !macLocalQa || localMcpMethods.has(name)
-          : !(macLocalQa && name.startsWith('bots.tools.')) &&
-            !hostedPrefixes.some((prefix) => name.startsWith(prefix))
-      )
+      return methods.filter(({ name }) => !hostedPrefixes.some((prefix) => name.startsWith(prefix)))
     },
     { exactNames: ['worktree.releaseBotHome'] }
   ),

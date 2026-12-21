@@ -108,6 +108,7 @@ const definitions: Record<string, WikiCommand> = {
     values: ['out'],
     write: true
   },
+  'world imports': { summary: 'List imported World bundle hashes and record counts.' },
   'world import': {
     summary: 'Import a local World bundle as unverified evidence.',
     positional: 'file',
@@ -119,6 +120,9 @@ export const wikiCommands: CommandSpec[] = Object.entries(definitions).map(([pat
   const positionalArgs = spec.positional ? [spec.positional] : []
   const values = spec.values ?? []
   const booleanFlags = spec.stdin ? ['stdin'] : path === 'lens forecast history' ? ['brief'] : []
+  if (path.endsWith(' import')) {
+    booleanFlags.push('preview')
+  }
   if (path === 'lens page show') {
     booleanFlags.push('history')
   }
@@ -142,6 +146,7 @@ export const wikiCommands: CommandSpec[] = Object.entries(definitions).map(([pat
     usage: [
       'loupist',
       path,
+      path.endsWith(' import') && '[--preview]',
       spec.positional && `<${spec.positional}>`,
       spec.revision && '--expected-revision <number>',
       path === 'lens forecast history' && '[--brief]',

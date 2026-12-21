@@ -1,6 +1,5 @@
 // `bots.create`: the owner's New bot, in Orca (desktop or phone). A bot only proposes one
 // (`bots.createOffer`); creating from its card records the new bot against that card.
-import { macLocalQa } from '../../../startup/mac-local-build'
 import type { BotTemplateCreateDeps } from '../../../bots/bot-template-create'
 import { BotCreate } from '../../../../shared/rpc-contract/bots-params'
 import { botFirstKickoff } from '../../../../shared/bots/bot-import'
@@ -30,18 +29,16 @@ export const BOT_CREATE_METHOD = defineMethod({
     )
     const templateDeps = (): BotTemplateCreateDeps => ({
       ...botShareCreateDeps(runtime),
-      addTemplateSource: macLocalQa
-        ? undefined
-        : async (bot, { id, options }) => {
-            const { addRequestedTool } = await import('./bots-tools-add')
-            const { botToolsHome } = await import('./bots-tools')
-            await addRequestedTool(
-              { botId: bot.id, managedApp: { id, provider: 'investment', options, fields: {} } },
-              context,
-              bot,
-              () => botToolsHome(runtime, bot)
-            )
-          }
+      addTemplateSource: async (bot, { id, options }) => {
+        const { addRequestedTool } = await import('./bots-tools-add')
+        const { botToolsHome } = await import('./bots-tools')
+        await addRequestedTool(
+          { botId: bot.id, managedApp: { id, provider: 'investment', options, fields: {} } },
+          context,
+          bot,
+          () => botToolsHome(runtime, bot)
+        )
+      }
     })
     let bot
     if (fromShare) {

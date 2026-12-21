@@ -68,10 +68,10 @@ export function chartMarks(
     return {
       kind,
       text,
-      color: agent ? palette.amber : color,
+      color: agent && !d?.color ? palette.amber : color,
       bg: palette.bg,
       ink: palette.ink,
-      dashed: agent || !!d?.dashed,
+      dashed: d?.dashed ?? agent,
       width: d?.width ?? 1,
       levels: d?.levels ?? defaultLevels,
       decimals,
@@ -82,14 +82,13 @@ export function chartMarks(
   function reconcile(marks: ChartMarks) {
     const {
       data: { events, drawings, bars, tf },
-      agents,
       range,
       pinned
     } = marks
     const next = new Map<string, string>()
     function add(id: string, kind: Layer['kind'], points: Anchor[], d?: Drawing) {
       const extendData = layer(marks, kind, d)
-      const lock = pinned || !d || !!d.locked || d.author === 'agent'
+      const lock = pinned || !d || !!d.locked
       const key = JSON.stringify([points, extendData, lock])
       next.set(id, key)
       if (active.get(id) === key) {
@@ -144,9 +143,6 @@ export function chartMarks(
       }
     }
     for (const d of drawings) {
-      if (d.author === 'agent' && !agents) {
-        continue
-      }
       add(
         `drawing-${d.id}`,
         d.kind,
@@ -178,7 +174,6 @@ export function chartMarks(
         prev.data.bars[0]?.timestamp === data.bars[0]?.timestamp &&
         prev.data.bars.at(-1)?.timestamp === data.bars.at(-1)?.timestamp &&
         decimals === precision &&
-        prev.agents === marks.agents &&
         prev.pinned === marks.pinned &&
         prev.range?.[0] === marks.range?.[0] &&
         prev.range?.[1] === marks.range?.[1]

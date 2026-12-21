@@ -187,12 +187,7 @@ export default function ChartStudySettings({
             </span>
           </DialogTitle>
           <DialogDescription>
-            {study.author === 'agent' && !study.adoptedByUser
-              ? t(
-                  'investment.study.adopt',
-                  'Applying changes makes this indicator yours. Agents can no longer edit it.'
-                )
-              : t('investment.study.preview', 'Preview changes on the chart before applying.')}
+            {t('investment.study.preview', 'Preview changes on the chart before applying.')}
           </DialogDescription>
         </DialogHeader>
         <form

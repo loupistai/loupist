@@ -2,7 +2,6 @@
 // Only this host's own agents ask (the bridge always runs beside them), and never a Look around or a
 // bot that hasn't opted in to the host list: those sessions get no host servers at launch either.
 import { managedToolProvider } from '../bots/bot-tool-extensions'
-import { macLocalQa } from '../startup/mac-local-build'
 import {
   mcpServerWorkspaceKeyOf,
   normalizeMcpAgentId,
@@ -85,9 +84,6 @@ function callerTarget(
           ? botOfHomeWorkspace(runtime.bots.list(), caller.workspaceId)
           : null))
   if (bot) {
-    if (macLocalQa) {
-      throw notForCaller('Bot tools require a relay unavailable on this desktop.')
-    }
     if (!bot.hostMcpServers) {
       throw notForCaller(`${bot.name} doesn’t use this host’s MCP servers.`)
     }

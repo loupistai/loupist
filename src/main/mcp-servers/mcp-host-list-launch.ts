@@ -1,8 +1,6 @@
 // Reading the host's MCP server list for a launch: each server's agent and workspace switches, and
 // the servers a new session gets. Read only, so a launch never writes the list.
 import { blockedUpstream } from '../network/upstream-policy'
-import { macLocalQa } from '../startup/mac-local-build'
-import { macLocalToolRefusal } from './mac-local-tools'
 import { createHash } from 'node:crypto'
 import { lstat, stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -189,10 +187,6 @@ async function launchEntries(
     ({ extras, server }) =>
       isOnForLaunch(extras, agent, workspace) && !('url' in server && blockedUpstream(server.url))
   )
-  if (macLocalQa) {
-    const refusals = await Promise.all(on.map(macLocalToolRefusal))
-    return { snapshot, all, on: on.filter((_, i) => !refusals[i]) }
-  }
   return { snapshot, all, on }
 }
 

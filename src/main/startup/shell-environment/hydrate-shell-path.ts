@@ -1,4 +1,3 @@
-import { macLocalQa } from '../mac-local-build'
 import type { ChildProcess } from 'node:child_process'
 import { delimiter, win32 as pathWin32 } from 'node:path'
 import { spawnProcess } from '@orca/process-host'
@@ -50,9 +49,6 @@ export function _resetHydrateShellPathCache(): void {
 }
 
 export function resolveProfileLoadingShell(): string | null {
-  if (macLocalQa) {
-    return null
-  }
   if (process.platform === 'win32') {
     const family = resolveWindowsShellStartupFamily(configuredWindowsShell)
     if (family === 'cmd') {
@@ -226,7 +222,7 @@ export function hydrateShellPath(options: HydrateOptions = {}): Promise<Hydratio
   const configurationVersion = windowsShellConfigurationVersion
   const shell =
     options.shellOverride !== undefined ? options.shellOverride : resolveProfileLoadingShell()
-  if (macLocalQa || !shell) {
+  if (!shell) {
     const result = Promise.resolve<HydrationResult>({
       segments: [],
       ok: false,

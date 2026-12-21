@@ -16,13 +16,7 @@ import type {
   PortfolioRequest
 } from '../../shared/rpc-contract/loupist-params'
 import type { Access as WorkspaceStatus, Domain } from '../../shared/loupist/bridge'
-import {
-  confirmTransition,
-  focused,
-  needsFocus,
-  notify,
-  type ControlInput
-} from './desktop-controls'
+import { confirmTransition, notify, type ControlInput } from './desktop-controls'
 import type { LiveQuotes } from './live-quotes'
 import type { PortfolioReceipt } from '../../shared/loupist/portfolio'
 import { builtin } from './knowledge/builtin'
@@ -143,7 +137,6 @@ export function createWorkspaceRoom(
       const id = req.lens.input?.observeCheck
       if (action === 'check.evaluate' && id !== undefined) {
         requireThat(!ctx && req.lens.id && typeof id === 'string', 'denied')
-        focused()
         const result = await collectLensAlerts(lensHost(a, live, 'user', valid), {
           pageId: req.lens.id,
           id
@@ -156,9 +149,6 @@ export function createWorkspaceRoom(
       const read =
         isLensLookup(req.lens) ||
         ['status', 'rules.get', 'suggestion.list', 'world.imports'].includes(action)
-      if (!ctx && !read) {
-        focused()
-      }
       const result = await executeLens(
         {
           ...lensHost(a, live, ctx ? 'agent' : 'user', valid),
@@ -180,9 +170,6 @@ export function createWorkspaceRoom(
         notifyProject(lensAlert)
       }
       return result
-    }
-    if (!ctx && needsFocus(req)) {
-      focused()
     }
     const result =
       'verb' in req || 'input' in req
@@ -215,19 +202,19 @@ export function createWorkspaceRoom(
     return result
   }
 
-  async function manage(input: ControlInput): Promise<WorkspaceStatus> {
+  async function manage(
+    input: ControlInput,
+    sender: Electron.WebContents
+  ): Promise<WorkspaceStatus> {
     const { domain, action, id } = input
-    if (action !== 'access') {
-      focused()
-    }
     if (action === 'promoteWorld') {
       requireThat(domain === 'knowledge' && id && /^[0-9a-f]{64}$/.test(id), 'denied')
-      await editor('world', (context) => promoteWorld(context, id, focused))
+      await editor('world', (context) => promoteWorld(context, id))
     }
     if (action === 'initializeWorld') {
       requireThat(domain === 'knowledge', 'denied')
       await editor('world', (context) =>
-        initializeWorld(context, focused, (detail) => confirmTransition(access.projectName, detail))
+        initializeWorld(context, (detail) => confirmTransition(sender, access.projectName, detail))
       )
       changed('knowledge')
     }
@@ -244,7 +231,7 @@ export function createWorkspaceRoom(
           verb: action === 'accept' ? 'apply' : 'discard',
           ref: id
         },
-        focused(),
+        true,
         true
       )
       if (action === 'accept' && draft.operation === 'configure') {

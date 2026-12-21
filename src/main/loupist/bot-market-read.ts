@@ -100,6 +100,7 @@ export function ownerMarketAccess(
 export function investmentCaller(ctx: RpcContext, denial = 'denied') {
   const caller = ctx.orchestrationCaller
   const claimed =
+    ctx.structuredAgentCliSourceEvidence ||
     getActiveRpcAgentSessionId() ||
     ctx.orchestrationCompatibilityEvidence?.structuredSession ||
     ctx.orchestrationCompatibilityEvidence?.sessionCallerToken
@@ -148,7 +149,7 @@ export function privateSourceCurrent(
     return false
   }
   const projectId = bot.projectId ?? binding?.owner.id
-  if (action === 'portfolio-draft' && !admittedDraftTask(automation, run, action)) {
+  if (action === 'portfolio-draft' && !admittedDraftTask(automation, run)) {
     return false
   }
   if (

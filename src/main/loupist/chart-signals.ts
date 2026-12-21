@@ -2,17 +2,11 @@ import { bucket, type ChartResult, type ChartSignalLink } from '../../shared/cha
 import type { ChartCommand } from '../../shared/rpc-contract/chart-params'
 import { view } from './chart-commands'
 import type { StoredChart } from './chart-drawings'
-import type { Actor } from './chart-layout'
 import { checkedScriptRows } from './chart-script-run'
 import { key, requireThat } from './contract'
 
-function linkSignal(
-  next: StoredChart,
-  command: Extract<ChartCommand, { action: 'study-update' }>,
-  author: Actor
-) {
+function linkSignal(next: StoredChart, command: Extract<ChartCommand, { action: 'study-update' }>) {
   const { id, signal } = command
-  requireThat(author === 'user', 'denied')
   const links = next.signalLinks?.filter((link) => link.studyId !== id) ?? []
   if (signal) {
     const study = next.studies.find((s) => s.id === id)
@@ -44,14 +38,13 @@ export function advanceChartSignals(
   scope: string,
   previous: StoredChart,
   next: StoredChart,
-  command: ChartCommand,
-  author: Actor
+  command: ChartCommand
 ): ChartResult['signals'] {
   if (next === previous) {
     return
   }
   if (command.action === 'study-update' && command.signal !== undefined) {
-    linkSignal(next, command, author)
+    linkSignal(next, command)
     return
   }
   if (!next.signalLinks?.length) {

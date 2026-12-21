@@ -1,4 +1,3 @@
-import { macLocalQa } from '../../../../startup/mac-local-build'
 import type { z } from 'zod'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
 import { AGENT_MODEL_CATALOG_REQUEST_TIMEOUT_MS } from '../../../../../shared/agent-session/options/model-catalog/agent-model-catalog-request-timeout'
@@ -18,10 +17,7 @@ import { resolveQualifiedAgentDetectionHost } from './preflight-workspace-target
 import { OrchestrationError } from '../../../orchestration/orchestration-error'
 import { parseWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
 import { isTuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent-config'
-import {
-  installedStructuredChatAgents,
-  localChatPrograms
-} from '../../../agent-session/launch/structured-agent-availability'
+import { installedStructuredChatAgents } from '../../../agent-session/launch/structured-agent-availability'
 
 type InstalledAgentsRuntime = Pick<
   OrcaRuntimeService,
@@ -151,16 +147,13 @@ export async function readInstalledAgentsOnHost(
     onlyTuiAgent ? { ...overrides, onlyTuiAgent } : overrides
   )
   const native = host.kind === 'local' && !getPreflightWslTarget(host.context)
-  const programs = macLocalQa && native ? await localChatPrograms(runtime, onlyTuiAgent) : undefined
   const agents = [...terminalAgents]
   const known = new Set(terminalAgents)
   if (native && (!onlyTuiAgent || !known.has(onlyTuiAgent))) {
-    const chatAgents = programs
-      ? programs.filter((row) => row.executable && !known.has(row.agent)).map((row) => row.agent)
-      : await installedStructuredChatAgents(runtime, {
-          onlyAgent: onlyTuiAgent,
-          skipAgents: known
-        })
+    const chatAgents = await installedStructuredChatAgents(runtime, {
+      onlyAgent: onlyTuiAgent,
+      skipAgents: known
+    })
     for (const agent of chatAgents) {
       if (isTuiAgent(agent)) {
         agents.push(agent)
@@ -169,7 +162,6 @@ export async function readInstalledAgentsOnHost(
   }
   return {
     agents,
-    ...(programs ? { programs } : {}),
     settings: {
       disabledTuiAgents: settings.disabledTuiAgents,
       defaultTuiAgent: settings.defaultTuiAgent

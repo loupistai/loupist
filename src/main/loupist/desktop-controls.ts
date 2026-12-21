@@ -3,12 +3,11 @@ import type { HistorySummary } from './world/publisher'
 import { isOrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { dialog } from 'electron'
-import type { KnowledgeRequest, PortfolioRequest } from '../../shared/rpc-contract/loupist-params'
+import type { WebContents } from 'electron'
 import type { Notice } from '../../shared/loupist/bridge'
 import { z } from 'zod'
-import { mainWindow, mainWindowWebContents } from '../window/app-window-registry'
-import { requireThat } from './contract'
-import { isKnowledgeLookup } from './context/knowledge-access-policy'
+import { mainWindowWebContents } from '../window/app-window-registry'
+import { requireReviewWindow } from './review-window'
 
 export const control = lazyZodSchema(() =>
   z.strictObject({
@@ -18,15 +17,6 @@ export const control = lazyZodSchema(() =>
     id: z.string().max(128).optional()
   })
 )
-
-export function focused() {
-  const window = mainWindow()
-  requireThat(
-    window && !window.isDestroyed() && window.isFocused(),
-    'trusted_confirmation_required'
-  )
-  return window
-}
 
 export type ControlInput = z.infer<typeof control>
 
@@ -79,15 +69,12 @@ export const notify = (notice: Notice | { domain: 'worldQueue'; workspace: strin
   }
 }
 
-export function needsFocus(req: PortfolioRequest | KnowledgeRequest) {
-  if ('verb' in req) {
-    return !isKnowledgeLookup(req) && !['models', 'status', 'configure'].includes(req.verb)
-  }
-  return !['list', 'history', 'summary'].includes(req.action)
-}
-
-export async function confirmTransition(project: string, detail: HistorySummary[]) {
-  const result = await dialog.showMessageBox(focused(), {
+export async function confirmTransition(
+  sender: WebContents,
+  project: string,
+  detail: HistorySummary[]
+) {
+  const result = await dialog.showMessageBox(requireReviewWindow(sender), {
     type: 'warning',
     message: translateMain(
       'investment.data.restoreHistoryTitle',

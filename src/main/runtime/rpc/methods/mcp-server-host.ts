@@ -1,6 +1,5 @@
 import { InvalidArgumentError, type RpcContext } from '../core'
 import { isPersonCaller } from './orchestration/access/worker-approval-access'
-import { macLocalQa } from '../../../startup/mac-local-build'
 import { botToolsEpoch } from '../../../bots/bot-tools-revision'
 import { mcpHostListFolder } from '../../../mcp-servers/mcp-host-list-folder'
 import { sharedMcpProcesses } from '../../../mcp-servers/shared-process/shared-mcp-processes'
@@ -32,9 +31,7 @@ export async function onHost<T>(
       announcedEpoch = now
       context.runtime.notifyMcpServersChanged()
       // A shared server removed, unshared or edited stops now, not on its next request.
-      if (!macLocalQa) {
-        void sharedMcpProcesses.reconcile(folder).catch(() => {})
-      }
+      void sharedMcpProcesses.reconcile(folder).catch(() => {})
     }
   }
 }

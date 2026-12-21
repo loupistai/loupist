@@ -41,10 +41,6 @@ it('keeps interleaved undo and redo scoped to their author and out of frozen evi
     layoutRevision: 2,
     patch: { text: 'Saved', width: 3, points: [{ timestamp, value: 107 }] }
   } satisfies ChartCommand
-  expect(() => run(edit, 'agent')).toThrow('Unknown drawing')
-  expect(() => run({ action: 'draw-delete', id: other.id, layoutRevision: 2 })).toThrow(
-    'Unknown drawing'
-  )
   run(edit)
   expect(() => run(edit)).toThrow('Chart layout changed')
   run({ action: 'draw-dismiss', id: other.id, layoutRevision: 3 })
@@ -74,21 +70,20 @@ it('keeps interleaved undo and redo scoped to their author and out of frozen evi
   expect(JSON.stringify(pinned)).not.toMatch(/Discarded|Dismissed|drawingHistory/)
 })
 
-it('prevents an agent template from replacing user display settings', () => {
+it('invalidates overlapping drawing history and keeps bulk deletion explicit', () => {
   const { run } = chart()
-  run({ action: 'template-save', name: 'Defaults', layoutRevision: 0 }, 'agent', 'LUMA-replay')
-  const layout = {
-    scale: 'logarithm',
-    series: 'heikin',
-    panes: [{ id: 'study-legacy-VOL', height: 164, collapsed: true }],
-    maximized: 'study-legacy-MACD'
-  } satisfies ChartLayout
-  run({ action: 'layout', layout, layoutRevision: 0 })
-  const state = run({ action: 'template-apply', name: 'Defaults', layoutRevision: 1 }, 'agent')
-  expect(state.layout).toEqual({
-    ...layout,
-    panes: [{ id: state.studies[1].paneId, height: 164, collapsed: true }],
-    maximized: state.studies[2].paneId
+  const points = [{ timestamp: 0, value: 12 }]
+  const { id } = run({ action: 'draw', kind: 'level', points, locked: true }).drawings[0]
+  expect(() =>
+    run({ action: 'draw-update', id, layoutRevision: 1, patch: { points } }, 'agent')
+  ).toThrow('Drawing is locked')
+  run({ action: 'draw-update', id, layoutRevision: 1, patch: { text: 'Review' } }, 'agent')
+  expect(run({ action: 'undo' }).drawings[0]).toMatchObject({ author: 'user', text: 'Review' })
+  expect(run({ action: 'clear' }, 'agent').drawings).toHaveLength(1)
+  expect(run({ action: 'clear', scope: 'all', layoutRevision: 2 }, 'agent').drawings).toEqual([])
+  expect(run({ action: 'undo' }, 'agent').drawings[0]).toMatchObject({
+    author: 'user',
+    text: 'Review'
   })
 })
 

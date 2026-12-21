@@ -1,13 +1,3 @@
-import { macLocalBuild } from '../startup/mac-local-build'
-
-export function offlineMacRequest(url: string): boolean {
-  return (
-    macLocalBuild &&
-    process.env.ORCA_BACKGROUND_LAUNCH === '1' &&
-    /^(?:https?|wss?|ftp):/i.test(url)
-  )
-}
-
 // Match by origin and repository owner so unrelated GitHub projects remain reachable.
 export function blockedUpstream(raw: string): boolean {
   const url = URL.parse(raw)

@@ -1,7 +1,7 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import type { AssetDelivery, WatchTarget } from '../../shared/desktop-assets'
-import { mainWindowWebContents } from '../window/app-window-registry'
+import { mainWindowWebContents, isFullTrustWindowSender } from '../window/app-window-registry'
 import { isFullTrustUIRendererMainFrame } from '../ipc/ui'
 import type { mainProcessState } from '../startup/main-process-state'
 import {
@@ -217,7 +217,8 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
   return {
     quotes,
     current: profileCurrent,
-    trusted,
+    trusted: ({ sender, senderFrame }: IpcMainInvokeEvent) =>
+      isFullTrustWindowSender(sender) && isFullTrustUIRendererMainFrame({ sender, senderFrame }),
     async close() {
       stopped = true
       quotes.clear()

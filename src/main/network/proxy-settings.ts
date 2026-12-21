@@ -10,7 +10,6 @@ import {
   setElectronProxyCredentialsForSession,
   type ElectronProxyCredentials
 } from './electron-proxy-credentials'
-import { macLocalQa } from '../startup/mac-local-build'
 import { runBoundedProxyApplication } from './bounded-proxy-application'
 import { notifyProxySessionReadinessChanged } from './proxy-session-readiness-listeners'
 import { defaultProxySession, type ProxySession } from './electron-default-proxy-session'
@@ -199,9 +198,6 @@ async function resolveAndApplySessionProxy(
   settings: NetworkProxySettings,
   options: { env?: Record<string, string | undefined>; probeUrl?: string }
 ): Promise<ProxyApplyResult> {
-  if (macLocalQa) {
-    throw new Error('Network proxy discovery is unavailable in Loupist QA')
-  }
   const env = options.env ?? process.env
   const configured = normalizeProxyUrl(settings.httpProxyUrl)
   if (configured.ok && configured.value) {

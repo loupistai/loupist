@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow } from 'electron'
 import { assert, expect, vi } from 'vitest'
 import type { WorldProcessingQueue } from '../../../shared/world-processing'
 import { fixture, nativeTest, openStorage } from '../cold-profile.test-fixture'
@@ -18,9 +17,6 @@ vi.mock('../knowledge/desktop-processor', () => ({
     return processor
   }
 }))
-vi.mock('electron', () => ({ BrowserWindow: { fromId: () => ({}) } }))
-vi.mock('../world/consent', () => ({ confirmExtraction: async () => true }))
-
 function session(ctx: WorldContext, sessionId: string, projectId = 'project'): WorldContext {
   const epoch = randomUUID()
   return {
@@ -110,21 +106,9 @@ nativeTest(
           requestId: name,
           input: `${name} supplies Cedar`
         })
-      await Promise.all([stage(a, 'Aster'), stage(b, 'Beryl'), stage(c, 'Coral')])
-      const pending = await service.pending()
-      expect(pending).toHaveLength(3)
-      const approve = (context: WorldContext, name: string) => {
-        const ref = pending.find((d) => d.summary.startsWith(name))?.id
-        assert(ref)
-        return service.run(
-          (_view, run) => run(context),
-          { ...base, verb: 'apply', ref, requestId: randomUUID() },
-          BrowserWindow.fromId(1)!
-        )
-      }
-      const first = approve(a, 'Aster')
+      const first = stage(a, 'Aster')
       await entered
-      const second = approve(b, 'Beryl')
+      const second = stage(b, 'Beryl')
       const otherState = await selectModel(other)
       const separate = await processor.run(
         other,
@@ -132,7 +116,7 @@ nativeTest(
         parseProposal
       )
       expect(separate.state.status).toBe('completed')
-      const third = approve(c, 'Coral')
+      const third = stage(c, 'Coral')
       const saved = await service.run(
         (_view, run) => run(ctx),
         {
@@ -316,61 +300,6 @@ nativeTest(
       await expect(stale).rejects.toThrow('stale')
       expect(sent).toEqual(['Aster', 'Coral', 'Delta'])
     } finally {
-      await close()
-    }
-  }
-)
-
-nativeTest(
-  'keeps cancellation and duplicate proposal IDs scoped to the chat that requested extraction',
-  async () => {
-    const { prepare, start, close, directory } = fixture()
-    try {
-      await prepare()
-      const storage = await openStorage(directory)
-      const ctx = start()
-      const { entered } = model()
-      await selectModel(ctx)
-      const service = (sessionId?: string) =>
-        builtin(
-          storage,
-          'fixture',
-          () => true,
-          ctx.signal,
-          () => {},
-          sessionId
-        )
-      const reader: Parameters<ReturnType<typeof builtin>['run']>[0] = (_view, run) =>
-        run(session(ctx, 'shared-desktop'))
-      const base = { selector: 'id:fixture', action: 'world', requestId: 'same' } as const
-      const request = { ...base, verb: 'extract', input: 'Aster supplies Cedar' } as const
-      const [first, other] = await Promise.all([
-        service('alpha').run(reader, request),
-        service('bravo').run(reader, request)
-      ])
-      assert(
-        first &&
-          typeof first === 'object' &&
-          'proposalId' in first &&
-          typeof first.proposalId === 'string'
-      )
-      const ref = first.proposalId
-      expect(other).not.toMatchObject({ proposalId: ref })
-      const approval = service().run(
-        reader,
-        { ...base, verb: 'apply', ref },
-        BrowserWindow.fromId(1)!
-      )
-      await entered
-      const cancel = { ...base, requestId: 'cancel', verb: 'cancel', ref } as const
-      await expect(service('bravo').run(reader, cancel)).rejects.toThrow('stale')
-      await expect(service('alpha').run(reader, cancel)).resolves.toMatchObject({
-        status: 'cancelled'
-      })
-      expect(await approval).toMatchObject({ status: 'cancelled' })
-      expect(await service().pending()).toHaveLength(1)
-    } finally {
-      await retireStorage(directory)
       await close()
     }
   }

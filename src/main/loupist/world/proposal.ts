@@ -1,31 +1,14 @@
-import { worldSourceUrl } from '../../../shared/loupist/public-source-url'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import type { WorldFact, WorldProposal } from '../../../shared/world-editor'
 import type { WorldProcessingState } from '../../../shared/world-processing'
 import { key, requireThat } from '../contract'
 import type { Identity } from '../knowledge-boundary'
-import { processingDigest, processingRevision, route, runRequest } from '../processing/contract'
+import { processingDigest, processingRevision, route } from '../processing/contract'
 import type { ProcessingSnapshot } from '../processing/settings'
-import { label, labels } from '../../../shared/loupist/world-fields'
+import { labels } from '../../../shared/loupist/world-fields'
 
 const digest = lazyZodSchema(() => z.string().regex(/^[a-f0-9]{64}$/))
-
-export const processingBody = lazyZodSchema(() =>
-  z.discriminatedUnion('op', [
-    z.strictObject({ op: z.literal('state') }),
-    z.strictObject({ op: z.literal('configure'), preference: route.nullable(), revision: digest }),
-    z.strictObject({ op: z.literal('discard'), proposalId: z.uuidv4() }),
-    z.strictObject({ op: z.literal('cancel'), requestId: z.uuidv4() }),
-    z.strictObject({
-      op: z.literal('run'),
-      title: label,
-      url: worldSourceUrl.optional(),
-      previousRevisionId: digest.optional(),
-      request: runRequest
-    })
-  ])
-)
 
 export const proposalTrace = lazyZodSchema(() =>
   z.strictObject({

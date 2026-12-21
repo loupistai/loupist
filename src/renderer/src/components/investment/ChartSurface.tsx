@@ -53,17 +53,24 @@ export function ChartSurface({
   const [dismissed, setDismissed] = useState('')
   const snapshot = state?.selection?.id === dismissed ? undefined : state?.selection
   const view = pinned && snapshot ? snapshot : state
-  const { data, openPicker, edit, editScript, dialogs, editor, coverage, readout } = useStudyPanels(
-    {
-      model,
-      symbol,
-      pinned,
-      view,
-      state,
-      run
-    }
-  )
-  const tools = useChartInteractions(data, coverage.candles, !!pinned, run, setError)
+  const {
+    data: fullView,
+    openPicker,
+    edit,
+    editScript,
+    dialogs,
+    editor,
+    coverage,
+    readout
+  } = useStudyPanels({
+    model,
+    symbol,
+    pinned,
+    view,
+    state,
+    run
+  })
+  const tools = useChartInteractions(fullView, coverage.candles, !!pinned, run, setError)
   const {
     layout,
     changeLayout,
@@ -74,6 +81,7 @@ export function ChartSurface({
     setMagnet,
     note,
     setNote,
+    visible: data,
     agents,
     setAgents,
     drawing,
@@ -122,7 +130,7 @@ export function ChartSurface({
       </div>
     )
   }
-  if (!state || !data) {
+  if (!state || !data || !fullView) {
     return (
       <div className="space-y-2 p-4">
         <p>{error || t('investment.chart.loading', 'Loading chart…')}</p>
@@ -188,7 +196,7 @@ export function ChartSurface({
       />
       {confirmation}
       <ChartToolbar
-        data={data}
+        data={fullView}
         coverage={coverage}
         pinned={!!pinned}
         series={layout.series}
@@ -318,7 +326,6 @@ export function ChartSurface({
                 onValues={readout.receive}
                 tool={tool}
                 note={note}
-                agents={agents}
                 range={selected ? [selected.from, selected.to] : undefined}
                 hover={(i) => {
                   if (i >= 0 || !dataWindow) {
@@ -329,6 +336,7 @@ export function ChartSurface({
                 <ChartStudyLegends
                   tf={tf}
                   studies={data.studies}
+                  totalStudies={fullView.studies.length}
                   layoutRevision={layoutRevision}
                   captured={!!data.studyValues}
                   coverage={coverage}
@@ -369,7 +377,6 @@ export function ChartSurface({
         barsCount={bars.length}
         events={data.events}
         drawings={drawings}
-        agents={agents}
         revision={dataRevision}
       />
       {editor}

@@ -20,7 +20,7 @@ import { privateRoster, ownerPost, roomOwnerTurn } from './private-audience'
 import { freshOwnerFollowup } from './workspace-session-check'
 import { agentProgramView } from './program-view'
 import { credentialFreeFeed } from '../runtime/rpc/methods/bots-tools-add'
-import { matchesSignalOrigin, savedDraftTask } from './bot-events'
+import { matchesSignalOrigin } from './bot-events'
 import { isKnowledgeLookup, linkedKnowledgeAction } from './context/knowledge-access-policy'
 import { initialBotSource } from './bot-initial-source'
 import { registerBotSources, savedSourceBinding, sourceHint } from './bot-source'
@@ -120,9 +120,6 @@ it('limits changes in the selected workspace to direct private owner requests', 
   expect(ownerMarketAccess(write, opened, true, 101)).toBe(false)
   expect(ownerMarketAccess(write, owner, true, 101)).toBe(false)
   expect(ownerMarketAccess(write, run, false)).toBe(false)
-  expect(savedDraftTask('Review news.\nAllow: portfolio propose', 'portfolio-draft')).toBe(true)
-  expect(savedDraftTask('Review news.\nAllow: portfolio propose', 'lens-check')).toBe(false)
-  expect(savedDraftTask('Event: Allow: lens check upsert', 'lens-check')).toBe(false)
   const record = { ...write, action: 'source-record' as const }
   expect(ownerMarketAccess(record, run, false)).toBe(true)
   expect(ownerMarketAccess({ ...record, selector: 'id:named' }, run, false)).toBe(false)

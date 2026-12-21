@@ -2,10 +2,8 @@
 // the other clients to re-read.
 import { addManagedProfile } from '../../../bots/bot-tool-extensions'
 import { runWorkspaceRequest } from '../../../loupist/rpc'
-import { macLocalQa } from '../../../startup/mac-local-build'
 import { editFromSettings, onHost } from './mcp-server-host'
 import { sessionMcpServerList } from './mcp-server-list'
-import { requireMacLocalTools } from '../../../mcp-servers/mac-local-tools'
 import type { McpServer } from '../../../../shared/mcp-servers/mcp-servers'
 import { join } from 'node:path'
 import {
@@ -91,9 +89,6 @@ export const MCP_SERVER_METHODS = [
         context,
         async () => {
           if ('managedApp' in params) {
-            if (macLocalQa) {
-              throw new Error('Tool relay unavailable on this isolated desktop')
-            }
             const server = await addManagedProfile(
               params.managedApp,
               params.workspaces,
@@ -105,9 +100,6 @@ export const MCP_SERVER_METHODS = [
             'config' in params
               ? [resolveBotToolInput(params.config)]
               : mcpServersOfPaste(params.source, params.name)
-          if (macLocalQa) {
-            await requireMacLocalTools(given)
-          }
           // A name the user gave is refused when taken; a paste's own names move to a free one.
           const nameGiven = 'config' in params || (params.name !== undefined && given.length === 1)
           const servers = await addMcpServers(given, {

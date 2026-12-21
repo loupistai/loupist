@@ -52,6 +52,7 @@ import { studyColor, type PaneBounds } from './chart-viewport'
 export const ChartStudyLegends = memo(function ChartStudyLegends({
   tf,
   studies,
+  totalStudies,
   layoutRevision,
   captured,
   coverage,
@@ -68,6 +69,7 @@ export const ChartStudyLegends = memo(function ChartStudyLegends({
   inspect,
   cite
 }: Pick<ChartView, 'tf' | 'studies' | 'layoutRevision'> & {
+  totalStudies: number
   captured: boolean
   coverage: ChartCoverage
   panes: Record<string, PaneBounds>
@@ -245,7 +247,7 @@ export const ChartStudyLegends = memo(function ChartStudyLegends({
               </Tooltip>
               <DropdownMenuContent align="start">
                 <DropdownMenuItem
-                  disabled={studies.length >= 24}
+                  disabled={totalStudies >= 24}
                   onSelect={() => apply(duplicateStudy(study, layoutRevision))}
                 >
                   <CopyPlus />

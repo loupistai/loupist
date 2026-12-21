@@ -9,7 +9,6 @@ import {
   resolveProcessingChoice
 } from './builtin-processing'
 import { randomUUID } from 'node:crypto'
-import type { BrowserWindow } from 'electron'
 import { requireThat } from '../contract'
 import { journalRequestId } from '../world/structured'
 import { authorized, editWorld, inspectWorld } from '../world/publisher'
@@ -17,7 +16,6 @@ import { readWorldPage } from '../world/refresh'
 import { validateWorldFact } from '../../../shared/loupist/world-relationship'
 import { parseInput } from '../../../shared/loupist/input-issue'
 import { editSchema } from '../world/validation'
-import { confirmExtraction } from '../world/consent'
 import { parseProposal, checkCompletion, sourceRevision, type Trace } from '../world/proposal'
 import { source } from '../../../shared/loupist/world-fields'
 import type { desktopReader } from '../workspace-access'
@@ -42,7 +40,7 @@ export function builtin(
   async function run(
     reader: ReturnType<typeof desktopReader>,
     request: Engine,
-    window?: BrowserWindow,
+    reviewed = false,
     desktop = false,
     chat = false,
     passive?: true
@@ -105,7 +103,7 @@ export function builtin(
       const state = await readDesktopModelsOrStatus(reader, chat, operation === 'models')
       return desktop ? state : describeProcessing(state, operation)
     }
-    const drafts = await store.list(desktop || !!window)
+    const drafts = await store.list(desktop || reviewed)
     if (operation === 'cancel') {
       requireThat(ref, 'invalid_request')
       const target = drafts.find((d) => d.id === request.ref && d.request.verb === 'extract')
@@ -127,7 +125,7 @@ export function builtin(
     const approve = request.verb === 'apply'
     if (approve) {
       requireThat(draft && draft.request.action === request.action, 'unknown_proposal')
-      if (!window) {
+      if (!reviewed) {
         return { status: 'approval_required', proposalId: draft.id }
       }
     }
@@ -198,9 +196,7 @@ export function builtin(
             route && state.status !== 'unavailable',
             state.mode === 'model' ? 'unavailable' : 'choose_model'
           )
-          if (!draft || !window) {
-            return store.stage(item)
-          }
+          requireThat(!state.needsBackgroundApproval, 'choose_model')
           const input = {
             source: text,
             start: 0,
@@ -208,7 +204,7 @@ export function builtin(
             revision: state.revision,
             requestId: id
           }
-          requireThat(await confirmExtraction(window, context, route, input, live), 'cancelled')
+          check()
           let head = reviewHead
           let committed: Awaited<ReturnType<typeof save>> | undefined
           const result = await worldProcessor.run(
@@ -218,7 +214,7 @@ export function builtin(
             async () => {
               head = await inspectWorld(context)
               requireThat(
-                draft.expires > Date.now() &&
+                (draft ?? item).expires > Date.now() &&
                   (req.expectedRevision === undefined || head === reviewHead),
                 'stale'
               )
@@ -245,7 +241,9 @@ export function builtin(
             }
           )
           if (!result.draft) {
-            await store.remove(id)
+            if (draft) {
+              await store.remove(id)
+            }
             return result.state
           }
           return committed
@@ -283,7 +281,7 @@ export function builtin(
             review: trace ? { proposalId: id, trace } : undefined,
             async recheck(ctx, t) {
               checkCompletion(await worldProcessor.state(ctx, t.runId), t)
-              requireThat(draft && draft.expires > Date.now(), 'stale')
+              requireThat(!draft || draft.expires > Date.now(), 'stale')
             },
             desktop,
             chat,

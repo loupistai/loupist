@@ -146,7 +146,7 @@ nativeTest(
       expect(await conflicts(false, false)).toEqual([null])
       expect(await conflicts(false, true)).toEqual([null])
       expect(await conflicts(true, false)).toEqual(['contested'])
-      const promoted = await promoteWorld(ctx, ref, () => {})
+      const promoted = await promoteWorld(ctx, ref)
       expect(await conflicts(false, false)).toEqual([null])
       expect(await conflicts(false, true)).toEqual(['contested'])
       expect(await conflicts(true, false)).toEqual(['contested'])

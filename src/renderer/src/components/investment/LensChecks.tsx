@@ -102,8 +102,7 @@ function CheckRow({
     'Could not update the check. Refresh and try again.'
   )
   const checkHelp = useId()
-  const canCheck =
-    botWorkspace && enabled && check.createdBy === 'user' && !readOnly && !reading?.imported
+  const canCheck = botWorkspace && enabled && !readOnly && !reading?.imported
   async function update(action: 'remove' | 'toggle' | 'evaluate') {
     setBusy(true)
     setFailed(false)

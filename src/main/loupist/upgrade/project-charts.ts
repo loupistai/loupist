@@ -8,7 +8,7 @@ import { save } from './investment'
 function mergeLibrary(db: Database, target: string, source: string) {
   const scripts = readScripts(db, target)
   const other = readScripts(db, source)
-  for (const { slug, author } of other.list()) {
+  for (const { slug } of other.list()) {
     if (scripts.find(slug)) {
       continue
     }
@@ -19,7 +19,7 @@ function mergeLibrary(db: Database, target: string, source: string) {
       items.length < 64 &&
       Buffer.byteLength(JSON.stringify([...items, item])) <= 4 * 1024 * 1024
     ) {
-      existing.write(slug, undefined, author, item)
+      existing.write(slug, undefined, item)
     }
   }
   const history = scripts.history().map((v) => scripts.archived(v.slug, v.versionHash))

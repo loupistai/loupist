@@ -14,7 +14,6 @@ import type { LensLibrary } from './store'
 import { digest } from './files'
 import { citationRefs, guardEvidence } from './guards'
 import {
-  changesHumanText,
   mergeAppend,
   mergeText,
   omitUserSections,
@@ -48,7 +47,7 @@ function stage(
       })
     )
   }
-  return { status: 'staged_conflict', suggestionId: id, reason: 'user_edit_conflict' } as const
+  return { status: 'staged_conflict', suggestionId: id, reason: 'revision_conflict' } as const
 }
 
 function mergeDraft(
@@ -68,7 +67,7 @@ function mergeDraft(
   ) {
     next = mergeAppend(original, current, append)
   }
-  if (next === undefined || changesHumanText(history, next)) {
+  if (next === undefined) {
     return
   }
   const updated = { ...draft, body: next }
@@ -76,12 +75,7 @@ function mergeDraft(
     if (isDeepStrictEqual(draft[field], base[field])) {
       Object.assign(updated, { [field]: head[field] })
     } else if (!isDeepStrictEqual(draft[field], head[field])) {
-      if (
-        !isDeepStrictEqual(base[field], head[field]) ||
-        history.some(
-          (p, i) => p.updatedBy !== 'agent' && !isDeepStrictEqual(p[field], history[i - 1]?.[field])
-        )
-      ) {
+      if (!isDeepStrictEqual(base[field], head[field])) {
         return
       }
     }
@@ -191,10 +185,7 @@ export function archivePage(
   }
   if (
     actor === 'agent' &&
-    (head.restricted ||
-      (!approved &&
-        (omitUserSections(head.body) !== head.body ||
-          library.revisions.some((p) => p.id === id && p.updatedBy !== 'agent'))))
+    (head.restricted || (!approved && omitUserSections(head.body) !== head.body))
   ) {
     throw new Error('user_owned_section_protected')
   }

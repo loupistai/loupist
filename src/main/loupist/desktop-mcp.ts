@@ -7,12 +7,10 @@ import {
   mcpServerWorkspaceKeyOf
 } from '../../shared/mcp-servers/mcp-servers'
 import type { McpServerAddRequest } from '../../shared/rpc-contract/mcp-servers-params'
-import { mainWindow } from '../window/app-window-registry'
-import { requireMacLocalTools } from '../mcp-servers/mac-local-tools'
+import { reviewWindow } from './review-window'
 import { addMcpServers } from '../mcp-servers/mcp-host-list-add'
 import { mcpHostListFolder } from '../mcp-servers/mcp-host-list-folder'
 import { blockedUpstream } from '../network/upstream-policy'
-import { macLocalQa } from '../startup/mac-local-build'
 import { requireThat } from './contract'
 import { admitWork, onRestartCheck } from './updates/drain'
 import type { Access } from './workspace-access'
@@ -41,7 +39,8 @@ async function reviewAndAdd(
   lifetime: AbortSignal,
   folder = mcpHostListFolder(),
   deferredLifetime = lifetime,
-  resume?: () => boolean
+  resume?: () => boolean,
+  sender?: Electron.WebContents
 ) {
   const { workspaceId } = request
   const server =
@@ -61,23 +60,13 @@ async function reviewAndAdd(
       'Workspace no longer available.'
     )
   }
-  if (macLocalQa) {
-    await requireMacLocalTools([server])
-  }
   const remote = server.url !== undefined
   if (remote) {
     requireThat(!blockedUpstream(server.url), 'This MCP address is blocked in Loupist.')
   }
   check()
-  const window = mainWindow()
-  if (
-    !window ||
-    window.isDestroyed() ||
-    !window.isVisible() ||
-    window.isMinimized() ||
-    !window.isFocused() ||
-    pending
-  ) {
+  const window = reviewWindow(sender)
+  if (!window || pending) {
     requireThat(!resume, 'Review this server in the active Loupist window.')
     const id = randomUUID()
     reviews.set(id, {
@@ -123,7 +112,7 @@ async function reviewAndAdd(
       signal
     })
     requireThat(response === 1, 'MCP server addition cancelled.')
-    requireThat(!window.isDestroyed() && mainWindow() === window, 'Desktop window changed.')
+    requireThat(!window.isDestroyed(), 'Desktop window changed.')
     check()
     const [{ id, name, transport }] = await addMcpServers(
       [server],
@@ -144,7 +133,8 @@ async function reviewAndAdd(
 export async function resumeWorkspaceMcpReview(
   id: string,
   workspace: string,
-  trusted: () => boolean
+  trusted: () => boolean,
+  sender?: Electron.WebContents
 ) {
   const review = reviews.peek(id)
   requireThat(
@@ -165,7 +155,8 @@ export async function resumeWorkspaceMcpReview(
         }
         reviews.delete(id)
         return true
-      }
+      },
+      sender
     )
   )
 }

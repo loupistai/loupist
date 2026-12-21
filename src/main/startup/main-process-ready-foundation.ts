@@ -200,22 +200,20 @@ export async function initializeReadyFoundation(): Promise<void> {
   state.wslMoveStartupRewriteReady = wslHostsServing()
     ? startWslMoveStartupIfNeeded(userDataPath, store)
     : Promise.resolve()
-  if (!macLocalQa) {
-    // Publish proxy readiness before guarding default-session requests; network awaits it, while window creation can proceed.
-    state.initialProxyApplicationReady = applyElectronProxySettings(
-      nativeSettings.getSettings()
-    ).then(
-      (result) => {
-        if (result.source === 'invalid-settings') {
-          // STA-3442: log invalid configured proxies so DIRECT fallback is diagnosable.
-          console.warn('[proxy] persisted proxy settings are invalid; using direct networking')
-        }
-      },
-      () => {
-        console.warn('[proxy] Failed to apply network proxy settings')
+  // Publish proxy readiness before guarding default-session requests; network awaits it, while window creation can proceed.
+  state.initialProxyApplicationReady = applyElectronProxySettings(
+    nativeSettings.getSettings()
+  ).then(
+    (result) => {
+      if (result.source === 'invalid-settings') {
+        // STA-3442: log invalid configured proxies so DIRECT fallback is diagnosable.
+        console.warn('[proxy] persisted proxy settings are invalid; using direct networking')
       }
-    )
-  }
+    },
+    () => {
+      console.warn('[proxy] Failed to apply network proxy settings')
+    }
+  )
   installElectronProxyRequestGuard(session.defaultSession)
   if (!state.isServeMode && process.platform === 'win32') {
     void state.initialProxyApplicationReady.then(async () => {

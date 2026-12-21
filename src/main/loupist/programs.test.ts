@@ -83,6 +83,23 @@ async function setup(approve: Approve = async () => true, login = async () => {}
   }
 }
 
+it('removes only a stopped linked draft at its current revision', async () => {
+  const s = await setup()
+  try {
+    const { id, revision: expectedRevision } = s.control
+    const remove = { program: 'remove' as const, selector: 'id:@source', id, expectedRevision }
+    expect(linkedProgramAllowed(remove, false)).toBe(false)
+    expect(linkedProgramAllowed(remove, true)).toBe(true)
+    await expect(
+      s.jobs.request(s.owner, { ...remove, expectedRevision: 'old' }, true)
+    ).rejects.toThrow('stale')
+    await s.jobs.request(s.owner, remove, true)
+    expect(await s.jobs.request(s.owner, { program: 'list', selector })).toEqual([])
+  } finally {
+    await s.close()
+  }
+})
+
 it('retires a live daemon without revoking approval and restores it after abort or relaunch', async () => {
   const s = await setup()
   const read = async () => {
@@ -547,7 +564,10 @@ it('requires fresh approval before restarting or resuming changed code on disk',
     expect(prompts).toEqual([{ status: 'modified', background: false }])
     expect(await paused.count()).toBe('x')
 
-    // 4. Running unapproved daemon edited on disk requires approval on immediate restart.
+    await expect(
+      manual.jobs.control(manual.owner, { ...manual.control, program: 'start' }, current)
+    ).rejects.toThrow('approval_required')
+    await expect(manual.count()).rejects.toMatchObject({ code: 'ENOENT' })
     allow = true
     await manual.jobs.control(manual.owner, { ...manual.control, program: 'start' }, current)
     await vi.waitFor(async () => expect(await manual.count()).toBe('x'), { timeout: 5000 })

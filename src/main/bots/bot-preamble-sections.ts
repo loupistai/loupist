@@ -1,8 +1,8 @@
-import { isolatedDesktop, macLocalQa } from '../startup/mac-local-build'
+import { isolatedDesktop } from '../startup/mac-local-build'
 
 export const desktopOnly = { enabled: isolatedDesktop }
 export const hostedOnly = { enabled: !isolatedDesktop }
-export const mcpSetup = { enabled: !macLocalQa }
+export const mcpSetup = { enabled: true }
 export const allHosts = { enabled: true }
 
 // A tag applies up to the next tag, keeping the prompt lines in their original order.

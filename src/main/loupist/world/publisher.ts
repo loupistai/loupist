@@ -132,26 +132,14 @@ export type HistorySummary = Pick<
   'seq' | 'configRevision' | 'scopeEpoch'
 >
 
-function focusedContext(context: WorldContext, assertFocused: () => void) {
-  return {
-    ...context,
-    check() {
-      context.check()
-      assertFocused()
-    }
-  }
-}
-
 export async function initializeWorld(
   context: WorldContext,
-  assertFocused: () => void,
   confirm?: (detail: HistorySummary[]) => Promise<boolean>
 ) {
-  const checked = focusedContext(context, assertFocused)
   const { scope, signal } = context
   await runDesktopKnowledge(context.scope.owner, async () => {
     try {
-      await authorized(checked, { purpose: 'editor', scope, initialize: true }, signal)
+      await authorized(context, { purpose: 'editor', scope, initialize: true }, signal)
       return
     } catch (error) {
       if (!confirm || !(error instanceof Error) || error.message !== 'conflict') {
@@ -159,14 +147,14 @@ export async function initializeWorld(
       }
     }
     const { transition } = await authorized(
-      checked,
+      context,
       { purpose: 'editor', scope, transition: 'inspect' },
       signal
     )
     requireThat(transition, 'conflict')
     const { seq, configRevision, scopeEpoch, review } = transition
     if (await confirm([{ seq, configRevision, scopeEpoch }])) {
-      await authorized(checked, { purpose: 'editor', scope, transition: { review } }, signal)
+      await authorized(context, { purpose: 'editor', scope, transition: { review } }, signal)
     }
   })
 }
@@ -211,10 +199,9 @@ export async function inspectWorld(context: WorldContext) {
   return reviewHead
 }
 
-export async function promoteWorld(context: WorldContext, id: string, assertFocused: () => void) {
-  const checked = focusedContext(context, assertFocused)
+export async function promoteWorld(context: WorldContext, id: string) {
   const { scope, signal } = context
-  const { revisions } = await authorized(checked, { scope, purpose: 'editor' }, signal)
+  const { revisions } = await authorized(context, { scope, purpose: 'editor' }, signal)
   const row = revisions.find((candidate) => candidate.revisionId === id)
   requireThat(row?.canReview && row.current && row.available, 'stale')
   const { source, start, end, title, url, publisher, from, relation, to } = row
@@ -234,7 +221,7 @@ export async function promoteWorld(context: WorldContext, id: string, assertFocu
     relation,
     to
   })
-  return editWorld(checked, edit, true, { desktop: true, chat: false, promote: true })
+  return editWorld(context, edit, true, { desktop: true, chat: false, promote: true })
 }
 
 type EditOptions = {

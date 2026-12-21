@@ -187,7 +187,7 @@ export class ChartStore {
       }
       if (c.action === 'delete') {
         requireThat(c.expectedCursor === state.cursor, 'Chart changed before deletion')
-        const deleted = deleteChart(this.db, scope, state, author)
+        const deleted = deleteChart(this.db, scope, state)
         check?.()
         this.db.exec('COMMIT')
         this.hot = undefined
@@ -224,12 +224,12 @@ export class ChartStore {
       } else {
         const command =
           isNew && c.action === 'load' && c.expectedCursor === 0
-            ? { ...c, expectedCursor: undefined }
+            ? { ...c, expectedCursor: undefined, replace: undefined }
             : c
         changed = update(state, command, author, saved?.templates ?? [])
       }
       const next = changed === state && isNew ? { ...state } : changed
-      const signals = advanceChartSignals(scope, state, next, c, author)
+      const signals = advanceChartSignals(scope, state, next, c)
       if (next !== state) {
         next.cursor = state.cursor + 1
         next.updatedAt = Date.now()

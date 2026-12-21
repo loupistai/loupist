@@ -25,7 +25,7 @@ loupist chart mode --object ABC-tape --mode batch --json
 
 **Live** accepts a producer stream, including stale and reconnecting states. Check `feedResolution` before writing. **Batch** expects periodic loads from a scheduled producer. **Fixed** is a snapshot for manual replacement. Switching away from Live clears its feed. A new load without an explicit mode displays Fixed until the first stream. Explicit Fixed and Batch block streams until switched to Live. Changing the mode alone does not start or stop a producer.
 
-A rename preserves links and the Watchlist ID. For a requested deletion, stop linked writers first and check the latest cursor. Use `loupist chart delete --object "$chart_id" --expected-cursor "$cursor" --json`. This removes all series and drawings and clears the live quote. Delete charts with user drawings or protected studies from the desktop Charts menu. Pinned citations stay readable. Watchlist entries keep their stable ID, and a new load can recreate the chart.
+A rename preserves links and the Watchlist ID. For a requested deletion, stop linked writers first and check the latest cursor. Use `loupist chart delete --object "$chart_id" --expected-cursor "$cursor" --json`. This removes all series and drawings and clears the live quote. Deletion also disconnects chart signals. Pinned citations stay readable. Watchlist entries keep their stable ID, and a new load can recreate the chart.
 
 ## Load and open
 
@@ -58,7 +58,7 @@ New citations include the original study instances and exact per-bar `selection.
 
 ## Indicator settings and values
 
-Read `result.catalog` for the available indicator types, inputs, ranges, defaults and plot keys. The chart can hold multiple instances of one type. Use `result.instances` and the host-assigned `study.id` to address the right one. For each edit pass the latest `layoutRevision` as `--expected-layout`. A tick changes the data version independently. On conflict or a lost reply, read the layout again and reconcile before retrying. Agents cannot alter user-owned indicators or ones the user has edited, including by applying a template.
+Read `result.catalog` for the available indicator types, inputs, ranges, defaults and plot keys. The chart can hold multiple instances of one type. Use `result.instances` and the host-assigned `study.id` to address the right one. For each edit pass the latest `layoutRevision` as `--expected-layout`. A tick changes the data version independently. On conflict or a lost reply, read the layout again and reconcile before retrying. Owner requests can edit or remove indicators regardless of who added or edited them. In a private linked bot or owner room, use `--workspace id:@source`. Use `chart study move --id <id> --direction up|down` to reorder panes.
 
 ```sh
 loupist chart study catalog --json
@@ -116,7 +116,7 @@ With `--object`, test or preview runs the whole displayed history. Inspect `summ
 
 ### Optional signal automation
 
-After attaching a script, the user can select one signal output and one enabled local Agent Automation under Signals in the indicator settings, then apply. The automation must target this existing workspace. The link is pinned to the script version and timeframe. Re-link after revising the script. Only a new false-to-true edge on the latest completed streamed bar or the newest Batch bar qualifies. Historical replay and repeated updates cannot retrigger a processed bar. Busy agents skip the event. The minimum interval is five minutes per automation, with up to eight signal starts per minute across the profile. The saved prompt runs under its existing permissions and may consume model usage.
+After attaching a script, the user can select one signal output and one enabled local Agent Automation under Signals in the indicator settings, then apply. The automation must target this existing workspace. The link is pinned to the script version and timeframe. Changing the script version disconnects the signal. Use `chart study update --id <id> --signal '{"key":"higher","automationId":"<uuid>"}' --expected-layout <revision>` to link an enabled automation or `--signal null` to unlink it. Only a new false-to-true edge on the latest completed streamed bar or the newest Batch bar qualifies. Historical replay and repeated updates cannot retrigger a processed bar. Busy agents skip the event. The minimum interval is five minutes per automation, with independent delivery for each rule. The saved prompt runs under its existing permissions and may consume model usage.
 
 ### Save, attach and verify
 
@@ -142,7 +142,7 @@ loupist chart script revise --object LUMA --id "$study" --slug distance --file e
 loupist chart script delete --slug distance --expected-hash "$current" --json
 ```
 
-Use the attached `origin.versionHash` for `$prior`, the latest chart layout, and preview the **new** source with the effective inputs. Revision keeps compatible inputs and plot styles, updates this attachment and saves the new library version atomically. Other attachments and templates keep their versions. To update only the library, use `put --expected-hash` with its current hash. Deletion removes only the library entry. A changed hash, protected user edit or conflicting layout requires another read. If the library entry changed independently or was deleted, save the edited source under a new name and attach it separately. Pinned charts reopen with exact stored plot rows, settings and version hashes, even after deletion.
+Use the attached `origin.versionHash` for `$prior`, the latest chart layout, and preview the **new** source with the effective inputs. Revision keeps compatible inputs and plot styles, updates this attachment and saves the new library version atomically. Other attachments and templates keep their versions. To update only the library, use `put --expected-hash` with its current hash. Deletion removes only the library entry. A changed hash or conflicting layout requires another read. If the library entry changed independently or was deleted, save the edited source under a new name and attach it separately. Pinned charts reopen with exact stored plot rows, settings and version hashes, even after deletion.
 
 ### Review and restore previous versions
 
@@ -176,7 +176,9 @@ loupist chart zone --object LUMA --points '[{"timestamp":1792368000000,"value":1
 loupist chart mark --object LUMA --kind earnings --points '[{"timestamp":1792368000000,"value":118.3}]' --text Q3 --event-date 2026-10-19 --published-at 2026-10-20 --json
 ```
 
-Intervals are 1m, 5m, 15m, 1H, 4H, 1D, 1W and 1M, with UTC buckets and Monday weeks. Finer intervals require finer data. The older `indicator` command accepts MA, EMA, BOLL, MACD, RSI, VOL and KDJ. Use IDs if multiple instances match. Check `visibleStudies` for availability. VOL requires volume and KDJ requires complete OHLC. Draw a level, ray, text or two-point trend. Mark buy, sell, earnings or news. Distinguish event and publication dates. Drawings never place orders. Label simulations. `loupist chart clear --object LUMA --json` removes agent overlays only.
+Intervals are 1m, 5m, 15m, 1H, 4H, 1D, 1W and 1M, with UTC buckets and Monday weeks. Finer intervals require finer data. The older `indicator` command accepts MA, EMA, BOLL, MACD, RSI, VOL and KDJ. Use IDs if multiple instances match. Check `visibleStudies` for availability. VOL requires volume and KDJ requires complete OHLC. Draw a level, ray, text or two-point trend. Mark buy, sell, earnings or news. Distinguish event and publication dates. Drawings never place orders. Label simulations. `loupist chart clear --object LUMA --json` removes agent overlays only. To remove all drawings explicitly, include `--scope all --expected-layout <revision>`. Read drawing IDs via `chart read-selection`. For one drawing use `chart draw-update --id <id> --patch '{"text":"New label"}'` or `chart draw-delete --id <id>` with `--object` and `--expected-layout`. Locked geometry requires a separate unlock. Use `chart undo` or `chart redo` for your edits.
+
+Use `chart layout --layout <json>` to change pane settings. Pin a range with `chart select --tf <interval> --from <ms> --to <ms> --revision <data-revision>`. Both require the current layout revision. Only use `chart load --replace --expected-cursor <cursor>` for a requested full replacement. It disconnects the feed and signals and clears other series, drawings and the current selection.
 
 ## Live feed
 

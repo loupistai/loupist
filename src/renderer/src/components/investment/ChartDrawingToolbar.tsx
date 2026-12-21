@@ -170,7 +170,7 @@ export function ChartDrawingToolbar({
       aria-label={t('investment.chart.selectedDrawing', 'Selected drawing')}
       className="absolute top-9 left-1/2 z-30 flex w-max max-w-full -translate-x-1/2 flex-wrap items-center gap-1 rounded-md border bg-popover p-1 text-popover-foreground shadow-floating"
     >
-      {author === 'agent' ? (
+      {author === 'agent' && (
         <>
           <AgentDetails drawing={drawing} />
           <Button
@@ -192,65 +192,62 @@ export function ChartDrawingToolbar({
             {t('investment.chart.dismissDrawing', 'Dismiss')}
           </Button>
         </>
-      ) : (
-        <>
-          <PlotColor
-            label={t('investment.chart.drawingColor', 'Drawing color')}
-            value={color}
-            onChange={(color) => update({ color })}
-          />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size="toolbar"
-                variant="ghost"
-                aria-label={t('investment.chart.lineWidth', 'Line width')}
-              >
-                {widthLabel(drawing.width ?? 1)}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuRadioGroup value={String(drawing.width ?? 1)}>
-                {[1, 2, 3, 4].map((width) => (
-                  <DropdownMenuRadioItem
-                    key={width}
-                    value={String(width)}
-                    onSelect={() => update({ width })}
-                  >
-                    {widthLabel(width)}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+      )}
+      <PlotColor
+        label={t('investment.chart.drawingColor', 'Drawing color')}
+        value={color}
+        onChange={(color) => update({ color })}
+      />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
           <Button
             size="toolbar"
             variant="ghost"
-            aria-pressed={!!drawing.dashed}
-            onClick={() => update({ dashed: !drawing.dashed })}
+            aria-label={t('investment.chart.lineWidth', 'Line width')}
           >
-            {drawing.dashed ? dashed : solid}
+            {widthLabel(drawing.width ?? 1)}
           </Button>
-          <EditLabel drawing={drawing} update={update} />
-          <StudyAction
-            label={
-              locked
-                ? t('investment.chart.unlock', 'Unlock drawing')
-                : t('investment.chart.lock', 'Lock drawing')
-            }
-            pressed={!!locked}
-            onClick={() => update({ locked: !locked })}
-          >
-            {locked ? <Lock /> : <LockOpen />}
-          </StudyAction>
-          <StudyAction
-            label={t('investment.chart.deleteDrawing', 'Delete drawing')}
-            onClick={() => run({ action: 'draw-delete', id, layoutRevision })}
-          >
-            <Trash2 />
-          </StudyAction>
-        </>
-      )}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuRadioGroup value={String(drawing.width ?? 1)}>
+            {[1, 2, 3, 4].map((width) => (
+              <DropdownMenuRadioItem
+                key={width}
+                value={String(width)}
+                onSelect={() => update({ width })}
+              >
+                {widthLabel(width)}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Button
+        size="toolbar"
+        variant="ghost"
+        aria-pressed={!!drawing.dashed}
+        onClick={() => update({ dashed: !drawing.dashed })}
+      >
+        {drawing.dashed ? dashed : solid}
+      </Button>
+      <EditLabel drawing={drawing} update={update} />
+      <StudyAction
+        label={
+          locked
+            ? t('investment.chart.unlock', 'Unlock drawing')
+            : t('investment.chart.lock', 'Lock drawing')
+        }
+        pressed={!!locked}
+        onClick={() => update({ locked: !locked })}
+      >
+        {locked ? <Lock /> : <LockOpen />}
+      </StudyAction>
+      <StudyAction
+        label={t('investment.chart.deleteDrawing', 'Delete drawing')}
+        onClick={() => run({ action: 'draw-delete', id, layoutRevision })}
+      >
+        <Trash2 />
+      </StudyAction>
       <StudyAction label={t('investment.chart.deselect', 'Deselect drawing')} onClick={close}>
         <X />
       </StudyAction>

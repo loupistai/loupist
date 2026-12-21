@@ -178,11 +178,9 @@ function initializeMainProcessPreflight(options: MainProcessPreflightOptions): b
     },
     state.isServeMode ? 'unsupported-headless-serve' : 'interactive'
   )
-  if (!macLocalQa) {
-    patchPackagedProcessPath()
-  }
+  patchPackagedProcessPath()
   // The synchronous seed covers early IPC; packaged login-shell hydration adds rc PATH later.
-  if (!macLocalQa && app.isPackaged && process.platform !== 'win32') {
+  if (app.isPackaged && process.platform !== 'win32') {
     void import('./shell-environment/hydrate-shell-path').then((m) => m.hydratePackagedPath())
   }
   // Register before spawning so CLI/relay-shared tree killing can reach main's gate and breadcrumbs.

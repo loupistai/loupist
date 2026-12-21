@@ -153,7 +153,7 @@ export async function workspaceAccess(
     ...base,
     current,
     sessionAuthenticated,
-    direct: authorized?.direct,
+    direct: authorized?.direct ?? (!!ctx && !caller && ctx.caller?.kind === 'local-cli'),
     coordinator: authorized?.coordinator,
     session
   }

@@ -10,12 +10,6 @@ import { programKey, revoke, type EnqueueProgram, type LoadPrograms } from './pr
 import { programView, type StoredProgram } from './program-view'
 import type { Owner, programRuntime } from './program-runtime'
 
-export function needsProgramReview(request: ProgramControl) {
-  return !['stop', 'disconnect', 'disable-auto-start', 'disable-background'].includes(
-    request.program
-  )
-}
-
 type Runtime = ReturnType<typeof programRuntime>
 export type Approve = (program: Program, autoStart: boolean) => Promise<boolean>
 export type ProgramPolicy = {
@@ -55,7 +49,12 @@ export function programControls(
   closed: () => boolean
 ) {
   const reviewing = new Set<string>()
-  return async (owner: Owner, req: ProgramControl, confirm: () => void) => {
+  return async (
+    owner: Owner,
+    req: ProgramControl,
+    confirm: () => void,
+    reviewApproval = approve
+  ) => {
     const { program, id, revision } = req
     const key = programKey(owner, id)
     const lookup = async () => {
@@ -184,13 +183,7 @@ export function programControls(
           p.status === 'modified' ||
           (savedDigest !== undefined && savedDigest !== target.digest) ||
           (entry?.digest !== undefined && entry.digest !== target.digest)
-        const previouslyApproved = savedDigest === target.digest
-        const needsReview =
-          grant ||
-          codeChanged ||
-          (target.mutable && !previouslyApproved) ||
-          (p.connection?.writes && !previouslyApproved && !p.remoteSession) ||
-          (managedServer(p) && !previouslyApproved && !p.remoteSession)
+        const needsReview = grant || codeChanged || savedDigest !== target.digest
         const viewProgram = programView(p, entry)
         return {
           digest: target.digest,
@@ -205,7 +198,10 @@ export function programControls(
       })
       if (review.needsReview) {
         confirm()
-        requireThat(approve && (await approve(review.program, grant)), 'approval_required')
+        requireThat(
+          reviewApproval && (await reviewApproval(review.program, grant)),
+          'approval_required'
+        )
       }
       return await enqueue(owner, async () => {
         const { p, entry, save } = await lookup()

@@ -48,6 +48,7 @@ export type Automation = {
   creationKey?: string
   name: string
   prompt: string
+  allowPortfolioDrafts?: boolean
   precheck: AutomationPrecheck | null
   agentId: TuiAgent
   surface?: 'chat' | 'terminal'
@@ -113,6 +114,7 @@ export type AutomationCreateInput = {
   creationKey?: string
   name: string
   prompt: string
+  allowPortfolioDrafts?: boolean
   precheck?: AutomationPrecheck | null
   agentId: TuiAgent
   launchSetupPatch?: AutomationLaunchSetupPatch
@@ -146,6 +148,7 @@ export type AutomationUpdateInput = { launchSetupPatch?: AutomationLaunchSetupPa
     Automation,
     | 'name'
     | 'prompt'
+    | 'allowPortfolioDrafts'
     | 'precheck'
     | 'agentId'
     | 'extraAgentArgs'

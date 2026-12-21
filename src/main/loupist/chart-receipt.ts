@@ -131,7 +131,9 @@ export function chartReceipt(
         ? { script: command.action === 'script-get' ? { ...metadata, source } : metadata }
         : {}),
       ...(study ? { study: omitScriptSource(study) } : {}),
-      ...(state ? { link: chartLink(state.objectRef.id) } : {})
+      ...(state
+        ? { link: chartLink(state.objectRef.id), signalLinks: state.signalLinks ?? [] }
+        : {})
     }
   }
   if (command.action === 'study-catalog') {
@@ -199,6 +201,7 @@ export function chartReceipt(
     resolution,
     ...studyNames(view, coverage),
     instances,
+    layout: view.layout,
     ...(command.action === 'study-add' ? { study: instances.at(-1) } : {}),
     ...(command.action === 'study-update'
       ? { study: instances.find((s) => s.id === command.id) }

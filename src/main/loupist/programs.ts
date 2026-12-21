@@ -76,7 +76,7 @@ export function localPrograms(
     }
     return { items, save, checkEdit }
   }
-  async function dispatch(owner: Owner, req: ProgramRequest): Promise<Program[]> {
+  async function dispatch(owner: Owner, req: ProgramRequest, linked: boolean): Promise<Program[]> {
     requireThat(!closed && owner.current(), 'denied')
     const { items, save, checkEdit } = await load(owner)
     const view = async (p: StoredProgram, log = false) => {
@@ -148,6 +148,12 @@ export function localPrograms(
         return [await view(p)]
       }
     }
+    if (linked && req.program === 'remove') {
+      requireThat(
+        !entry && p.status === 'stopped' && !p.approvedDigest && !p.pausedDigest && !p.recovery,
+        'denied'
+      )
+    }
     requireThat(!p.remoteSession, 'server_connected')
     requireThat(entry?.child || !mayBeRunning(p.processId), 'unconfirmed')
     if (req.program === 'edit') {
@@ -204,10 +210,10 @@ export function localPrograms(
           runtime.restore(owner, { backgroundOnly: policy?.backgroundOnly(), foregroundOnly })
         )
       ),
-    request: (owner: Owner, req: ProgramRequest) =>
-      admitWork(() => enqueue(owner, () => dispatch(owner, req))),
-    control: (owner: Owner, req: ProgramControl, confirm: () => void) =>
-      admitWork(() => control(owner, req, confirm)).finally(() => {
+    request: (owner: Owner, req: ProgramRequest, linked = false) =>
+      admitWork(() => enqueue(owner, () => dispatch(owner, req, linked))),
+    control: (owner: Owner, req: ProgramControl, confirm: () => void, review?: Approve) =>
+      admitWork(() => control(owner, req, confirm, review)).finally(() => {
         if (req.program === 'enable-background') {
           policy?.reconcileLogin?.()
         }

@@ -15,7 +15,8 @@ import { requireThat, key } from './contract'
 import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { projectData } from './project-data'
 import { chartScope, watchlistScope } from './investment-storage'
-import { mainWindow, mainWindowWebContents } from '../window/app-window-registry'
+import { reviewWindow } from './review-window'
+import { mainWindowWebContents } from '../window/app-window-registry'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
 import type { mainProcessState } from '../startup/main-process-state'
@@ -87,7 +88,8 @@ export function bindDesktopCharts(
     request: ChartRequest,
     author: 'user' | 'agent',
     attached: () => boolean,
-    reader?: MarketReader
+    reader?: MarketReader,
+    sender?: Electron.WebContents
   ) => {
     requireThat(profileCurrent() && attached(), 'Profile unavailable')
     const binding = await resolveWatchOwner(runtime, store, request.selector, reader)
@@ -109,8 +111,8 @@ export function bindDesktopCharts(
         ? (data.legacyChart ?? key('chart', project, binding.workspace))
         : undefined
     if (request.command.action === 'list' && request.command.recoverLegacy) {
-      const window = mainWindow()
-      requireThat(legacy && window && window.isFocused(), 'denied')
+      const window = sender && reviewWindow(sender)
+      requireThat(legacy && window, 'denied')
       const result = await dialog.showMessageBox(window, {
         type: 'warning',
         buttons: [
@@ -144,12 +146,12 @@ export function bindDesktopCharts(
         return { ...result, scopeKey: scope }
       }
     }
-    signals.check(request, author, binding.workspace, scope)
+    signals.check(request, binding.workspace, scope)
     const result = await charts.chart(data.chart, request, author, current, legacy)
     requireThat(current(), 'Workspace unavailable')
     const { command } = request
     signals.publish(result, binding.workspace, request.objectId, current)
-    if (author === 'user' && result.state) {
+    if (result.state) {
       signals.reconcile(result.state.signalLinks)
     }
     if (result.stream?.tail) {
@@ -221,7 +223,9 @@ export function bindDesktopCharts(
   )
   ipcMain.handle('assets:chart', (event, input: unknown) => {
     requireThat(trusted(event), 'Untrusted renderer')
-    return admitWork(() => chart(ChartParams.parse(input), 'user', () => trusted(event)))
+    return admitWork(() =>
+      chart(ChartParams.parse(input), 'user', () => trusted(event), undefined, event.sender)
+    )
   })
 
   return () => {

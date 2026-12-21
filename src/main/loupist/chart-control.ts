@@ -22,10 +22,7 @@ export async function runChartRequest(
   attached = () => true,
   reader?: MarketReader
 ) {
-  requireThat(
-    current && request.command.action !== 'select',
-    'Desktop chart service unavailable or unauthorized'
-  )
+  requireThat(current, 'Desktop chart service unavailable or unauthorized')
   const result = await current(request, attached, reader)
   const receipt = result.receipt ?? chartReceipt(result, request.command)
   return reader && !reader.workspaceId && !reader.source && 'link' in receipt

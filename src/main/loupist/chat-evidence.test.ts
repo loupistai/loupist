@@ -106,8 +106,8 @@ nativeTest(
       const inventory = await authorizedWorldHits((_view, fn) => fn(ctx), ctx.signal, true)
       const legacy = inventory.find((hit) => hit.canReview)
       assert(legacy && legacy.from === 'Private')
-      const promoted = await promoteWorld(ctx, legacy.revisionId, () => {})
-      await expect(promoteWorld(ctx, legacy.revisionId, () => {})).rejects.toThrow('stale')
+      const promoted = await promoteWorld(ctx, legacy.revisionId)
+      await expect(promoteWorld(ctx, legacy.revisionId)).rejects.toThrow('stale')
       const list = { ...base, verb: 'list' } as const
       const shared = await run(list, true)
       expect(shared).toContainEqual(
@@ -144,8 +144,8 @@ nativeTest(
       const connector = await ingest({ raw, connector: 'mcp:test', rank: 40 })
       const read = () => authorizedWorldHits((_view, fn) => fn(ctx), ctx.signal, false, true)
       expect(await read()).toEqual([])
-      await expect(promoteWorld(ctx, connector.revisionIds![0], () => {})).rejects.toThrow('stale')
-      const receipt = await promoteWorld(ctx, revisionIds![1], () => {})
+      await expect(promoteWorld(ctx, connector.revisionIds![0])).rejects.toThrow('stale')
+      const receipt = await promoteWorld(ctx, revisionIds![1])
       await closeProfileReceipts(directory)
       ctx = start()
       const shared = await read()

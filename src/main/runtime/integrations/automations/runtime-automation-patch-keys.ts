@@ -2,6 +2,7 @@
 export const RUNTIME_AUTOMATION_PATCH_KEYS = [
   'name',
   'prompt',
+  'allowPortfolioDrafts',
   'precheck',
   'agentId',
   'extraAgentArgs',

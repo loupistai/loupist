@@ -73,7 +73,6 @@ function runRequest(
             desktop &&
             c.pageId === selected.pageId &&
             c.id === selected.id &&
-            c.createdBy === 'user' &&
             publicPages.has(c.pageId) &&
             evaluateCheck(c, world).save
         )
@@ -224,7 +223,6 @@ function runRequest(
       return { bundle: exportLens(lib, request) }
     case 'import':
       requireThat(request.bundle, 'invalid')
-      requireThat(desktop || input?.previewOnly !== true, 'denied')
       return importLens(lib, request.bundle, desktop, input?.previewOnly === true)
     case 'world.export':
     case 'world.import':

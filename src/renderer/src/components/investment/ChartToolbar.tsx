@@ -5,6 +5,8 @@ import {
   ChartArea,
   ChartNoAxesCombined,
   ChevronDown,
+  Eye,
+  EyeOff,
   PanelRight,
   Table2
 } from 'lucide-react'
@@ -193,8 +195,10 @@ export function ChartToolbar({
         disabled={table || !data.bars.length}
         onClick={() => setAgents(!agents)}
       >
+        {agents ? <Eye /> : <EyeOff />}
         {t('investment.chart.agents', 'Agents')} ·{' '}
-        {data.drawings.filter((d) => d.author === 'agent').length}
+        {data.drawings.filter((d) => d.author === 'agent').length +
+          data.studies.filter((s) => s.author === 'agent').length}
       </Button>
     </div>
   )
