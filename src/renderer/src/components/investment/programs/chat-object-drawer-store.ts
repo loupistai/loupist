@@ -15,26 +15,58 @@ export type ChatObjectDrawerTarget =
       automationId: string
       hostId: ExecutionHostId
       workspaceName?: string
+      scope?: Context
     }
+
+export type ChatObjectDrawerCloseOptions = {
+  restoreFocus?: boolean
+}
 
 type ChatObjectDrawerState = {
   target: ChatObjectDrawerTarget | null
+  mounted: boolean
+  returnFocusTo: HTMLElement | null
+  suppressFocusReturn: boolean
   open: (target: ChatObjectDrawerTarget) => void
-  close: () => void
+  close: (options?: ChatObjectDrawerCloseOptions) => void
 }
 
 export const useChatObjectDrawerStore = create<ChatObjectDrawerState>((set) => ({
   target: null,
-  open: (target) => set({ target }),
-  close: () => set({ target: null })
+  mounted: false,
+  returnFocusTo: null,
+  suppressFocusReturn: false,
+  open: (target) =>
+    set((state) => {
+      const active = document.activeElement
+      const outsideActive =
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active.closest('[data-slot="sheet-content"]') === null
+          ? active
+          : null
+      const returnFocusTo =
+        state.target === null ? outsideActive : (outsideActive ?? state.returnFocusTo)
+      return {
+        target,
+        mounted: true,
+        returnFocusTo,
+        suppressFocusReturn: false
+      }
+    }),
+  close: (options) =>
+    set({
+      target: null,
+      suppressFocusReturn: options?.restoreFocus === false
+    })
 }))
 
 export function openChatObjectDrawer(target: ChatObjectDrawerTarget): void {
   useChatObjectDrawerStore.getState().open(target)
 }
 
-export function closeChatObjectDrawer(): void {
-  useChatObjectDrawerStore.getState().close()
+export function closeChatObjectDrawer(options?: ChatObjectDrawerCloseOptions): void {
+  useChatObjectDrawerStore.getState().close(options)
 }
 
 export function openInlineObjectLinkDrawer(link: LoupistObjectLink, scope: Context): boolean {
@@ -55,7 +87,8 @@ export function openInlineObjectLinkDrawer(link: LoupistObjectLink, scope: Conte
       kind: 'automation',
       automationId: link.id,
       hostId: scope.host,
-      workspaceName: scope.workspaceName
+      workspaceName: scope.workspaceName,
+      scope
     })
     return true
   }

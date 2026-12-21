@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { useNow } from '@/lib/window-activity/use-now'
-import { useAppStore } from '@/store'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
 import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 import type { Automation } from '../../../../../shared/automations/automation-definition'
 import {
@@ -33,13 +33,17 @@ import { openWorkspaceAutomations } from '../../automations/open-workspace-autom
 import { automationRunErrorText } from '../../automations/runs/automation-run-error-copy'
 import { formatAutomationRunLabel } from '../../automations/runs/automation-run-identity-label'
 import { AutomationRunStatusDot } from '../../automations/runs/AutomationRunStatusDot'
+import { inWorkspace } from '../../automations/workspace-automation-scope'
 import { openBotAutomation } from '../../bots/bot-automation-open'
 import { botErrorMessage } from '../../bots/bot-presentation'
 import { useAutomationCardDetails } from '../../native-chat/use-automation-card-details'
 import { Button } from '../../ui/button'
 import { SheetTitle } from '../../ui/sheet'
 import { Switch } from '../../ui/switch'
-import type { ChatObjectDrawerTarget } from './chat-object-drawer-store'
+import type {
+  ChatObjectDrawerCloseOptions,
+  ChatObjectDrawerTarget
+} from './chat-object-drawer-store'
 
 type AutomationTarget = Extract<ChatObjectDrawerTarget, { kind: 'automation' }>
 
@@ -60,7 +64,7 @@ function AutomationDrawerContent({
   hostId: ExecutionHostId
   onSaved: (next: Automation) => void
   onRan: () => void
-  onClose: () => void
+  onClose: (options?: ChatObjectDrawerCloseOptions) => void
 }): React.JSX.Element {
   const t = useTranslate()
   const intlLocale = useIntlLocale()
@@ -195,7 +199,7 @@ function AutomationDrawerContent({
                   <button
                     type="button"
                     onClick={() => {
-                      onClose()
+                      onClose({ restoreFocus: false })
                       openBotAutomation(hostId, automation.id, run.id)
                     }}
                     className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -239,17 +243,22 @@ export function AutomationDrawerBody({
   onClose
 }: {
   target: AutomationTarget
-  onClose: () => void
+  onClose: (options?: ChatObjectDrawerCloseOptions) => void
 }): React.JSX.Element {
   const t = useTranslate()
-  const hostTarget = getAutomationListedTargetFromHostId(target.hostId, useAppStore.getState())
+  const runtimeEnvironments = useAppStoreKey('runtimeEnvironments')
+  const hostTarget = getAutomationListedTargetFromHostId(target.hostId, { runtimeEnvironments })
   const environmentId = hostTarget.kind === 'environment' ? hostTarget.environmentId : null
   const { details, reload, replace } = useAutomationCardDetails(
     environmentId,
     target.automationId,
     DRAWER_RECENT_RUNS
   )
-  const automation = details.status === 'ready' ? details.automation : null
+  const outOfScope =
+    details.status === 'ready' &&
+    target.scope !== undefined &&
+    !inWorkspace(details.automation, target.scope)
+  const automation = details.status === 'ready' && !outOfScope ? details.automation : null
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-dialog-surface text-foreground">
@@ -289,7 +298,7 @@ export function AutomationDrawerBody({
           type="button"
           variant="ghost"
           size="icon-sm"
-          onClick={onClose}
+          onClick={() => onClose()}
           aria-label={t('investment.programs.closeDrawer', 'Close')}
         >
           <X />
@@ -318,6 +327,10 @@ export function AutomationDrawerBody({
               {t('investment.programs.tryAgain', 'Try again')}
             </Button>
           </div>
+        ) : outOfScope ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t('investment.unavailable', 'This view is unavailable in the current workspace.')}
+          </p>
         ) : (
           <AutomationDrawerContent
             automation={details.automation}
@@ -331,24 +344,26 @@ export function AutomationDrawerBody({
         )}
       </div>
 
-      <footer className="flex items-center justify-end border-t border-border/60 px-4 py-3">
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          onClick={() => {
-            onClose()
-            openWorkspaceAutomations({
-              page: 'detail',
-              automationId: target.automationId,
-              hostId: target.hostId
-            })
-          }}
-        >
-          {t('investment.programs.openInAutomations', 'Open in Automations')}
-          <ArrowUpRight className="size-3.5" aria-hidden />
-        </Button>
-      </footer>
+      {!outOfScope ? (
+        <footer className="flex items-center justify-end border-t border-border/60 px-4 py-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => {
+              onClose({ restoreFocus: false })
+              openWorkspaceAutomations({
+                page: 'detail',
+                automationId: target.automationId,
+                hostId: target.hostId
+              })
+            }}
+          >
+            {t('investment.programs.openInAutomations', 'Open in Automations')}
+            <ArrowUpRight className="size-3.5" aria-hidden />
+          </Button>
+        </footer>
+      ) : null}
     </div>
   )
 }

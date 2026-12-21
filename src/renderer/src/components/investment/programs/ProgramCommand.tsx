@@ -1,3 +1,4 @@
+// @protected-copy scope=file
 import { useTranslate } from '@/i18n/use-translate'
 import type { Program } from '../../../../../shared/rpc-contract/program-params'
 import { Badge } from '../../ui/badge'

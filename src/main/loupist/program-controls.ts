@@ -170,20 +170,27 @@ export function programControls(
         requireThat(!grant || target.canAutoStart, 'file_required')
         requireThat(!background || policy?.available(), 'background_unavailable')
         requireThat(!grant || !entry?.child || entry.digest === target.digest, 'stale')
-        const previouslyApproved = (p.approvedDigest ?? p.pausedDigest) === target.digest
+        const savedDigest = p.approvedDigest ?? p.pausedDigest
+        const codeChanged =
+          p.status === 'modified' ||
+          (savedDigest !== undefined && savedDigest !== target.digest) ||
+          (entry?.digest !== undefined && entry.digest !== target.digest)
+        const previouslyApproved = savedDigest === target.digest
         const needsReview =
           grant ||
-          p.status === 'modified' ||
+          codeChanged ||
           (target.mutable && !previouslyApproved) ||
           (p.connection?.writes && !previouslyApproved && !p.remoteSession) ||
           (managedServer(p) && !previouslyApproved && !p.remoteSession)
+        const viewProgram = programView(p, entry)
         return {
           digest: target.digest,
           needsReview,
           program: {
-            ...programView(p, entry),
+            ...viewProgram,
+            status: codeChanged ? 'modified' : viewProgram.status,
             file: target.file,
-            background: background || p.background
+            background: background || (!codeChanged && Boolean(p.background))
           }
         }
       })

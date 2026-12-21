@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Loader2, RefreshCw } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
@@ -8,9 +8,83 @@ import { Button } from '../../ui/button'
 import { programIsRunning } from './ProgramControls'
 
 type LogsState = {
+  targetKey: string
   status: 'idle' | 'loading' | 'ready' | 'error'
   tail: string
   refreshing: boolean
+}
+
+type LogRequestTracker = {
+  seq: number
+  pending: boolean
+  active: boolean
+  loadedTargetKey: string | null
+}
+
+async function fetchProgramLogs({
+  tracker,
+  selector,
+  id,
+  targetKey,
+  manual,
+  setState
+}: {
+  tracker: LogRequestTracker
+  selector: string
+  id: string
+  targetKey: string
+  manual: boolean
+  setState: Dispatch<SetStateAction<LogsState>>
+}): Promise<void> {
+  const api = window.api?.loupist
+  if (!api?.programs) {
+    setState({ targetKey, status: 'error', tail: '', refreshing: false })
+    return
+  }
+  if (!manual && tracker.pending) {
+    return
+  }
+  const seq = ++tracker.seq
+  tracker.pending = true
+  const hasLoaded = tracker.loadedTargetKey === targetKey
+  if (manual || !hasLoaded) {
+    setState((prev) => {
+      const sameTarget = prev.targetKey === targetKey
+      return {
+        targetKey,
+        status: hasLoaded && sameTarget ? prev.status : 'loading',
+        tail: sameTarget ? prev.tail : '',
+        refreshing: manual
+      }
+    })
+  }
+  try {
+    const rows = await api.programs({ program: 'logs', selector, id })
+    if (!tracker.active || tracker.seq !== seq) {
+      return
+    }
+    tracker.loadedTargetKey = targetKey
+    setState({
+      targetKey,
+      status: 'ready',
+      tail: rows[0]?.last?.log ?? '',
+      refreshing: false
+    })
+  } catch {
+    if (!tracker.active || tracker.seq !== seq) {
+      return
+    }
+    setState((prev) => ({
+      targetKey,
+      status: 'error',
+      tail: prev.targetKey === targetKey ? prev.tail : '',
+      refreshing: false
+    }))
+  } finally {
+    if (tracker.seq === seq) {
+      tracker.pending = false
+    }
+  }
 }
 
 export function useProgramLogs({
@@ -26,82 +100,37 @@ export function useProgramLogs({
   enabled: boolean
   runStarted?: number
 }) {
-  const [state, setState] = useState<LogsState>({
+  const targetKey = `${selector}\0${id}\0${runStarted ?? ''}`
+  const [state, setState] = useState<LogsState>(() => ({
+    targetKey,
     status: enabled ? 'loading' : 'idle',
     tail: '',
     refreshing: false
+  }))
+  const requestRef = useRef<LogRequestTracker>({
+    seq: 0,
+    pending: false,
+    active: true,
+    loadedTargetKey: null
   })
-  const requestRef = useRef({ seq: 0, pending: false, active: true })
-  const hasLoadedRef = useRef(false)
-  const targetKey = `${selector}\0${id}\0${runStarted ?? ''}`
-  const prevTargetKeyRef = useRef(targetKey)
-
-  if (prevTargetKeyRef.current !== targetKey) {
-    prevTargetKeyRef.current = targetKey
-    hasLoadedRef.current = false
-  }
-
-  const read = useCallback(
-    async (manual = false) => {
-      const api = window.api?.loupist
-      if (!api?.programs) {
-        setState({ status: 'error', tail: '', refreshing: false })
-        return
-      }
-      if (!manual && requestRef.current.pending) {
-        return
-      }
-      const seq = ++requestRef.current.seq
-      requestRef.current.pending = true
-      if (manual || !hasLoadedRef.current) {
-        setState((prev) => ({
-          status: hasLoadedRef.current ? prev.status : 'loading',
-          tail: prev.tail,
-          refreshing: manual
-        }))
-      }
-      try {
-        const rows = await api.programs({ program: 'logs', selector, id })
-        if (!requestRef.current.active || requestRef.current.seq !== seq) {
-          return
-        }
-        hasLoadedRef.current = true
-        setState({
-          status: 'ready',
-          tail: rows[0]?.last?.log ?? '',
-          refreshing: false
-        })
-      } catch {
-        if (!requestRef.current.active || requestRef.current.seq !== seq) {
-          return
-        }
-        setState((prev) => ({
-          status: 'error',
-          tail: prev.tail,
-          refreshing: false
-        }))
-      } finally {
-        if (requestRef.current.seq === seq) {
-          requestRef.current.pending = false
-        }
-      }
-    },
-    [selector, id]
-  )
 
   useEffect(() => {
     const tracker = requestRef.current
     tracker.active = true
+    if (tracker.loadedTargetKey !== targetKey) {
+      tracker.loadedTargetKey = null
+    }
     if (!enabled) {
       return () => {
         tracker.active = false
         tracker.pending = false
       }
     }
-    void read(false)
+    void fetchProgramLogs({ tracker, selector, id, targetKey, manual: false, setState })
     const stop = running
       ? installWindowVisibilityInterval({
-          run: () => void read(false),
+          run: () =>
+            void fetchProgramLogs({ tracker, selector, id, targetKey, manual: false, setState }),
           intervalMs: 1000,
           slowWhileUnfocused: true
         })
@@ -111,13 +140,28 @@ export function useProgramLogs({
       tracker.pending = false
       stop?.()
     }
-  }, [enabled, running, runStarted, read])
+  }, [enabled, running, selector, id, targetKey])
 
   const refresh = useCallback(() => {
-    void read(true)
-  }, [read])
+    void fetchProgramLogs({
+      tracker: requestRef.current,
+      selector,
+      id,
+      targetKey,
+      manual: true,
+      setState
+    })
+  }, [selector, id, targetKey])
 
-  return { ...state, refresh }
+  if (state.targetKey !== targetKey) {
+    return {
+      status: enabled ? ('loading' as const) : ('idle' as const),
+      tail: '',
+      refreshing: false,
+      refresh
+    }
+  }
+  return { status: state.status, tail: state.tail, refreshing: state.refreshing, refresh }
 }
 
 export function ProgramLogsPanel({

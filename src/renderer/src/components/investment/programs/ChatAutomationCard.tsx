@@ -4,7 +4,6 @@ import { toast } from 'sonner'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { useNow } from '@/lib/window-activity/use-now'
-import { toSshExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 import type { Automation } from '../../../../../shared/automations/automation-definition'
 import {
   getAutomationRunListedAt,
@@ -39,18 +38,6 @@ import { Button } from '../../ui/button'
 import { Switch } from '../../ui/switch'
 import type { Context } from '../investment-context'
 import { openChatObjectDrawer } from './chat-object-drawer-store'
-
-function automationMatchesScope(automation: Automation, scope: Context): boolean {
-  if (inWorkspace(automation, scope)) {
-    return true
-  }
-  if (!scope.projectId || automation.projectId !== scope.projectId || automation.once) {
-    return false
-  }
-  return automation.executionTargetType === 'ssh'
-    ? scope.host === toSshExecutionHostId(automation.executionTargetId)
-    : !scope.host.startsWith('ssh:')
-}
 
 function LatestRunSummary({
   automation,
@@ -117,7 +104,7 @@ export function ChatAutomationCard({
   const [saving, setSaving] = useState(false)
   const [running, setRunning] = useState(false)
 
-  if (details.status !== 'ready' || !automationMatchesScope(details.automation, scope)) {
+  if (details.status !== 'ready' || !inWorkspace(details.automation, scope)) {
     return null
   }
   const { automation, runs } = details
@@ -187,7 +174,8 @@ export function ChatAutomationCard({
                   kind: 'automation',
                   automationId: automation.id,
                   hostId: scope.host,
-                  workspaceName: scope.workspaceName
+                  workspaceName: scope.workspaceName,
+                  scope
                 })
               }
             >

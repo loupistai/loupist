@@ -194,7 +194,8 @@ function DrawerShell({
                 kind: 'automation',
                 automationId: automation.id,
                 hostId: 'local',
-                workspaceName: scope.workspaceName
+                workspaceName: scope.workspaceName,
+                scope
               }}
               onClose={() => {}}
             />

@@ -4,6 +4,7 @@ import { Worker } from 'node:worker_threads'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { localPrograms } from './programs'
+import type { Approve } from './program-controls'
 import { programWriters } from './program-data'
 import { portfolio } from './portfolio/books'
 import { profileStorage, retireStorage } from './storage/client'
@@ -36,7 +37,7 @@ beforeAll(async () => {
 })
 afterAll(() => rm(root, { recursive: true, force: true }))
 
-async function setup(approve = async () => true, login = async () => {}) {
+async function setup(approve: Approve = async () => true, login = async () => {}) {
   const cwd = await mkdtemp(join(root, 'profile-'))
   const file = join(cwd, 'count.cjs')
   await writeFile(file, source)
@@ -421,32 +422,108 @@ it('clears the provisional process marker after a command fails to spawn', async
   }
 })
 
-it('requires fresh approval before restarting a modified pinned program', async () => {
+// Waits for real fs.watchFile polling (~5s) across three isolated worker profiles.
+it('requires fresh approval before restarting or resuming changed code on disk', async () => {
   let allow = true
-  let approvals = 0
-  const s = await setup(async () => {
-    approvals++
+  const prompts: { status: string; background?: boolean }[] = []
+  let onApprove: (() => Promise<void>) | undefined
+  const s = await setup(async (program) => {
+    prompts.push({ status: program.status, background: program.background })
+    if (onApprove) {
+      const hook = onApprove
+      onApprove = undefined
+      await hook()
+    }
+    return allow
+  })
+  const paused = await setup(async (program) => {
+    prompts.push({ status: program.status, background: program.background })
+    return allow
+  })
+  const manual = await setup(async (program) => {
+    prompts.push({ status: program.status, background: program.background })
     return allow
   })
   try {
+    // 1. Unchanged approved daemon restarts without a fresh prompt and keeps auto-start.
     await s.jobs.control(s.owner, { ...s.control, program: 'start-and-enable' }, current)
     await vi.waitFor(async () => expect(await s.count()).toBe('x'), { timeout: 5000 })
-    const row = { family: 'programs' as const, scope: s.owner.scope }
-    const db = s.storage()
-    const record = await db.read(row, current)
-    const saved = JSON.parse(record.body!.toString())
-    saved.items[0].status = 'modified'
-    delete saved.items[0].approvedDigest
-    delete saved.items[0].pausedDigest
-    await db.write(row, record.version, Buffer.from(JSON.stringify(saved)), current)
-    await writeFile(
-      s.file,
-      "require('node:fs').appendFileSync('count','y');setInterval(()=>{},1000)"
+    const initial = await s.read()
+    prompts.length = 0
+    await s.jobs.control(
+      s.owner,
+      { ...s.control, revision: initial.revision, program: 'restart' },
+      current
     )
-    await s.restart()
+    expect(prompts).toHaveLength(0)
+    await vi.waitFor(async () => expect(await s.count()).toBe('xx'), { timeout: 5000 })
+    expect((await s.read()).autoStart).toBe(true)
+
+    // 2. Running approved daemon edited on disk requires approval immediately before watcher fires.
+    await writeFile(s.file, source.replace("'x'", "'y'"))
+    const beforeWatch = await s.read()
+    expect(beforeWatch.status).toBe('running')
+    prompts.length = 0
+    allow = false
+    await expect(
+      s.jobs.control(
+        s.owner,
+        { ...s.control, revision: beforeWatch.revision, program: 'restart' },
+        current
+      )
+    ).rejects.toThrow('approval_required')
+    expect(prompts).toEqual([{ status: 'modified', background: false }])
+    expect(await s.count()).toBe('xx')
+
+    // 3. Paused approved daemon edited on disk requires approval on resume.
+    allow = true
+    await paused.jobs.control(
+      paused.owner,
+      { ...paused.control, program: 'start-and-enable' },
+      current
+    )
+    await vi.waitFor(async () => expect(await paused.count()).toBe('x'), { timeout: 5000 })
+    await paused.jobs.control(paused.owner, { ...paused.control, program: 'stop' }, current)
+    const stopped = await paused.read()
+    expect(stopped.status).toBe('stopped')
+    await writeFile(paused.file, source.replace("'x'", "'y'"))
+    prompts.length = 0
+    allow = false
+    await expect(
+      paused.jobs.control(
+        paused.owner,
+        { ...paused.control, revision: stopped.revision, program: 'start' },
+        current
+      )
+    ).rejects.toThrow('approval_required')
+    expect(prompts).toEqual([{ status: 'modified', background: false }])
+    expect(await paused.count()).toBe('x')
+
+    // 4. Running unapproved daemon edited on disk requires approval on immediate restart.
+    allow = true
+    await manual.jobs.control(manual.owner, { ...manual.control, program: 'start' }, current)
+    await vi.waitFor(async () => expect(await manual.count()).toBe('x'), { timeout: 5000 })
+    const unapproved = await manual.read()
+    expect(unapproved.autoStart).toBe(false)
+    await writeFile(manual.file, source.replace("'x'", "'y'"))
+    prompts.length = 0
+    allow = false
+    await expect(
+      manual.jobs.control(
+        manual.owner,
+        { ...manual.control, revision: unapproved.revision, program: 'restart' },
+        current
+      )
+    ).rejects.toThrow('approval_required')
+    expect(prompts).toEqual([{ status: 'modified', background: false }])
+    expect(await manual.count()).toBe('x')
+
+    // 5. Real file watcher marks the edited approved daemon modified; deny rejects launch.
+    await vi.waitFor(async () => expect((await s.read()).status).toBe('modified'), {
+      timeout: 10000
+    })
     const modified = await s.read()
-    expect(modified.status).toBe('modified')
-    approvals = 0
+    prompts.length = 0
     allow = false
     await expect(
       s.jobs.control(
@@ -455,53 +532,40 @@ it('requires fresh approval before restarting a modified pinned program', async 
         current
       )
     ).rejects.toThrow('approval_required')
-    expect(approvals).toBe(1)
-    expect(await s.count()).toBe('x')
+    expect(prompts).toEqual([{ status: 'modified', background: false }])
+    expect(await s.count()).toBe('xx')
     expect((await s.read()).status).toBe('modified')
-    approvals = 0
+
+    // 6. Changing the file again during approval fails as stale without launching.
+    prompts.length = 0
+    allow = true
+    onApprove = async () => {
+      await writeFile(s.file, source.replace("'x'", "'z'"))
+    }
+    await expect(
+      s.jobs.control(
+        s.owner,
+        { ...s.control, revision: modified.revision, program: 'restart' },
+        current
+      )
+    ).rejects.toThrow('stale')
+    expect(prompts).toEqual([{ status: 'modified', background: false }])
+    expect(await s.count()).toBe('xx')
+
+    // 7. Accepting the changed file runs it once while leaving auto-start disabled.
+    prompts.length = 0
     allow = true
     await s.jobs.control(
       s.owner,
       { ...s.control, revision: modified.revision, program: 'restart' },
       current
     )
-    expect(approvals).toBe(1)
-    await vi.waitFor(async () => expect(await s.count()).toBe('xy'), { timeout: 5000 })
-    expect((await s.read()).status).toBe('running')
-    // Also verify a live running daemon whose file changes on disk still requires approval before restart.
-    await writeFile(
-      s.file,
-      "require('node:fs').appendFileSync('count','z');setInterval(()=>{},1000)"
-    )
-    const live = await s.read()
-    const liveDb = s.storage()
-    const liveRecord = await liveDb.read(row, current)
-    const liveSaved = JSON.parse(liveRecord.body!.toString())
-    liveSaved.items[0].status = 'modified'
-    await liveDb.write(row, liveRecord.version, Buffer.from(JSON.stringify(liveSaved)), current)
-    approvals = 0
-    allow = false
-    await expect(
-      s.jobs.control(
-        s.owner,
-        { ...s.control, revision: live.revision, program: 'restart' },
-        current
-      )
-    ).rejects.toThrow('approval_required')
-    expect(approvals).toBe(1)
-    expect(await s.count()).toBe('xy')
-    expect((await s.read()).status).toBe('modified')
-    approvals = 0
-    allow = true
-    await s.jobs.control(
-      s.owner,
-      { ...s.control, revision: live.revision, program: 'restart' },
-      current
-    )
-    expect(approvals).toBe(1)
-    await vi.waitFor(async () => expect(await s.count()).toBe('xyz'), { timeout: 5000 })
-    expect((await s.read()).status).toBe('running')
+    expect(prompts).toEqual([{ status: 'modified', background: false }])
+    await vi.waitFor(async () => expect(await s.count()).toBe('xxz'), { timeout: 5000 })
+    const afterAccept = await s.read()
+    expect(afterAccept.status).toBe('running')
+    expect(afterAccept.autoStart).toBe(false)
   } finally {
-    await s.close()
+    await Promise.allSettled([s.close(), paused.close(), manual.close()])
   }
-})
+}, 30000)

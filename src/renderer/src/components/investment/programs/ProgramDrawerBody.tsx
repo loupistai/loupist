@@ -16,7 +16,10 @@ import {
 import { ProgramLogsPanel } from './ProgramLogsPanel'
 import { ProgramTargetChips, ProgramTargetNames } from './ProgramTargets'
 import { openProgramTarget } from './open-program-target'
-import type { ChatObjectDrawerTarget } from './chat-object-drawer-store'
+import type {
+  ChatObjectDrawerCloseOptions,
+  ChatObjectDrawerTarget
+} from './chat-object-drawer-store'
 
 type ProgramTarget = Extract<ChatObjectDrawerTarget, { kind: 'program' }>
 
@@ -27,7 +30,7 @@ function ProgramDrawerContent({
 }: {
   program: Program
   workspace: string
-  onClose: () => void
+  onClose: (options?: ChatObjectDrawerCloseOptions) => void
 }): React.JSX.Element {
   const t = useTranslate()
   const locale = useIntlLocale()
@@ -76,7 +79,7 @@ function ProgramDrawerContent({
                 open={(target, label) =>
                   void perform(async () => {
                     if (await openProgramTarget(workspace, target, label, t)) {
-                      onClose()
+                      onClose({ restoreFocus: false })
                     }
                   })
                 }
@@ -106,7 +109,7 @@ export function ProgramDrawerBody({
   initialProgram
 }: {
   target: ProgramTarget
-  onClose: () => void
+  onClose: (options?: ChatObjectDrawerCloseOptions) => void
   initialProgram?: Program
 }): React.JSX.Element {
   const t = useTranslate()
@@ -142,7 +145,7 @@ export function ProgramDrawerBody({
             type="button"
             variant="ghost"
             size="icon-sm"
-            onClick={onClose}
+            onClick={() => onClose()}
             aria-label={t('investment.programs.closeDrawer', 'Close')}
           >
             <X />
@@ -189,7 +192,7 @@ export function ProgramDrawerBody({
             variant="outline"
             size="xs"
             onClick={() => {
-              onClose()
+              onClose({ restoreFocus: false })
               openWorkspaceAutomations({
                 page: 'list',
                 programs: { workspace: target.workspace, id: target.programId }

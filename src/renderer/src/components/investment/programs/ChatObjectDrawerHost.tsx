@@ -8,16 +8,13 @@ const ChatObjectDrawer = lazyWithRetry(() => import('./ChatObjectDrawer'), {
 
 export function ChatObjectDrawerHost(): React.JSX.Element | null {
   const target = useChatObjectDrawerStore((state) => state.target)
-  if (!target) {
+  const mounted = useChatObjectDrawerStore((state) => state.mounted)
+  if (!mounted) {
     return null
   }
-  const drawerKey =
-    target.kind === 'program'
-      ? `program:${target.workspace}:${target.programId}`
-      : `automation:${target.hostId}:${target.automationId}`
   return (
     <Suspense fallback={null}>
-      <ChatObjectDrawer key={drawerKey} target={target} onClose={closeChatObjectDrawer} />
+      <ChatObjectDrawer target={target} onClose={closeChatObjectDrawer} />
     </Suspense>
   )
 }
