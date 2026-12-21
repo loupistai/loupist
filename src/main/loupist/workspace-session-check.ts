@@ -92,12 +92,12 @@ export async function workspaceSessionCheck(
       ? await savedSourceBinding(runtime, principal).catch(() => undefined)
       : undefined
   const liveAtStart = liveOwner()
-  const current = (review = false) => {
+  const current = (admitted = false) => {
     if (
       runtime.getOrchestrationDb() !== db ||
       runtime.chatTabPersonOf(session) !== 'owner' ||
       runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(session)) ||
-      (!review && liveAtStart && !liveOwner()) ||
+      (!admitted && liveAtStart && !liveOwner()) ||
       runtime.teammateChatTabSessionIds().has(session)
     ) {
       return false
@@ -132,7 +132,11 @@ export async function workspaceSessionCheck(
         row?.location.executionHostId !== LOCAL_EXECUTION_HOST_ID ||
         row.location.workspaceId !== workspace ||
         runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(session)) ||
-        !freshOwnerFollowup(dispatch, interactive.turn, work?.activeTurn()?.item.itemId)
+        !freshOwnerFollowup(
+          dispatch,
+          interactive.turn,
+          admitted && liveAtStart ? interactive.turn.turnItemId : work?.activeTurn()?.item.itemId
+        )
       ) {
         return false
       }
@@ -164,11 +168,15 @@ export async function workspaceSessionCheck(
       return false
     }
     const recipient = currentRunCoordinatorOrcaSessionId(run)
+    // An independent owner follow-up in the project no longer reports to the old desk.
+    if (!initial) {
+      return true
+    }
     if (!recipient) {
       return !coordinator
     }
     const bot = botOfSession(runtime.bots, recipient)
-    if (initial && (recipient !== coordinator || bot?.id !== principal?.id)) {
+    if (recipient !== coordinator || bot?.id !== principal?.id) {
       return false
     }
     if (isBotGroupMemberSession(recipient)) {
@@ -177,12 +185,13 @@ export async function workspaceSessionCheck(
         !!bot &&
         !!op &&
         bot.investmentSource?.workspace === workspace &&
-        (!initial || (!!binding && binding.current())) &&
+        !!binding &&
+        binding.current() &&
         privateAudience(runtime, bot, recipient) &&
         ownerPost(runtime, bot, recipient, op)
       )
     }
-    if (initial && source && (!binding || !binding.current())) {
+    if (source && (!binding || !binding.current())) {
       return false
     }
     return (

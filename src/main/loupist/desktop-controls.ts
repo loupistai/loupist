@@ -1,3 +1,4 @@
+import { lensReviewDetail } from './lens-wiki/review-detail'
 import type { LensRequest } from '../../shared/loupist/lens-request'
 import { translateMain } from '../i18n/main-i18n'
 import type { HistorySummary } from './world/publisher'
@@ -132,16 +133,7 @@ export async function confirmLensEdit(
   signal: AbortSignal
 ) {
   const window = focused()
-  const detail = [
-    JSON.stringify(project),
-    JSON.stringify(current, null, 2),
-    '→',
-    JSON.stringify(request, null, 2)
-  ].join('\n')
-  requireThat(
-    detail.length <= 16000 && !/[\p{Cf}\p{Zl}\p{Zp}]/u.test(detail),
-    'trusted_confirmation_required'
-  )
+  const detail = lensReviewDetail(project, request, current)
   const { response } = await dialog.showMessageBox(window, {
     type: 'question',
     message: translateMain('investment.wiki.review', 'Review changes'),

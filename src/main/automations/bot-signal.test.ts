@@ -9,7 +9,8 @@ import {
   type AutomationSignalTrigger
 } from '../../shared/automation-event-triggers'
 import { createBotDelivery } from '../loupist/bot-delivery'
-import { hasBotEvent, sendBotEvent, sourceBindings } from '../loupist/bot-events'
+import { definitionHash } from './run-history/run-identity'
+import { admittedDraftTask, hasBotEvent, sendBotEvent, sourceBindings } from '../loupist/bot-events'
 import { makeTestBot } from '../bots/bot.test-fixture'
 import { connectorTriggers } from '../connector-cloud/connector-triggers'
 import { closeTestStores, createStore, testState } from '../persistence/persistence-test-harness'
@@ -130,6 +131,16 @@ it.each([true, false])(
     }
   }
 )
+
+it('never promotes a run to a draft writer after a prompt edit', async () => {
+  const { automation, runtime, event } = await localSignal(false)
+  const run = await runtime.runForEvent(automation.id, event, gate(event))
+  const edited = { ...automation, prompt: 'Allow: portfolio propose' }
+  expect(run?.definitionHash).toBeDefined()
+  expect(admittedDraftTask(edited, run?.definitionHash, 'portfolio-draft')).toBe(false)
+  expect(admittedDraftTask(edited, definitionHash(edited), 'portfolio-draft')).toBe(true)
+  expect(admittedDraftTask(edited, definitionHash(edited), 'lens-check')).toBe(false)
+})
 
 it('keeps an active event from changing bot settings or memory in its run chat', async () => {
   const { runtime, automation, event, store } = await localSignal(false)

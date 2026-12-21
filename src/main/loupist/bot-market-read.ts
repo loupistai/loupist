@@ -1,7 +1,7 @@
 import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
-import { isScriptCommand, isScriptWrite } from './chart-actions'
+import { linkedChartAccess } from './chart-actions'
 import { savedSourceBinding } from './bot-source'
-import { matchesSignalOrigin, savedDraftTask } from './bot-events'
+import { matchesSignalOrigin, admittedDraftTask } from './bot-events'
 import { isSignalTrigger } from '../../shared/automation-signals'
 import { workspaceSessionCheck } from './workspace-session-check'
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
@@ -22,7 +22,13 @@ import {
 } from '../runtime/rpc/methods/orchestration/messaging/bot-automation-place'
 import { hasActiveSessionCallerCredential } from '../runtime/agent-session/environment/session-caller-tokens'
 import { requireThat } from './contract'
-import { directOwner, privateAudience, ownerPost, questionCurrent } from './private-audience'
+import {
+  roomOwnerTurn,
+  directOwner,
+  privateAudience,
+  ownerPost,
+  questionCurrent
+} from './private-audience'
 
 export type MarketReader = {
   coordinator?: { session: string; workspace: string }
@@ -97,42 +103,7 @@ export function ownerMarketAccess(
       request.action === 'search' || request.action === 'list' || request.action === 'source-lookup'
     )
   }
-  const cmd = request.command
-  if (cmd.action === 'list') {
-    return !cmd.recoverLegacy
-  }
-  if (
-    [
-      'read-selection',
-      'study-list',
-      'study-values',
-      'study-catalog',
-      'template-list',
-      'compare'
-    ].includes(cmd.action)
-  ) {
-    return true
-  }
-  if (isScriptCommand(cmd)) {
-    return !isScriptWrite(cmd) || (direct && request.selector === 'id:@source')
-  }
-  return (
-    direct &&
-    request.selector === 'id:@source' &&
-    ([
-      'open',
-      'load',
-      'stream',
-      'timeframe',
-      'indicator',
-      'study-add',
-      'study-move',
-      'study-remove',
-      'draw',
-      'draw-update'
-    ].includes(cmd.action) ||
-      (cmd.action === 'study-update' && cmd.signal === undefined))
-  )
+  return linkedChartAccess(request, direct)
 }
 
 export function investmentCaller(ctx: RpcContext, denial = 'denied') {
@@ -151,8 +122,6 @@ export function investmentCaller(ctx: RpcContext, denial = 'denied') {
   )
   return caller
 }
-
-export { savedDraftTask } from './bot-events'
 
 export function privateSourceCurrent(
   runtime: RpcContext['runtime'],
@@ -190,7 +159,7 @@ export function privateSourceCurrent(
   const projectId = bot.projectId ?? binding?.owner.id
   if (
     (action === 'portfolio-draft' || action === 'lens-check') &&
-    !savedDraftTask(automation?.prompt, action)
+    !admittedDraftTask(automation, run?.definitionHash, action)
   ) {
     return false
   }
@@ -217,7 +186,8 @@ export function privateSourceCurrent(
 
 export async function marketReader(
   ctx: RpcContext,
-  request: Request
+  request: Request,
+  admitted?: () => boolean
 ): Promise<(MarketReader & ({ bot: Bot } | { workspaceId: string })) | undefined> {
   const { runtime } = ctx
   const caller = investmentCaller(ctx, 'Local owner access required')
@@ -257,11 +227,12 @@ export async function marketReader(
     requireThat(bot.projectId, denied)
   }
   requireThat(liveLaunch() && privateAudience(runtime, bot, caller.sessionId), denied)
-  const { turn, conversation } = await readBotTurn(
+  const { turn: recorded, conversation } = await readBotTurn(
     runtime,
     runtime.getOrchestrationDb(),
     caller.sessionId
   )
+  const turn = roomOwnerTurn(runtime, bot, caller.sessionId, recorded)
   const runId = turn.automationRun ? turn.privateRunId : undefined
   const binding = runId && !bot.projectId ? await savedSourceBinding(runtime, bot) : undefined
   const session = caller.sessionId
@@ -273,7 +244,7 @@ export async function marketReader(
   const authorized = (selected = bot) =>
     liveLaunch() &&
     !!turn.turnItemId &&
-    work?.activeTurn()?.item.itemId === turn.turnItemId &&
+    (admitted?.() || work?.activeTurn()?.item.itemId === turn.turnItemId) &&
     privateSourceCurrent(
       runtime,
       selected,

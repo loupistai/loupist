@@ -41,7 +41,7 @@ async function reviewAndAdd(
   lifetime: AbortSignal,
   folder = mcpHostListFolder(),
   deferredLifetime = lifetime,
-  resume = false
+  resume?: () => boolean
 ) {
   const { workspaceId } = request
   const server =
@@ -104,6 +104,7 @@ async function reviewAndAdd(
     detail.length <= 1600 && !/[\p{Cf}\p{Zl}\p{Zp}]/u.test(detail),
     'This request is too long or contains hidden characters. Ask the user to review it in Loupist Settings.'
   )
+  requireThat(!resume || resume(), 'denied')
   pending = true
   try {
     const { response } = await dialog.showMessageBox(window, {
@@ -151,7 +152,6 @@ export async function resumeWorkspaceMcpReview(
     'denied'
   )
   const { request, access, lifetime, folder } = review
-  reviews.delete(id)
   return admitWork(() =>
     reviewAndAdd(
       request,
@@ -159,7 +159,13 @@ export async function resumeWorkspaceMcpReview(
       lifetime,
       folder,
       lifetime,
-      true
+      () => {
+        if (reviews.peek(id) !== review || Date.now() >= review.expires) {
+          return false
+        }
+        reviews.delete(id)
+        return true
+      }
     )
   )
 }

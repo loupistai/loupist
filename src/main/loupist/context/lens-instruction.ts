@@ -54,6 +54,11 @@ export function rememberLensInstruction(sessionId: string, message: AgentJournal
   }
 }
 
+export function hasLensInstruction(sessionId: string | undefined, request: LensRequest) {
+  const token = sessionId && pending.peek(sessionId)
+  return !!token && !token.inFlight && matches(token.digest, request)
+}
+
 export async function withLensInstruction<T>(
   sessionId: string | undefined,
   request: LensRequest,

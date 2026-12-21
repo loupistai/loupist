@@ -1,3 +1,4 @@
+import { definitionHash } from '../automations/run-history/run-identity'
 import { signalClaimed } from '../../shared/automation-signals'
 import type { AutomationSignalTrigger } from '../../shared/automation-signals'
 import type { Bot } from '../../shared/bot-types'
@@ -115,6 +116,19 @@ export function canReceive(
     (event.kind !== 'program' || (rule.topic && rule.digest))
     ? rule
     : undefined
+}
+
+export function admittedDraftTask(
+  automation: Automation | undefined,
+  hash: string | undefined,
+  action: 'portfolio-draft' | 'lens-check'
+) {
+  return (
+    !!automation &&
+    !!hash &&
+    hash === definitionHash(automation) &&
+    savedDraftTask(automation.prompt, action)
+  )
 }
 
 // Only the saved task can opt a brief into drafts. Event text never participates.

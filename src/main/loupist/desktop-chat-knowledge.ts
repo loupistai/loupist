@@ -179,12 +179,14 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
     const extract =
       caller?.kind !== 'peer' && !!caller?.sessionId && 'verb' in req && req.verb === 'extract'
     let accepted = false
+    const admitted = () => extract && accepted
     const accessContext = extract ? { ...ctx, signal: undefined } : ctx
     const source = await workspaceAccess(
       state,
       from,
       extract ? () => attached() && (accepted || !ctx.signal?.aborted) : attached,
-      accessContext
+      accessContext,
+      admitted
     )
     const { session } = source
     const coordinator = source.coordinator
@@ -204,7 +206,7 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
     const destination =
       from === req.selector
         ? source
-        : await workspaceRoomAccess(state, req.selector, attached, accessContext, action)
+        : await workspaceRoomAccess(state, req.selector, attached, accessContext, action, admitted)
     const peer = destination.coordinator
     if (peer && peer !== coordinator) {
       requireThat(

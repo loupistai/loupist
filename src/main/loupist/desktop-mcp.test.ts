@@ -113,8 +113,9 @@ test('only live desktop consent persists the reviewed argv, limited to this repo
   if (!('link' in review) || !review.link) {
     throw new Error('missing link')
   }
-  desktop.focused = true
   const validId = review.link.split('/')[1]
+  await expect(resumeWorkspaceMcpReview(validId, workspaceId, () => true)).rejects.toThrow()
+  desktop.focused = true
   const result = await resumeWorkspaceMcpReview(validId, workspaceId, () => true)
   await expect(resumeWorkspaceMcpReview(validId, workspaceId, () => true)).rejects.toThrow()
   expect(result).toEqual({

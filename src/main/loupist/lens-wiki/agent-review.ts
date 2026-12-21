@@ -67,10 +67,8 @@ function reviewTarget(lib: LensLibrary, request: LensRequest, pages: LensPage[],
       if (!work.review) {
         return
       }
-      requireThat(
-        input?.userInstructed === true && lib.rules.revision === input.expectedRevision,
-        'lens_revision_conflict'
-      )
+      requireThat(input?.userInstructed === true, 'user_instruction_required')
+      requireThat(lib.rules.revision === input.expectedRevision, 'lens_revision_conflict')
       return lib.rules
     case 'suggestion.resolve': {
       const item = lib.suggestions.find((s) => s.id === id)

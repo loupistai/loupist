@@ -16,15 +16,15 @@ import {
 } from '../runtime/agent-session/environment/session-caller-tokens'
 import { createOrchestrationRpcHarness } from '../runtime/rpc/methods/orchestration/rpc-test-harness'
 import { runtimeBotGroups } from '../bots/bot-group-runtime'
-import { privateRoster, ownerPost } from './private-audience'
+import { privateRoster, ownerPost, roomOwnerTurn } from './private-audience'
 import { freshOwnerFollowup } from './workspace-session-check'
 import { agentProgramView } from './program-view'
 import { credentialFreeFeed } from '../runtime/rpc/methods/bots-tools-add'
-import { matchesSignalOrigin } from './bot-events'
+import { matchesSignalOrigin, savedDraftTask } from './bot-events'
 import { isKnowledgeLookup, linkedKnowledgeAction } from './context/knowledge-access-policy'
 import { workspaceRoomAccess } from './workspace-access'
 import { resolveWatchOwner } from './watchlist-owner'
-import { savedDraftTask, marketReader, ownerMarketAccess } from './bot-market-read'
+import { marketReader, ownerMarketAccess } from './bot-market-read'
 
 it('limits changes in the selected workspace to direct private owner requests', () => {
   const owner: BotActingTurn = {
@@ -409,6 +409,22 @@ it('binds a private room grant to the recorded owner post and live seat revision
       ]
     })
   }
+  const queued: BotActingTurn = {
+    request: null,
+    rootItemId: 'queued',
+    rootOperation: 'post',
+    queuedUserPost: true,
+    singleMessage: true,
+    askers: [{ kind: 'owner' }],
+    askedBy: [],
+    actingOnRequestId: null,
+    requestIds: [],
+    wokenAt: null
+  }
+  expect(roomOwnerTurn(runtime, bot, sessionId, queued).typedByPerson).toBe(true)
+  expect(
+    roomOwnerTurn(runtime, bot, sessionId, { ...queued, rootOperation: 'report' }).typedByPerson
+  ).toBeUndefined()
   expect(ownerPost(runtime, bot, sessionId, 'post')).toBe(true)
   expect(ownerPost(runtime, bot, sessionId, 'report')).toBe(false)
   expect(ownerPost(runtime, bot, sessionId, 'unverified')).toBe(false)

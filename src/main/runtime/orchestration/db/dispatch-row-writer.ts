@@ -72,10 +72,10 @@ export const DISPATCH_CONTEXT_CLAIM_SQL = `INSERT INTO dispatch_contexts (
   id, run_id, task_id, contract_version, launch_token_hash,
   assignee_handle, assignee_pane_key, assignee_orca_session_id, process_incarnation,
   creator_dispatch_id, creator_handle, creator_pane_key, creator_orca_session_id,
-  creator_turn_source, creator_answer_delivery_id, status, failure_count, depth, dispatched_at, acts_for, starter_person
+  creator_turn_source, creator_answer_delivery_id, status, failure_count, depth, dispatched_at, acts_for, starter_person, created_at
 )
 SELECT ?, run_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'dispatched', ?, ?, datetime('now'),
-  ${CREATOR_STAMP_SQL}, ${STARTER_SQL}
+  ${CREATOR_STAMP_SQL}, ${STARTER_SQL}, strftime('%Y-%m-%d %H:%M:%f', 'now')
 FROM tasks
 WHERE id = ? AND status = 'ready'
   AND NOT EXISTS (
@@ -104,14 +104,14 @@ const STARTING_DISPATCH_CONTEXT_SQL = `INSERT INTO dispatch_contexts (
    id, run_id, task_id, contract_version, launch_token_hash, retry_of_dispatch_id,
    creator_dispatch_id, creator_handle, creator_pane_key, creator_orca_session_id,
    creator_turn_source, creator_answer_delivery_id, depth, status, failure_count, dispatched_at, follow_up_of_dispatch_id,
-   origin_ref, for_message_id, chat_lineage, acts_for, starter_person
+   origin_ref, for_message_id, chat_lineage, acts_for, starter_person, created_at
  )
  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, datetime('now'), ?, ?, ?, ?,
    -- A retry or follow-up the owner makes keeps the narrower stamp of the worker it continues.
    CASE WHEN ${OWNERS_STAMP_SQL}
      THEN COALESCE((SELECT prior.acts_for FROM dispatch_contexts prior WHERE prior.id = ?), creator.stamp)
      ELSE creator.stamp END,
-   ${STARTER_SQL}
+   ${STARTER_SQL}, strftime('%Y-%m-%d %H:%M:%f', 'now')
  FROM (SELECT ${CREATOR_STAMP_SQL} AS stamp) creator`
 
 const REMOTE_DISPATCH_ATTACHMENT_SQL = `INSERT INTO remote_dispatch_attachments (

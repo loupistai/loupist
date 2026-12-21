@@ -1,13 +1,15 @@
 import { addManagedTool } from '../../../bots/bot-tool-extensions'
 import { INVESTMENT_APPS } from '../../../../shared/loupist/investment-apps'
-import type { ManagedBotToolInput } from '../../../../shared/rpc-contract/bots-tools-params'
 import { editFromSettings, onHost } from './mcp-server-host'
 import { macLocalQa } from '../../../startup/mac-local-build'
 import { parseBotToolPaste } from '../../../../shared/bot-tool-paste'
 import { appendOrcaChatCard } from '../../orca-chat-card'
 import type { Bot } from '../../../../shared/bot-types'
 import type { BotToolServer } from '../../../../shared/bot-tools'
-import type { BotToolAddParams } from '../../../../shared/rpc-contract/bots-tools-params'
+import type {
+  BotToolAddParams,
+  ManagedBotToolInput
+} from '../../../../shared/rpc-contract/bots-tools-params'
 import { addSortedBotTool } from '../../../bots/tool-oauth/bot-tool-owned-sign-in'
 import type { BotToolsHome } from '../../../bots/bot-tools-home'
 import { resolveBotToolInput } from '../../../bots/bot-tool-details'

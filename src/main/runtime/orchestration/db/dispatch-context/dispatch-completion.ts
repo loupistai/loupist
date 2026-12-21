@@ -19,6 +19,7 @@ export function completeDispatch(this: OrchestrationDb, ctxId: string): void {
   if (!dispatch || !['pending', 'dispatched'].includes(dispatch.status)) {
     return
   }
+  const now = new Date().toISOString()
   this.db.exec('SAVEPOINT complete_dispatch_transition')
   try {
     transitionLifecycleWithDb(this.db, {
@@ -27,8 +28,8 @@ export function completeDispatch(this: OrchestrationDb, ctxId: string): void {
       from: ['pending', 'dispatched'],
       to: 'completed',
       projection: {
-        completed_at: new Date().toISOString(),
-        capability_revoked_at: dispatch.capability_revoked_at ?? new Date().toISOString()
+        completed_at: now,
+        capability_revoked_at: dispatch.capability_revoked_at ?? now
       }
     })
     // Settled Dispatches cannot answer questions; close them to clear fleet input demands.
@@ -58,18 +59,19 @@ export function settleActiveDispatchesForTask(
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: The existing complete Dispatch projection is pinned to this table's schema by row-column-lists.test.ts.
     const rows = rawRows as DispatchContextRow[]
     for (const row of rows) {
+      const now = new Date().toISOString()
       transitionLifecycleWithDb(db.db, {
         entity: 'dispatch',
         id: row.id,
         from: row.status,
         to: status,
         projection: {
-          completed_at: row.completed_at ?? new Date().toISOString(),
+          completed_at: row.completed_at ?? now,
           last_failure:
             status === 'failed'
               ? (failure ?? row.last_failure ?? 'Task marked failed')
               : row.last_failure,
-          capability_revoked_at: row.capability_revoked_at ?? new Date().toISOString()
+          capability_revoked_at: row.capability_revoked_at ?? now
         }
       })
       db.closeQuestionsForDispatch(row.id)

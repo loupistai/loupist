@@ -138,7 +138,7 @@ function bind(
         `id:${req.workspaceId}`,
         () => active === lifetime && current(),
         { ...ctx, signal: undefined },
-        true
+        () => true
       )
       const { addWorkspaceMcpServer } = await import('./desktop-mcp')
       return addWorkspaceMcpServer(

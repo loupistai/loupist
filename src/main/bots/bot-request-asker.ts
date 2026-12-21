@@ -49,6 +49,7 @@ export type BotActingTurn = {
   rootObservedAt?: number
   singleMessage?: true
   rootOperation?: string
+  queuedUserPost?: true
   /** The turn record that was newest when this was read: the turn running a send, never a later one. */
   turnItemId?: string
   askers: BotRequestAsker[]
@@ -179,6 +180,18 @@ export function readBotActingTurnWithin(
         )
         if (sent) {
           turn.rootOperation = botGroupSendOperation(sent)
+          if (
+            sent.queuedMessageId &&
+            root.body.kind === 'message' &&
+            !root.body.from &&
+            !root.body.typedBy &&
+            !root.body.origin &&
+            !root.body.asker &&
+            !root.body.memorySource &&
+            !root.body.automationRun
+          ) {
+            turn.queuedUserPost = true
+          }
         }
       }
       return turn

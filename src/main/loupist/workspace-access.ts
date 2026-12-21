@@ -66,9 +66,10 @@ export async function workspaceRoomAccess(
   selector: string,
   attached: () => boolean,
   lookup?: RpcContext,
-  action: RoomAction = 'source-lookup'
+  action: RoomAction = 'source-lookup',
+  admitted?: () => boolean
 ): Promise<Access> {
-  const reader = lookup ? await marketReader(lookup, { action, selector }) : undefined
+  const reader = lookup ? await marketReader(lookup, { action, selector }, admitted) : undefined
   return boundRoomAccess(state, selector, attached, reader)
 }
 
@@ -103,7 +104,7 @@ export async function workspaceAccess(
   selector: string,
   attached: () => boolean,
   ctx?: RpcContext,
-  reviewingMcp = false
+  admitted?: () => boolean
 ) {
   requireThat(selector !== 'id:@source', 'This command must run inside the linked project.')
   const { runtime, binding, ...base } = await resolveWorkspaceBinding(state, selector, attached)
@@ -137,7 +138,7 @@ export async function workspaceAccess(
       hasActiveSessionCallerCredential(session, verifiedLaunch.spawnToken) &&
       caller?.workspaceId === workspace &&
       row.location.workspaceId === workspace &&
-      authorized?.(reviewingMcp)
+      authorized?.(admitted?.())
     )
   }
   requireThat(current(), 'denied')

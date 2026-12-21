@@ -68,7 +68,7 @@ export async function openChatObject(url: string, source: Source, reply?: Reply)
   if (
     !bot ||
     !isLoupistInvestmentTemplateId(bot.templateId) ||
-    !['chart', 'programs', 'watchlist', 'portfolio', 'world', 'lens'].includes(link.kind)
+    (!room && !['chart', 'programs', 'watchlist', 'portfolio', 'world', 'lens'].includes(link.kind))
   ) {
     return (
       !room &&
@@ -115,6 +115,9 @@ export async function openChatObject(url: string, source: Source, reply?: Reply)
   const project = resolveReferencedProject(useAppStore.getState(), saved.workspace)
   if (!project) {
     return false
+  }
+  if (room && (link.kind === 'automations' || link.kind === 'mcp')) {
+    return routeObject(link, project, null)
   }
   const outcome = activateAndRevealWorkspaceWithOutcome(saved.workspace, {
     executionHostId: 'local',

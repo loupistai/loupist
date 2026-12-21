@@ -7,7 +7,7 @@ import {
 } from '../../../shared/loupist/lens-request'
 import type { Access } from '../workspace-access'
 import { isLensLookup } from '../context/knowledge-access-policy'
-import { withLensInstruction } from '../context/lens-instruction'
+import { hasLensInstruction, withLensInstruction } from '../context/lens-instruction'
 import { requireThat } from '../contract'
 import { lensSource } from './source'
 import { profileStorage } from '../storage/client'
@@ -124,6 +124,15 @@ export async function executeLens(host: LensHost, input: unknown): Promise<unkno
   requireThat(!host.passive || (host.actor === 'agent' && isLensLookup(request)), 'denied')
   const { access, signal } = host
   parseInput(() => validateLensInput(request))
+  if (
+    host.actor === 'agent' &&
+    access.direct &&
+    !host.passive &&
+    (request.action === 'rules.set' || request.action === 'rules.toggle') &&
+    hasLensInstruction(access.session, request)
+  ) {
+    return withLensInstruction(access.session, request, () => dispatch(host, request, true))
+  }
   if (
     host.actor === 'agent' &&
     access.direct &&

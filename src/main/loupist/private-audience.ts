@@ -99,6 +99,21 @@ export function ownerPost(
     : message.localOwnerRevision === seat.group.revision && isBotGroupPersonPost(message)
 }
 
+// A queued room card loses the sender stamp. Only its original local room operation can replace it.
+export function roomOwnerTurn(
+  runtime: OrcaRuntimeService,
+  bot: Bot,
+  session: string,
+  turn: BotActingTurn
+): BotActingTurn {
+  return turn.queuedUserPost &&
+    turn.singleMessage &&
+    isBotGroupMemberSession(session) &&
+    ownerPost(runtime, bot, session, turn.rootOperation)
+    ? { ...turn, typedByPerson: true }
+    : turn
+}
+
 export function directOwner(turn: BotActingTurn) {
   return (
     !!turn.typedByPerson &&
@@ -132,7 +147,7 @@ export function linkedQuestion(
     source.fingerprint !== other.fingerprint ||
     (!isBotGroupMemberSession(session) && !turn.typedByOwner) ||
     !turn.singleMessage ||
-    !directOwner(turn) ||
+    !directOwner(roomOwnerTurn(runtime, bot, session, turn)) ||
     (turn.rootObservedAt ?? -1) < Math.max(source.selectedAt, other.selectedAt) ||
     !privateAudience(runtime, bot, session) ||
     !ownerPost(runtime, bot, session, turn.rootOperation)
