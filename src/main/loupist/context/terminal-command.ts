@@ -6,7 +6,8 @@ import type { TuiAgent } from '../../../shared/agent-launch/catalog/tui-agent'
 import {
   isAgentExecutableToken,
   unwrapAgentCommandSlice,
-  withArgsAfterAgentExecutable
+  withArgsAfterAgentExecutable,
+  withArgsBeforeAgentTerminator
 } from '../../../shared/agent-launch/startup/agent-executable-args'
 import { unwrapCodexStartupImageCommand } from '../../../shared/agent-launch/startup/codex-startup-image-command'
 import {
@@ -20,6 +21,8 @@ import {
   tokenizeStartupCommand,
   type AgentStartupShell
 } from '../../../shared/agent-launch/startup/tui-agent-startup-shell'
+import { agentArgTerminatorIndex } from '../../../shared/agent-session/options/launch/agent-session-option-agent-args'
+import { resolveAgentCommandCwd } from '../../mcp-servers/terminal/terminal-mcp-delivery'
 import { hasControlByte } from '../../../shared/shell/launch/startup-command-submission'
 
 function unwrapOmp(command: string, shell: AgentStartupShell, recorded: string) {
@@ -27,6 +30,26 @@ function unwrapOmp(command: string, shell: AgentStartupShell, recorded: string) 
   if (command === draft(recorded)) {
     return { inner: recorded, wrap: draft }
   }
+  const [before, after] = withOmpDraftCleanup('\0', shell).split('\0')
+  if (command.startsWith(before) && command.includes(after)) {
+    const body = command.slice(before.length, command.indexOf(after, before.length))
+    const parsed = shell === 'posix' ? tokenizeStartupCommand(`'${body}'`, shell) : null
+    const guarded = parsed?.ok ? parsed.tokens[0] : body
+    if (
+      guarded &&
+      isFreshOmpLaunchCommand(guarded) &&
+      withOmpDraftCleanup(guarded, shell) === command
+    ) {
+      const base = unwrapOmpGuard(guarded, shell)
+      if (base && draft(base.inner) === command) {
+        return { inner: base.inner, wrap: draft }
+      }
+    }
+  }
+  return unwrapOmpGuard(command, shell)
+}
+
+function unwrapOmpGuard(command: string, shell: AgentStartupShell) {
   // Match only our own guard, leaving its config variable and the prompt suffix untouched.
   const [guard, tail] = withFreshOmpLaunch('omp', shell, '\0').split('\0')
   const start = guard.indexOf('omp --config ')
@@ -39,17 +62,21 @@ function unwrapOmp(command: string, shell: AgentStartupShell, recorded: string) 
 }
 
 function excluded(agent: TuiAgent, tokens: string[]): boolean {
-  const end = tokens.indexOf('--')
-  const args = tokens.slice(1, end === -1 ? undefined : end)
+  const args = tokens.slice(
+    1,
+    agentArgTerminatorIndex(agent === 'claude-agent-teams' ? 'claude' : agent, tokens, 1)
+  )
   return args.some(
     (arg, index) =>
       /^(?:--(?:append-)?system-prompt(?:-file|-override|-template)?|--rules|--print|--single|--prompt-file|--prompt-json|--remote|--cloud|--server|--read-only|--help|--version)(?:=|$)/.test(
         arg
       ) ||
       (agent !== 'codex' && arg === '-p') ||
+      (agent === 'copilot' && /^--prompt(?:=|$)/.test(arg)) ||
+      (agent === 'mimo-code' && /^(?:app-server|logout|ppt|update|help)$/.test(arg)) ||
       (agent === 'aider' && /^(?:--message(?:-file)?|-m|--apply|--exit)(?:=|$)/.test(arg)) ||
       (agent === 'codex' &&
-        (/(?:^|-c=?|--config=)\s*(?:developer_instructions|model_instructions_file|base_instructions)\s*=/.test(
+        (/(?:^|-c=?|--config=)\s*(?:profiles\.[^.]+\.)?(?:developer_instructions|model_instructions_file|base_instructions)\s*=/.test(
           arg
         ) ||
           /(?:^|-c=?|--config=)\s*sandbox_mode\s*=\s*['"]?read-only/.test(arg) ||
@@ -67,7 +94,8 @@ export function terminalInvocation(
   agent: TuiAgent,
   command: string,
   shell: AgentStartupShell,
-  recorded: string
+  recorded: string,
+  cwd?: string
 ) {
   const codex = agent === 'codex' ? unwrapCodexStartupImageCommand(command) : command
   const wrapped =
@@ -78,9 +106,11 @@ export function terminalInvocation(
     return null
   }
   const { inner, wrap } = wrapped
-  const { start, end, unsafeSetupDir } = unwrapAgentCommandSlice(inner, shell)
+  const slice = unwrapAgentCommandSlice(inner, shell)
+  const { start, end } = slice
+  const directory = resolveAgentCommandCwd(slice, cwd)
   const parsed = tokenizeStartupCommand(inner.slice(start, end), shell)
-  if (!parsed.ok || unsafeSetupDir) {
+  if (!parsed.ok || !directory.ok) {
     return null
   }
   const head = startupProgramTokenIndex(parsed.tokens, shell)
@@ -98,22 +128,29 @@ export function terminalInvocation(
   ) {
     return null
   }
-  const splice = (args: string[]) =>
-    withArgsAfterAgentExecutable(
-      inner,
-      shell,
-      () => head,
-      args.map((arg) => ` ${quoteStartupArg(arg, shell)}`).join(''),
-      teams
-        ? 'claude-teams'
-        : agent === 'omp' && parsed.tokens[head + 1] === 'launch'
-          ? 'launch'
-          : undefined
-    )
+  const splice = (args: string[]) => {
+    const quoted = args.map((arg) => ` ${quoteStartupArg(arg, shell)}`).join('')
+    if (agent === 'claude' || agent === 'claude-agent-teams') {
+      return withArgsBeforeAgentTerminator(
+        inner,
+        shell,
+        () => head,
+        quoted,
+        'claude',
+        teams ? 'claude-teams' : undefined
+      )
+    }
+    const subcommand =
+      agent === 'omp' && parsed.tokens[head + 1] === 'launch' ? 'launch' : undefined
+    return withArgsAfterAgentExecutable(inner, shell, () => head, quoted, subcommand)
+  }
   if (splice([]) === null) {
     return null
   }
   return {
+    cwd: directory.cwd,
+    command: inner.slice(start, end),
+    replaceCommand: (value: string) => wrap(inner.slice(0, start) + value + inner.slice(end)),
     executable: teams ? 'claude' : program,
     tokens: parsed.tokens,
     withArgs: (...args: string[]) => {

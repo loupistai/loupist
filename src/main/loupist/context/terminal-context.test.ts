@@ -12,8 +12,6 @@ import {
   tokenizeStartupCommand,
   type AgentStartupShell
 } from '../../../shared/agent-launch/startup/tui-agent-startup-shell'
-import { withFreshOmpLaunch } from '../../../shared/agent-launch/startup/omp-fresh-launch'
-import { withOmpDraftCleanup } from '../../../shared/agent-launch/startup/omp-draft-launch'
 import { registerChatKnowledgeSettingsPort } from './chat-knowledge-settings'
 import { terminalInvocation } from './terminal-command'
 import { withTerminalContext } from './terminal-context'
@@ -29,7 +27,7 @@ const pane = 'pane-1'
 const supports = async () => true
 
 beforeEach(async () => {
-  userData = await mkdtemp(join(tmpdir(), "Loupist 한글 user's data & "))
+  userData = await mkdtemp(join(tmpdir(), "Application Support Loupist 한글 user's data & "))
   enabled = true
   rules = secret
   bot = false
@@ -127,7 +125,14 @@ describe.each(['posix', 'powershell', 'cmd'] as const)('%s', (shell) => {
       if (agent === 'codex') {
         expect(after[index + 1]).toMatch(/^developer_instructions=.*loupist/)
       }
-      expect(after.slice(-before.length + index)).toEqual(before.slice(index))
+      if (agent === 'claude' || agent === 'claude-agent-teams') {
+        const insertion = after.indexOf('--system-prompt-snapshot')
+        expect(insertion).toBeGreaterThan(after.indexOf('--model'))
+        expect(after[insertion + 1]).toBe('off')
+        expect([...after.slice(0, insertion), ...after.slice(index + 2)]).toEqual(before)
+      } else {
+        expect(after.slice(-before.length + index)).toEqual(before.slice(index))
+      }
       expect(JSON.stringify(result)).not.toContain('PRIVATE')
       expect(result!.command.length).toBeLessThan(8191)
       expect(await readFile(snapshot, 'utf8')).toContain(JSON.stringify(secret))
@@ -143,6 +148,7 @@ describe.each(['posix', 'powershell', 'cmd'] as const)('%s', (shell) => {
           shell,
           platform: shell === 'posix' ? 'darwin' : 'win32',
           cmdOverrides: {},
+          agentArgs: '--model fast',
           draft: 'unsent'
         })!.launchCommand
       }
@@ -150,10 +156,9 @@ describe.each(['posix', 'powershell', 'cmd'] as const)('%s', (shell) => {
       const base = result!.command
       expect(base).toContain('--append-system-prompt')
       expect(base).toContain('ORCA_OMP_FRESH_CONFIG')
-      const clean = draft
-        ? withOmpDraftCleanup(withFreshOmpLaunch('omp', shell), shell)
-        : launch.command
-      expect(clean).toBe(launch.command)
+      if (draft) {
+        expect(base).toContain('fast')
+      }
       expect(base.includes('ORCA_OMP_PREFILL')).toBe(draft)
       expect(base.includes('chart')).toBe(!draft)
     }
@@ -181,7 +186,12 @@ describe.each(['posix', 'powershell', 'cmd'] as const)('%s', (shell) => {
     const own = launch.env.OPENCODE_CONFIG_DIR
     await mkdir(own)
     await writeFile(join(own, 'AGENTS.md'), 'USER')
-    const open = await withTerminalContext(launch, { userData, supports })
+    const open = await withTerminalContext(
+      { ...launch, envToDelete: ['ORCA_OPENCODE_CONFIG_DIR', 'UNRELATED'] },
+      { userData, supports }
+    )
+    expect(open?.envToDelete).toEqual(['UNRELATED'])
+    expect(open?.env.ORCA_OPENCODE_CONFIG_DIR).toBe(open?.env.OPENCODE_CONFIG_DIR)
     expect(await readFile(join(open!.env.OPENCODE_CONFIG_DIR, 'AGENTS.md'), 'utf8')).toMatch(
       /^USER[\s\S]*PRIVATE/
     )
@@ -251,11 +261,14 @@ it('leaves noninteractive, custom, unowned and unsupported launches alone', asyn
     { ...launch, command: 'codex --sandbox read-only' },
     { ...launch, command: 'codex -c sandbox_mode=read-only' },
     { ...launch, command: 'codex -c developer_instructions=mine' },
+    { ...launch, command: 'codex -c profiles.work.developer_instructions=mine' },
     { ...launch, command: 'codex; echo ignored' },
     { ...launch, command: 'wrapper -- codex' },
     { ...launch, workspaceId: 'person:home:bot:account' },
     { ...launch, env: { ORCA_STRUCTURED_SESSION: '1' } },
     start('claude', 'cmd', '', '--system-prompt mine'),
+    start('claude', 'posix', '', '--prefill -- --system-prompt mine'),
+    start('copilot', 'posix', '', '--prompt hi'),
     start('omp', 'powershell', '', '--append-system-prompt=mine'),
     start('grok', 'posix', '', '--rules own'),
     start('aider', 'posix', '', '--message task'),
@@ -264,6 +277,10 @@ it('leaves noninteractive, custom, unowned and unsupported launches alone', asyn
     expect(await withTerminalContext(input, { userData, supports })).toBeNull()
   }
   expect(await readdir(userData)).toEqual([])
+  await writeFile(join(userData, 'work.config.toml'), 'developer_instructions="mine"')
+  expect(
+    await withTerminalContext({ ...launch, command: 'codex -p work' }, { userData, supports })
+  ).toBeNull()
   await writeFile(join(userData, 'config.toml'), 'developer_instructions="mine"')
   expect(await withTerminalContext(launch, { userData, supports })).toBeNull()
   unregister()
@@ -280,6 +297,41 @@ it('discards a snapshot if Knowledge changes during CLI detection', async () => 
   })
   expect(result).toBeNull()
   expect(await readdir(join(userData, 'terminal-context'))).toEqual([])
+})
+
+it('keeps explicit Claude snapshot behavior and flags ahead of an Application Support path', async () => {
+  const launch = start('claude', 'posix')
+  const command = 'claude --resume abc --permission-mode plan --system-prompt-snapshot on -- hello'
+  const result = await withTerminalContext({ ...launch, command }, { userData, supports })
+  const args = argv(result!.command, 'posix')
+  expect(args.slice(0, 7)).toEqual([
+    'claude',
+    '--resume',
+    'abc',
+    '--permission-mode',
+    'plan',
+    '--system-prompt-snapshot',
+    'on'
+  ])
+  expect(args.filter((arg) => arg === '--system-prompt-snapshot')).toHaveLength(1)
+  expect(args.slice(-4)).toEqual(['--append-system-prompt-file', await file(), '--', 'hello'])
+})
+
+it('keeps the working directory and restores just the two OpenCode overlay variables', async () => {
+  const launch = start('opencode2', 'posix')
+  const result = await withTerminalContext(
+    {
+      ...launch,
+      command: "cd '/work/a b' && opencode2 --session abc",
+      envToDelete: ['OPENCODE_CONFIG_DIR', 'ORCA_OPENCODE_CONFIG_DIR', 'KEEP_DELETED']
+    },
+    { userData, supports }
+  )
+  expect(result?.command).toBe("cd '/work/a b' && opencode2 --standalone --session abc")
+  expect(result?.envToDelete).toEqual(['KEEP_DELETED'])
+  expect(await readFile(join(result!.env.OPENCODE_CONFIG_DIR, 'AGENTS.md'), 'utf8')).toContain(
+    'PRIVATE'
+  )
 })
 
 it('keeps the setup gate unchanged and omits unsupported flags on older CLIs', async () => {

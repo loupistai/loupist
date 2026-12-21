@@ -1,7 +1,7 @@
 // ACP has no standard channel for standing instructions; each agent takes them its own way.
 
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { nativeChatScratchFolderName } from '../../native-chat/conversation-files/native-chat-scratch-folder'
@@ -14,6 +14,7 @@ import { placeCursorOpeningRule } from '../../cursor/cursor-opening-rule'
 import { removeFolderContextFile, writeFolderContextFile } from './acp-folder-context-file'
 import { clearEarlierRunsOnce } from './acp-instructions-earlier-runs'
 import {
+  removeTreeKeepingLinkTargets,
   openCodeSourceConfigDirectory,
   openCodeTakesConfigDirInstructions,
   writeOpenCodeInstructionsConfigDir
@@ -326,22 +327,6 @@ export async function writeAcpInstructionsFolder(
   await mkdir(dirname(target), { recursive: true, mode: 0o700 })
   await replaceFile(target, content)
   return dir
-}
-
-/** Removes a tree, unlinking links and junctions rather than descending into them (#1083). */
-async function removeTreeKeepingLinkTargets(path: string): Promise<void> {
-  const stats = await lstat(path).catch(() => null)
-  if (!stats) {
-    return
-  }
-  if (stats.isSymbolicLink() || !stats.isDirectory()) {
-    await unlink(path).catch(() => undefined)
-    return
-  }
-  for (const name of await readdir(path).catch(() => [])) {
-    await removeTreeKeepingLinkTargets(join(path, name))
-  }
-  await rmdir(path).catch(() => undefined)
 }
 
 /** A new folder per launch, so a child still running from an earlier one keeps reading its own.

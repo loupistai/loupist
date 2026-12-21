@@ -4,16 +4,11 @@ import { SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV } from '../../../shared/agent-
 import { FLOATING_TERMINAL_WORKTREE_ID } from '../../../shared/workspace/identity/floating-workspace-id'
 import { isPersonWorkspaceKey } from '../../../shared/workspace/identity/person-workspace-key'
 import { getAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
-import { withOpenCodeSkillsPaths } from '../../acp/launch/acp-skill-roots'
+import { claudeLaunchConfigDir } from '../../mcp-servers/terminal/terminal-mcp-claude-adapters'
 import { isClaudeSideloadingRefused } from '../../claude/configuration/claude-sideload-policy'
 import { terminalMcpCliSupports } from '../../mcp-servers/terminal/terminal-mcp-cli-support'
 import { effectiveLaunchEnv } from '../../mcp-servers/terminal/terminal-mcp-delivery'
-import { withOpenCodeInstructionsFile } from '../../opencode/opencode-inline-config'
-import {
-  openCodeSourceConfigDirectory,
-  writeOpenCodeInstructionsConfigDir
-} from '../../opencode/opencode-instructions-config-dir'
-import { withOpenCodeStandaloneServer } from '../../opencode/opencode-private-server'
+import { openCodeContext } from './terminal-opencode'
 import { prepareBundledLoupistSkills } from './bundled-skills-delivery'
 import { readSessionKnowledgePolicy, terminalWorkspaceReader } from './chat-knowledge-settings'
 import {
@@ -83,6 +78,8 @@ type Launch = {
   env: Record<string, string>
   envToDelete?: readonly string[]
   cwd?: string
+  daemon?: boolean
+  codexHome?: string | null
 }
 
 type Supports = (
@@ -110,7 +107,8 @@ async function prepare(
         hasKnowledgeContent: hasContent,
         rules
       })
-  const { command, shell, cwd } = launch
+  const { command } = launch
+  const { cwd } = invocation
   const env = effectiveLaunchEnv(launch)
   const { executable, tokens, withArgs } = invocation
   const takes = (flag: string) => supports(executable, flag, env, cwd)
@@ -124,9 +122,15 @@ async function prepare(
   const pointer = async () => loupistTerminalPointer(await files.write(text), bot, enabled)
   switch (route) {
     case 'claude': {
-      if (await isClaudeSideloadingRefused({ env })) {
+      const configDir = await claudeLaunchConfigDir(launch)
+      if (!configDir || (await isClaudeSideloadingRefused({ env, configDir }))) {
         return null
       }
+      const snapshot =
+        !tokens.some((arg) => /^--system-prompt-snapshot(?:=|$)/.test(arg)) &&
+        (await takes('--system-prompt-snapshot'))
+          ? ['--system-prompt-snapshot', 'off']
+          : []
       const plugin =
         skills &&
         !tokens.includes('--disable-slash-commands') &&
@@ -138,15 +142,15 @@ async function prepare(
         (await takes('--append-system-prompt[-file]')) ||
         (await takes('--append-system-prompt-file'))
       ) {
-        return cli('--append-system-prompt-file', await files.write(text), ...plugin)
+        return cli(...snapshot, ...plugin, '--append-system-prompt-file', await files.write(text))
       }
       return (await takes('--append-system-prompt'))
-        ? cli('--append-system-prompt', await pointer(), ...plugin)
+        ? cli(...snapshot, ...plugin, '--append-system-prompt', await pointer())
         : null
     }
     case 'codex':
       // Codex accepts a non-TOML value as a literal string, including Windows backslashes.
-      return (await configuredCodexInstructions(env, cwd))
+      return (await configuredCodexInstructions(env, tokens, cwd, launch.codexHome))
         ? null
         : cli('-c', `developer_instructions=${await pointer()}`)
     case 'grok':
@@ -196,43 +200,15 @@ async function prepare(
     }
     case 'KILO_CONFIG_CONTENT':
     case 'MIMOCODE_CONFIG_CONTENT':
-    case 'OPENCODE_CONFIG_CONTENT': {
-      let config = env[route]
-      if (
-        route === 'OPENCODE_CONFIG_CONTENT' &&
-        (env.ORCA_OPENCODE_PLUGIN_API === 'v2' || launch.agent === 'opencode2')
-      ) {
-        const standalone = withOpenCodeStandaloneServer(command, shell)
-        if (standalone === command && !tokens.includes('--standalone')) {
-          return null
-        }
-        await writeOpenCodeInstructionsConfigDir(
-          files.directory,
-          openCodeSourceConfigDirectory(env),
-          text
-        )
-        return {
-          command: standalone,
-          env: { OPENCODE_CONFIG_DIR: files.directory, ORCA_OPENCODE_CONFIG_DIR: files.directory }
-        }
-      }
-      const appended = withOpenCodeInstructionsFile(config, await files.write(text))
-      if (!appended) {
-        return null
-      }
-      config =
-        skills && route === 'OPENCODE_CONFIG_CONTENT'
-          ? (withOpenCodeSkillsPaths(appended, [skills.root.skillsRoot]) ?? appended)
-          : appended
-      return { command, env: { [route]: config } }
-    }
+    case 'OPENCODE_CONFIG_CONTENT':
+      return openCodeContext(route, launch, invocation, env, text, files, skills)
   }
 }
 
 export async function withTerminalContext(
   launch: Launch,
   options: { userData?: string; supports?: Supports } = {}
-): Promise<{ command: string; env: Record<string, string> } | null> {
+): Promise<{ command: string; env: Record<string, string>; envToDelete?: string[] } | null> {
   const { workspaceId, agent, shell, env, recorded } = launch
   if (
     !hasRoute(agent) ||
@@ -248,7 +224,7 @@ export async function withTerminalContext(
   }
   const sequenced = env[SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV]
   const command = sequenced ?? launch.command
-  const invocation = terminalInvocation(agent, command, shell, recorded)
+  const invocation = terminalInvocation(agent, command, shell, recorded, launch.cwd)
   if (!invocation) {
     return null
   }
@@ -258,7 +234,8 @@ export async function withTerminalContext(
   }
   const files = await terminalContextFolder(
     options.userData ?? getAppEnvironment().getPath('userData'),
-    launch.pane
+    launch.pane,
+    launch.daemon
   )
   let keep = false
   try {
@@ -270,18 +247,23 @@ export async function withTerminalContext(
       files,
       options.supports ?? supported
     )
+    const overlay = result?.env?.ORCA_OPENCODE_CONFIG_DIR === files.directory
+    const envToDelete = launch.envToDelete?.filter(
+      (key) => !overlay || (key !== 'OPENCODE_CONFIG_DIR' && key !== 'ORCA_OPENCODE_CONFIG_DIR')
+    )
     if (
       !result ||
+      Object.keys(result.env ?? {}).some((key) => envToDelete?.includes(key)) ||
       (await readSessionKnowledgePolicy(workspaceId, undefined, false)).enabled !==
         policy.enabled ||
-      !policy.current() ||
-      Object.keys(result.env ?? {}).some((key) => launch.envToDelete?.includes(key))
+      !policy.current()
     ) {
       return null
     }
     keep = true
     return {
       command: sequenced === undefined ? result.command : launch.command,
+      ...(overlay && envToDelete ? { envToDelete } : {}),
       env: {
         ...env,
         ...result.env,

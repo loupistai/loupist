@@ -35,7 +35,17 @@ export function sessionRules(
           bot: true,
           current: () => {
             const now = live() && home()
-            return !!now && now.id === bot.id && !now.sharedFrom && privateBot(now)
+            const folder = state.store?.getFolderWorkspace(bot.folderWorkspaceId)
+            return (
+              !!now &&
+              now.id === bot.id &&
+              !now.sharedFrom &&
+              privateBot(now) &&
+              !!folder &&
+              !folder.isArchived &&
+              !folder.connectionId &&
+              (folder.executionHostId ?? LOCAL_EXECUTION_HOST_ID) === LOCAL_EXECUTION_HOST_ID
+            )
           }
         }
       }

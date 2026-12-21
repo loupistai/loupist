@@ -87,6 +87,8 @@ export async function prepareSavedPtyResume(
             recorded,
             workspaceId: worktreeId,
             pane,
+            daemon: ctx.isDaemonHostSpawn,
+            codexHome: ctx.spawnOptions.codexHomePathOverride?.value,
             cwd: ctx.cwd
           })
         )
