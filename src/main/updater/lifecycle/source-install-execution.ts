@@ -58,6 +58,7 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
     let consent: ReturnType<typeof captureUpdateConsent> | undefined
     let parks: ReturnType<typeof lifecycle.prepare> = []
     let reopen: (() => void) | undefined
+    let requested = false
     let submitted = false
     let failed: LifecycleError | undefined
     let reserved = false
@@ -115,6 +116,7 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
           reopen = await hooks.sealWrites()
           installerSessionRelease.freezeWindowListForInstaller()
           await consent?.recheck()
+          requested = true
           await handoff('requested').catch((cause) => {
             throw new LifecycleError('handoff', cause)
           })
@@ -156,6 +158,9 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
         app.quit()
         return
       }
+      if (requested && !submitted) {
+        await bounded(handoff('rollback'), 1000, 'handoff').catch(() => traceLifecycle('handoff'))
+      }
       if (submitted) {
         await bounded(handoff('uncertain'), 1000, 'handoff').catch(() => traceLifecycle('handoff'))
         failed = new LifecycleError('uncertain', error)
@@ -175,7 +180,7 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
           const restored = await Promise.allSettled(parks.map((p) => p.resume()))
           if (restored.some((r) => r.status === 'rejected')) {
             traceLifecycle('restore')
-            if (!submitted) {
+            if (!submitted && failed?.code !== 'artifact') {
               failed = new LifecycleError('restore', failed)
             }
           }

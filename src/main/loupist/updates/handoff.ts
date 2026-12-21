@@ -3,6 +3,7 @@ import { readFile, unlink, lstat, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stableVersion } from './policy'
 import { z } from 'zod'
+import { gte } from 'semver'
 import { upgradeDirectory, verify } from '../../../shared/loupist/upgrade/compatibility'
 import { syncDirectory, writeFileDurable } from '../../filesystem/durable-file-write'
 
@@ -10,7 +11,11 @@ export function updateHandoff(userData: string, from: string, expected: string) 
   const nonce = randomUUID()
   const root = join(userData, upgradeDirectory)
   const path = join(root, 'handoff.json')
-  return async (stage: 'requested' | 'ready' | 'uncertain') => {
+  return async (stage: 'requested' | 'ready' | 'uncertain' | 'rollback') => {
+    if (stage === 'rollback') {
+      await consumeHandoff(root, nonce)
+      return
+    }
     const created = await mkdir(root, { recursive: true, mode: 0o700 })
     const info = await lstat(root)
     verify(info.isDirectory() && info.uid === process.getuid?.() && (info.mode & 0o077) === 0)
@@ -39,21 +44,36 @@ const handoff = z.lazy(() =>
     stage: z.enum(['requested', 'ready', 'uncertain'])
   })
 )
-export async function reconcileUpdate(userData: string, current: string) {
-  const root = join(userData, upgradeDirectory)
+async function consumeHandoff(root: string, nonce?: string) {
   const file = join(root, 'handoff.json')
+  const info = await lstat(root)
+  verify(info.isDirectory() && info.uid === process.getuid?.() && (info.mode & 0o077) === 0)
+  const stat = await lstat(file)
+  verify(stat.isFile() && stat.uid === info.uid && (stat.mode & 0o077) === 0)
+  const data = stat.size <= 1024 ? await readFile(file, 'utf8') : ''
+  let record: z.infer<typeof handoff> | undefined
   try {
-    const info = await lstat(root)
-    verify(info.isDirectory() && info.uid === process.getuid?.() && (info.mode & 0o077) === 0)
-    const stat = await lstat(file)
-    verify(stat.isFile() && stat.uid === info.uid && (stat.mode & 0o077) === 0 && stat.size <= 1024)
-    const record = handoff.parse(JSON.parse(await readFile(file, 'utf8')))
-    if (record.expected !== current) {
-      return 'interrupted'
+    record = handoff.safeParse(JSON.parse(data)).data
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error
     }
-    await unlink(file)
-    await syncDirectory(root)
-    return 'installed'
+  }
+  if (nonce && record?.nonce !== nonce) {
+    return
+  }
+  await unlink(file)
+  await syncDirectory(root)
+  return record
+}
+
+export async function reconcileUpdate(userData: string, current: string) {
+  try {
+    const record = await consumeHandoff(join(userData, upgradeDirectory))
+    if (!record) {
+      return 'handoff'
+    }
+    return gte(current, record.expected) ? 'installed' : 'interrupted'
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       return

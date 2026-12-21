@@ -452,14 +452,23 @@ it('rejects upstream feed changes before native submission and permits only loop
 })
 
 it.skipIf(process.platform === 'win32')(
-  'reconciles an interrupted macOS handoff only when the expected release is running',
+  'consumes a failed hop once and recognizes a newer manual installation',
   async () => {
     const mark = updateHandoff(home, '0.3.2', '0.3.3')
     await mark('requested')
-    expect(await reconcileUpdate(home, '0.3.2')).toBe('interrupted')
+    await mark('rollback')
+    expect(await reconcileUpdate(home, '0.3.2')).toBeUndefined()
     await mark('uncertain')
     expect(await reconcileUpdate(home, '0.3.2')).toBe('interrupted')
+    expect(await reconcileUpdate(home, '0.3.2')).toBeUndefined()
+    await mark('ready')
     expect(await reconcileUpdate(home, '0.3.3')).toBe('installed')
-    expect(await reconcileUpdate(home, '0.3.3')).toBeUndefined()
+    await mark('uncertain')
+    await updateHandoff(home, '0.3.2', '0.3.3')('rollback')
+    expect(await reconcileUpdate(home, '0.3.4')).toBe('installed')
+    await mark('requested')
+    await writeFile(join(home, '.loupist-upgrades', 'handoff.json'), '{')
+    expect(await reconcileUpdate(home, '0.3.2')).toBe('handoff')
+    expect(await reconcileUpdate(home, '0.3.2')).toBeUndefined()
   }
 )

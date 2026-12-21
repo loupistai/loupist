@@ -64,8 +64,6 @@ export class ReleaseSession {
     const { channel, automatic, status } = this.state
     if (
       !automatic ||
-      this.state.failure === 'interrupted' ||
-      this.state.failure === 'handoff' ||
       (channel !== 'nsis' && channel !== 'mac') ||
       this.checking ||
       status === 'downloading' ||

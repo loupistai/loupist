@@ -1,5 +1,6 @@
 import { app } from 'electron'
-import { lstat, mkdir, rename, writeFile, rm } from 'node:fs/promises'
+import { lstat, mkdir, writeFile, rm } from 'node:fs/promises'
+import { renameFileWithWindowsRetryAsync } from '../../../shared/file-write/windows-retry-file-operations'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { LifecycleFailure, LoupistUpdateState } from '../../../shared/loupist/updates'
@@ -58,7 +59,7 @@ async function append(root: string, line: string) {
   const temp = join(dir, randomUUID())
   try {
     await writeFile(temp, `${rows.slice(-50).join('\n')}\n`, { flag: 'wx', mode: 0o600 })
-    await rename(temp, join(dir, 'lifecycle.log'))
+    await renameFileWithWindowsRetryAsync(temp, join(dir, 'lifecycle.log'))
   } finally {
     await rm(temp, { force: true })
   }

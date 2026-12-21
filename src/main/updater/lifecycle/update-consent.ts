@@ -24,7 +24,9 @@ export type ConsentHooks = {
   sealWrites(): Promise<() => void>
   preserveState(): Promise<void>
   verifyHost(): Promise<void>
-  handoff: (version: string) => (phase: 'requested' | 'ready' | 'uncertain') => Promise<void>
+  handoff: (
+    version: string
+  ) => (phase: 'requested' | 'ready' | 'uncertain' | 'rollback') => Promise<void>
 }
 
 type Interrupt = Extract<LifecycleImpact, { severity: 'confirm-interrupt' }>
