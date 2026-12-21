@@ -171,7 +171,7 @@ function BotTemplatesDialogContent({ onClose }: { onClose: () => void }): React.
           searchRef.current?.focus()
           // Opened on a template (Cmd+J, or the last one shown): bring its row into view.
           if (selected) {
-            rows.current.get(selected.id)?.scrollIntoView({ block: 'center' })
+            rows.current.get(selected.id)?.scrollIntoView({ block: 'nearest' })
           }
         }}
         onEscapeKeyDown={(event) => {

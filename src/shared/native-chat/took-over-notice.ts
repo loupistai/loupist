@@ -1,5 +1,6 @@
 // Orca's turn handing an agent a workspace: the chat draws it as a divider naming the workspace, and the
 // owner's goal (if any) as their own words, never as the turn's text, which is the agent's context.
+import type { CopyTranslate } from '../i18n/english-translate'
 import type { AgentJournalItemBody } from '../agent-session/journal/agent-session-journal-types'
 import type { NativeChatBlock } from './native-chat-types'
 
@@ -27,19 +28,22 @@ export function readTookOverNotice(value: unknown): TookOverNotice | null {
 }
 
 /** The divider's words, and a status line's when no goal came with it. */
-export function tookOverLabel(workspace: string): string {
-  return `Took over ${workspace}`
+export function tookOverLabel(workspace: string, t?: CopyTranslate): string {
+  return (
+    t?.('components.native-chat.tookOver', 'Took over {{workspace}}', { workspace }) ??
+    `Took over ${workspace}`
+  )
 }
 
 type MessageBody = Extract<AgentJournalItemBody, { kind: 'message' }>
 
 /** A chat list's prompt for the turn: the owner's goal, else the divider's words; null for any other. */
-export function tookOverPrompt(body: MessageBody): string | null {
+export function tookOverPrompt(body: MessageBody, t?: CopyTranslate): string | null {
   if (body.origin !== 'took-over') {
     return null
   }
   const notice = readTookOverNotice(body.tookOver)
-  return notice ? (notice.goal ?? tookOverLabel(notice.workspace)) : ''
+  return notice ? (notice.goal ?? tookOverLabel(notice.workspace, t)) : ''
 }
 
 /** The turn's words as the chat shows them: the owner's goal; null when it has none to show. */

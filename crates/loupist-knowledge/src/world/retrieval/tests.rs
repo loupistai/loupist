@@ -27,17 +27,19 @@ fn assertion(n: usize, from: usize, to: usize) -> Fact {
         origins: BTreeSet::from([Origin::Source(TaintClass::ThirdPartyText)]),
         observation: None,
         aliases: vec![],
+        name_only: false,
     }
 }
 
 fn entry(facts: Facts) -> Entry {
     let len = facts.len() as i64;
-    let graph = Arc::new(WorldCsr::build(facts).unwrap());
+    let graph = Arc::new(WorldCsr::build(facts, &[]).unwrap());
     let mut index = Index::new().unwrap();
     index.update(&graph).unwrap();
     Entry {
         cut: Cut {
             grant_epoch: "fixture".into(),
+            workspace_aliases: vec![],
             principal: "fixture".into(),
             scope: "local".into(),
             destination: "test".into(),
@@ -67,7 +69,7 @@ fn script_runs_and_bm25_are_local_to_the_cut() {
     row.from = "臺灣積體電路 SK하이닉스".into();
     row.excerpt = "電機メーカー Straße société inversión".into();
     let facts = BTreeMap::from([(1, row), (2, assertion(2, 2, 3))]);
-    let graph = WorldCsr::build(facts).unwrap();
+    let graph = WorldCsr::build(facts, &[]).unwrap();
     let mut index = Index::new().unwrap();
     index.update(&graph).unwrap();
     for q in [
@@ -98,10 +100,14 @@ fn script_runs_and_bm25_are_local_to_the_cut() {
             (n as i64, row)
         })
         .collect();
-    other.update(&WorldCsr::build(hidden).unwrap()).unwrap();
+    other
+        .update(&WorldCsr::build(hidden, &[]).unwrap())
+        .unwrap();
     assert_eq!(scores(&index), baseline);
     let remaining = BTreeMap::from([(2, assertion(2, 2, 3))]);
-    index.update(&WorldCsr::build(remaining).unwrap()).unwrap();
+    index
+        .update(&WorldCsr::build(remaining, &[]).unwrap())
+        .unwrap();
     assert!(index.search("societe", 4).unwrap().is_empty());
 }
 
@@ -437,6 +443,11 @@ fn starter_issuer_id_redirects_only_when_bound_listing_is_unambiguous() {
         (2, figure(2, "005930", "listing-005930")),
         (3, figure(3, "005935", "listing-005935")),
     ]));
+    for ticker in ["005930", "005935"] {
+        let result = read(&ambiguous, json!({"mode":"neighborhood", "from":ticker}));
+        assert_eq!(result["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(result["hits"][0]["from"], ticker);
+    }
     let err = ambiguous
         .page(
             &serde_json::from_value(json!({"mode":"neighborhood","from":starter_from_id})).unwrap(),
@@ -470,4 +481,54 @@ fn starter_issuer_id_redirects_only_when_bound_listing_is_unambiguous() {
     );
     assert_eq!(issuer_lookup["hits"].as_array().unwrap().len(), 1);
     assert_eq!(issuer_lookup["hits"][0]["fromId"], real_issuer_node_id);
+}
+
+#[test]
+fn multilingual_claims_and_listing_figures_fold_before_edges_are_indexed() {
+    let watches = vec![vec!["Glacier".into(), "GCR".into(), "氷河".into()]];
+    for (ticker, name, alternate) in [
+        ("005930", "삼성전자", "Samsung"),
+        ("000660", "SK하이닉스", "SK hynix"),
+        ("035420", "NAVER", "네이버"),
+        ("NVDA", "NVIDIA", "엔비디아"),
+        ("AMZN", "Amazon", "アマゾン"),
+        ("GCR", "Glacier", "氷河"),
+        ("VOW.DE", "Volkswagen Group", "VOW"),
+    ] {
+        let mut claim = assertion(1, 1, 2);
+        claim.from = alternate.into();
+        claim.to = ticker.into();
+        let mut figure = assertion(2, 3, 4);
+        figure.from = name.into();
+        figure.aliases.push(ticker.into());
+        figure.observation = Some(serde_json::from_value(json!({
+            "version":1, "complete":true,"value":{"value":"10","scale":0},
+            "measurement":{"assetId":"listing","metric":"revenue","startUs":1,"endUs":2,
+                "basis":"reported","measurementScope":"group","unit":"money","denomination":{"currency":"USD"}}
+        })).unwrap());
+        let graph = WorldCsr::build(BTreeMap::from([(1, claim), (2, figure)]), &watches).unwrap();
+        assert_eq!(graph.entities.len(), 1, "{name}");
+        assert_eq!(graph.entities[0].facts.len(), 2);
+        assert_eq!(graph.entities[0].degree, 0);
+    }
+    assert_eq!(
+        crate::ingest::starter_issuer_id("005930"),
+        crate::ingest::starter_issuer_id("삼성전자")
+    );
+    assert_eq!(
+        crate::ingest::starter_issuer_id("VOW.DE"),
+        crate::ingest::starter_issuer_id("VOW")
+    );
+}
+
+#[test]
+fn a_shared_group_prefix_cannot_choose_between_members() {
+    let mut claim = assertion(1, 1, 2);
+    claim.from = "Samsung".into();
+    claim.to = "삼성전자".into();
+    let mut other = assertion(2, 1, 2);
+    other.from = "Samsung Life".into();
+    other.to = "Samsung".into();
+    let graph = WorldCsr::build(BTreeMap::from([(1, claim), (2, other)]), &[]).unwrap();
+    assert_eq!(graph.entities.len(), 3);
 }

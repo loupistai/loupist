@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync
@@ -301,33 +302,44 @@ it('denies an indirect first edit without leaving a partial Lens library for upg
   expect(existsSync(join(dir, 'loupist', 'lens'))).toBe(false)
 })
 
-it('keeps a fresh profile usable after the first Lens edit fails its revision check', () => {
-  const { dir } = fixture()
-  const profile = { id: 'local-default', createdAt: 1 }
-  const directory = join(dir, 'profiles', profile.id)
-  mkdirSync(directory, { recursive: true })
-  writeFileSync(
-    join(dir, 'orca-profile-index.json'),
-    JSON.stringify({
-      schemaVersion: 2,
-      generation: 1,
-      activeProfileId: profile.id,
-      profiles: [profile]
-    })
-  )
-  const scopeKey = 'a'.repeat(64)
-  const root = join(directory, 'loupist', 'lens', scopeKey)
-  const work: LensWork = {
-    scopeKey,
-    actor: 'agent',
-    direct: true,
-    request: { action: 'rules.set', input: { expectedRevision: 1, markdown: 'Use dates' } }
+it.each([0, 1])(
+  'keeps a fresh profile usable after a first Lens write at revision %i',
+  (expectedRevision) => {
+    const { dir } = fixture()
+    const profile = { id: 'local-default', createdAt: 1 }
+    const directory = join(dir, 'profiles', profile.id)
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(
+      join(dir, 'orca-profile-index.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        generation: 1,
+        activeProfileId: profile.id,
+        profiles: [profile]
+      })
+    )
+    const scopeKey = 'a'.repeat(64)
+    const root = join(directory, 'loupist', 'lens', scopeKey)
+    const work: LensWork = {
+      scopeKey,
+      actor: 'agent',
+      direct: true,
+      request: { action: 'rules.set', input: { expectedRevision, markdown: 'Use dates' } }
+    }
+    if (expectedRevision === 0) {
+      runLens(directory, work, () => {})
+      expect(JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')).format).toBe(
+        'loupist.lens.v2'
+      )
+      expect(existsSync(join(directory, 'loupist.sqlite'))).toBe(false)
+    } else {
+      expect(() => runLens(directory, work, () => {})).toThrow('lens_revision_conflict')
+      expect(existsSync(join(root, 'meta'))).toBe(false)
+      expect(existsSync(join(root, 'pages'))).toBe(false)
+    }
+    expect(() => requireCurrentRoot(dir)).not.toThrow()
   }
-  expect(() => runLens(directory, work, () => {})).toThrow('lens_revision_conflict')
-  expect(existsSync(join(root, 'meta'))).toBe(false)
-  expect(existsSync(join(root, 'pages'))).toBe(false)
-  expect(() => requireCurrentRoot(dir)).not.toThrow()
-})
+)
 
 it('reads passive Lens snapshots without initializing or repairing the target library', () => {
   const { run, dir } = fixture()

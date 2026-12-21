@@ -148,8 +148,8 @@ function WitnessDetails({
       )}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1">
-          <Badge variant={authorityBadgeVariant(hit.authorityRank)}>
-            {formatAuthorityLabel(hit.authorityRank, t)}
+          <Badge variant={authorityBadgeVariant(hit.authorityRank, Boolean(hit.url))}>
+            {formatAuthorityLabel(hit.authorityRank, t, Boolean(hit.url))}
           </Badge>
           {contested ? (
             <Badge variant="warning">

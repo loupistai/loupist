@@ -1,3 +1,4 @@
+import { getRuntimeDesktopSurface } from '../../runtime/construction/runtime-desktop-surface'
 import type Database from '../../sqlite/sync-database'
 import type { AgentJournalCursor } from '../../../shared/agent-session/journal/agent-session-journal-identity'
 import type { AgentJournalRenderItem } from '../../../shared/agent-session/journal/agent-session-journal-types'
@@ -41,7 +42,13 @@ export function readJournalDomainLifecycle(
     for (const row of stmt.iterate(...prefix)) {
       const item = readJournalStoredItem(db, prefix, row.payload_json)
       if (antigravityUserDisplayText(item) !== null) {
-        return { kind: 'latest-prompt', prompt: latestStructuredAgentSessionPrompt([item]) }
+        return {
+          kind: 'latest-prompt',
+          prompt: latestStructuredAgentSessionPrompt(
+            [item],
+            getRuntimeDesktopSurface().translateNotification
+          )
+        }
       }
     }
     return { kind: 'latest-prompt', prompt: '' }

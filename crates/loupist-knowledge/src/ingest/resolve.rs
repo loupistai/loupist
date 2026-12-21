@@ -10,7 +10,7 @@ use crate::{
     AssetKind, SecurityLink, Validity,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -54,29 +54,62 @@ pub(super) fn known_ticker(code: &str) -> bool {
 }
 
 fn starter_issuer(label: &str) -> Option<&'static Issuer> {
-    let norm = key(label);
-    let mut matched: Option<&Issuer> = None;
-    for issuer in PACK.iter() {
-        if issuer.aliases.iter().any(|a| key(&a.name) == norm) {
-            if matched.is_some() {
-                return None;
+    static INDEX: LazyLock<HashMap<String, Option<&Issuer>>> = LazyLock::new(|| {
+        let mut index = HashMap::new();
+        for issuer in PACK.iter() {
+            for name in issuer
+                .aliases
+                .iter()
+                .map(|alias| &alias.name)
+                .chain(issuer.listings.iter().flat_map(|l| [&l.ticker, &l.symbol]))
+            {
+                let slot = index.entry(key(name)).or_insert(Some(issuer));
+                if slot.is_some_and(|candidate| candidate.lei != issuer.lei) {
+                    *slot = None;
+                }
             }
-            matched = Some(issuer);
         }
-    }
-    matched
+        index
+    });
+    INDEX.get(&key(label)).copied().flatten()
 }
 
 pub(crate) fn starter_issuer_id(label: &str) -> Option<String> {
     starter_issuer(label).map(|issuer| id("issuer", &[&issuer.lei]))
 }
 
+pub(crate) fn starter_listing(label: &str) -> bool {
+    let norm = key(label);
+    starter_issuer(label).is_some_and(|issuer| {
+        issuer
+            .listings
+            .iter()
+            .any(|l| key(&l.ticker) == norm || key(&l.symbol) == norm)
+    })
+}
+
+pub(crate) fn issuer_names(label: &str) -> impl Iterator<Item = &'static String> {
+    let norm = key(label);
+    starter_issuer(label).into_iter().flat_map(move |issuer| {
+        let norm = norm.clone();
+        issuer.aliases.iter().map(|a| &a.name).chain(
+            issuer
+                .listings
+                .iter()
+                .filter(move |l| key(&l.ticker) == norm || key(&l.symbol) == norm)
+                .flat_map(|l| [&l.ticker, &l.symbol]),
+        )
+    })
+}
+
 pub(crate) fn starter_aliases(label: &str) -> Option<(String, Vec<String>)> {
     let issuer = starter_issuer(label)?;
     let mut aliases: Vec<String> = issuer.aliases.iter().map(|a| a.name.clone()).collect();
     for l in &issuer.listings {
-        if !aliases.contains(&l.symbol) {
-            aliases.push(l.symbol.clone());
+        for code in [&l.ticker, &l.symbol] {
+            if !aliases.contains(code) {
+                aliases.push(code.clone());
+            }
         }
     }
     Some((id("issuer", &[&issuer.lei]), aliases))

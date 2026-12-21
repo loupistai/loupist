@@ -6,6 +6,7 @@ import type { ProjectHostSetup } from '../../shared/project/project-types'
 import type { CommandHandler } from '../dispatch/dispatch'
 import { getPresentStringFlag } from '../arguments/flags'
 import { RuntimeClientError } from '../runtime/connection/types'
+import { workspaceSelector } from '../loupist/selector'
 import { getOptionalWorktreeSelector } from '../workspace-selection/workspace-selector'
 import {
   assertWorkspaceTargetFlagsCompatible,
@@ -39,7 +40,10 @@ export async function getExplicitTarget(
       runContext: buildAutomationRunContextFromSetup(projectTarget.setup)
     }
   }
-  const workspace = await getOptionalWorktreeSelector(flags, 'workspace', cwd, client)
+  const workspace =
+    workspaceFlag && !/^(active|current)$|:|[/\\]/.test(workspaceFlag)
+      ? await workspaceSelector(workspaceFlag, cwd, client)
+      : await getOptionalWorktreeSelector(flags, 'workspace', cwd, client)
   return { repo, workspace }
 }
 

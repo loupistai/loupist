@@ -154,6 +154,12 @@ impl WorldCsr {
             origins.extend(a.fact.origins.iter().copied());
             contested += usize::from(a.contested);
         }
+        if indices
+            .iter()
+            .all(|&i| self.assertions[i].fact.url.is_some())
+        {
+            data["allCited"] = json!(true);
+        }
         data["authorityRanks"] = json!(ranks);
         data["originTaintJson"] = json!(origins);
         data["contestedCount"] = json!(contested);

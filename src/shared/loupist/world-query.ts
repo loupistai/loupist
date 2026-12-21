@@ -57,6 +57,7 @@ export const worldPage = lazyZodSchema(() => {
     contestedCount: count,
     evidenceCount: count,
     authorityRanks: z.array(rank).min(1),
+    allCited: z.literal(true).optional(),
     originTaintJson,
     citations: z.array(citation).min(1).max(4)
   }

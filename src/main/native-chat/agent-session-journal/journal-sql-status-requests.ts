@@ -1,3 +1,4 @@
+import { getRuntimeDesktopSurface } from '../../runtime/construction/runtime-desktop-surface'
 import {
   hasStructuredAgentSessionRequest,
   latestStructuredAgentSessionAssistantMessage,
@@ -186,7 +187,14 @@ export function readJournalSqlRequestStatus(
   )
   return {
     hasRequest: true,
-    latestPrompt: normalizePromptField(prompt ? latestStructuredAgentSessionPrompt([prompt]) : ''),
+    latestPrompt: normalizePromptField(
+      prompt
+        ? latestStructuredAgentSessionPrompt(
+            [prompt],
+            getRuntimeDesktopSurface().translateNotification
+          )
+        : ''
+    ),
     latestRequest,
     ...(lastAssistantMessage ? { lastAssistantMessage } : {}),
     ...(resolved.quietAnswer ? { quietAnswer: true as const } : {})

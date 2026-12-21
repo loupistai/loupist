@@ -34,6 +34,7 @@ export type WorldInspectorModel = {
   id: string
   title: string
   subtitle: string
+  allCited?: boolean
   authorityRanks: readonly AuthorityRank[]
   highestRank: AuthorityRank
   taint: OriginTaintFlags
@@ -169,6 +170,7 @@ export function buildWorldInspectorModel(args: {
       id: node.id,
       title,
       subtitle,
+      allCited: node.allCited,
       authorityRanks: node.authorityRanks,
       highestRank,
       taint: classifyOriginTaint(node.originTaintJson),
@@ -208,6 +210,7 @@ export function buildWorldInspectorModel(args: {
     id: edge.id,
     title: edge.label,
     subtitle,
+    allCited: edge.allCited,
     authorityRanks: edge.authorityRanks,
     highestRank,
     taint: classifyOriginTaint(edge.originTaintJson),

@@ -165,7 +165,7 @@ function FigureTable({
       <table className="w-full table-fixed text-left text-2xs select-text">
         <thead className="sticky top-0 bg-muted text-muted-foreground">
           <tr>
-            <th className="w-[35%] px-2 py-1.5 font-medium">
+            <th className="w-[44%] px-2 py-1.5 font-medium">
               {t('investment.worldCanvas.metricCol', 'Metric')}
             </th>
             <th className="w-20 py-1.5 font-medium">
@@ -209,7 +209,7 @@ function FigureSeries({
         const m = obs.measurement
         const period = formatObservationPeriod(m.startUs, m.endUs)
         return (
-          <tr key={hit.revisionId} className="wrap-anywhere">
+          <tr key={hit.revisionId} className="break-words">
             <th scope="row" className="px-2 py-2 font-medium">
               {showEntity && (
                 <bdi className="block text-muted-foreground">

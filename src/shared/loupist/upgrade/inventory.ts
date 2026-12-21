@@ -239,9 +239,6 @@ function inspect(root: string): Inventory {
       ) {
         continue
       }
-      if (versions.investment === undefined) {
-        plan.stores.investment = 0
-      }
       if (!manifest) {
         plan.lens.push(scope)
         continue
@@ -256,6 +253,9 @@ function inspect(root: string): Inventory {
             !older(manifest.minReader, formats.lens)
         )
       }
+    }
+    if (plan.lens.length && versions.investment === undefined) {
+      plan.stores.investment = 0
     }
     const dirty = !!(plan.legacy.length || plan.lens.length || Object.keys(plan.stores).length)
     if (moving.has(id)) {

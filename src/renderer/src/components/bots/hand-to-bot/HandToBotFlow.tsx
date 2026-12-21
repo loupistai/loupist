@@ -319,7 +319,7 @@ export function HandToBotFlow({
               value={goal}
               maxLength={BOT_TAKE_OVER_GOAL_MAX}
               autoComplete="off"
-              placeholder={t('bots.handToBot.goalPlaceholder', 'e.g. get it merged by Friday')}
+              placeholder={t('bots.handToBot.goalPlaceholder', 'e.g. summarize the latest changes')}
               onChange={(event) => setGoal(event.target.value)}
             />
           </div>

@@ -28,7 +28,11 @@ export function metricName(metric: string, locale: string) {
       ? 'zh-Hant'
       : 'zh-Hans'
     : locale.split('-')[0]
-  return metricNames.get(code)?.[Math.max(0, languages.indexOf(language))] ?? metric
+  const label = metricNames.get(code)?.[Math.max(0, languages.indexOf(language))]
+  if (label || !code.includes('_')) {
+    return label ?? metric
+  }
+  return code.charAt(0).toUpperCase() + code.slice(1).replaceAll('_', ' ')
 }
 
 const cellSchema = lazyZodSchema(() =>

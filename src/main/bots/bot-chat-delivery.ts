@@ -55,6 +55,7 @@ export const deliver = async (
   const outcome = await sendAgentTurn({
     kind: 'structured-session',
     host: turnHost,
+    ...(typeof from === 'object' && from.kind === 'took-over' ? { admissionOnly: true } : {}),
     sessionId,
     callerKey: `bot-chat:${botId}`,
     turn: {

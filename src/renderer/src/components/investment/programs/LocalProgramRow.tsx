@@ -99,9 +99,9 @@ export function LocalProgramRow({
           }
         }}
       >
-        <div className="flex min-h-11 items-center gap-3 pr-4">
-          <CollapsibleTrigger variant="full-bleed-row" className="min-w-0 flex-1 justify-start">
-            <span className="flex min-w-0 items-center gap-2 px-4 py-1">
+        <div className="flex min-h-11 items-center gap-3 pr-(--rail-page-gutter) hover:bg-accent focus-within:bg-accent dark:hover:bg-accent/50">
+          <CollapsibleTrigger className="group flex min-w-0 flex-1 cursor-pointer items-center self-stretch text-left">
+            <span className="flex min-w-0 items-center gap-2 px-(--rail-page-gutter) py-3 text-sm font-medium">
               <ChevronRight className="size-3.5 shrink-0 text-muted-foreground group-data-[state=open]:rotate-90" />
               <span className={details ? 'wrap-anywhere' : 'truncate'}>{p.name}</span>
               {!details && p.mode && (
@@ -121,7 +121,7 @@ export function LocalProgramRow({
           </div>
         </div>
         <CollapsibleContent>
-          <div className="space-y-3 px-4 pb-4 @md:pl-10">
+          <div className="space-y-3 px-(--rail-page-gutter) pb-4 @md:pl-[calc(var(--rail-page-gutter)+1.5rem)]">
             <ProgramCommand p={p} />
             {p.next || p.last ? (
               <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">

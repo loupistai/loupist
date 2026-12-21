@@ -70,7 +70,7 @@ export function WorldToolbar({
   }
 
   return (
-    <div className="scrollbar-sleek max-h-[50%] shrink-0 space-y-2 overflow-auto px-3 pt-3 pb-1">
+    <div className="scrollbar-sleek max-h-[50%] shrink-0 space-y-2 overflow-auto px-3 pt-3 pb-1 @max-[50rem]:px-2 @max-[50rem]:pt-2">
       {state.community || state.focusEntity ? (
         <div
           aria-label={t('investment.worldCanvas.breadcrumbLabel', 'Graph navigation')}

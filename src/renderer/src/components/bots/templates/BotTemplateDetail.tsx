@@ -54,7 +54,7 @@ export function BotTemplateDetail({
     <div className="flex min-h-0 flex-1 flex-col">
       <div
         className={cn(
-          'flex shrink-0 flex-col gap-3 border-b border-transparent px-6 pt-6 pb-5',
+          'flex shrink-0 flex-col gap-2.5 border-b border-transparent px-6 pt-4 pb-3',
           scrolled && 'border-border'
         )}
       >
@@ -97,7 +97,7 @@ export function BotTemplateDetail({
         role="region"
         aria-label={t('bots.templates.aboutTemplate', 'About {{name}}', { name })}
         onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
-        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 pb-6 scrollbar-sleek"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 pb-8 scrollbar-sleek [&>*]:shrink-0"
       >
         <div className="rounded-lg border border-border bg-muted/40 p-3">
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

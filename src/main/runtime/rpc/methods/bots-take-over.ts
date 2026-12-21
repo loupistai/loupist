@@ -1,6 +1,7 @@
 // `bots.takeOver`: the owner handed a bot a workspace (Hand to bot…), which Orca already moved under
 // the bot's home. Orca tells the bot in its Home when the bot was just made for it, else in a new chat.
 // A turn the chat refuses is an error, so the owner's client puts the workspace back and can retry.
+import { getRuntimeDesktopSurface } from '../../construction/runtime-desktop-surface'
 import { OWNER_ACTS_FOR } from '../../../../shared/bots/bot-acts-for'
 import { botTakeOverKickoff, type BotTakeOver } from '../../../../shared/bots/bot-take-over'
 import { tookOverLabel, type TookOverNotice } from '../../../../shared/native-chat/took-over-notice'
@@ -64,7 +65,14 @@ export const BOT_TAKE_OVER_METHOD = defineMethod({
         await (
           await requireStructuredHost(runtime)
         )
-          .setUserConversationName(sessionId, tookOverLabel(takeOver.workspace.name), 'rename')
+          .setUserConversationName(
+            sessionId,
+            tookOverLabel(
+              takeOver.workspace.name,
+              getRuntimeDesktopSurface().translateNotification
+            ),
+            'rename'
+          )
           .catch((error: unknown) => console.warn('[bots] could not name a hand-over chat', error))
         chatThatTookIt(
           await chats.sendToSession(bot.id, sessionId, text, undefined, tookOver(false))

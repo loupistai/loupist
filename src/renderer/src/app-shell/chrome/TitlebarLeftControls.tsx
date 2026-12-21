@@ -143,6 +143,7 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
     leftTitlebarChromeLayout,
     isFullScreen,
     showSidebar,
+    sidebarOpen,
     showTitlebarAppName,
     activeView
   } = layout
@@ -255,8 +256,9 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
       </div>
       {/* Show shared workspace/page history wherever its shortcut is available. */}
       {shouldShowWorktreeHistoryControls(activeView) && !isTabWindow() && (
-        // Collapsed headers shrink-wrap, so ml-auto alone cannot leave a history-button gutter.
-        <div className="ml-auto mr-2 flex shrink-0 items-center pl-1">
+        <div
+          className={`mr-2 flex shrink-0 items-center pl-1${showSidebar && sidebarOpen ? ' ml-auto' : ''}`}
+        >
           <Tooltip>
             <TooltipTrigger asChild>
               <button

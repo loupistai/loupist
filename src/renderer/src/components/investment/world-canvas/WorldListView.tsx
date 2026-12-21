@@ -95,7 +95,9 @@ export function WorldListView({
                 ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant={authorityBadgeVariant(rank)}>{formatAuthorityLabel(rank, t)}</Badge>
+                <Badge variant={authorityBadgeVariant(rank, node.allCited)}>
+                  {formatAuthorityLabel(rank, t, node.allCited)}
+                </Badge>
                 {node.kind === 'supernode' ? (
                   <Badge variant="compactMuted">
                     {t('investment.worldCanvas.clusterCount', '{{count}} entities', {
@@ -157,8 +159,8 @@ export function WorldListView({
                         {t('investment.worldCanvas.contestedLabel', 'Contested')}
                       </Badge>
                     ) : null}
-                    <Badge variant={authorityBadgeVariant(rank)}>
-                      {formatAuthorityLabel(rank, t)}
+                    <Badge variant={authorityBadgeVariant(rank, edge.allCited)}>
+                      {formatAuthorityLabel(rank, t, edge.allCited)}
                     </Badge>
                   </span>
                 </button>

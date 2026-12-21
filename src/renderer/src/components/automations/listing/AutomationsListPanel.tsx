@@ -1,7 +1,6 @@
 import type { SetupTrustMismatch } from '../../../../../shared/worktree/create-types'
 import type { RuntimeEnvironmentSshBucket } from '../../../store/slices/ssh/runtime-environment-ssh'
 import React, { useRef } from 'react'
-import { cn } from '@/lib/class-names'
 import { RailPageBody, RAIL_PAGE_GUTTER_X, RailPageScroll } from '@/components/rail-page/RailPage'
 import { RailPageToolbar } from '@/components/rail-page/RailPageToolbar'
 import type { AutomationRun } from '../../../../../shared/automations/history/automation-run'
@@ -293,7 +292,13 @@ export function AutomationsListPanel(props: AutomationsListPanelProps): React.JS
   return (
     <>
       <RailPageToolbar
-        start={tabs}
+        start={
+          <>
+            {tabs}
+            {props.scopeControl}
+          </>
+        }
+        fadeOverflow
         className={AUTOMATIONS_FLUSH_TABS_CLASS}
         endRef={toolbarRef}
         end={
@@ -340,7 +345,6 @@ export function AutomationsListPanel(props: AutomationsListPanelProps): React.JS
         >
           {showTemplateWorkspace ? (
             <div className="flex w-full flex-col gap-6 px-(--rail-page-gutter) pt-3 pb-6">
-              {props.scopeControl}
               {emptyState.kind === 'all-hosts-empty' ? null : (
                 <AutomationListEmptyView
                   {...emptyStateInput}
@@ -349,23 +353,10 @@ export function AutomationsListPanel(props: AutomationsListPanelProps): React.JS
                 />
               )}
               <AutomationTemplateEmptyState onOpenCreate={openCreateDialog} />
-              {props.programs}
+              <div className="-mx-(--rail-page-gutter)">{props.programs}</div>
             </div>
           ) : (
             <>
-              {props.scopeControl ? (
-                <div className={cn(RAIL_PAGE_GUTTER_X, 'pt-3 pb-2')}>{props.scopeControl}</div>
-              ) : null}
-              {hasFilteredListItems && props.programs ? (
-                <div className={cn(RAIL_PAGE_GUTTER_X, 'flex items-center gap-2 pb-2 pt-3')}>
-                  <h3 className="text-base font-semibold text-foreground">
-                    {t('investment.programs.native', 'Agent automations')}
-                  </h3>
-                  <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-muted px-1.5 text-2xs font-medium tabular-nums text-muted-foreground">
-                    {props.sortedListItems.length}
-                  </span>
-                </div>
-              ) : null}
               <AutomationsListTableContent
                 hasFilteredListItems={hasFilteredListItems}
                 hasPrograms={Boolean(props.programs)}
@@ -387,9 +378,7 @@ export function AutomationsListPanel(props: AutomationsListPanelProps): React.JS
                 requestExternalAction={props.requestExternalAction}
                 onRecoverHost={(action) => onRecoverHost(action)}
               />
-              {props.programs ? (
-                <div className={cn(RAIL_PAGE_GUTTER_X, 'py-6')}>{props.programs}</div>
-              ) : null}
+              {props.programs}
             </>
           )}
         </RailPageScroll>

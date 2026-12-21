@@ -28,12 +28,12 @@ export function automationCadenceLabel(
   }
   // A wait stores a schedule no Orca reaches: it reads "Once", then any events it waits for.
   if (automation.once && !hasAutomationSchedule(automation)) {
-    return [t('automations.once', 'Once'), botAutomationWhen(automation)]
+    return [t('automations.once', 'Once'), botAutomationWhen(automation, t, intlLocale)]
       .filter(Boolean)
       .join(' · ')
   }
   return automation.bot
-    ? botAutomationWhen(automation)
+    ? botAutomationWhen(automation, t, intlLocale)
     : formatUiAutomationSchedule(automation.rrule, t, intlLocale)
 }
 

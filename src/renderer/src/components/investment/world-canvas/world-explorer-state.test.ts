@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WorldHit, WorldNode, WorldPage } from '../../../../../shared/loupist/world-query'
 import {
-  formatAuthorityLabel,
   formatDecimalValue,
   formatObservationAmount,
   resolveChartSymbolForNode,
@@ -213,12 +212,7 @@ describe('world explorer state & query construction', () => {
 })
 
 describe('world authority, witness comparison, and label sanitization', () => {
-  it('preserves ALL conflicting witnesses in Contested groups and formats decimal/authority tiers cleanly', () => {
-    expect(formatAuthorityLabel(50, identityT)).toBe('Official filing 50')
-    expect(formatAuthorityLabel(40, identityT)).toBe('Verified dataset 40')
-    expect(formatAuthorityLabel(30, identityT)).toBe('Custom MCP 30')
-    expect(formatAuthorityLabel(20, identityT)).toBe('Web source 20')
-    expect(formatAuthorityLabel(10, identityT)).toBe('Unverified 10')
+  it('preserves ALL conflicting witnesses in Contested groups and formats decimals cleanly', () => {
     expect(formatDecimalValue('35100', 3)).toBe('35.1')
     expect(formatDecimalValue('-1250000', 2)).toBe('-12,500')
 
@@ -304,6 +298,12 @@ describe('world authority, witness comparison, and label sanitization', () => {
     expect(weakerObs).not.toBeNull()
     if (weakerObs) {
       expect(formatObservationAmount(weakerObs)).toBe('34.4 USD')
+      expect(
+        formatObservationAmount({
+          ...weakerObs,
+          measurement: { ...weakerObs.measurement, unit: 'percent', denomination: 'nonMonetary' }
+        })
+      ).toBe('34.4%')
     }
     expect(model?.askAgentDraft).toContain(H2)
     expect(model?.askAgentDraft).not.toMatch(

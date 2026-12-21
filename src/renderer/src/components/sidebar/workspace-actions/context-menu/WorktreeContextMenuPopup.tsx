@@ -32,6 +32,7 @@ import {
   WorktreeProjectGroupSubMenu
 } from './WorktreeContextMenuSubMenus'
 import { shouldRevealWorktreeDeveloperMenu } from './worktree-context-menu-policy'
+import { WorktreeRemoveParentMenuItem } from './WorktreeRemoveParentMenuItem'
 import { WorktreeHandToBotMenuItem } from '@/components/bots/hand-to-bot/WorktreeHandToBotMenuItem'
 import {
   shouldShowWorktreeContextMenuDeleteShortcut,
@@ -219,7 +220,17 @@ export function WorktreeContextMenuPopup({
             />
           )}
           {!isMultiContext && (
-            <WorktreeHandToBotMenuItem worktree={worktree} disabled={isDeleting} />
+            <>
+              <WorktreeHandToBotMenuItem worktree={worktree} disabled={isDeleting} />
+              {model.hasParentLink && (
+                <WorktreeRemoveParentMenuItem
+                  botOnly
+                  worktree={worktree}
+                  onSelect={model.handleRemoveParentLink}
+                  disabled={isDeleting}
+                />
+              )}
+            </>
           )}
           {!isMultiContext && (
             <>

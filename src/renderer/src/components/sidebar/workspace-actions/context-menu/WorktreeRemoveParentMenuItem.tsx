@@ -19,12 +19,14 @@ const NO_FOLDERS: readonly FolderWorkspace[] = []
 export function WorktreeRemoveParentMenuItem({
   worktree,
   onSelect,
+  botOnly = false,
   disabled
 }: {
   worktree: Pick<Worktree, 'id' | 'hostId' | 'botOwner'>
   onSelect: () => void
   disabled: boolean
-}): React.JSX.Element {
+  botOnly?: boolean
+}): React.JSX.Element | null {
   const t = useTranslate()
   // With bots off, the home is an ordinary folder and the workspace already shows in its project.
   const botsEnabled = useBotsEnabled()
@@ -44,6 +46,9 @@ export function WorktreeRemoveParentMenuItem({
         {t('bots.workspaces.moveToProject', 'Move to Project')}
       </DropdownMenuItem>
     )
+  }
+  if (botOnly) {
+    return null
   }
   return (
     <DropdownMenuItem onSelect={onSelect} disabled={disabled}>

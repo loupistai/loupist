@@ -53,7 +53,7 @@ export function WitnessActions({
       {hit.canReview && (
         <>
           <Badge variant="compactOutline">
-            {t('investment.worldCanvas.legacyPrivate', 'Legacy · hidden from chats')}
+            {t('investment.worldCanvas.legacyPrivate', 'Private · hidden from chats')}
           </Badge>
           {onPromote && !hit.historical && (
             <Button

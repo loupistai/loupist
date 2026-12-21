@@ -42,6 +42,7 @@ import {
 } from '../native-chat/agent-session-wire/host/testing/structured-agent-session-host-test-data.test-fixture'
 import { newHomeChatOf } from '../runtime/rpc/methods/bots-caller-home'
 import { listBotChats } from '../runtime/rpc/methods/bots-chats'
+import { deliver } from './bot-chat-delivery'
 import { botChatSessions } from './bot-chat-session'
 import { saveBotHomeChange, type BotStore } from './bot-controller-store'
 import { localBotHomeFilesystem } from './bot-home'
@@ -78,6 +79,18 @@ describe('a Home Chat for each person', () => {
       rmSync(botsRoot, { recursive: true, force: true })
       botsRoot = undefined
     }
+  })
+
+  it('commits the workspace handoff while the provider is still starting', async () => {
+    rig = await createQueuedMessageTestRig({ starting: true })
+    const { outcome } = await deliver(rig.host, rig.host, 'bot-1', HOST_TEST_SESSION, 'Take over', {
+      kind: 'took-over',
+      tookOver: { workspace: 'Orchard' }
+    })
+    if (outcome.kind !== 'sent') {
+      throw new Error('handoff was not admitted')
+    }
+    expect((await rig.submission(outcome.clientMessageId))?.dispatchState).toBe('pending')
   })
 
   /** `aliceHomeName`: what an older build saved on Alice's Home; null for none, as this one saves.

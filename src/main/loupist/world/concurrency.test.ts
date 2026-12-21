@@ -4,6 +4,7 @@ import {
   getActiveRpcAgentSessionId,
   runWithActiveRpcCaller
 } from '../../runtime/rpc/callers/active-call'
+import { worldAssetAliases } from '../../../shared/asset-catalog'
 import { fixture, nativeTest, openStorage } from '../cold-profile.test-fixture'
 import { requireThat } from '../contract'
 import { importQueue } from '../knowledge/ingest'
@@ -209,6 +210,43 @@ nativeTest(
           )
         })
       ).rejects.toThrow()
+    } finally {
+      await close()
+    }
+  }
+)
+
+nativeTest(
+  'withdraws watchlist aliases from a warm desktop graph without changing saved claims',
+  async () => {
+    const { prepare, start, scope, close } = fixture()
+    try {
+      await prepare()
+      const ctx = start()
+      await authorized(ctx, { scope, purpose: 'editor' }, ctx.signal)
+      for (const name of ['Aster', 'AST']) {
+        await editWorld(ctx, fact(name), true, { desktop: true, chat: false })
+      }
+      const read = async (workspaceAliases: string[][]) => {
+        const request = { mode: 'neighborhood' as const, workspaceAliases }
+        const { page } = await authorized(
+          ctx,
+          { scope, purpose: 'graph', retrieval: { desktop: true, request } },
+          ctx.signal
+        )
+        return page!
+      }
+      const aliases = worldAssetAliases([
+        {
+          id: '1',
+          status: 'manual',
+          asset: { name: 'Aster', ticker: 'AST', market: 'X', currency: 'USD' }
+        }
+      ])
+      const joined = await read(aliases)
+      expect(joined.entityCount).toBe(2)
+      expect(joined.hits.map((hit) => hit.from).sort()).toEqual(['AST', 'Aster'])
+      expect((await read([])).entityCount).toBe(3)
     } finally {
       await close()
     }

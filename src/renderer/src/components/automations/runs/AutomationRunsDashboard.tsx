@@ -125,7 +125,13 @@ export function AutomationRunsDashboard({
   return (
     <>
       <RailPageToolbar
-        start={tabs}
+        start={
+          <>
+            {tabs}
+            {scopeControl}
+          </>
+        }
+        fadeOverflow
         className={AUTOMATIONS_FLUSH_TABS_CLASS}
         end={
           <>
@@ -209,7 +215,6 @@ export function AutomationRunsDashboard({
       />
       <RailPageNotice>{notice}</RailPageNotice>
       <RailPageBody>
-        {scopeControl ? <div className={cn('pt-3', RAIL_PAGE_GUTTER_X)}>{scopeControl}</div> : null}
         <div
           className={cn('my-3 grid shrink-0 grid-cols-2 gap-2 md:grid-cols-4', RAIL_PAGE_GUTTER_X)}
         >

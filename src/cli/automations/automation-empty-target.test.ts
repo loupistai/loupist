@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { normalizeCommandPositionals, parseArgs } from '../arguments/args'
 import { AUTOMATION_COMMAND_SPECS } from '../specs/automations'
 import { RuntimeClient } from '../runtime/client'
@@ -27,4 +27,21 @@ describe('automations target flags: an explicit empty selector must fail', () =>
       'Missing value for --repo'
     )
   })
+})
+
+it('resolves a bare automation workspace name to the matching folder key', async () => {
+  const client = new RuntimeClient('/unused', undefined, null, null, 'orca')
+  vi.spyOn(client, 'call').mockResolvedValue({
+    id: 'req',
+    ok: true,
+    _meta: { runtimeId: 'host' },
+    result: { worktree: { id: 'folder:orchard' } }
+  })
+  expect(
+    await getExplicitTarget(
+      parseFlags(['automations', 'create', '--workspace', 'Orchard']),
+      '/unused',
+      client
+    )
+  ).toEqual({ workspace: 'folder:orchard' })
 })

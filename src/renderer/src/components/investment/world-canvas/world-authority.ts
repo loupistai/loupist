@@ -26,7 +26,8 @@ export function highestAuthorityRank(ranks: readonly AuthorityRank[]): Authority
 
 /** Maps a stored authority tier number to a Badge variant. */
 export function authorityBadgeVariant(
-  rank: AuthorityRank
+  rank: AuthorityRank,
+  cited = false
 ): 'success' | 'secondary' | 'outline' | 'compactOutline' | 'compactMuted' | 'warning' {
   switch (rank) {
     case 50:
@@ -40,25 +41,27 @@ export function authorityBadgeVariant(
     case 15:
       return 'compactMuted'
     case 10:
-      return 'warning'
+      return cited ? 'compactMuted' : 'warning'
   }
 }
 
-/** Human-readable investor label and numeric tier for an authority rank. */
-export function formatAuthorityLabel(rank: AuthorityRank, t: Translate): string {
+/** A link identifies a citation without elevating its stored authority. */
+export function formatAuthorityLabel(rank: AuthorityRank, t: Translate, cited = false): string {
   switch (rank) {
     case 50:
-      return t('investment.worldCanvas.authority50', 'Official filing 50')
+      return t('investment.worldCanvas.authority50', 'Official filing')
     case 40:
-      return t('investment.worldCanvas.authority40', 'Verified dataset 40')
+      return t('investment.worldCanvas.authority40', 'Verified dataset')
     case 30:
-      return t('investment.worldCanvas.authority30', 'Custom MCP 30')
+      return t('investment.worldCanvas.authority30', 'Custom MCP')
     case 20:
-      return t('investment.worldCanvas.authority20', 'Web source 20')
+      return t('investment.worldCanvas.authority20', 'Web source')
     case 15:
-      return t('investment.worldCanvas.authority15', 'Low secondary 15')
+      return t('investment.worldCanvas.authority15', 'Low secondary')
     case 10:
-      return t('investment.worldCanvas.authority10', 'Unverified 10')
+      return cited
+        ? t('investment.worldCanvas.citedSource', 'Cited source')
+        : t('investment.worldCanvas.authority10', 'Unverified')
   }
 }
 
@@ -66,17 +69,17 @@ export function formatAuthorityLabel(rank: AuthorityRank, t: Translate): string 
 export function formatCompactAuthority(rank: AuthorityRank, t: Translate): string {
   switch (rank) {
     case 50:
-      return t('investment.worldCanvas.authorityShort50', 'Filing 50')
+      return t('investment.worldCanvas.authorityShort50', 'Filing')
     case 40:
-      return t('investment.worldCanvas.authorityShort40', 'Verified 40')
+      return t('investment.worldCanvas.authorityShort40', 'Verified')
     case 30:
-      return t('investment.worldCanvas.authorityShort30', 'MCP 30')
+      return t('investment.worldCanvas.authorityShort30', 'MCP')
     case 20:
-      return t('investment.worldCanvas.authorityShort20', 'Web 20')
+      return t('investment.worldCanvas.authorityShort20', 'Web')
     case 15:
-      return t('investment.worldCanvas.authorityShort15', 'Low 15')
+      return t('investment.worldCanvas.authorityShort15', 'Low')
     case 10:
-      return t('investment.worldCanvas.authorityShort10', 'Unverified 10')
+      return t('investment.worldCanvas.authorityShort10', 'Unverified')
   }
 }
 
@@ -142,6 +145,9 @@ export function formatObservationAmount(observation: NonNullable<WorldHit['obser
   const { denomination, unit } = observation.measurement
   if (typeof denomination === 'object' && denomination.currency) {
     return `${num} ${denomination.currency}`
+  }
+  if (unit === 'percent' || unit === '%') {
+    return `${num}%`
   }
   return unit && unit !== 'money' ? `${num} ${unit}` : num
 }

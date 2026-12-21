@@ -8,10 +8,12 @@ import type { ProcessingCommand, ProcessingSnapshot } from '../processing/settin
 import type { Review } from './proposal'
 import { execute } from './journal'
 
+export type RetrievalRequest = WorldQuery & { workspaceAliases?: string[][] }
+
 export type JournalOperation =
   | { kind: 'manifest' }
   | { kind: 'transition'; review: string }
-  | { kind: 'query'; request: WorldQuery; desktop: boolean; chat?: boolean }
+  | { kind: 'query'; request: RetrievalRequest; desktop: boolean; chat?: boolean }
   | { kind: 'receipt'; request: string }
   | {
       kind: 'deduplicate'
@@ -70,7 +72,7 @@ export type AuthorCommand = { scope: GraphDestination } & (
       passive?: true
       initialize?: true
       transition?: 'inspect' | { review: string }
-      retrieval?: { request: WorldQuery; desktop: boolean; chat?: boolean }
+      retrieval?: { request: RetrievalRequest; desktop: boolean; chat?: boolean }
       structured?: {
         input: StructuredInput
         review?: string

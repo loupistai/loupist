@@ -149,7 +149,7 @@ function InspectorDetail({
     <aside
       data-world-inspector={viewModel.id}
       aria-label={t('investment.worldCanvas.inspectorTitle', 'Citation & authority inspector')}
-      className="scrollbar-sleek absolute inset-y-0 right-0 z-10 w-[min(100%,23rem)] shrink-0 space-y-3 overflow-y-auto border-l bg-card px-4 pb-4 text-xs text-card-foreground @min-[50rem]/world:static"
+      className="scrollbar-sleek absolute inset-y-0 right-0 z-10 w-[min(100%,25rem)] shadow-floating @min-[50rem]/world:shadow-none shrink-0 space-y-3 overflow-y-auto border-l bg-card px-4 pb-4 text-xs text-card-foreground @min-[50rem]/world:static"
     >
       <WorldInspectorUndoBanner
         item={lastDeleted}
@@ -184,14 +184,14 @@ function InspectorDetail({
           {viewModel.authorityRanks.map((rank) => (
             <Badge
               key={rank}
-              variant={authorityBadgeVariant(rank)}
+              variant={authorityBadgeVariant(rank, viewModel.allCited)}
               title={
                 rank === viewModel.highestRank
                   ? t('investment.worldCanvas.authorityHeading', 'Highest source authority')
                   : undefined
               }
             >
-              {formatAuthorityLabel(rank, t)}
+              {formatAuthorityLabel(rank, t, viewModel.allCited)}
             </Badge>
           ))}
           {viewModel.contestedCount > 0 ? (

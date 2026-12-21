@@ -28,6 +28,7 @@ import {
 } from './structured-agent-session-command-entry'
 import type { NativeChatBlock } from '../../native-chat/native-chat-types'
 import { isQuietAssistantRow, rootAssistantProse } from './structured-agent-session-assistant-prose'
+import type { CopyTranslate } from '../../i18n/english-translate'
 import { tookOverPrompt } from '../../native-chat/took-over-notice'
 import { BOT_CREATED_STATUS_LABEL } from '../../bot-created-kickoff'
 import { stripQuietBotMarker } from '../../bot-quiet-result'
@@ -193,7 +194,8 @@ function messageProse(blocks: readonly NativeChatBlock[]): string {
 
 /** Root user prompts only; child prompts share this journal but must not become the session preview. */
 export function latestStructuredAgentSessionPrompt(
-  items: readonly AgentJournalRenderItem[]
+  items: readonly AgentJournalRenderItem[],
+  t?: CopyTranslate
 ): string {
   const item = latestStructuredAgentSessionUserItem(items)
   const body = item?.body
@@ -207,7 +209,7 @@ export function latestStructuredAgentSessionPrompt(
   const agyUser = antigravityUserDisplayText(item)
   return agyUser !== undefined
     ? (agyUser ?? '')
-    : (tookOverPrompt(body) ?? messageProse(connectorMessageShownBlocks(body)))
+    : (tookOverPrompt(body, t) ?? messageProse(connectorMessageShownBlocks(body)))
 }
 
 export function latestStructuredAgentSessionUserItem(

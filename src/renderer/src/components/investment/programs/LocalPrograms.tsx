@@ -72,16 +72,16 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
         <section
           ref={section}
           data-local-programs=""
-          className="@container overflow-hidden rounded-xl border border-border bg-card text-card-foreground"
+          className="@container mt-3 overflow-hidden border-y border-border bg-background text-foreground"
         >
           <Collapsible
             open={open}
             onOpenChange={(next) => setCollapsedFor(next ? undefined : context)}
           >
-            <div className="flex items-center justify-between gap-2 pr-3">
+            <div className="flex items-center justify-between gap-2 pr-(--rail-page-gutter)">
               <h3 className="min-w-0 flex-1">
                 <CollapsibleTrigger variant="full-bleed-row" className="justify-start">
-                  <span className="flex min-w-0 items-center gap-2 px-4 py-1">
+                  <span className="flex min-w-0 items-center gap-2 px-(--rail-page-gutter) py-1">
                     <ChevronRight className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-90" />
                     <span className="font-semibold">
                       {t('investment.programs.title', 'My code')}
@@ -119,7 +119,10 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
             <CollapsibleContent>
               <div className="border-t border-border/60">
                 {linked && link.id && !selected && !activeGroup?.failed ? (
-                  <p role="status" className="px-4 py-2 text-xs text-muted-foreground">
+                  <p
+                    role="status"
+                    className="px-(--rail-page-gutter) py-2 text-xs text-muted-foreground"
+                  >
                     {t(
                       'investment.programs.missing',
                       'This program is no longer registered in this workspace.'
@@ -127,7 +130,7 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
                   </p>
                 ) : null}
                 {showEmptyRow ? (
-                  <div className="flex flex-wrap items-center gap-2 px-4 py-3.5 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-2 px-(--rail-page-gutter) py-3.5 text-xs text-muted-foreground">
                     {activeWorkspaceName ? (
                       <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 font-medium text-foreground">
                         <Folder className="size-3 shrink-0 text-muted-foreground" />
@@ -156,7 +159,7 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
                       return (
                         <div key={group.workspace} className="min-w-0 divide-y divide-border/60">
                           {showWorkspaceHeader ? (
-                            <div className="flex items-center gap-1.5 bg-muted/30 px-4 py-1.5 text-2xs font-medium text-muted-foreground">
+                            <div className="flex items-center gap-1.5 bg-muted/30 px-(--rail-page-gutter) py-1.5 text-2xs font-medium text-muted-foreground">
                               <Folder className="size-3 shrink-0" />
                               <span className="truncate">{workspaceName}</span>
                             </div>
@@ -164,7 +167,7 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
                           {group.failed ? (
                             <p
                               role="alert"
-                              className="flex items-center gap-2 px-4 py-3 text-xs text-destructive"
+                              className="flex items-center gap-2 px-(--rail-page-gutter) py-3 text-xs text-destructive"
                             >
                               {t('investment.programs.linkFailed', 'Could not load programs.')}
                               {group.retry && (

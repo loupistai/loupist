@@ -1,4 +1,6 @@
-import type { WorldQuery } from '../../../shared/loupist/world-query'
+import { worldAssetAliases } from '../../../shared/asset-catalog'
+import { runInvestmentRequest } from '../watchlist-control'
+import type { RetrievalRequest } from './operation'
 import type { WorldFact } from '../../../shared/world-editor'
 import type { WorldContext } from '../desktop-knowledge-graph'
 import { lifetime, notifyKnowledgeCommit } from './lifetime'
@@ -7,13 +9,36 @@ import { journalRequestId } from './structured'
 
 export async function readWorldPage(
   context: WorldContext,
-  retrieval: { desktop: boolean; request: WorldQuery; chat: boolean },
+  retrieval: { desktop: boolean; request: RetrievalRequest; chat: boolean },
   passive?: true
 ) {
   const { scope, signal } = context
+  const { configuration, visibility } = lifetime(scope.owner)
+  if (
+    retrieval.desktop &&
+    scope.kind === 'project' &&
+    !retrieval.request.asOf &&
+    !retrieval.request.validAt
+  ) {
+    context.check()
+    const entries = await runInvestmentRequest({
+      action: 'list',
+      selector: `id:${scope.workspace}`
+    }).then(
+      (result) => result.entries,
+      () => undefined
+    )
+    context.check()
+    configuration.signal.throwIfAborted()
+    if (entries?.length) {
+      retrieval = {
+        ...retrieval,
+        request: { ...retrieval.request, workspaceAliases: worldAssetAliases(entries) }
+      }
+    }
+  }
   const read = () =>
     authorized(context, { scope, purpose: 'graph', retrieval, ...(passive && { passive }) }, signal)
-  const { configuration, visibility } = lifetime(scope.owner)
   try {
     return (await read()).page
   } catch (error) {

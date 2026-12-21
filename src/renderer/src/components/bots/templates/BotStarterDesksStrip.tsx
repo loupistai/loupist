@@ -7,7 +7,6 @@ import { createBot } from '@/lib/bot-catalog'
 import { callBotRpc } from '@/lib/bot-hosts'
 import { callBotGroupRpc } from '@/lib/bot-group-rpc'
 import { refreshBotHostGroups } from '@/lib/bot-group-list'
-import { bindHorizontalWheelScroll } from '@/lib/horizontal-wheel-scroll'
 import { openCreatedBotGroup } from '../bot-create-open'
 import { botErrorMessage } from '../bot-presentation'
 import { useNewBotAgentMenu } from '../use-bot-agent-choices'
@@ -106,10 +105,7 @@ export function BotStarterDesksStrip({
       <h2 className="mb-2 text-xs font-medium text-muted-foreground">
         {t('bots.desk.title', 'Starter desks')}
       </h2>
-      <div
-        ref={bindHorizontalWheelScroll}
-        className="flex gap-2 overflow-x-auto pb-1 hover-scrollbar-x"
-      >
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2 pb-1">
         {LOUPIST_STARTER_DESKS.map((desk) => {
           const { name, line } = words(desk, t)
           return (
@@ -122,9 +118,9 @@ export function BotStarterDesksStrip({
                 pick(desk === picked ? undefined : desk)
                 setError(undefined)
               }}
-              className="h-auto w-56 items-start justify-start text-left whitespace-normal"
+              className="h-auto min-w-0 items-start justify-start text-left whitespace-normal"
             >
-              <span className="flex flex-col gap-1 py-1 [&:lang(ko)]:break-keep">
+              <span className="flex min-w-0 flex-col gap-1 py-1 wrap-anywhere break-keep">
                 <span className="flex items-center pl-1.5">
                   {desk.templateIds.map((id) => (
                     <BotTemplateMascot

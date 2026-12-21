@@ -20,11 +20,8 @@ export function AutomationsScopeBar({
   }
 
   return (
-    <div
-      data-automations-scope-bar=""
-      className={cn('flex flex-wrap items-center justify-between gap-2.5', className)}
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+    <div data-automations-scope-bar="" className={cn('ml-4 flex shrink-0 items-center', className)}>
+      <div className="flex items-center gap-2">
         <div
           role="group"
           aria-label={t('investment.automations.scopeLabel', 'Automation scope')}
@@ -36,8 +33,8 @@ export function AutomationsScopeBar({
             onClick={() => onSelectWorkspaceOnly(true)}
             className={
               scoped
-                ? 'rounded-sm bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-xs'
-                : 'rounded-sm px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground'
+                ? 'rounded-sm bg-background px-2 py-0.5 text-xs font-medium text-foreground shadow-xs'
+                : 'rounded-sm px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground'
             }
           >
             {t('investment.programs.here', 'This workspace')}
@@ -48,8 +45,8 @@ export function AutomationsScopeBar({
             onClick={() => onSelectWorkspaceOnly(false)}
             className={
               !scoped
-                ? 'rounded-sm bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-xs'
-                : 'rounded-sm px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground'
+                ? 'rounded-sm bg-background px-2 py-0.5 text-xs font-medium text-foreground shadow-xs'
+                : 'rounded-sm px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground'
             }
           >
             {t('investment.programs.all', 'All')}
@@ -59,7 +56,7 @@ export function AutomationsScopeBar({
         {scoped && scope.workspaceName ? (
           <span
             title={scope.workspaceName}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs text-muted-foreground"
+            className="inline-flex max-w-44 min-w-0 items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs text-muted-foreground"
           >
             <Folder className="size-3.5 shrink-0" />
             <span className="truncate font-medium text-foreground">{scope.workspaceName}</span>

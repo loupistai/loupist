@@ -121,8 +121,84 @@ fn conflicts(rows: &mut [Assertion]) -> Result<()> {
     Ok(())
 }
 
+// Display/search aliases only. They never change the asset or terms of a measurement.
+struct AliasGroups {
+    groups: Vec<Vec<String>>,
+    by_name: HashMap<String, usize>,
+}
+
+impl AliasGroups {
+    fn new(workspace: &[Vec<String>], facts: &Facts) -> Result<Self> {
+        let mut groups: Vec<Vec<String>> =
+            serde_json::from_str(include_str!("../../../data/world_aliases.v1.json"))
+                .map_err(|_| Error::Storage)?;
+        let mut by_name = HashMap::new();
+        for (i, names) in groups.iter().enumerate() {
+            for name in names {
+                by_name.insert(key(name), i);
+            }
+        }
+        for names in workspace {
+            let matches: HashSet<_> = names
+                .iter()
+                .filter_map(|name| by_name.get(&key(name)).copied())
+                .collect();
+            if matches.len() > 1 {
+                continue;
+            }
+            let n = matches.into_iter().next().unwrap_or_else(|| {
+                groups.push(vec![]);
+                groups.len() - 1
+            });
+            for name in names {
+                let norm = key(name);
+                by_name.entry(norm).or_insert_with(|| {
+                    groups[n].push(name.clone());
+                    n
+                });
+            }
+        }
+        // A conglomerate shorthand is only usable when the workspace identifies one member.
+        for (name, &group) in &by_name {
+            if !crate::identity_review::group_name(name) {
+                continue;
+            }
+            let mut anchored = false;
+            let mut ambiguous = false;
+            for raw in facts
+                .values()
+                .flat_map(|f| [&f.from, &f.to].into_iter().chain(&f.aliases))
+            {
+                let term = key(raw);
+                if term == *name {
+                    continue;
+                }
+                if by_name.get(&term) == Some(&group) {
+                    anchored = true;
+                } else if term.starts_with(name) {
+                    ambiguous = true;
+                    break;
+                }
+            }
+            if !anchored || ambiguous {
+                groups[group].retain(|alias| key(alias) != *name);
+            }
+        }
+        by_name.retain(|name, i| groups[*i].iter().any(|s| key(s) == *name));
+        Ok(Self { groups, by_name })
+    }
+
+    fn names(&self, name: &str) -> &[String] {
+        self.by_name
+            .get(&key(name))
+            .copied()
+            .map_or(&[], |i| &self.groups[i])
+    }
+}
+
 impl WorldCsr {
-    pub fn build(facts: Facts) -> Result<Self> {
+    pub fn build(mut facts: Facts, workspace: &[Vec<String>]) -> Result<Self> {
+        let groups = AliasGroups::new(workspace, &facts)?;
         let mut entities: Vec<Entity> = vec![];
         let mut ids = HashMap::new();
         let mut primary_ids = HashSet::new();
@@ -131,9 +207,26 @@ impl WorldCsr {
         let mut assertions = Vec::with_capacity(facts.len());
         let mut by_seq = HashMap::new();
         let mut assets = HashMap::new();
-        for f in facts.values() {
+        for f in facts.values_mut() {
             if let Some(o) = &f.observation {
                 let asset = &o.measurement.asset_id;
+                let mut extra = BTreeSet::new();
+                for name in std::iter::once(&f.from).chain(&f.aliases) {
+                    // A shared issuer name cannot add a sister listing's ticker to this figure.
+                    extra.extend(
+                        groups
+                            .names(name)
+                            .iter()
+                            .filter(|alias| !crate::ingest::starter_listing(alias))
+                            .cloned(),
+                    );
+                    extra.extend(crate::ingest::issuer_names(name).cloned());
+                }
+                extra.retain(|name| *name != f.from && !f.aliases.contains(name));
+                f.aliases.extend(extra);
+                if f.name_only && !groups.names(&f.from).is_empty() {
+                    continue;
+                }
                 for alias in std::iter::once(&f.from)
                     .chain(&f.aliases)
                     .filter(|a| *a != asset)
@@ -151,15 +244,20 @@ impl WorldCsr {
             let i = assertions.len();
             by_seq.insert(seq, i);
             let mut enroll = |name: &str, norm: String, asset: Option<&str>, aliases: &[String]| {
+                let group = groups.names(name);
+                let canonical = group.first().map_or(name, String::as_str);
                 let starter = if asset.is_none() && !assets.contains_key(&norm) {
-                    crate::ingest::starter_aliases(name)
+                    crate::ingest::starter_aliases(canonical)
                 } else {
                     None
                 };
                 let identity = asset
                     .or_else(|| assets.get(&norm).and_then(|a| a.as_deref()))
                     .or_else(|| starter.as_ref().map(|(id, _)| id.as_str()))
-                    .map_or_else(|| format!("label:{norm}"), |a| format!("asset:{a}"));
+                    .map_or_else(
+                        || format!("label:{}", key(canonical)),
+                        |a| format!("asset:{a}"),
+                    );
                 let n = *ids.entry(identity.clone()).or_insert_with(|| {
                     let id = digest(identity.as_bytes());
                     let n = entities.len();
@@ -167,7 +265,7 @@ impl WorldCsr {
                     lookup.insert(id.clone(), Some(n));
                     entities.push(Entity {
                         id,
-                        label: name.into(),
+                        label: canonical.into(),
                         aliases: vec![],
                         facts: vec![],
                         degree: 0,
@@ -176,7 +274,9 @@ impl WorldCsr {
                 });
                 // Keep a pre-import Inspector link usable when its label gains a unique asset.
                 if asset.is_none()
-                    && (assets.get(&norm).is_some_and(Option::is_some) || starter.is_some())
+                    && (assets.get(&norm).is_some_and(Option::is_some)
+                        || starter.is_some()
+                        || canonical != name)
                 {
                     redirects.push((digest(format!("label:{norm}").as_bytes()), n));
                 }
@@ -199,7 +299,13 @@ impl WorldCsr {
                     entities[n].aliases.iter().map(|s| key(s)).collect();
                 for raw in std::iter::once(name)
                     .chain(aliases.iter().map(String::as_str))
-                    .chain(starter_list.iter().map(String::as_str))
+                    .chain(
+                        starter_list
+                            .iter()
+                            .chain(group)
+                            .filter(|alias| !assets.contains_key(&key(alias)))
+                            .map(String::as_str),
+                    )
                 {
                     let alias = key(raw);
                     if seen_aliases.insert(alias.clone()) {
@@ -215,12 +321,15 @@ impl WorldCsr {
                 }
                 n
             };
+            let named = fact.name_only && !groups.names(&fact.from).is_empty();
+            let asset = fact
+                .observation
+                .as_ref()
+                .map(|o| o.measurement.asset_id.as_str());
             let from = enroll(
                 &fact.from,
                 key(&fact.from),
-                fact.observation
-                    .as_ref()
-                    .map(|o| o.measurement.asset_id.as_str()),
+                asset.filter(|_| !named),
                 &fact.aliases,
             );
             // Keep legacy amounts in cited hits without linking unrelated subjects through them.
@@ -229,10 +338,14 @@ impl WorldCsr {
             } else {
                 let target = key(&fact.to);
                 (!crate::ingest::metrics::quantity_label(&target)
-                    || assets.get(&target).is_some_and(Option::is_some))
+                    || assets.get(&target).is_some_and(Option::is_some)
+                    || !groups.names(&fact.to).is_empty())
                 .then(|| enroll(&fact.to, target, None, &[]))
                 .filter(|&n| n != from)
             };
+            if let Some(previous) = asset.filter(|_| named) {
+                redirects.push((digest(format!("asset:{previous}").as_bytes()), from));
+            }
             assertions.push(Assertion {
                 fact,
                 from,

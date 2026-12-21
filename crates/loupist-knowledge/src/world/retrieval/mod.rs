@@ -45,6 +45,8 @@ enum ViewMode {
 pub struct Request {
     #[serde(skip)]
     pub grant_epoch: String,
+    #[serde(default)]
+    workspace_aliases: Vec<Vec<String>>,
     mode: Mode,
     query: Option<String>,
     from: Option<String>,
@@ -122,6 +124,7 @@ struct Fact {
     identifiers: Option<Value>,
     excerpt: String,
     aliases: Vec<String>,
+    name_only: bool,
     observation: Option<ObservationRecord>,
     rank: AuthorityTier,
     origins: BTreeSet<Origin>,
@@ -150,6 +153,7 @@ impl Reader {
 #[derive(PartialEq)]
 struct Cut {
     grant_epoch: String,
+    workspace_aliases: Vec<Vec<String>>,
     principal: String,
     scope: String,
     destination: String,
@@ -195,8 +199,20 @@ impl Cache {
         live: &impl Fn() -> bool,
     ) -> Result<Value> {
         request.validate(generation)?;
+        if (!request.workspace_aliases.is_empty() && reader != Reader::Desktop)
+            || request.workspace_aliases.len() > 256
+            || request.workspace_aliases.iter().any(|group| {
+                group.len() > 12
+                    || group
+                        .iter()
+                        .any(|item| item.trim().is_empty() || item.len() > 2048)
+            })
+        {
+            return Err(Error::Invalid);
+        }
         let cut = Cut {
             grant_epoch: request.grant_epoch.clone(),
+            workspace_aliases: request.workspace_aliases.clone(),
             principal: session.principal.clone(),
             scope: session.scope.clone(),
             destination: destination.into(),
@@ -227,7 +243,7 @@ impl Cache {
                     Some(e) => e.index,
                     None => Index::new()?,
                 };
-                let graph = Arc::new(WorldCsr::build(facts)?);
+                let graph = Arc::new(WorldCsr::build(facts, &cut.workspace_aliases)?);
                 index.update(&graph)?;
                 Entry {
                     cut,
@@ -337,6 +353,7 @@ impl Cut {
             let mut raw_row = None;
             let mut identifiers = None;
             let mut aliases = Vec::new();
+            let mut name_only = false;
             let observation = if record.is_object() {
                 let obs: ObservationRecord = serde_json::from_value(record["observation"].clone())
                     .map_err(|_| Error::Storage)?;
@@ -351,6 +368,9 @@ impl Cut {
                     serde_json::from_value(subject["claim"].clone()).map_err(|_| Error::Storage)?;
                 if let Some(c) = &claim {
                     identifiers = c.identifiers(field(subject, "name")?);
+                    name_only = subject["reference"] == "source"
+                        && c.ticker.is_empty()
+                        && identifiers.is_none();
                     if !c.ticker.is_empty() {
                         aliases.push(c.ticker.clone());
                     }
@@ -437,6 +457,7 @@ impl Cut {
                         identifiers,
                         excerpt,
                         aliases,
+                        name_only,
                         observation,
                         checksum,
                     },

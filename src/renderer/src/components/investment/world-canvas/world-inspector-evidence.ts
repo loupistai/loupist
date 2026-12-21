@@ -151,7 +151,7 @@ function draftCitation(hit: WorldHit, t: Translate): string {
   if (fence(summary).length > 400) {
     return hit.revisionId
   }
-  return `[${hit.revisionId} · ${formatAuthorityLabel(hit.authorityRank, t)}] ${summary}`
+  return `[${hit.revisionId} · ${formatAuthorityLabel(hit.authorityRank, t, Boolean(hit.url))}] ${summary}`
 }
 
 export function buildAskAgentDraft(args: {
