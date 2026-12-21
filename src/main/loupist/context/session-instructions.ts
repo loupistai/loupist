@@ -30,6 +30,16 @@ export function researchRules(rules: string) {
 const knowledgeOff =
   'Knowledge is now OFF for this chat. Stay silent about Knowledge. Never check its status, read it, write to it or apply prior My Rules.'
 
+const chartCli =
+  'Read `loupist-chart` for Charts and `loupist-assets` for Watchlist. Bind live quotes to the exact row’s chartId.'
+
+function workspaceCli(knowledgeEnabled: boolean) {
+  return [
+    'Use the local `loupist` CLI in this workspace. For commands not described here, read the relevant guide with `loupist skills get <name>` in plain text. Use `--json` for workspace commands.',
+    `Use the built-in Loupist feature via the \`loupist\` CLI first for Charts (prices, OHLCV, indicators, Chart Scripts), Watchlist, Portfolio, ${knowledgeEnabled ? 'Knowledge, ' : ''}Automations and My code. Return clickable \`loupist:\` links that open the results inside Loupist. Do not substitute an external website, browser or app unless explicitly requested. You may fetch public data programmatically to populate a native view.`
+  ]
+}
+
 function cliInstructions(knowledgeEnabled: boolean): string[] {
   const links = [
     'chart/<encoded-id>[/<selection-uuid>]',
@@ -41,11 +51,10 @@ function cliInstructions(knowledgeEnabled: boolean): string[] {
     'programs/<uuid>'
   ]
   return [
-    'Use the local `loupist` CLI in this workspace. For commands not described here, read the relevant guide with `loupist skills get <name>` in plain text. Use `--json` for workspace commands.',
-    `Use the built-in Loupist feature via the \`loupist\` CLI first for Charts (prices, OHLCV, indicators, Chart Scripts), Watchlist, Portfolio, ${knowledgeEnabled ? 'Knowledge, ' : ''}Automations and My code. Return clickable \`loupist:\` links that open the results inside Loupist. Do not substitute an external website, browser or app unless explicitly requested. You may fetch public data programmatically to populate a native view.`,
+    ...workspaceCli(knowledgeEnabled),
     'Never assume portfolio or market values. Never fabricate bars, quotes, holdings or placeholder SEC contacts. If a source fails, disclose the gap.',
     'Never install host OS jobs (LaunchAgents, crontab, systemd timers or schtasks). Use Loupist Automations for requested schedules.',
-    'Read `loupist-chart` for Charts and `loupist-assets` for Watchlist. Bind live quotes to the exact row’s chartId.',
+    chartCli,
     'For backtests or parameter searches, read `loupist skills get rule-test` first.',
     'For live account sync read `loupist-portfolio` and `loupist-automation`. Keep accounts separate. Offer [My code](loupist:programs) for a program or connection when useful. Existing programs, APIs and tools remain usable. The user approves execution from the card. Use [Automations](loupist:automations) for recurring briefs.',
     'Use `loupist-execution` when a program needs an existing chat. For workspace MCP servers see `loupist-cli`.',
@@ -80,10 +89,24 @@ const botKnowledge = [
   'Never offer setup during automated runs.'
 ].join(' ')
 
+const botCli =
+  'Use the local loupist CLI with --json. Read guides on demand with loupist skills get <name> (loupist-chart, loupist-assets, loupist-portfolio, loupist-automation, rule-test before backtests). Never invent data or contacts.'
+
+/** Inline-only CLIs put arguments in shell history. Keep private rules in the snapshot. */
+export function loupistTerminalPointer(file: string, bot: boolean, enabled: boolean): string {
+  return [
+    bot ? botCli : [...workspaceCli(enabled), chartCli].join(' '),
+    !enabled && knowledgeOff,
+    `Before answering, read and follow the Loupist workspace instructions in this local file: ${file}`
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 export function loupistBotInstructions(options: { knowledgeEnabled: boolean }): string {
   return [
     '## Loupist investment surfaces',
-    'Use the local loupist CLI with --json. Read guides on demand with loupist skills get <name> (loupist-chart, loupist-assets, loupist-portfolio, loupist-automation, rule-test before backtests). Never invent data or contacts.',
+    botCli,
     'Use the linked project in private chats and rooms. Consult same-project bots read-only. Handle Watchlist, Portfolio and routine chart edits here. For room schedules, name the delivery chat and tell the owner to leave Loupist running. Handle Chart Script and My code drafts and debugging here. Delegate files, backtests or substantial parallel research to a worker in that project. Reuse a worker on that task. Never share data externally. Use only links returned by Loupist for the current selection. Omit worker links if the source changed during the task.',
     options.knowledgeEnabled ? botKnowledge : knowledgeOff
   ].join('\n')

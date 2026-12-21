@@ -1,4 +1,6 @@
 import type { PtySpawnOperationState, PtySpawnExecutionFacts } from './spawn-operation-state'
+import { resolveLocalWindowsAgentStartupShell } from '../../../../shared/shell/launch/windows-terminal-shell'
+import { resolveStartupShell } from '../../../../shared/agent-launch/startup/tui-agent-startup-shell'
 import {
   captureSavedResumeCleanup,
   chooseSavedResumeFreshLaunch,
@@ -48,6 +50,55 @@ export async function prepareSavedPtyResume(
     if (resumeSpawnRefusal(ctx.resumeAdmission)) {
       ctx.validateCodexResumeDispatch = undefined
       facts.suppressRefusedLaunch?.()
+      return
+    }
+    // Only the admitted physical start gets a snapshot. Keep it out of the saved launch recipe.
+    const { launchAgent, worktreeId } = args
+    const recorded = args.launchConfig?.agentCommand
+    const pane = facts.paneKey
+    const { command, env, shellOverride, envToDelete } = ctx.spawnOptions
+    if (
+      command &&
+      launchAgent &&
+      recorded &&
+      worktreeId &&
+      pane &&
+      !args.connectionId &&
+      ctx.codexSelectionTarget.runtime === 'host' &&
+      !ctx.expectedWslDistro &&
+      !ctx.spawnOptions.attachOnly &&
+      !args.env?.ORCA_AGENT_SESSION_ID &&
+      !args.env?.ORCA_STRUCTURED_SESSION
+    ) {
+      const shell = resolveLocalWindowsAgentStartupShell({
+        platform: process.platform,
+        isRemote: false,
+        terminalWindowsShell: shellOverride ?? ctx.deps.getSettings?.()?.terminalWindowsShell,
+        gitBashAvailable: ctx.gitBashAvailable
+      })
+      const launch = await import('../../../loupist/context/terminal-context')
+        .then(({ withTerminalContext }) =>
+          withTerminalContext({
+            agent: launchAgent,
+            command,
+            env,
+            envToDelete,
+            shell: resolveStartupShell(process.platform, shell),
+            recorded,
+            workspaceId: worktreeId,
+            pane,
+            daemon: ctx.isDaemonHostSpawn,
+            codexHome: ctx.spawnOptions.codexHomePathOverride?.value,
+            cwd: ctx.cwd
+          })
+        )
+        .catch(() => {
+          console.warn('[Loupist] Workspace instructions unavailable for this terminal.')
+          return null
+        })
+      if (launch) {
+        Object.assign(ctx.spawnOptions, launch)
+      }
     }
   }
 }

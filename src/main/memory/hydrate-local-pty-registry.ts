@@ -50,6 +50,10 @@ export const LOCAL_PTY_REGISTRY_GIT_ENUMERATION_CONCURRENCY = 4
 let hasHydrated = false
 let hydrationInFlight: Promise<void> | null = null
 
+export function isLocalPtyRegistryHydrated(): boolean {
+  return hasHydrated
+}
+
 export function hydrateLocalPtyRegistryAtBoot(
   store: HydrationStore,
   onHydratedPty?: (ptyId: string, worktreeId: string) => void

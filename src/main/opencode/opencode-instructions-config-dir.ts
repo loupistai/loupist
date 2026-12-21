@@ -3,7 +3,17 @@
 // a config folder of its own that links every entry of the user's and adds the instructions to the
 // global AGENTS.md (checked live on 2.0.16, a fresh-process reopen included).
 
-import { link, lstat, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  link,
+  lstat,
+  readFile,
+  readdir,
+  rmdir,
+  stat,
+  symlink,
+  unlink,
+  writeFile
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { hasReachedAppVersion } from '../../shared/app-lifecycle/identity/app-version'
 import { resolveOpenCodeConfigDirectory } from '../../shared/agent-launch/plugins/opencode/opencode-config-directory'
@@ -86,4 +96,20 @@ export async function writeOpenCodeInstructionsConfigDir(
       }
     })
   }
+}
+
+/** Removes a tree, unlinking links and junctions rather than descending into them (#1083). */
+export async function removeTreeKeepingLinkTargets(path: string): Promise<void> {
+  const stats = await lstat(path).catch(() => null)
+  if (!stats) {
+    return
+  }
+  if (stats.isSymbolicLink() || !stats.isDirectory()) {
+    await unlink(path).catch(() => undefined)
+    return
+  }
+  for (const name of await readdir(path).catch(() => [])) {
+    await removeTreeKeepingLinkTargets(join(path, name))
+  }
+  await rmdir(path).catch(() => undefined)
 }
