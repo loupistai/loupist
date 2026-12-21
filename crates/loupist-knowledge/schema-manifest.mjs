@@ -6,7 +6,8 @@ const db = new DatabaseSync(':memory:')
 db.exec('PRAGMA trusted_schema=OFF')
 const layouts = []
 for (let version = 1; version <= 6; version++) {
-  db.exec(readFileSync(new URL(`migrations/000${version}.sql`, import.meta.url), 'utf8'))
+  const sql = readFileSync(new URL(`migrations/000${version}.sql`, import.meta.url), 'utf8')
+  db.exec(sql.replaceAll('\r\n', '\n'))
   const rows = db
     .prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name')
     .all()

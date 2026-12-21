@@ -215,7 +215,8 @@ export function effectiveLaunchEnv(
       }
     }
   }
-  return withClaudeResumeFolderEnv(merged, launch.command, launch.shell)
+  // Git Bash uses POSIX quoting even when the account folder is a Windows path.
+  return withClaudeResumeFolderEnv(merged, launch.command, launch.shell, isAbsolute)
 }
 
 /** A skip unless the CLI meets `requirement`; agent-wide only when it's proven too old. */

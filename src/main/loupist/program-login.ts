@@ -2,13 +2,14 @@ import { app } from 'electron'
 import { createHash } from 'node:crypto'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
+import { PROGRAM_LOGIN_FLAG } from '../../shared/app-lifecycle/launch/background-open-argv'
 import { DEFAULT_LOCAL_ORCA_PROFILE_ID } from '../../shared/orca-profiles/orca-profiles'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { mainProcessState as state } from '../startup/main-process-state'
 import { isolatedDesktop } from '../startup/mac-local-build'
 import { isBackgroundLaunch } from '../window/activation/foreground-activation-policy'
 import { admitWork } from './updates/drain'
-import { PROGRAM_LOGIN_FLAG, programMode } from './program-mode'
+import { programMode } from './program-mode'
 import {
   createLoginEnrollment,
   loginMarker,

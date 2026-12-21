@@ -9,6 +9,7 @@ import {
   _resetSecretStoreForTests,
   setSecretStore
 } from '../../../shared/secure-storage/secret-store'
+import { ToolCredentialSealingError } from '../bot-tool-credential-envelope'
 import {
   botToolCredentialsFingerprint,
   botToolCredentialsPath,
@@ -481,7 +482,7 @@ describe('Orca signing in to a bot’s app', () => {
     })
     const waiting = new AbortController()
     await expect(refreshBotToolAccessToken(key, 'access-1', waiting.signal)).rejects.toThrow(
-      'key store unavailable'
+      ToolCredentialSealingError
     )
     expect(stored()?.record.tokens?.access_token).toBe('access-1')
   })
@@ -518,7 +519,7 @@ describe('Orca signing in to a bot’s app', () => {
         undefined,
         new Map([['cred-0003', { url: app.url, signIn: true as const }]])
       )
-    ).rejects.toThrow('key store unavailable')
+    ).rejects.toThrow(ToolCredentialSealingError)
     expect(await readBotToolServers(folder)).toEqual([])
     expect(readBotToolOAuth(folder, 'cred-0003')).toBeNull()
   })

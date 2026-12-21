@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
 import {
@@ -9,6 +9,7 @@ import {
   CLAUDE_USER_CONFIG_DIR_ENV
 } from '../../../shared/agent-accounts/claude/claude-profile-routing'
 import {
+  quoteStartupArg,
   tokenizeStartupCommand,
   type AgentStartupShell
 } from '../../../shared/agent-launch/startup/tui-agent-startup-shell'
@@ -30,9 +31,10 @@ const SECRET = 'postgres://app:hunter2@db/prod'
 const relay = { grant: async () => ({ origin: 'http://127.0.0.1:4100', token: TOKEN }) }
 let launcher = ''
 let isolatedClaudeDir = ''
+let userData = ''
 
 beforeEach(() => {
-  const userData = tempDir('mcp-terminal-user-data-')
+  userData = tempDir("mcp user's data-")
   isolatedClaudeDir = tempDir('mcp-terminal-claude-')
   launcher = join(tempDir('mcp-terminal-cli-'), 'loupist')
   writeFileSync(launcher, '#!/bin/sh\n')
@@ -52,6 +54,25 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+function expectClaudeConfig(
+  command: string | undefined,
+  expected: string,
+  shell: AgentStartupShell = 'posix'
+): string {
+  const parsed = tokenizeStartupCommand(command ?? '', shell)
+  if (!parsed.ok) {
+    throw new Error(parsed.error)
+  }
+  const prefix = '--mcp-config='
+  const configs = parsed.tokens.filter((arg) => arg.startsWith(prefix))
+  expect(configs).toHaveLength(1)
+  const file = configs[0].slice(prefix.length)
+  expect(dirname(file)).toBe(join(userData, 'mcp-terminal-launch'))
+  expect(basename(file)).toMatch(/^claude-[0-9a-f]+\.json$/)
+  expect(command).toBe(expected.replace('<config>', () => quoteStartupArg(configs[0], shell)))
+  return file
+}
 
 /** A signed-in URL server (relayed), a command server with a saved secret, and a plain URL server. */
 async function hostList(): Promise<string> {
@@ -187,14 +208,13 @@ describe('the host list in an agent terminal', () => {
     const input = launch('claude', 'claude --foo')
     const { command } = await withTerminalMcpServers(input, { relay, hostFolder })
 
-    const file = /--mcp-config=([^' ]+)/.exec(command ?? '')?.[1]
-    expect(file).toBeDefined()
+    const file = expectClaudeConfig(command, 'claude --foo <config>')
     expect(command).not.toContain(TOKEN)
     expect(command).not.toContain('hunter2')
     if (process.platform !== 'win32') {
-      expect(statSync(file!).mode & 0o777).toBe(0o600)
+      expect(statSync(file).mode & 0o777).toBe(0o600)
     }
-    const config = readFileSync(file!, 'utf8')
+    const config = readFileSync(file, 'utf8')
     expect(config).not.toContain(TOKEN)
     expect(config).not.toContain('hunter2')
     expect(JSON.parse(config).mcpServers).toEqual({
@@ -246,8 +266,8 @@ describe('the host list in an agent terminal', () => {
     ])
     const input = launch('claude', 'claude')
     const { command } = await withTerminalMcpServers(input, { relay, hostFolder: folder })
-    const file = /--mcp-config=([^' ]+)/.exec(command ?? '')?.[1]
-    const config = readFileSync(file!, 'utf8')
+    const file = expectClaudeConfig(command, 'claude <config>')
+    const config = readFileSync(file, 'utf8')
     expect(JSON.parse(config).mcpServers).toEqual({
       pg: {
         type: 'http',
@@ -368,40 +388,30 @@ describe('the host list in an agent terminal', () => {
     const hostFolder = await hostList()
     const input = launch('claude', "cd '/work/sub dir' && claude --resume sess-1 -- 'fix it'")
     const { command, pane } = await withTerminalMcpServers(input, { relay, hostFolder })
-    expect(command).toMatch(
-      /^cd '\/work\/sub dir' && claude --resume sess-1 '--mcp-config=[^']+' -- 'fix it'$/
+    const file = expectClaudeConfig(
+      command,
+      "cd '/work/sub dir' && claude --resume sess-1 <config> -- 'fix it'"
     )
     expect(pane?.fingerprint).toEqual(expect.any(String))
-    expect(pane?.launchFile).toMatch(/^claude-[0-9a-f]+\.json$/)
+    expect(pane?.launchFile).toBe(basename(file))
   })
 
   it('keeps the MCP config for a cmd draft with ! and for args the shell expands before --', async () => {
     const hostFolder = await hostList()
-    const cases: [AgentStartupShell, string, RegExp][] = [
-      [
-        'cmd',
-        'claude --prefill "Fix the bug!"',
-        /^claude --prefill "Fix the bug!" "--mcp-config=[^"]+"$/
-      ],
-      [
-        'posix',
-        "claude --add-dir $HOME -- 'hi'",
-        /^claude '--mcp-config=[^']+' --add-dir \$HOME -- 'hi'$/
-      ],
+    const cases: [AgentStartupShell, string, string][] = [
+      ['cmd', 'claude --prefill "Fix the bug!"', 'claude --prefill "Fix the bug!" <config>'],
+      ['posix', "claude --add-dir $HOME -- 'hi'", "claude <config> --add-dir $HOME -- 'hi'"],
       [
         'powershell',
         "& claude --add-dir $var '--' 'hi'",
-        /^& claude '--mcp-config=[^']+' --add-dir \$var '--' 'hi'$/
+        "& claude <config> --add-dir $var '--' 'hi'"
       ],
-      [
-        'cmd',
-        'claude --add-dir %VAR% -- "hi"',
-        /^claude "--mcp-config=[^"]+" --add-dir %VAR% -- "hi"$/
-      ]
+      ['cmd', 'claude --add-dir %VAR% -- "hi"', 'claude <config> --add-dir %VAR% -- "hi"']
     ]
     for (const [shell, command, expected] of cases) {
       const input = { ...launch('claude', command), shell }
-      expect((await withTerminalMcpServers(input, { relay, hostFolder })).command).toMatch(expected)
+      const result = await withTerminalMcpServers(input, { relay, hostFolder })
+      expectClaudeConfig(result.command, expected, shell)
     }
   })
 
@@ -425,7 +435,7 @@ describe('the host list in an agent terminal', () => {
     input.env = { PATH: '/usr/bin:/bin', CLAUDE_CONFIG_DIR: claudeDir }
 
     const { command } = await withTerminalMcpServers(input, { relay, hostFolder })
-    expect(command).toMatch(/^claude '--mcp-config=[^']+'$/)
+    expectClaudeConfig(command, 'claude <config>')
     await vi.waitFor(() => {
       expect(JSON.parse(readFileSync(cacheFile, 'utf8'))).toEqual({
         plain: { timestamp: 2 },
@@ -464,8 +474,10 @@ describe('the host list in an agent terminal', () => {
 
     // The owning folder's own `plain` wins, so only `keyed` is delivered and forgotten there.
     const owner = cachedFolder('plain')
-    expect(await resume(`CLAUDE_CONFIG_DIR='${owner.dir}'`)).toMatch(
-      /^cd '\/work' && CLAUDE_CONFIG_DIR='[^']+' claude '--resume' 's-1' '--mcp-config=[^']+'$/
+    const prefix = `CLAUDE_CONFIG_DIR=${quoteStartupArg(owner.dir, 'posix')}`
+    expectClaudeConfig(
+      await resume(prefix),
+      `cd '/work' && ${prefix} claude '--resume' 's-1' <config>`
     )
     await vi.waitFor(() => {
       expect(JSON.parse(readFileSync(owner.cache, 'utf8'))).toEqual({ plain: { timestamp: 2 } })

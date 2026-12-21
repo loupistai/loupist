@@ -20,6 +20,19 @@ pub struct Store {
 
 const VERSION: i64 = 6;
 const APPLICATION_ID: i64 = 0x41494531;
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001.sql")),
+    (2, include_str!("../migrations/0002.sql")),
+    (3, include_str!("../migrations/0003.sql")),
+    (4, include_str!("../migrations/0004.sql")),
+    (5, include_str!("../migrations/0005.sql")),
+    (6, include_str!("../migrations/0006.sql")),
+];
+
+fn execute_migration(db: &Connection, sql: &str) -> rusqlite::Result<()> {
+    // SQLite preserves DDL line endings in sqlite_schema, which we fingerprint verbatim.
+    db.execute_batch(&sql.replace("\r\n", "\n"))
+}
 
 fn header(db: &Connection) -> Result<(i64, i64)> {
     Ok((
@@ -117,16 +130,9 @@ impl Store {
             (APPLICATION_ID, newer) if newer > VERSION => return Err(Error::NewerData),
             _ => return Err(Error::Unsupported),
         }
-        for (next, sql) in [
-            (1, include_str!("../migrations/0001.sql")),
-            (2, include_str!("../migrations/0002.sql")),
-            (3, include_str!("../migrations/0003.sql")),
-            (4, include_str!("../migrations/0004.sql")),
-            (5, include_str!("../migrations/0005.sql")),
-            (6, include_str!("../migrations/0006.sql")),
-        ] {
+        for &(next, sql) in MIGRATIONS {
             if version < next {
-                tx.execute_batch(sql)?;
+                execute_migration(&tx, sql)?;
                 if header(&tx)? != (APPLICATION_ID, next) {
                     return Err(Error::Unsupported);
                 }
@@ -489,5 +495,18 @@ impl Session<'_> {
             ],
         )?;
         Ok(receipt)
+    }
+}
+
+#[test]
+fn crlf_migrations_match_every_schema_manifest_fingerprint() {
+    let db = Connection::open_in_memory().unwrap();
+    db.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    for &(version, sql) in MIGRATIONS {
+        let crlf = sql.lines().collect::<Vec<_>>().join("\r\n");
+        execute_migration(&db, &crlf).unwrap();
+        assert_eq!(header(&db).unwrap(), (APPLICATION_ID, version));
+        require_compatible(&db, (APPLICATION_ID, version)).unwrap();
     }
 }

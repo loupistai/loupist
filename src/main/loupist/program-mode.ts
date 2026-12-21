@@ -1,7 +1,5 @@
 import { admitWork, onRestartCheck, workInFlight } from './updates/drain'
 
-export const PROGRAM_LOGIN_FLAG = '--loupist-program-login'
-
 type Owner = {
   hasBackground(): boolean
   start?(): Promise<void>

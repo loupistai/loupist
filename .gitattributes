@@ -12,6 +12,9 @@
 *.html text eol=lf
 # The offline issuer pack is verified against a SHA-256 digest.
 /crates/loupist-knowledge/data/global_issuers.v1.json* linguist-generated=true text eol=lf
+# SQLite preserves DDL line endings in the schema fingerprint.
+/crates/loupist-knowledge/migrations/*.sql text eol=lf
+/crates/loupist-knowledge/schema-manifest.json text eol=lf
 # Bundled plugin trees are byte-hashed; CRLF checkout would break the pinned hash.
 /resources/plugins/** text eol=lf
 # Keep patch diffs stable; pnpm hashes them with LF normalization.

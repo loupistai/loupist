@@ -53,15 +53,20 @@ export const isClaudeLaunchWord = (word: string): boolean =>
 
 /** A word claudeResumeFolderPrefix puts before `claude`: the tokenizer expands no `~` or `$VAR`,
  *  so a user's own relative folder is left to the shell. */
-function isClaudeResumeFolderWord(word: string): boolean {
-  return word === SYSTEM_DEFAULT_WORD || word.startsWith(`${CLAUDE_CONFIG_DIR_ENV}=/`)
+function isClaudeResumeFolderWord(word: string, isAbsolute: (path: string) => boolean): boolean {
+  const prefix = `${CLAUDE_CONFIG_DIR_ENV}=`
+  return (
+    word === SYSTEM_DEFAULT_WORD ||
+    (word.startsWith(prefix) && isAbsolute(word.slice(prefix.length)))
+  )
 }
 
 /** `command`'s `claude` behind the claudeResumeFolderPrefix words right before it: those words,
  *  the token index they start at, and where `claude` starts in `command`. */
 export function claudeResumeFolderLaunch(
   command: string,
-  shell: AgentStartupShell
+  shell: AgentStartupShell,
+  isAbsolute = (path: string) => path.startsWith('/')
 ): { words: string[]; firstWordIndex: number; claudeStart: number } | null {
   if (
     !isPosixStartupShell(shell) ||
@@ -77,7 +82,7 @@ export function claudeResumeFolderLaunch(
   let start = index
   while (
     start > 0 &&
-    isClaudeResumeFolderWord(parsed.tokens[start - 1]) &&
+    isClaudeResumeFolderWord(parsed.tokens[start - 1], isAbsolute) &&
     !parsed.spans[start - 1].divergesFromShell &&
     !parsed.spans[start - 1].unquotedShellSyntax
   ) {
@@ -96,9 +101,10 @@ export function claudeResumeFolderLaunch(
 export function withClaudeResumeFolderEnv(
   env: Record<string, string>,
   command: string,
-  shell: AgentStartupShell
+  shell: AgentStartupShell,
+  isAbsolute?: (path: string) => boolean
 ): Record<string, string> {
-  const words = claudeResumeFolderLaunch(command, shell)?.words
+  const words = claudeResumeFolderLaunch(command, shell, isAbsolute)?.words
   if (!words) {
     return env
   }

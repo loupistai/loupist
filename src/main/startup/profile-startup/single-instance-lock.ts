@@ -1,4 +1,4 @@
-import { PROGRAM_LOGIN_FLAG } from '../../loupist/program-mode'
+import { PROGRAM_LOGIN_FLAG } from '../../../shared/app-lifecycle/launch/background-open-argv'
 import {
   PROFILE_STATE_DESKTOP_RECOVERY_FLAG,
   PROFILE_STATE_RECOVERY_FLAG
