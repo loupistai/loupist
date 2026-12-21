@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react'
+import { isWatchTicker } from '../../../../shared/watch-listing'
+import { WatchlistCustomFormPopover } from './WatchlistCustomFormPopover'
 import { LineChart, X } from 'lucide-react'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
@@ -22,6 +24,7 @@ export function WatchlistRow({
   prefs,
   busy,
   disabled,
+  onRename,
   onRemove
 }: {
   entry: WatchListItem
@@ -32,6 +35,7 @@ export function WatchlistRow({
   prefs: WatchlistViewPrefs
   busy: boolean
   disabled: boolean
+  onRename?: (name: string, ticker: string) => void
   onRemove: (id: string) => void
 }): React.JSX.Element {
   const t = useTranslate()
@@ -67,6 +71,7 @@ export function WatchlistRow({
     )
   }
 
+  const ticker = entry.asset.ticker ?? entry.asset.name.trim()
   const Listing = temporary ? 'div' : 'button'
   const openChartLabel = t('investment.openChartForAsset', 'Open chart')
   const removeLabel = t('investment.unwatch', 'Remove')
@@ -141,6 +146,15 @@ export function WatchlistRow({
               </TooltipContent>
             </Tooltip>
           )}
+          {onRename && entry.status === 'manual' && isWatchTicker(ticker) ? (
+            <WatchlistCustomFormPopover
+              disabled={disabled}
+              busy={busy}
+              initialQuery={entry.asset.name}
+              renameTicker={ticker}
+              onAddCustom={({ name }) => onRename(name, ticker)}
+            />
+          ) : null}
           <WatchCitationPopover
             model={destination}
             keepFocus={!temporary}

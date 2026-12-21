@@ -47,7 +47,7 @@ export type BotManagedToolProvider = {
     url: string,
     serverUrl: string,
     botId: string,
-    sessionId: string,
+    sessionId: string | undefined,
     credentialId: string
   ) => string
   bridgeGrant: (

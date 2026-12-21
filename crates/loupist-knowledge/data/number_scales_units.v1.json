@@ -72,6 +72,9 @@
     "percent": [
       "%",
       "percent",
+      "pct",
+      "percentage",
+      "퍼센트",
       "백분율",
       "パーセント",
       "百分比",
@@ -79,7 +82,16 @@
       "prozent",
       "pourcentage"
     ],
-    "shares": ["shares", "주", "株", "股", "acciones", "aktien", "actions"],
-    "per_share": ["per share", "주당", "一株当たり", "每股", "por acción", "je aktie", "par action"]
+    "shares": ["share", "shares", "주", "株", "股", "acciones", "aktien", "actions"],
+    "per_share": [
+      "per-share",
+      "per share",
+      "주당",
+      "一株当たり",
+      "每股",
+      "por acción",
+      "je aktie",
+      "par action"
+    ]
   }
 }

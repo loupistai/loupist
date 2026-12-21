@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { McpServerWorkspaces } from '../../../shared/mcp-servers/mcp-servers'
 import {
   changeHostEntries,
+  readHostEntries,
   entryById,
   storedView,
   nameTaken
@@ -16,7 +17,7 @@ import { newBotToolCredentialId } from '../../bots/bot-tool-credentials'
 import { managedTool } from '../../bots/bot-tool-extensions'
 import { listedBotOwnTools, type BotToolNewCredential } from '../../bots/bot-tools-file'
 import { addBotTool, botToolNameTaken, type BotToolsHome } from '../../bots/bot-tools-host'
-import { connection, connections } from './index'
+import { connection, connections, type Connection } from './index'
 import { RateLimit } from './limits'
 import { verify } from './server'
 import { VerificationError } from './types'
@@ -73,10 +74,37 @@ export function parseSetup(input: ManagedBotToolInput) {
   return { c, fields }
 }
 
+export function matchingReadAccount(
+  source: Connection,
+  previous: Record<string, string>,
+  next: ReturnType<typeof parseSetup>
+) {
+  if (
+    source.orders ||
+    source.oauth ||
+    source.app.kind === 'local' ||
+    next.c.orders ||
+    next.c.url !== source.url ||
+    next.c.environment !== source.environment
+  ) {
+    return false
+  }
+  const account = source.app.fields.find((field) => field.key.endsWith('_ACCOUNT'))?.key
+  if (account) {
+    return (
+      !!previous[account] &&
+      previous[account] === next.fields[account] &&
+      (source.app.id !== 'toss' || previous.TOSS_CLIENT_ID === next.fields.TOSS_CLIENT_ID)
+    )
+  }
+  return !source.app.orders
+}
+
 export async function registerProfile(
   input: ManagedBotToolInput,
   workspaces?: McpServerWorkspaces,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  rotation?: { expected: string; credential: string }
 ) {
   const { c, fields } = parseSetup(input)
   if (c.orders) {
@@ -101,24 +129,40 @@ export async function registerProfile(
     }
   }
   const folder = mcpHostListFolder()
-  const credential = `investment_profile_${newBotToolCredentialId()}`
+  const credential = rotation?.credential ?? `investment_profile_${newBotToolCredentialId()}`
   const name = c.app.id
   const server: BotToolServer = { name, url: c.url, credential, transport: 'http' }
   const entry: BotToolNewCredential = c.oauth
     ? { url: c.url, signIn: true }
     : { url: c.url, source: 'investment', headers: fields }
   let id: string = randomUUID()
+  let resetWorkspaces = false
+  let expected = rotation?.expected
+  if (input.replace && !rotation && (c.app.orders || c.app.auth === 'broker')) {
+    const old = (await readHostEntries(folder)).entries.find((e) => e.server.name === name)?.server
+    expected = old && 'url' in old ? old.credential : undefined
+    const saved = expected && (await readBotToolCredentialsReader(folder)).credential(expected)
+    resetWorkspaces =
+      !saved || saved.url !== c.url || !matchingReadAccount(c, saved.headers, { c, fields })
+  }
   await changeHostEntries(
     folder,
     (entries) => {
       signal?.throwIfAborted()
       const previous = entries.find((e) => e.server.name === name)
       if (input.replace) {
-        if (!previous || managedTool(previous.server)?.id !== name) {
+        if (
+          !previous ||
+          managedTool(previous.server)?.id !== name ||
+          (expected && (!('url' in previous.server) || previous.server.credential !== expected))
+        ) {
           throw new BotFailureError('toolGone')
         }
         id = previous.id
-        return entries.map((e) => (e === previous ? { ...e, server } : e))
+        const extras = resetWorkspaces
+          ? { ...previous.extras, workspaces: { later: false, on: [], off: [] } }
+          : previous.extras
+        return entries.map((e) => (e === previous ? { ...e, extras, server } : e))
       }
       if (previous) {
         throw nameTaken(name)
@@ -134,7 +178,8 @@ export async function addInvestmentApp(
   home: BotToolsHome,
   input: ManagedBotToolInput,
   desktop: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  review?: { credential: string; link?: string; current: () => boolean }
 ) {
   const { environment, orders, profileId } = input.options
   const name = input.id
@@ -186,6 +231,7 @@ export async function addInvestmentApp(
   const reader = await readBotToolCredentialsReader(folder)
   const saved = reader.credential(profile.credential)
   if (
+    (review && (review.credential !== profile.credential || !review.current() || orders)) ||
     !source ||
     source.app.id !== name ||
     source.orders ||
@@ -203,7 +249,15 @@ export async function addInvestmentApp(
   const server: BotToolServer = { name, url, credential, transport: 'http' }
   const link = { url, source: 'investment', headers: { profile: profile.credential } }
   await addBotTool(home, server, new Map([[credential, link]]), {
-    replaceIf: input.replace ? (previous) => managedTool(previous)?.id === name : undefined,
+    replaceIf: input.replace
+      ? (previous) =>
+          managedTool(previous)?.id === name &&
+          (!review ||
+            ('url' in previous &&
+              previous.credential === review.link &&
+              previous.url === source.url &&
+              review.current()))
+      : undefined,
     signal
   }).catch(credentialFailure)
   return (await listedBotOwnTools([server], home.folder))[0]!

@@ -36442,7 +36442,7 @@
       "connections": "Connexions d’investissement",
       "reuse": "Utilisez la connexion enregistrée dans les réglages. Retirer l’accès de ce bot conserve la connexion.",
       "saveBot": "Enregistrez la connexion pour la réutiliser. Les projets y auront accès une fois l’option activée dans les réglages.",
-      "replace": "Le remplacement déconnecte les bots liés. Reconnectez chaque bot pour rétablir l’accès.",
+      "replace": "Choisissez les bots dont vous renouvelez l’accès en lecture au même compte et environnement. Les autres seront déconnectés. Autorisez les ordres séparément.",
       "projectOrders": "Autorisez les ordres pour chaque bot séparément.",
       "projects": "Tous les espaces de projet auront un accès en lecture seule, modifiable dans les réglages.",
       "use": "Utiliser la connexion enregistrée",
@@ -36455,7 +36455,10 @@
         "buy": "Acheter",
         "sell": "Vendre",
         "details": "{{broker}} · {{account}}\n{{side}} {{quantity}} × {{symbol}}\nCours limite {{price}}\nMontant estimé {{notional}}"
-      }
+      },
+      "readAccess": "Accès en lecture",
+      "allExcept": "Tous les espaces de travail sauf {{names}}",
+      "selectedOnly": "Espaces sélectionnés · {{names}}"
     },
     "chart": {
       "syntheticData": "Données synthétiques",
@@ -36709,7 +36712,7 @@
       "less": "Afficher moins",
       "confirmAutoStart": "Autoriser ce code à démarrer à chaque lancement de Loupist ?",
       "autoStartRisk": "Loupist vérifie les fichiers approuvés avant le démarrage. Les dépendances importées peuvent changer. L’arrêt suspend les prochains lancements jusqu’à la reprise. Désactivez le démarrage automatique pour révoquer l’autorisation.",
-      "fileRequired": "Le démarrage automatique exige un exécutable de l’espace de travail ou un script Node ou Python lancé directement.",
+      "fileRequired": "Démarrez manuellement. Pour le démarrage automatique, utilisez un exécutable de l’espace de travail ou lancez directement un script avec des options compatibles.",
       "missingChart": "Ce graphique n’est plus enregistré dans l’espace de travail.",
       "noTargets": "Enregistrez un graphique ou créez un portefeuille pour le lier ici.",
       "linkError": "Impossible de charger les graphiques et les portefeuilles.",
@@ -37212,7 +37215,7 @@
       "sortSymbol": "Symbole boursier",
       "ticker": "Symbole boursier"
     },
-    "watchSearchPlaceholder": "Ajoutez une étiquette ou recherchez un FIGI exact en local…",
+    "watchSearchPlaceholder": "Chercher un titre enregistré par symbole ou FIGI, ou ajouter un libellé…",
     "portfolioView": {
       "connectGuide": "Importez des positions via la discussion, un CSV ou une connexion MCP en lecture seule.",
       "kpi": {
@@ -37287,7 +37290,7 @@
     "portfolioHeading": "Portefeuille",
     "watchCustomCurrencyPlaceholder": "Par ex. KRW",
     "watchCustomExchangePlaceholder": "Code du marché",
-    "watchLocalLookup": "Seul un FIGI exact permet de retrouver un actif enregistré sur cet appareil.",
+    "watchLocalLookup": "La recherche par symbole ou FIGI utilise les données locales.",
     "watchManualPlaceholder": "Ajoutez un symbole ou un nom comme étiquette…",
     "watchMissing": "Cet élément ne figure plus dans la liste de suivi.",
     "watchInvalidQuery": "Saisissez au maximum 256 caractères, sans caractères de contrôle ni de mise en forme invisibles.",

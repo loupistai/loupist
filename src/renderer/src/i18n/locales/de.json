@@ -35806,7 +35806,7 @@
       "connections": "Investmentverbindungen",
       "reuse": "Verwende die gespeicherte Verbindung aus den Einstellungen. Sie bleibt erhalten, wenn du den Zugriff dieses Bots entfernst.",
       "saveBot": "Speichere die Verbindung zur Wiederverwendung. Projekte erhalten erst Zugriff, wenn du ihn in den Einstellungen aktivierst.",
-      "replace": "Beim Ersetzen verlieren verknüpfte Bots den Zugriff. Verbinde jeden Bot erneut.",
+      "replace": "Wähle Bots aus, um den Lesezugriff für dasselbe Konto und dieselbe Umgebung zu erneuern. Andere Bots verlieren die Verbindung. Bestätige Orders separat.",
       "projectOrders": "Erlaube Orders für jeden Bot einzeln.",
       "projects": "Alle Projektarbeitsbereiche erhalten Lesezugriff. Das kannst du in den Einstellungen ändern.",
       "use": "Gespeicherte Verbindung nutzen",
@@ -35819,7 +35819,10 @@
         "buy": "Kaufen",
         "sell": "Verkaufen",
         "details": "{{broker}} · {{account}}\n{{side}} {{quantity}} × {{symbol}}\nLimitpreis {{price}}\nGeschätzter Gesamtwert {{notional}}"
-      }
+      },
+      "readAccess": "Lesezugriff",
+      "allExcept": "Alle Arbeitsbereiche außer {{names}}",
+      "selectedOnly": "Ausgewählte Arbeitsbereiche · {{names}}"
     },
     "chart": {
       "syntheticData": "Synthetische Daten",
@@ -36073,7 +36076,7 @@
       "less": "Weniger anzeigen",
       "confirmAutoStart": "Darf dieser Code bei jedem Start von Loupist ausgeführt werden?",
       "autoStartRisk": "Loupist prüft die freigegebenen Dateien vor dem Start. Importierte Abhängigkeiten können sich ändern. Mit „Stoppen“ pausierst du weitere Starts bis zur Fortsetzung. Deaktiviere den Autostart, um die Freigabe zu widerrufen.",
-      "fileRequired": "Der Autostart erfordert eine ausführbare Datei im Arbeitsbereich oder ein direkt aufgerufenes Node- oder Python-Skript.",
+      "fileRequired": "Manuell starten oder für den Autostart eine ausführbare Datei im Arbeitsbereich oder ein direktes Skript mit unterstützten Optionen verwenden.",
       "missingChart": "Dieser Chart ist nicht mehr im Arbeitsbereich gespeichert.",
       "noTargets": "Speichere einen Chart oder erstelle ein Portfolio. Anschließend kannst du hier eine Verknüpfung hinzufügen.",
       "linkError": "Charts und Portfolios konnten nicht geladen werden.",
@@ -36576,7 +36579,7 @@
       "sortSymbol": "Tickersymbol",
       "ticker": "Tickersymbol"
     },
-    "watchSearchPlaceholder": "Bezeichnung hinzufügen oder lokal nach einer exakten FIGI suchen…",
+    "watchSearchPlaceholder": "Gespeicherte Titel per Kürzel oder FIGI suchen oder Label hinzufügen…",
     "portfolioView": {
       "connectGuide": "Importiere Bestände über den Chat, per CSV oder über eine MCP-Verbindung mit Lesezugriff.",
       "kpi": {
@@ -36651,7 +36654,7 @@
     "portfolioHeading": "Portfolio",
     "watchCustomCurrencyPlaceholder": "z. B. KRW",
     "watchCustomExchangePlaceholder": "Marktcode",
-    "watchLocalLookup": "Auf diesem Gerät gespeicherte Werte lassen sich nur über eine exakt übereinstimmende FIGI finden.",
+    "watchLocalLookup": "Die Suche nach Kürzeln und FIGIs verwendet lokale Daten.",
     "watchManualPlaceholder": "Tickersymbol oder Namen als Bezeichnung hinzufügen…",
     "watchMissing": "Dieser Eintrag ist nicht mehr auf der Watchlist.",
     "watchInvalidQuery": "Gib höchstens 256 Zeichen ohne Steuerzeichen oder unsichtbare Formatierungszeichen ein.",

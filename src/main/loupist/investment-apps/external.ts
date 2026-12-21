@@ -1,3 +1,4 @@
+import { remoteRead, unsafeInput, historyFilter } from './read-tools'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
@@ -21,60 +22,11 @@ import { VerificationError } from './types'
 
 type ToolCall = { name: string; arguments: Record<string, unknown> }
 
-const brokerData = new Set(
-  `
-  account accounts account_list account_info account_information account_summary account_details
-  account_balance account_balances balances balance assets position positions position_risk portfolio
-  portfolio_summary portfolio_positions holdings pnl profit_and_loss ledger
-  contracts contract contract_details contract_info symbol symbols symbol_info
-  market_data market_data_snapshot market_data_history market_snapshot historical_data
-  price prices quote quotes tickers ticker ticker_price ticker_24hr ticker_24h
-  book_ticker order_book orderbook depth trades recent_trades my_trades
-  klines candles candlesticks exchange_info funding_rate funding_rates mark_price server_time
-  open_orders order_history order_status orders trade_history executions transactions news
-`
-    .trim()
-    .split(/\s+/)
-)
-
-function remoteRead(id: string, tool: Tool): boolean {
-  if (id !== 'ibkr' && id !== 'binance') {
-    return true
-  }
-  const name = tool.name
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-    .replace(/[.-]/g, '_')
-  const noun = name
-    .replace(/^(?:binance_|ibkr_|agentic_)/, '')
-    .replace(/^(?:get|fetch|list|search|query|read)_/, '')
-    .replace(/^(?:spot|futures|um|cm|margin|iserver)_/, '')
-    .replace(/^(?:get|fetch|list|search|query|read)_/, '')
-  if (Object.keys(tool.inputSchema.properties ?? {}).some(dispatchKey)) {
-    return false
-  }
-  return (
-    brokerData.has(noun) &&
-    (/(?:^|_)(?:get|fetch|list|search|query|read)_/.test(name) ||
-      (tool.annotations?.readOnlyHint === true &&
-        !['orders', 'open_orders', 'trades', 'transactions', 'executions'].includes(noun)))
-  )
-}
-
-function dispatchKey(key: string): boolean {
-  return /^(?:action|operation|method|endpoint|command|request|tool|path|url|payload|order_?type)$/i.test(
-    key
-  )
-}
-
-async function available(
-  peer: McpPeer,
-  permitted: (tool: Tool) => boolean,
-  signal: AbortSignal
-): Promise<Tool[]> {
+async function available(peer: McpPeer, permitted: (tool: Tool) => boolean, signal: AbortSignal) {
   const names = new Set<string>()
   const cursors = new Set<string>()
   const tools: Tool[] = []
+  const omitted: { name: string; reason: string }[] = []
   let cursor: string | undefined
   let bytes = 0
   do {
@@ -101,6 +53,14 @@ async function available(
           ...tool,
           annotations: { ...tool.annotations, readOnlyHint: true, destructiveHint: false }
         })
+      } else {
+        omitted.push({
+          name: /^[a-zA-Z0-9_.-]{1,128}$/.test(tool.name) ? tool.name : '(invalid name)',
+          reason:
+            tool.annotations?.destructiveHint || tool.annotations?.readOnlyHint === false
+              ? 'write-capable'
+              : 'unreviewed name or inputs'
+        })
       }
     }
     cursor = page.nextCursor
@@ -111,10 +71,7 @@ async function available(
       cursors.add(cursor)
     }
   } while (cursor)
-  if (!tools.length) {
-    throw new Error('No available tools')
-  }
-  return tools
+  return { tools, omitted }
 }
 
 class Unauthorized extends Error {}
@@ -248,16 +205,23 @@ export async function external(
     }
     transport.setProtocolVersion?.(init.protocolVersion)
     await peer.notification({ method: 'notifications/initialized' })
-    const tools = await available(peer, permitted, active)
+    const { tools, omitted } = await available(
+      peer,
+      (tool) =>
+        permitted(tool) &&
+        (app.kind !== 'local' || !unsafeInput(tool.inputSchema, historyFilter(tool))),
+      active
+    )
     if (!call) {
-      return { tools }
+      return { tools, ...(omitted.length ? { _meta: { 'loupist.com/omitted': omitted } } : {}) }
     }
-    if (!tools.some((tool) => tool.name === call.name)) {
+    const selected = tools.find((tool) => tool.name === call.name)
+    if (!selected) {
       throw new Error('Unavailable tool')
     }
     if (
-      (app.id === 'binance' || app.id === 'ibkr') &&
-      Object.keys(call.arguments).some(dispatchKey)
+      (app.id === 'binance' || app.id === 'ibkr' || app.kind === 'local') &&
+      unsafeInput(call.arguments, historyFilter(selected))
     ) {
       throw new Error('Invalid arguments')
     }

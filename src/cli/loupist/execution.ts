@@ -99,7 +99,16 @@ function investment(action: InvestmentRequest['action']): CommandHandler {
     const revision = flags.get('expected-revision')
     const params = InvestmentParams.safeParse(
       action === 'search'
-        ? { action, query: flags.get('query') }
+        ? {
+            action,
+            query: flags.get('query'),
+            market: flags.get('market'),
+            currency: flags.get('currency'),
+            lookup: flags.get('lookup'),
+            ...(typeof workspace === 'string'
+              ? { selector: await workspaceSelector(workspace, cwd, client) }
+              : {})
+          }
         : {
             action,
             selector: await workspaceSelector(
@@ -119,7 +128,10 @@ function investment(action: InvestmentRequest['action']): CommandHandler {
                         : null,
                   ...(action === 'add'
                     ? {
-                        name: flags.get('name'),
+                        name: flags.get('name') ?? flags.get('ticker'),
+                        ticker: flags.get('ticker'),
+                        lookup: flags.get('lookup'),
+                        updateId: flags.get('update-id'),
                         market: flags.get('market'),
                         currency: flags.get('currency')
                       }

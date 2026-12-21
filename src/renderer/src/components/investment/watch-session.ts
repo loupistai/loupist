@@ -17,7 +17,7 @@ export type WatchSession = {
   sessionId: string
   active: () => boolean
   search: (query: string) => Promise<AssetMatch[] | null>
-  save: (fields: AssetFields, token?: string) => Promise<WatchResult>
+  save: (fields: AssetFields, token?: string, updateId?: string) => Promise<WatchResult>
   reuse: (id: string, selection: AssetSelection) => Promise<ReusedEntry | null>
   refresh: () => Promise<WatchResult>
   remove: (id: string) => Promise<WatchResult>
@@ -259,12 +259,13 @@ export function openWatchSession(
         }
       },
       refresh: () => updateList({ action: 'read', grantId: id }),
-      save: (entry, token) =>
+      save: (entry, token, updateId) =>
         updateList({
           action: 'save',
           expectedRevision: revision,
           grantId: id,
           entry,
+          ...(updateId ? { updateId } : {}),
           ...(token === undefined ? {} : { token })
         }),
       remove: (entryId) =>

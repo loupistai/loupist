@@ -13,7 +13,7 @@ export type WatchChange = {
 }
 export type WatchTarget = { workspace: string }
 
-export type AssetFields = { name: string; market: string; currency: string }
+export type AssetFields = { name: string; ticker?: string; market: string; currency: string }
 export type AssetMatch = { candidate: CatalogAsset; token: string; stale: boolean }
 export type WatchQuote = {
   source: 'chart' | 'portfolio'
@@ -41,6 +41,7 @@ export type AssetRequest =
       expectedRevision: number
       grantId: string
       entry: AssetFields
+      updateId?: string
       token?: string
     }
   | { action: 'remove'; expectedRevision: number; grantId: string; id: string }
@@ -53,7 +54,7 @@ export type AssetReply =
       quoteVersion?: number
       reused?: { id: string; token: string }
     })
-  | { action: 'matches'; grantId: string; matches: AssetMatch[] }
+  | { action: 'matches'; grantId: string; matches: AssetMatch[]; lookup?: string }
   | { action: 'changed' | 'unavailable'; grantId: string }
 
 export type AssetDelivery = { requestId: string; deliveryId: string; reply: AssetReply }

@@ -23,6 +23,7 @@ const PROGRAM_FLAG_HELP: Record<string, string> = {
   targets: '--targets <json>        Array of chart or portfolio targets with kind and id',
   connection:
     '--connection <json>    Adapter location, management, name and optional staleAfterSeconds',
+  'read-only-data': '--read-only-data <json> Mutable CSV paths passed after the entry script',
   args: '--args <json>          JSON array of literal string arguments',
   kind: '--kind <kind>          daemon or scheduled',
   mode: '--mode <label>         paper, live, data or research (label only)',
@@ -76,13 +77,18 @@ const WATCH_HELP: Record<string, string> = {
   workspace: PROGRAM_FLAG_HELP.workspace,
   name: '--name <text>          Exact cached FIGI or manual label, also accepted positionally',
   id: '--id <uuid>            Row ID from watchlist list, also accepted positionally',
-  market: '--market <venue>       Venue for a distinct manual listing',
+  ticker: '--ticker <symbol>      Listing code as written, including leading zeros',
+  lookup: '--lookup <kind>        Opt in to OpenFIGI for a public identifier only',
+  'update-id': '--update-id <uuid>     Enrich a matching manual row and keep its chart',
+  market: '--market <venue>       Exchange name or market identifier code',
   currency: '--currency <code>      Quote currency for a distinct manual listing',
   'expected-revision': '--expected-revision <n> Current list revision from watchlist list'
 }
 
 const KNOWLEDGE_HELP: Record<string, string> = {
   workspace: PROGRAM_FLAG_HELP.workspace,
+  audience:
+    '--audience project     Include project evidence for a local owner backtest with --as-of',
   'as-of': '--as-of <timestamp>    Include records available by this ISO timestamp',
   target: '--target <label>       Match a forecast target exactly',
   brief: '--brief                Preview fewer World hits and Lens sections without Lens quotes',
@@ -115,7 +121,7 @@ export function loupistFlagHelp(command: string, flag: string): string | undefin
   if (command.startsWith('chart ')) {
     return CHART_HELP[flag]
   }
-  if (command.startsWith('watchlist ')) {
+  if (command.startsWith('watchlist ') || command === 'asset search') {
     return WATCH_HELP[flag]
   }
   if (command === 'lens forecast history' && flag === 'brief') {

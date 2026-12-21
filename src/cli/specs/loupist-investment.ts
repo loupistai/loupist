@@ -1,3 +1,4 @@
+import { investment } from './loupist-watchlist'
 import { workspaceCommands } from './loupist'
 import type { CommandSpec } from '../discovery/command-spec'
 import { CLI_GLOBAL_FLAGS } from '../../shared/cli/cli-argument-boundary'
@@ -15,48 +16,6 @@ function spec(path: string, summary: string, flags: string[], destructive = fals
     allowedFlags: [...CLI_GLOBAL_FLAGS, ...values],
     valueFlags: values,
     destructive
-  }
-}
-
-function investment(
-  path: string,
-  summary: string,
-  positional?: string,
-  write = false
-): CommandSpec {
-  const workspace = path.startsWith('watchlist')
-  const values = [
-    ...(positional ? [positional] : []),
-    ...(workspace ? ['workspace'] : []),
-    ...(path === 'bot source set' ? ['remember'] : []),
-    ...(path === 'watchlist add' ? ['market', 'currency'] : []),
-    ...(write ? ['expected-revision'] : [])
-  ]
-  return {
-    path: path.split(' '),
-    summary,
-    usage: [
-      'loupist',
-      path,
-      positional && `<${positional}>`,
-      workspace && '[--workspace <id>]',
-      path === 'bot source set' && '[--remember <criterion>]',
-      path === 'watchlist add' && '[--market <venue>] [--currency <unit>]',
-      write && '[--expected-revision <number>]',
-      '[--json]'
-    ]
-      .filter(Boolean)
-      .join(' '),
-    positionalArgs: positional ? [positional] : [],
-    allowedFlags: [...CLI_GLOBAL_FLAGS, ...values],
-    valueFlags: values,
-    notes: workspace
-      ? [
-          'Read the latest revision before each write. Use the returned row link in chat and chartId with chart --object. For duplicate symbols include --market and --currency.',
-          'See loupist skills get loupist-assets.'
-        ]
-      : [],
-    destructive: write || path === 'bot source set' || path === 'bot source clear'
   }
 }
 
@@ -272,12 +231,16 @@ export const LOUPIST_COMMAND_SPECS = [
   investment('bot source clear', 'Forget this bot’s source. Keep its event rules.'),
   ...studyCommands.map(studyCommand),
   ...Object.entries(chartFlags).map(([name, flags]) => chart(name, flags)),
-  investment('asset search', 'Search the cached OpenFIGI asset catalog.', 'query'),
+  investment(
+    'asset search',
+    'Search locally or use --lookup to send a public instrument identifier to OpenFIGI.',
+    'query'
+  ),
   investment(
     'watchlist list',
     'Read each chartId, hasChart and barCount. Open chartLink only for a populated chart.'
   ),
-  investment('watchlist add', 'Add a listing FIGI or a manual name.', 'name', true),
+  investment('watchlist add', 'Add a listing or label a saved ticker in place.', 'name', true),
   investment('watchlist remove', 'Remove one entry by row ID.', 'id', true),
   spec(
     'execution agent call',

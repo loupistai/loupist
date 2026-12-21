@@ -23,6 +23,7 @@ const fields = () => {
       })
       .optional(),
     command: text,
+    readOnlyData: z.array(text).max(32).optional(),
     args: z
       .array(
         z

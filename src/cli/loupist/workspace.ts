@@ -98,10 +98,12 @@ function handler(path: string[]): CommandHandler {
     }
     if (action === 'program') {
       const arrays: Record<string, unknown> = {}
-      for (const field of ['args', 'targets', 'connection']) {
+      for (const field of ['args', 'targets', 'connection', 'read-only-data']) {
         if (flags.has(field)) {
           try {
-            arrays[field] = JSON.parse(flag(field) ?? '')
+            arrays[field === 'read-only-data' ? 'readOnlyData' : field] = JSON.parse(
+              flag(field) ?? ''
+            )
           } catch (error) {
             invalid(error)
           }
@@ -200,6 +202,7 @@ function handler(path: string[]): CommandHandler {
                 from: flag('from'),
                 to: flag('to'),
                 communityId: flag('community'),
+                audience: flag('audience'),
                 asOf: flag('as-of'),
                 validAt: flag('valid-at'),
                 limit: num('limit'),

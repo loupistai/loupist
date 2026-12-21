@@ -7,8 +7,14 @@ import { programTarget } from './program-process'
 it('pins the Python entry point only after consuming interpreter options', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'program-options-'))
   const file = 'sync_futures_demo.py'
+  const command = process.platform === 'win32' ? 'python.exe' : 'python3'
+  await writeFile(join(cwd, command), Buffer.from([0x7f, 0x45, 0x4c, 0x46]), { mode: 0o755 })
   const inspect = (args: string[]) =>
-    programTarget(cwd, { cwd: '.', kind: 'daemon', name: 'feed', command: 'python3', args }, true)
+    programTarget(
+      cwd,
+      { cwd: '.', kind: 'daemon', name: 'feed', command: join(cwd, command), args },
+      true
+    )
   try {
     await writeFile(join(cwd, file), 'print(1)')
     const original = await inspect(['-B', '-u', file, '--watch'])
@@ -87,6 +93,58 @@ it('binds Node diagnostic flags to the script and excludes inline and preload ex
       expect((await inspect(['--no-warnings', ...args])).canAutoStart).toBe(false)
     }
   } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+it('pins runner inputs and the selected executable while allowing declared price updates', async () => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'runner-options-')))
+  const prior = process.env.PATH
+  const path = await import('node:path')
+  const commands = [
+    ['bun', 'run', 'feed.ts'],
+    ['deno', 'run', '--allow-read', 'feed.ts'],
+    ['tsx', 'feed.ts'],
+    ['uv', 'run', 'feed.py'],
+    ['node', '--env-file=.env', 'feed.js']
+  ]
+  try {
+    await mkdir(join(cwd, 'other'))
+    for (const [name] of commands) {
+      const file = name + (process.platform === 'win32' ? '.exe' : '')
+      await writeFile(join(cwd, file), Buffer.from([0x7f, 0x45, 0x4c, 0x46]), { mode: 0o755 })
+    }
+    for (const name of ['feed.ts', 'feed.py', 'feed.js', 'prices.csv', '.env']) {
+      await writeFile(join(cwd, name), 'A=1')
+    }
+    process.env.PATH = [cwd, join(cwd, 'other'), prior].join(path.delimiter)
+    const inspect = (command: string, args: string[]) =>
+      programTarget(
+        cwd,
+        {
+          cwd: '.',
+          kind: 'daemon',
+          name: 'feed',
+          command,
+          args: [...args, 'prices.csv'],
+          readOnlyData: ['prices.csv']
+        },
+        true
+      )
+    for (const [command, ...args] of commands) {
+      const original = await inspect(command, args)
+      expect(original.canAutoStart).toBe(true)
+      await writeFile(join(cwd, 'prices.csv'), command)
+      await writeFile(join(cwd, 'other', command), 'unused', { mode: 0o755 })
+      expect((await inspect(command, args)).digest).toBe(original.digest)
+      const file = command === 'node' ? '.env' : args.at(-1)!
+      await writeFile(join(cwd, file), `B=${command}`)
+      expect((await inspect(command, args)).digest).not.toBe(original.digest)
+    }
+    await expect(inspect('node', ['--env-file=prices.csv', 'feed.js'])).rejects.toThrow()
+    await expect(inspect('deno', ['run', '--unknown', 'feed.ts'])).rejects.toThrow()
+  } finally {
+    process.env.PATH = prior
     await rm(cwd, { recursive: true, force: true })
   }
 })

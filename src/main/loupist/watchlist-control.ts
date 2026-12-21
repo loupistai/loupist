@@ -43,9 +43,18 @@ export async function runWatchCommand(
   const { grantId } = session
   const requestId = 'requestId' in command ? command.requestId : randomUUID()
   if (command.action === 'search') {
-    const reply = await session.request({ action: 'search', grantId, query: command.query })
+    const reply = await session.request({
+      action: 'search',
+      grantId,
+      query: command.query,
+      kind: command.lookup,
+      online: !!command.lookup,
+      market: command.market,
+      currency: command.currency
+    })
     requireThat(reply?.action === 'matches', 'Asset catalog unavailable')
     return {
+      lookup: reply.lookup,
       matches: reply.matches.map(({ candidate, stale }) => ({
         ...candidate,
         stale,
@@ -55,15 +64,43 @@ export async function runWatchCommand(
   }
   const expectedRevision = command.action === 'list' ? undefined : command.expectedRevision
   let token: string | undefined
+  let lookup: string | undefined
+  let alternatives
   if (
     command.action === 'add' &&
-    !command.market &&
-    !command.currency &&
-    /^[A-Z0-9]{12}$/.test(command.name)
+    (command.ticker ||
+      (!command.market && !command.currency && /^[A-Z0-9]{12}$/.test(command.name)))
   ) {
-    const reply = await session.request({ action: 'search', grantId, query: command.name })
-    requireThat(reply?.action === 'matches', 'Asset catalog unavailable')
-    token = reply.matches.find(({ candidate }) => candidate.figi === command.name)?.token
+    const reply = await session.request({
+      action: 'search',
+      grantId,
+      query: command.ticker ?? command.name,
+      kind: command.ticker ? 'ticker' : 'figi',
+      market: command.market,
+      currency: command.currency,
+      online: !!command.lookup && !!command.ticker
+    })
+    if (reply?.action === 'matches') {
+      lookup = reply.lookup
+      const [first] = reply.matches
+      if (
+        first &&
+        !first.stale &&
+        reply.matches.length === 1 &&
+        (!command.ticker ||
+          (command.market &&
+            command.currency &&
+            first.candidate.marketSector === 'Equity' &&
+            first.candidate.securityType === 'Common Stock')) &&
+        !(command.updateId && !command.market && !command.currency)
+      ) {
+        token = first.token
+      } else if (first) {
+        alternatives = reply.matches.map(({ candidate, stale }) => ({ ...candidate, stale }))
+      }
+    } else {
+      lookup = 'offline'
+    }
   }
   const request =
     command.action === 'list'
@@ -74,9 +111,11 @@ export async function runWatchCommand(
             action: 'save',
             entry: {
               name: command.name,
+              ticker: command.ticker,
               market: command.market ?? '',
               currency: command.currency ?? ''
             },
+            updateId: command.updateId,
             token,
             expectedRevision
           }
@@ -90,6 +129,8 @@ export async function runWatchCommand(
   const charts = entries.length ? await readCharts(entries.map(watchChartId)) : undefined
   requireThat(session.current(), 'Workspace unavailable')
   return {
+    lookup,
+    alternatives,
     cursor,
     objectRef,
     revision,

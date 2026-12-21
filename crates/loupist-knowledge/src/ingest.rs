@@ -37,6 +37,7 @@ pub struct Figure {
     pub observation: ObservationRecord,
     pub power: u8,
     pub raw_value: String,
+    pub raw_unit: String,
     pub title: String,
     pub amount: String,
     pub start: usize,
@@ -435,7 +436,7 @@ fn figures(
             let Some((measurement, value, power)) =
                 metrics::measurement(row, raw, subject.asset_id.clone(), (label, field), times)
             else {
-                issue("value","Check the metric, decimal value, unit, currency and scale. Use a single scope and basis without commas, slashes, semicolons or pipes. Use snake_case for custom metrics.");
+                issue("value","Check the metric, decimal value, unit, currency and scale. Use a single scope and basis. Slashes may separate scope components. Use snake_case for custom metrics.");
                 continue 'rows;
             };
             let cell = &row.cells[field];
@@ -456,6 +457,7 @@ fn figures(
                 subject: subject.clone(),
                 label: label.into(),
                 raw_value: cell.text.clone(),
+                raw_unit: row.get("unit").unwrap_or_default().into(),
                 period: period.into(),
                 observation: ObservationRecord {
                     version: 1,

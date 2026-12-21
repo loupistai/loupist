@@ -5,7 +5,7 @@ import { validFigi, validIsin } from '../../../shared/loupist/security-identifie
 
 export { validFigi }
 
-const querySchema = lazyZodSchema(() =>
+export const querySchema = lazyZodSchema(() =>
   z.strictObject({
     kind: z.enum(['ticker', 'isin', 'figi', 'english-name']),
     value: z.string().trim().min(1).max(120),
@@ -114,6 +114,8 @@ const candidateSchema = lazyZodSchema(() => {
   return z
     .object({
       figi,
+      micCode: text.optional(),
+      currency: text.optional(),
       name: text.nullable(),
       ticker: text.nullable(),
       exchCode: text.nullable(),
@@ -132,6 +134,8 @@ export type AssetCandidate = Readonly<z.output<typeof candidateSchema> & { retri
 function matches(q: NormalizedQuery, c: AssetCandidate, catalog = false) {
   return (
     (!q.exchCode || q.exchCode === c.exchCode) &&
+    (!q.micCode || !c.micCode || q.micCode === c.micCode) &&
+    (!q.currency || !c.currency || q.currency === c.currency) &&
     (!q.marketSector || q.marketSector === c.marketSector) &&
     (!q.securityType || q.securityType === c.securityType) &&
     (q.kind !== 'ticker' || q.value === c.ticker) &&

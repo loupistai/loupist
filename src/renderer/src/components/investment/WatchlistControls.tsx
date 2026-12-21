@@ -37,7 +37,7 @@ export function WatchlistControls({
   prefs: WatchlistViewPrefs
   updatePrefs: (patch: Partial<WatchlistViewPrefs>) => void
   onSelectCandidate: (queryText: string, choice: Choice) => void
-  onAddCustom: (fields: { name: string; market: string; currency: string }) => void
+  onAddCustom: (fields: { name: string; ticker?: string; market: string; currency: string }) => void
 }): React.JSX.Element {
   const t = useTranslate()
   const locale = useIntlLocale()
@@ -251,7 +251,7 @@ export function WatchlistControls({
               session
                 ? t(
                     'investment.watchSearchPlaceholder',
-                    'Add a label or look up an exact FIGI locally…'
+                    'Search saved listings by ticker or FIGI, or add a label…'
                   )
                 : t('investment.watchManualPlaceholder', 'Add a ticker or name as a label…')
             }

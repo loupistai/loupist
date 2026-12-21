@@ -253,16 +253,31 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
         rooms.set(scope, target)
       }
     }
-    if (!session) {
+    const backtest = 'audience' in req && req.audience === 'project'
+    if (!session && !backtest) {
       return target.dispatch(req, source, ctx)
     }
+    if (backtest) {
+      requireThat(
+        !session && (await store.isEnabled(source.workspace, undefined, source.current)),
+        CHAT_KNOWLEDGE_DISABLED_ERROR
+      )
+    }
     requireThat(enabled(), CHAT_KNOWLEDGE_DISABLED_ERROR)
-    const live = () => source.sessionAuthenticated() && destination.current() && enabled()
+    const live = () =>
+      (backtest ? source.current() : source.sessionAuthenticated()) &&
+      destination.current() &&
+      enabled()
     requireThat(live(), 'denied')
-    const access = { ...destination, session, current: live, sessionAuthenticated: live }
+    const access = {
+      ...destination,
+      session,
+      current: live,
+      sessionAuthenticated: () => !!session && live()
+    }
     const stop = new AbortController()
     active.set(stop, enabled)
-    if (extract) {
+    if (extract && session) {
       const reader = desktopReader(access, AbortSignal.any([lifetime, stop.signal]))
       const result = await enqueueArticle(reader, req, session, () => active.delete(stop))
       accepted = true

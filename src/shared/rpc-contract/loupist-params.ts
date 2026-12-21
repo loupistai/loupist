@@ -196,6 +196,7 @@ export const KnowledgeParams = lazyZodSchema(() => {
         .string()
         .regex(/^c-[0-9a-f]{64}$/)
         .optional(),
+      audience: z.literal('project').optional(),
       asOf: z.iso.datetime({ offset: true }).optional(),
       validAt: z.iso.datetime({ offset: true }).optional(),
       cursor: z.int().nonnegative().optional(),

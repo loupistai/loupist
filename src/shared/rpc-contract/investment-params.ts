@@ -1,4 +1,4 @@
-import { isValidWatchField } from '../watch-listing'
+import { isValidWatchField, isWatchTicker } from '../watch-listing'
 import { z } from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 
@@ -11,12 +11,22 @@ export const InvestmentParams = lazyZodSchema(() => {
     requestId: z.uuid()
   }
   return z.discriminatedUnion('action', [
-    z.strictObject({ action: z.literal('search'), query: text }),
+    z.strictObject({
+      action: z.literal('search'),
+      query: text,
+      lookup: z.enum(['ticker', 'figi', 'isin', 'english-name']).optional(),
+      market: text.optional(),
+      currency: text.optional(),
+      selector: selector.optional()
+    }),
     z.strictObject({ action: z.literal('list'), selector }),
     z.strictObject({
       action: z.literal('add'),
       ...write,
       name: text,
+      ticker: text.refine(isWatchTicker).optional(),
+      lookup: z.literal('ticker').optional(),
+      updateId: z.uuid().optional(),
       market: text.optional(),
       currency: text.optional()
     }),

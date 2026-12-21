@@ -225,7 +225,7 @@ export class SessionMcpTools {
           }
           return viaRelay(
             server,
-            provider && launch.bot?.sessionId && 'url' in server
+            provider && launch.bot && 'url' in server
               ? provider.launchUrl(
                   url,
                   server.url,

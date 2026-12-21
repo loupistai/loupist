@@ -1,3 +1,4 @@
+import { protection } from './transport'
 import { afterEach, expect, it } from 'vitest'
 import type { AgentJournalRenderItem } from '../../../shared/agent-session/journal/agent-session-journal-types'
 import { INVESTMENT_APPS, investmentApps } from '../../../shared/loupist/investment-apps'
@@ -252,4 +253,25 @@ it('redacts broker tokens, keys and account numbers and labels simulated results
       expect(text).toContain('"isError":true')
     }
   }
+})
+
+it('preserves typed dates and balances without restoring account identifiers', () => {
+  const { scrub } = protection({ KIS_ACCOUNT: '2026122101', TOSS_ACCOUNT: '654321' }, '20261222')
+  expect(
+    scrub({
+      date: '20261221',
+      amount: 20261221,
+      price: 2026122101,
+      id: '20261221',
+      dt: '20261222',
+      account: { accountNo: '654321', balance: 50, note: 'hidden' }
+    })
+  ).toEqual({
+    date: '20261221',
+    amount: 20261221,
+    price: '[redacted]',
+    id: '[redacted]',
+    dt: '[redacted]',
+    account: { balance: 50 }
+  })
 })

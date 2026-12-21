@@ -35806,7 +35806,7 @@
       "connections": "投資服務連線",
       "reuse": "使用設定中儲存的連線。移除此機器人的存取權後，連線仍會保留。",
       "saveBot": "儲存連線以供重複使用。專案存取權需在設定中手動開啟。",
-      "replace": "更換連線後，已連結的機器人將失去存取權。請逐一重新連線。",
+      "replace": "選取要在相同帳戶和環境中更新讀取權限的機器人。其他機器人將中斷連線。下單權限需另行核准。",
       "projectOrders": "請為每個機器人個別啟用下單權限。",
       "projects": "所有專案工作區都會取得唯讀存取權，可在設定中變更。",
       "use": "使用已儲存的連線",
@@ -35819,7 +35819,10 @@
         "buy": "買進",
         "sell": "賣出",
         "details": "{{broker}} · {{account}}\n{{side}} {{quantity}} × {{symbol}}\n限價 {{price}}\n預估總額 {{notional}}"
-      }
+      },
+      "readAccess": "讀取權限",
+      "allExcept": "除 {{names}} 以外的所有工作區",
+      "selectedOnly": "已選取的工作區 · {{names}}"
     },
     "chart": {
       "syntheticData": "合成資料",
@@ -36073,7 +36076,7 @@
       "less": "收起",
       "confirmAutoStart": "每次啟動 Loupist 時都允許這段程式碼執行嗎？",
       "autoStartRisk": "Loupist 會在啟動前檢查已批准的檔案。匯入的依賴項可能會變化。停止後，在你恢復之前，程式不會再自動啟動。關閉自動啟動即可撤銷授權。",
-      "fileRequired": "自動啟動需要工作區內的可執行檔案，或由 Node 或 Python 直接執行的指令碼。",
+      "fileRequired": "請手動啟動。如需自動啟動，請使用工作區的執行檔，或使用支援的選項直接執行指令碼。",
       "missingChart": "此圖表已不在工作區的已儲存圖表中。",
       "noTargets": "先儲存圖表或建立投資組合，再在此關聯。",
       "linkError": "無法載入圖表和投資組合。",
@@ -36576,7 +36579,7 @@
       "sortSymbol": "證券代號",
       "ticker": "證券代號"
     },
-    "watchSearchPlaceholder": "新增標籤或在本地精確查詢 FIGI…",
+    "watchSearchPlaceholder": "依代碼或 FIGI 搜尋已儲存的標的，或新增標籤…",
     "portfolioView": {
       "connectGuide": "透過聊天、CSV 或只讀 MCP 連線匯入持倉。",
       "kpi": {
@@ -36651,7 +36654,7 @@
     "portfolioHeading": "投資組合",
     "watchCustomCurrencyPlaceholder": "例如 KRW",
     "watchCustomExchangePlaceholder": "市場程式碼",
-    "watchLocalLookup": "只有 FIGI 完全一致才能匹配此裝置上儲存的資產。",
+    "watchLocalLookup": "依代碼或 FIGI 搜尋本機記錄。",
     "watchManualPlaceholder": "新增證券代號或名稱作為標籤…",
     "watchMissing": "此項已不在自選列表中。",
     "watchInvalidQuery": "最多輸入 256 個字元，不得包含控制字元或不可見的格式字元。",

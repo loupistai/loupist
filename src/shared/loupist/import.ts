@@ -26,6 +26,7 @@ export const importPreview = lazyZodSchema(() => {
     title: label,
     amount: label,
     rawValue: z.string(),
+    rawUnit: z.string().optional(),
     subject: z.object({
       name: label,
       symbol: label.nullable(),

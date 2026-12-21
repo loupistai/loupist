@@ -35806,7 +35806,7 @@
       "connections": "Yatırım bağlantıları",
       "reuse": "Ayarlarda kayıtlı bağlantıyı kullanın. Botun erişimini kaldırsanız da bağlantı korunur.",
       "saveBot": "Bağlantıyı yeniden kullanmak için kaydedin. Ayarlardan izin verene kadar projeler erişemez.",
-      "replace": "Bağlantıyı değiştirdiğinizde bağlı botlar erişimi kaybeder. Her botu yeniden bağlayın.",
+      "replace": "Aynı hesap ve ortam için okuma iznini yenileyeceğiniz botları seçin. Diğer botların bağlantısı kesilir. Emirleri ayrıca onaylayın.",
       "projectOrders": "Her bot için emirleri ayrı ayrı etkinleştirin.",
       "projects": "Tüm proje çalışma alanları salt okunur erişim alır. Bunu ayarlardan değiştirebilirsiniz.",
       "use": "Kayıtlı bağlantıyı kullan",
@@ -35819,7 +35819,10 @@
         "buy": "Al",
         "sell": "Sat",
         "details": "{{broker}} · {{account}}\n{{side}} {{quantity}} × {{symbol}}\nLimit fiyatı {{price}}\nTahmini toplam {{notional}}"
-      }
+      },
+      "readAccess": "Okuma izni",
+      "allExcept": "{{names}} dışındaki tüm çalışma alanları",
+      "selectedOnly": "Seçili çalışma alanları · {{names}}"
     },
     "chart": {
       "syntheticData": "Sentetik veriler",
@@ -36073,7 +36076,7 @@
       "less": "Daha az göster",
       "confirmAutoStart": "Loupist her açıldığında bu kodun başlatılmasına izin verilsin mi?",
       "autoStartRisk": "Loupist, başlatmadan önce onaylanan dosyaları denetler. İçe aktarılan bağımlılıklar değişebilir. Durdurduğunuzda program siz devam ettirene kadar yeniden başlatılmaz. Onayı geri çekmek için otomatik başlatmayı kapatın.",
-      "fileRequired": "Otomatik başlatma için çalışma alanında yürütülebilir bir dosya veya doğrudan çalıştırılabilen bir Node ya da Python betiği gerekir.",
+      "fileRequired": "Elle başlatın. Otomatik başlatmak için çalışma alanındaki bir yürütülebilir dosyayı veya desteklenen seçeneklerle doğrudan çalışan bir betiği kullanın.",
       "missingChart": "Bu grafik artık çalışma alanında kayıtlı değil.",
       "noTargets": "Buraya bağlamak için bir grafik kaydedin veya portföy oluşturun.",
       "linkError": "Grafikler ve portföyler yüklenemedi.",
@@ -36576,7 +36579,7 @@
       "sortSymbol": "Sembol",
       "ticker": "Sembol"
     },
-    "watchSearchPlaceholder": "Bir etiket ekleyin veya yerel kayıtlarda tam FIGI kodunu arayın…",
+    "watchSearchPlaceholder": "Kayıtlı varlıkları sembol veya FIGI ile arayın ya da etiket ekleyin…",
     "portfolioView": {
       "connectGuide": "Varlıklarınızı sohbet, CSV veya salt okunur bir MCP bağlantısıyla içe aktarın.",
       "kpi": {
@@ -36651,7 +36654,7 @@
     "portfolioHeading": "Portföy",
     "watchCustomCurrencyPlaceholder": "Ör. KRW",
     "watchCustomExchangePlaceholder": "Piyasa kodu",
-    "watchLocalLookup": "Bu cihazda kayıtlı bir varlıkla eşleşme için FIGI kodu birebir aynı olmalıdır.",
+    "watchLocalLookup": "Sembol ve FIGI aramaları yerel kayıtları kullanır.",
     "watchManualPlaceholder": "Etiket olarak bir sembol veya ad ekleyin…",
     "watchMissing": "Bu öğe artık izleme listesinde değil.",
     "watchInvalidQuery": "En fazla 256 karakter girin. Denetim veya görünmez biçimlendirme karakterleri kullanmayın.",

@@ -15,12 +15,17 @@ export const assetCommand = lazyZodSchema(() => {
         .max(256)
         .transform((value) => value.replace(/[\t\n\r]/g, ' '))
         .pipe(assetText),
-      limit: z.number().optional()
+      limit: z.number().optional(),
+      kind: z.enum(['ticker', 'isin', 'figi', 'english-name']).optional(),
+      market: assetText.optional(),
+      currency: assetText.optional(),
+      online: z.boolean().optional()
     }),
     z.strictObject({
       action: z.literal('save'),
       grantId,
       entry: assetFields,
+      updateId: z.uuid().optional(),
       expectedRevision,
       token: z.uuid().optional()
     }),

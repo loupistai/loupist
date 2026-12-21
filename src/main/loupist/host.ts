@@ -7,6 +7,10 @@ import {
 import { isKnowledgeLookup } from './context/knowledge-access-policy'
 import type { RoomAction } from './bot-market-read'
 import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
+import { bindInvestmentAudience } from './investment-apps'
+import { investmentGrants } from './investment-apps/grants'
+import { investmentAudience } from './investment-apps/audience'
+import { macLocalQa } from '../startup/mac-local-build'
 import { confirm } from './investment-apps/desktop'
 import { setDesktopOrderReview } from './investment-apps/orders'
 import { requireThat } from './contract'
@@ -54,6 +58,15 @@ function bind(
   const account = state.core.orcaAccount
   const directory = state.activeOrcaProfile?.profileDirectory
   requireThat(account && directory, 'denied')
+  bindInvestmentAudience(investmentAudience(state, current))
+  ipcMain.handle('loupist:investmentGrants', async (event, input) => {
+    const runtime = state.core.runtime
+    const store = state.store
+    const live = () =>
+      store === state.store && current() && trusted(event) && runtime === state.core.runtime
+    requireThat(!macLocalQa && live() && runtime && store, 'denied')
+    return investmentGrants(runtime, store, input, live, lifetime.signal)
+  })
   const storage = profileStorage(directory)
   let lifetime = new AbortController()
   const programs = desktopPrograms(state, storage, current, trusted, async (scope, req, valid) => {
@@ -287,15 +300,22 @@ function bind(
   return async () => {
     uncommit()
     unsubscribeQueue()
+    bindInvestmentAudience()
     removeBotRules()
     removeCharts()
     chatKnowledgeHost.dispose()
     signOut()
     reset()
     remove()
-    ;['reviewMcp', 'control', 'portfolio', 'knowledge', 'lens', 'worldQueue'].forEach((k) =>
-      ipcMain.removeHandler(`loupist:${k}`)
-    )
+    ;[
+      'reviewMcp',
+      'investmentGrants',
+      'control',
+      'portfolio',
+      'knowledge',
+      'lens',
+      'worldQueue'
+    ].forEach((k) => ipcMain.removeHandler(`loupist:${k}`))
     try {
       await programs.retire()
     } finally {

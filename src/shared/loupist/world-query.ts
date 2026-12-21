@@ -44,6 +44,7 @@ export const worldPage = lazyZodSchema(() => {
         row: count,
         pointer: z.string(),
         subjectName: z.string().optional(),
+        rawUnit: z.string().optional(),
         label: z.string().optional(),
         instrument: z.string().optional(),
         shareClass: z.string().nullable().optional()

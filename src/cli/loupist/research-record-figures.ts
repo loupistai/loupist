@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { worldSourceUrl } from '../../shared/loupist/public-source-url'
 import { KnowledgeParams } from '../../shared/rpc-contract/loupist-params'
-import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
+import { figureDate, figureInput } from './research-record-figure-input'
+export { figureInput }
 import { RuntimeClientError } from '../runtime/connection/types'
 import {
   canonicalDecimal,
+  figureLanguage,
   isRateTokenUnit,
   resolveScalePower,
   resolveUnitKind,
@@ -24,44 +26,6 @@ import {
   normalizeQuoteChars,
   type NumericToken
 } from './research-record-figures-tokens'
-
-const figureField = lazyZodSchema(() => z.string().trim().min(1).max(256))
-const figureDate = lazyZodSchema(() => z.iso.date())
-
-export const figureInput = lazyZodSchema(() =>
-  z.strictObject({
-    entity: figureField.optional(),
-    symbol: figureField.optional(),
-    ticker: figureField.optional(),
-    venue: figureField.optional(),
-    terms: figureField.optional(),
-    quoteCurrency: figureField.optional(),
-    lei: figureField.optional(),
-    isin: figureField.optional(),
-    figi: figureField.optional(),
-    figiLevel: figureField.optional(),
-    instrument: figureField.optional(),
-    network: figureField.optional(),
-    contract: figureField.optional(),
-    period: figureField.optional(),
-    date: figureField.optional(),
-    metric: figureField,
-    value: z.union([
-      figureField,
-      z
-        .number()
-        .finite()
-        .transform((n) => String(n))
-    ]),
-    unit: figureField,
-    currency: figureField.optional(),
-    scope: figureField,
-    basis: figureField,
-    lang: figureField.optional(),
-    scale: figureField.optional(),
-    quote: z.int().positive().optional()
-  })
-)
 
 function parseExpectedValue(value: string) {
   return canonicalDecimal(value.normalize('NFKC').replaceAll('\u2212', '-').trim())
@@ -141,7 +105,7 @@ export function quoteContainsNumber(quote: string, value: string, lang = 'en'): 
   if (!expected) {
     return false
   }
-  return extractNumericTokens(normalizeQuoteChars(quote), lang).some(
+  return extractNumericTokens(normalizeQuoteChars(quote), figureLanguage(lang)).some(
     (token) =>
       !token.unresolvedSign &&
       token.magnitude === expected.magnitude &&
@@ -175,7 +139,7 @@ export function quoteMatchesFigure(
   if (!expected) {
     return false
   }
-  const lang = row.lang?.trim() || 'en'
+  const lang = figureLanguage(row.lang?.trim() || 'en')
   const expectedPower = resolveScalePower(lang, row.scale)
   if (expectedPower === undefined) {
     return false
@@ -220,10 +184,13 @@ export function validateWorldUrlPreflight(url: string | undefined): void {
   }
   const parsed = worldSourceUrl.safeParse(url)
   if (!parsed.success) {
-    invalid('url: Use a public HTTP or HTTPS URL without credentials, signatures, or 64-hex IDs.', {
-      path: 'url',
-      reason: 'invalid_world_url'
-    })
+    invalid(
+      'url: Use a public HTTP or HTTPS URL without credentials, signatures, or private IDs.',
+      {
+        path: 'url',
+        reason: 'invalid_world_url'
+      }
+    )
   }
 }
 
@@ -237,57 +204,85 @@ export function prepareFigures(
   if (!figures.length) {
     return undefined
   }
+  const issues: RuntimeClientError[] = []
   const figureRows = figures.map((row, index) => {
-    const { quote, ...fields } = row
-    const { period, date } = fields
-    if (
-      period !== undefined
-        ? date !== undefined || !/^\d{4}(?:-Q[1-4]|-0[1-9]|-1[0-2])?$/.test(period)
-        : !figureDate.safeParse(date).success
-    ) {
-      const path = `figures.${index}.${period === undefined && date !== undefined ? 'date' : 'period'}`
-      invalid(
-        `${path}: Use exactly one field. Set "period" to a calendar year, quarter or month (YYYY, YYYY-Q1 through YYYY-Q4, YYYY-MM). For a specific day use "date": "YYYY-MM-DD" and omit "period". Keep fiscal labels in scope.`,
-        { path, reason: 'invalid_figure_time' }
-      )
-    }
-    for (const field of ['scope', 'basis'] as const) {
-      if (/[|/;,]/.test(fields[field])) {
-        const path = `figures.${index}.${field}`
-        invalid(`${path}: Use a single ${field} without commas, slashes, semicolons or pipes.`, {
-          path,
-          reason: 'invalid_figure_dimension'
-        })
+    try {
+      const { quote, ...fields } = row
+      const { period, date } = fields
+      if (
+        period !== undefined
+          ? date !== undefined || !/^\d{4}(?:-Q[1-4]|-0[1-9]|-1[0-2])?$/.test(period)
+          : !figureDate.safeParse(date).success
+      ) {
+        const path = `figures.${index}.${period === undefined && date !== undefined ? 'date' : 'period'}`
+        invalid(
+          `${path}: Use exactly one field. Set "period" to a calendar year, quarter or month (YYYY, YYYY-Q1 through YYYY-Q4, YYYY-MM). For a specific day use "date": "YYYY-MM-DD" and omit "period". Keep fiscal labels in scope.`,
+          { path, reason: 'invalid_figure_time' }
+        )
       }
-    }
-    if (quote !== undefined && quotes[quote - 1] === undefined) {
-      const path = `figures.${index}.quote`
-      invalid(`${path}: Select a quote from 1 to ${quotes.length}.`, {
-        path,
-        quote,
-        reason: 'invalid_quote'
-      })
-    }
-    if (fields.scale && !fields.lang && /^(?:billion|trillion)$/i.test(fields.scale.trim())) {
-      const path = `figures.${index}.lang`
-      invalid(`${path}: Specify lang (e.g. "en") when using scale "${fields.scale}".`, {
-        path,
-        reason: 'ambiguous_scale_language'
-      })
-    }
-    if (quote !== undefined && !quoteMatchesFigure(quotes[quote - 1], fields)) {
-      const path = `figures.${index}.value`
-      invalid(
-        `${path}: Figure value "${fields.value}" does not match the sign, scale, unit, or currency in quote ${quote}.`,
-        {
+      for (const field of ['scope', 'basis'] as const) {
+        const value = fields[field]
+        const parts = field === 'scope' ? value.split('/') : [value]
+        if (
+          parts.some(
+            (part) =>
+              !part.trim() ||
+              /[|/;,\p{Cc}\p{Cf}]/u.test(part) ||
+              /^(?:unknown|null|n\/a|\?|mixed|true|false|\.\.?)$/i.test(part.trim())
+          ) ||
+          /^n\/a$/i.test(value)
+        ) {
+          const path = `figures.${index}.${field}`
+          invalid(`${path}: Use a single ${field} with no empty parts or list separators.`, {
+            path,
+            reason: 'invalid_figure_dimension'
+          })
+        }
+      }
+      if (quote !== undefined && quotes[quote - 1] === undefined) {
+        const path = `figures.${index}.quote`
+        invalid(`${path}: Select a quote from 1 to ${quotes.length}.`, {
           path,
           quote,
-          reason: 'ungrounded_figure'
-        }
-      )
+          reason: 'invalid_quote'
+        })
+      }
+      if (fields.scale && !fields.lang && /^(?:billion|trillion)$/i.test(fields.scale.trim())) {
+        const path = `figures.${index}.lang`
+        invalid(`${path}: Specify lang (e.g. "en") when using scale "${fields.scale}".`, {
+          path,
+          reason: 'ambiguous_scale_language'
+        })
+      }
+      if (quote !== undefined && !quoteMatchesFigure(quotes[quote - 1], fields)) {
+        const path = `figures.${index}.value`
+        invalid(
+          `${path}: Figure value "${fields.value}" does not match the sign, scale, unit, or currency in quote ${quote}.`,
+          {
+            path,
+            quote,
+            reason: 'ungrounded_figure'
+          }
+        )
+      }
+      return fields
+    } catch (error) {
+      if (!(error instanceof RuntimeClientError)) {
+        throw error
+      }
+      issues.push(error)
+      return undefined
     }
-    return fields
   })
+  if (issues.length === 1) {
+    throw issues[0]
+  }
+  if (issues.length) {
+    invalid(issues.map((issue) => issue.message).join('\n'), {
+      issues: issues.map((issue) => issue.data),
+      retryWithRows: figureRows.flatMap((row, i) => (row ? [i] : []))
+    })
+  }
   return KnowledgeParams.parse({
     selector,
     requestId: digest('figures', requestId),
