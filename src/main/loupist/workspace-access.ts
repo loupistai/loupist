@@ -2,6 +2,7 @@ import { workspaceSessionCheck } from './workspace-session-check'
 import type { LensHost } from './lens-wiki/service'
 import { randomUUID } from 'node:crypto'
 import { key, requireThat } from './contract'
+import { projectData } from './project-data'
 import { watchlistScope } from './investment-storage'
 import { resolveWatchOwner } from './watchlist-owner'
 import {
@@ -42,6 +43,10 @@ async function resolveWorkspaceBinding(
   )
   requireThat(installation, 'denied')
   const project = watchlistScope(installation, profile, 'project', owner)
+  const data = await projectData(directory, installation, profile, {
+    ...binding,
+    current: () => attached() && binding.current()
+  })
   const scope = key('workspace', project, workspace, instance, binding.directory)
   return {
     runtime,
@@ -51,7 +56,8 @@ async function resolveWorkspaceBinding(
     scope,
     project,
     projectName: 'displayName' in owner ? owner.displayName : binding.directory,
-    projectId: owner.id.startsWith('[') ? key('workspace.project', project) : owner.id,
+    data,
+    projectId: data.projectId,
     owner,
     workspace,
     instance,
@@ -161,8 +167,8 @@ export function lensHost(
 ): LensHost {
   return {
     profileDir: access.directory,
-    scopeKey: access.project,
-    access: { ...access, current },
+    scopeKey: access.data.lens,
+    access: { ...access, project: access.data.lens, current },
     signal,
     actor,
     current: () => !signal.aborted && current()

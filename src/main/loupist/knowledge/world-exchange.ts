@@ -135,12 +135,12 @@ export function encodeWorldHits(hits: readonly WorldHit[]) {
   })
 }
 
-type Owner = Pick<Access, 'directory' | 'project' | 'current'>
+type Owner = Pick<Access, 'directory' | 'project' | 'current'> & Partial<Pick<Access, 'data'>>
 async function collections(access: Owner, signal: AbortSignal) {
   const current = () => !signal.aborted && access.current()
   requireThat(current(), 'denied')
   const storage = profileStorage(access.directory)
-  const key = { family: 'world_imports' as const, scope: access.project }
+  const key = { family: 'world_imports' as const, scope: access.data?.imports ?? access.project }
   const { body, version } = await storage.read(key, current)
   const texts = body ? z.array(z.string()).parse(JSON.parse(body.toString())) : []
   const worlds = texts.map(decodeWorldBundle)
@@ -162,7 +162,7 @@ const imports = new ProjectQueue(8)
 
 export async function importWorldBundle(access: Owner, signal: AbortSignal, text: string) {
   const { sha256 } = decodeWorldBundle(text)
-  const owner = JSON.stringify([access.directory, access.project])
+  const owner = JSON.stringify([access.directory, access.data?.imports ?? access.project])
   return imports.run(owner, signal, async () => {
     const { worlds, add } = await collections(access, signal)
     if (worlds.some((w) => w.sha256 === sha256)) {

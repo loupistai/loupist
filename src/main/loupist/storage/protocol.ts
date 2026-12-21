@@ -20,6 +20,7 @@ export const recordFamilies = [
   'world_imports',
   'research',
   'programs',
+  'project_data',
   'chat_knowledge'
 ] as const
 export type Family = (typeof recordFamilies)[number]
@@ -68,6 +69,6 @@ export type Reply = {
   error?: string
   row?: Version
   chart?: ChartReply
-  workspaces?: string[]
+  workspaces?: { workspace: string; scope: string }[]
   books?: BooksResult
 }

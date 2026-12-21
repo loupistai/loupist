@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { rmSync } from 'node:fs'
 import { renameFileWithWindowsRetry } from '../../../shared/file-write/windows-retry-file-operations'
 import { protectDatabaseParents, workingTree } from './work'
@@ -25,6 +25,7 @@ import { syncDirectoryDurablySync } from '../../filesystem/durable-file-write'
 import { normalizeProfileIndex } from '../../orca-profiles/profile-index-schema'
 import { createInitialProfileIndex } from '../../orca-profiles/profile-index-state'
 import { upgradeCore, finalizeDocuments } from '../../persistence/profile-state/upgrade/adapter'
+import { deriveProfile } from './derive'
 import { compose } from './plan'
 import {
   atomic,
@@ -129,54 +130,6 @@ async function transform(
   }
 }
 
-async function derive(
-  work: ReturnType<typeof workingTree>,
-  root: string,
-  profile: ProfilePlan,
-  deletions: Set<string>
-) {
-  if (!profile.lens.length && profile.stores.knowledge === undefined) {
-    return 0
-  }
-  const { discoverLensSources, upgradeLens } = await import('../lens-wiki/upgrade')
-  const base = join('profiles', profile.id)
-  const dir = work.profileDir(profile.id)
-  const source = (name: string) =>
-    entry(join(dir, name)) ? join(dir, name) : join(root, base, name)
-  const knowledge = source(databases.knowledge[0])
-  const sources = discoverLensSources(knowledge, profile, source(databases.core[0]))
-  const scopes = new Set(profile.lens)
-  if (profile.stores.knowledge !== undefined) {
-    for (const scope of sources.keys()) {
-      verify(scopeKey.test(scope))
-      if (!entry(join(root, base, 'loupist', 'lens', scope), true)) {
-        scopes.add(scope)
-      }
-    }
-  }
-  let rebuilt = 0
-  for (const scope of scopes) {
-    const prefix = `profiles/${profile.id}/loupist/lens/${scope}/`
-    const target = dirname(work.path(`${prefix}manifest.json`))
-    const deleted = new Set<string>()
-    if (
-      upgradeLens(
-        target,
-        formats.generation,
-        entry(knowledge) ? knowledge : undefined,
-        sources.get(scope),
-        { scope, deleted }
-      ).rebuilt
-    ) {
-      rebuilt++
-    }
-    for (const file of deleted) {
-      deletions.add(prefix + file)
-    }
-  }
-  return rebuilt
-}
-
 function upgradeIndex(root: string, stage: string, plan: Plan) {
   const primary = join(stage, indexFile)
   const previous =
@@ -258,7 +211,7 @@ export async function prepare(
   let rebuilt = 0
   const deletions = new Set<string>()
   for (const profile of plan.profiles) {
-    rebuilt += await derive(work, root, profile, deletions)
+    rebuilt += await deriveProfile(work, root, profile, deletions)
   }
   const files = new Set(plan.keys)
   work.collect(files)

@@ -51,6 +51,11 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
 }) {
   const { state, storage, current, signal, rooms, trusted, createRoom } = deps
   const store = createChatKnowledgeStore(storage, {
+    defaults: async (workspace) => {
+      const a = await workspaceRoomAccess(state, `id:${workspace}`, () => checkAccess())
+      requireThat(a.workspace === workspace && a.current(), 'denied')
+      return { scope: a.data.chatDefaults, current: a.current }
+    },
     isSessionRetained: (sessionId) => {
       const host = getStructuredAgentSessionHost()
       return host ? host.deps.store.getConversation(sessionId) !== undefined : true

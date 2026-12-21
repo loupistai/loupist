@@ -43,7 +43,8 @@ import {
 } from '../../runtime/rpc/orchestration/callers/orchestration-session-caller'
 import { bindChatKnowledge, type ChatKnowledgeRoom } from '../desktop-chat-knowledge'
 import { connect } from '../storage/database'
-import type { StorageClient } from '../storage/client'
+import { retireStorage, type StorageClient } from '../storage/client'
+import { openStorage } from '../cold-profile.test-fixture'
 import { type Access, workspaceAccess } from '../workspace-access'
 import { createChatKnowledgeStore } from './chat-knowledge-settings'
 import { CHAT_KNOWLEDGE_DISABLED_ERROR } from './knowledge-access-policy'
@@ -51,6 +52,7 @@ import { CHAT_KNOWLEDGE_DISABLED_ERROR } from './knowledge-access-policy'
 const tempDirs: string[] = []
 afterEach(async () => {
   setStructuredAgentSessionHost(null)
+  await Promise.all(tempDirs.map((dir) => retireStorage(dir)))
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
@@ -199,11 +201,14 @@ describe('2-tier chat Knowledge persistence and RPC enforcement', () => {
     const runtime = new OrcaRuntimeService()
     runtime.setOrchestrationDb(db)
     vi.spyOn(runtime, 'ensureStructuredAgentSessionHost').mockResolvedValue()
+    const profileDirectory = await realpath(await mkdtemp(join(tmpdir(), 'knowledge-access-')))
+    tempDirs.push(profileDirectory)
+    await openStorage(profileDirectory)
     const folderWorkspace: FolderWorkspace = {
       id: 'folder-1',
       projectGroupId: 'group-1',
       name: 'ws-folder',
-      folderPath: '/tmp/ws',
+      folderPath: profileDirectory,
       connectionId: null,
       executionHostId: LOCAL_EXECUTION_HOST_ID,
       linkedTask: null,
@@ -218,7 +223,7 @@ describe('2-tier chat Knowledge persistence and RPC enforcement', () => {
     }
     vi.spyOn(runtime, 'resolveTerminalWorkspaceLaunchScope').mockResolvedValue({
       id: 'ws-1',
-      path: '/tmp/ws',
+      path: profileDirectory,
       connectionId: null,
       repo: null,
       folderWorkspace
@@ -366,10 +371,11 @@ describe('2-tier chat Knowledge persistence and RPC enforcement', () => {
       const rawState = {
         activeOrcaProfile: {
           profile: { id: 'prof-1', createdAt: 1 },
-          profileDirectory: '/tmp/loupist-prof'
+          profileDirectory
         },
         core: { runtime },
         store: {
+          getProjectGroups: () => [],
           getFolderWorkspace: (id: string) => (id === 'folder-1' ? folderWorkspace : undefined)
         }
       }
@@ -604,12 +610,18 @@ describe('2-tier chat Knowledge persistence and RPC enforcement', () => {
         badUtf8,
         () => true
       )
-      const utf8Reloaded = createChatKnowledgeStore(storage)
+      await store.setWorkspaceDefault('enabled-default', true)
+      const utf8Reloaded = createChatKnowledgeStore(storage, {
+        defaults: async () => ({ scope: 'enabled-default', current: () => true })
+      })
       expect(await utf8Reloaded.getState('ws-utf8', offSessionKey)).toEqual({
         workspaceDefault: false,
         sessionOverride: null,
         effective: false
       })
+      await utf8Reloaded.setWorkspaceDefault('ws-intact', true)
+      expect(utf8Reloaded.isEnabledCached('ws-utf8', offSessionKey)).toBe(false)
+      expect(await utf8Reloaded.isEnabled('ws-intact')).toBe(true)
 
       // Invalid/malformed session keys and payloads also fail closed (OFF), and invalid writes reject.
       await expect(store.setSessionOverride('ws-1', 'bad key', false)).rejects.toThrow(

@@ -43,6 +43,7 @@ export async function resolveWatchOwner(
       if (
         !current ||
         current.connectionId ||
+        (current.executionHostId ?? 'local') !== 'local' ||
         current.orcadRetained ||
         current.path !== repo.path ||
         current.addedAt !== repo.addedAt
@@ -73,28 +74,33 @@ export async function resolveWatchOwner(
   const instance = repo
     ? store.peekWorktreeMetaForHost(workspace.id, 'local')?.instanceId
     : undefined
+  const isolated = () => {
+    if (botOwnerOf(store, { workspaceId: workspace.id })) {
+      return true
+    }
+    const group =
+      folder &&
+      store
+        .getProjectGroups()
+        .find((g) => g.id === store.getFolderWorkspace(folder.id)?.projectGroupId)
+    return !!(group && (group.connectionId || isBotsProjectGroup(group)))
+  }
+  const privateWorkspace = isolated()
   const accessible = () => {
+    if (isolated() !== privateWorkspace) {
+      return false
+    }
     if (!reader) {
       return true
     }
     if (reader.workspaceId !== undefined) {
       return workspace.id === reader.workspaceId && reader.current()
     }
-    if (repo && store.peekWorktreeMetaForHost(workspace.id, 'local')?.isArchived) {
-      return false
-    }
-    if (!reader.current() || botOwnerOf(store, { workspaceId: workspace.id })) {
-      return false
-    }
-    if (folder) {
-      const group = store
-        .getProjectGroups()
-        .find((g) => g.id === store.getFolderWorkspace(folder.id)?.projectGroupId)
-      if (group && (group.connectionId || isBotsProjectGroup(group))) {
-        return false
-      }
-    }
-    return true
+    return (
+      !privateWorkspace &&
+      reader.current() &&
+      !(repo && store.peekWorktreeMetaForHost(workspace.id, 'local')?.isArchived)
+    )
   }
   const owner = resolve()
   requireThat(
@@ -120,6 +126,8 @@ export async function resolveWatchOwner(
   )
   return {
     owner,
+    isolated: privateWorkspace ? { owner, workspace: workspace.id, instance } : undefined,
+    root: folder ? folder.folderPath : repo!.path,
     fingerprint,
     projectName: 'displayName' in owner ? owner.displayName : repo?.displayName,
     workspace: workspace.id,

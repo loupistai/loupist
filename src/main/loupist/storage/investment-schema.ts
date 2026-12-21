@@ -1,3 +1,4 @@
+import formats from '../../../shared/loupist/upgrade/formats.json'
 import type Database from '../../sqlite/sync-database'
 import { ledgerSchema } from '../portfolio/ledger'
 import { chartAndRecordTables, citationViews } from './table-schema'
@@ -32,9 +33,11 @@ export const investmentSchema = {
   ) STRICT`
 }
 export function recordInvestmentFormat(db: Database) {
-  db.exec("INSERT INTO imports VALUES ('investment','*','investment-v3')")
+  db.prepare("INSERT INTO imports VALUES ('investment','*',?)").run(
+    `investment-v${formats.investment}`
+  )
 }
-export function verifyInvestmentFormat(db: Database, version = 3) {
+export function verifyInvestmentFormat(db: Database, version = formats.investment) {
   checkFormat(
     db.prepare("SELECT digest FROM imports WHERE family='investment' AND scope='*'").get()
       ?.digest === `investment-v${version}`

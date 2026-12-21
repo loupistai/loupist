@@ -216,7 +216,9 @@ function inspect(root: string): Inventory {
     }
     if (
       versions.investment === undefined &&
-      (entry(join(dir, 'charts-v1.sqlite')) ||
+      (versions.knowledge !== undefined ||
+        list(source('loupist/lens')).some((name) => scopeKey.test(name)) ||
+        entry(join(dir, 'charts-v1.sqlite')) ||
         list(source('loupist-watchlists')).some((name) => /^[a-f0-9]{64}\.json$/.test(name)) ||
         list(source('loupist')).some((name) => /^world-[a-f0-9]{64}$/.test(name)))
     ) {

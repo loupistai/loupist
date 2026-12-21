@@ -60,7 +60,8 @@ export function programControls(
     const key = programKey(owner, id)
     const lookup = async () => {
       requireThat(!closed() && owner.current(), 'denied')
-      const { items, save } = await load(owner)
+      const { items, save, checkEdit } = await load(owner)
+      await checkEdit(id)
       const p = items.find((item) => item.id === id)
       const entry = runtime.get(owner, id)
       requireThat(
@@ -72,7 +73,7 @@ export function programControls(
     }
     const view = (p: StoredProgram) => [programView(p, runtime.get(owner, id))]
     if (program === 'confirm-stopped') {
-      return enqueue(owner.scope, async () => {
+      return enqueue(owner, async () => {
         const { p, entry, save } = await lookup()
         requireThat(!entry && p.processId === 0 && !reviewing.has(key), 'stale')
         delete p.processId
@@ -90,7 +91,7 @@ export function programControls(
     }
     const stopping = program === 'stop' || program === 'disconnect'
     if (stopping || program === 'disable-auto-start' || program === 'disable-background') {
-      return enqueue(owner.scope, async () => {
+      return enqueue(owner, async () => {
         const { p, entry, save } = await lookup()
         const detachOnly = program === 'disconnect'
         if (stopping) {
@@ -166,7 +167,7 @@ export function programControls(
     reviewing.add(key)
     const release = onRestartCheck(() => true)
     try {
-      const review = await enqueue(owner.scope, async () => {
+      const review = await enqueue(owner, async () => {
         const { p, entry } = await lookup()
         requireThat(entry?.child || !mayBeRunning(p.processId), 'unconfirmed')
         requireThat(!grant || p.recovery !== 'unconfirmed', 'unconfirmed')
@@ -206,7 +207,7 @@ export function programControls(
         confirm()
         requireThat(approve && (await approve(review.program, grant)), 'approval_required')
       }
-      return await enqueue(owner.scope, async () => {
+      return await enqueue(owner, async () => {
         const { p, entry, save } = await lookup()
         requireThat(entry?.child || !mayBeRunning(p.processId), 'unconfirmed')
         const target = await programTarget(owner.cwd, p, true)
