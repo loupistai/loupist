@@ -16,6 +16,7 @@ export type ChatObjectDrawerTarget =
       hostId: ExecutionHostId
       workspaceName?: string
       scope?: Context
+      roomBotId?: string
     }
 
 export type ChatObjectDrawerCloseOptions = {
@@ -69,7 +70,11 @@ export function closeChatObjectDrawer(options?: ChatObjectDrawerCloseOptions): v
   useChatObjectDrawerStore.getState().close(options)
 }
 
-export function openInlineObjectLinkDrawer(link: LoupistObjectLink, scope: Context): boolean {
+export function openInlineObjectLinkDrawer(
+  link: LoupistObjectLink,
+  scope: Context,
+  roomBotId?: string
+): boolean {
   if (link.kind === 'programs' && link.id) {
     if (scope.host !== 'local' || scope.kind !== 'project') {
       return false
@@ -88,6 +93,7 @@ export function openInlineObjectLinkDrawer(link: LoupistObjectLink, scope: Conte
       automationId: link.id,
       hostId: scope.host,
       workspaceName: scope.workspaceName,
+      roomBotId,
       scope
     })
     return true

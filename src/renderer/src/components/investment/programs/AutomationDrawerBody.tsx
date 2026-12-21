@@ -257,7 +257,7 @@ export function AutomationDrawerBody({
   const outOfScope =
     details.status === 'ready' &&
     target.scope !== undefined &&
-    !inWorkspace(details.automation, target.scope)
+    !inWorkspace(details.automation, target.scope, target.roomBotId)
   const automation = details.status === 'ready' && !outOfScope ? details.automation : null
 
   return (
@@ -344,7 +344,7 @@ export function AutomationDrawerBody({
         )}
       </div>
 
-      {!outOfScope ? (
+      {automation ? (
         <footer className="flex items-center justify-end border-t border-border/60 px-4 py-3">
           <Button
             type="button"
@@ -352,7 +352,7 @@ export function AutomationDrawerBody({
             size="xs"
             onClick={() => {
               onClose({ restoreFocus: false })
-              if (target.scope) {
+              if (target.scope && !target.roomBotId) {
                 openWorkspaceAutomations({
                   page: 'detail',
                   automationId: target.automationId,

@@ -11,9 +11,11 @@ import {
   listAutomationsForTarget
 } from './hosts/automation-host-client'
 
-export function inWorkspace(a: Automation, scope: Context) {
+export function inWorkspace(a: Automation, scope: Context, roomBotId?: string) {
   const { host } = scope
   const origin = a.on?.find(isSignalTrigger)?.origin
+  const roomSchedule =
+    host === 'local' && roomBotId !== undefined && a.bot?.botId === roomBotId && !origin
   const matches =
     scope.kind === 'bot'
       ? a.bot?.botId === scope.owner
@@ -23,7 +25,7 @@ export function inWorkspace(a: Automation, scope: Context) {
             JSON.stringify(['project', origin.project]) === scope.owner
           : origin?.workspace === scope.workspace
         : a.workspaceId === scope.workspace
-  if (a.once || !matches) {
+  if (a.once || (!matches && !roomSchedule)) {
     return false
   }
   return a.executionTargetType === 'ssh'

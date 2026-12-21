@@ -117,6 +117,9 @@ export async function openChatObject(url: string, source: Source, reply?: Reply)
   if (!project) {
     return false
   }
+  if (room && link.kind === 'automations' && link.id) {
+    return openInlineObjectLinkDrawer(link, project, bot.id)
+  }
   if (room && (link.kind === 'automations' || link.kind === 'mcp')) {
     return routeObject(link, project, null)
   }
@@ -301,9 +304,6 @@ function routeObject(
       }
       break
   }
-  const result = openWorkspaceObject(scope, ref, 'focus', {
-    kind: 'user',
-    sourceGroupId
-  })
+  const result = openWorkspaceObject(scope, ref, 'focus', { kind: 'user', sourceGroupId })
   return result.status === 'opened' || result.status === 'reused'
 }
