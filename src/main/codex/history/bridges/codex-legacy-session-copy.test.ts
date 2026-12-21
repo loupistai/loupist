@@ -19,6 +19,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type * as NodeFsPromises from 'node:fs/promises'
+import { installFakeAppEnvironment } from '../../../../../config/scripts/test-runtime/environment/vitest-host-ports-setup'
+import { initDataPath } from '../../../persistence/loading-store/user-data-path'
 import { syncSystemCodexSessionsIntoManagedHomeIncrementally } from './codex-session-bridge'
 import {
   protectLegacySessionCopy,
@@ -126,7 +128,8 @@ function bridgePass(): Promise<unknown> {
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'orca-legacy-session-copy-'))
-  vi.stubEnv('ORCA_USER_DATA_PATH', join(root, 'user-data'))
+  installFakeAppEnvironment({ getPath: () => join(root, 'user-data') })
+  initDataPath()
   systemHome = join(root, 'real-codex-home')
   sourcePath = join(systemHome, 'sessions', RELATIVE_PATH)
   copyPath = join(runtimeHome(), 'sessions', RELATIVE_PATH)
@@ -139,7 +142,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  vi.unstubAllEnvs()
   rmSync(root, { recursive: true, force: true })
 })
 

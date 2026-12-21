@@ -219,6 +219,10 @@ export class StorageClient {
   }
 
   async programWorkspaces(current: () => boolean, backgroundOnly = false) {
+    const rows = await this.programRegistrations(current, backgroundOnly)
+    return [...new Set(rows.map((row) => row.workspace))]
+  }
+  async programRegistrations(current: () => boolean, backgroundOnly = false) {
     return (
       (await this.profile.call({ op: 'programWorkspaces', backgroundOnly }, current)).workspaces ??
       []

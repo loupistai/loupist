@@ -1,7 +1,8 @@
 import { needsProgramReview } from './program-controls'
-import { linkedProgramAllowed, programResults } from './program-view'
+import { linkedProgramAllowed, programResults, type ProgramBinding } from './program-view'
 import { onRestartCheck } from './updates/drain'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import {
   ProgramParams,
   DesktopProgramControl,
@@ -81,7 +82,19 @@ export function desktopPrograms(
         (!event || trusted(event)),
       ctx
     )
-    return { ...owner, writes: writers(owner) }
+    return withProgramAccess(owner)
+  }
+  function withProgramAccess(owner: Access) {
+    const sibling = async (binding: ProgramBinding) => {
+      if (binding.workspace === owner.workspace) {
+        return false
+      }
+      const other = await workspaceAccess(state, `id:${binding.workspace}`, owner.current).catch(
+        () => undefined
+      )
+      return !!other && other.current() && other.scope === binding.grant
+    }
+    return { ...owner, sibling, writes: writers(owner) }
   }
   const pending = new Map<string, ReturnType<typeof setTimeout>>()
   function cancelPending() {
@@ -132,12 +145,51 @@ export function desktopPrograms(
   })
   ipcMain.handle('loupist:programWorkspaces', async (event) => {
     const valid = () => current() && trusted(event)
-    const workspaces = await storage.programWorkspaces(valid)
+    const rows = await storage.programRegistrations(valid)
+    const registered = new Set(rows.map((r) => r.scope))
+    const scopes = new Set(registered)
     const visible: string[] = []
-    for (const workspace of workspaces) {
+    const checked = new Set<string>()
+    const include = async (workspace: string, saved = false) => {
+      if (!valid() || (!saved && !scopes.size) || checked.has(workspace)) {
+        return
+      }
+      checked.add(workspace)
       const owner = await programOwner(`id:${workspace}`, event).catch(() => null)
-      if (owner?.current()) {
+      if (
+        owner?.current() &&
+        owner.workspace === workspace &&
+        (saved ? registered : scopes).has(owner.data.programs)
+      ) {
+        scopes.delete(owner.data.programs)
         visible.push(workspace)
+      }
+    }
+    for (const row of rows) {
+      await include(row.workspace, true)
+    }
+    // Reopened projects have new workspace IDs. Only the display list may follow them.
+    if (scopes.size && valid() && state.store && state.core.runtime) {
+      for (const f of state.store.getFolderWorkspaces()) {
+        if (
+          !f.connectionId &&
+          !f.isArchived &&
+          !f.botOwner &&
+          (f.executionHostId ?? 'local') === 'local'
+        ) {
+          await include(folderWorkspaceKey(f.id))
+        }
+      }
+      if (scopes.size && valid()) {
+        const { worktrees } = await state.core.runtime.listManagedWorktrees(
+          undefined,
+          Number.MAX_SAFE_INTEGER
+        )
+        for (const w of worktrees) {
+          if ((w.hostId ?? 'local') === 'local' && !w.isArchived && !w.botOwner) {
+            await include(w.id)
+          }
+        }
       }
     }
     requireThat(valid(), 'denied')
@@ -202,7 +254,7 @@ export function desktopPrograms(
     },
     async linked(access: Access, req: ProgramRequest) {
       requireThat(linkedProgramAllowed(req, access.direct), 'denied')
-      const result = await programs.request({ ...access, writes: writers(access) }, req)
+      const result = await programs.request(withProgramAccess(access), req)
       requireThat(access.current(), 'denied')
       return programResults(result, req)
     },

@@ -1,6 +1,8 @@
 import { FolderKanban } from 'lucide-react'
 import type { Bot } from '../../../../../shared/bot-types'
 import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
+import { privateBot } from '../../../../../shared/loupist/private-bot'
+import { BotWorkspacePicker } from '@/components/investment/BotWorkspacePicker'
 import { useTranslate } from '@/i18n/use-translate'
 import {
   Select,
@@ -37,7 +39,17 @@ export function BotProjectBindingGroup({
   }
 
   return (
-    <SettingsInsetGroup title={t('bots.settingsView.project', 'Project')}>
+    <SettingsInsetGroup
+      title={t('bots.settingsView.project', 'Project')}
+      action={
+        boundProject &&
+        !bot.investmentSource &&
+        privateBot(bot) &&
+        window.api?.loupist?.botRules ? (
+          <BotWorkspacePicker bot={bot} />
+        ) : null
+      }
+    >
       <SettingsInsetRow
         icon={boundProject ? <BotProjectMark project={boundProject} /> : <FolderKanban />}
         title={t('bots.settingsView.boundProject', 'Bound project')}

@@ -1,6 +1,6 @@
-// The phone's connect trip, through its real hook and RPC operations: a page Orca's browser can show (the
+// The phone's connect trip, through its real hook and RPC operations: a page Loupist's browser can show (the
 // host's own, or a paired computer's relayed here) keeps today's trip; only where nothing can, on a host that
-// takes it back, the page moves to this phone's browser and "Open Orca"'s link redeems on that host alone.
+// takes it back, the page moves to this phone's browser and "Open Loupist"'s link redeems on that host alone.
 import { createElement } from 'react'
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -120,7 +120,7 @@ afterEach(() => {
   pasted = null
 })
 
-it("keeps today's trip when Orca's browser shows the page", async () => {
+it("keeps today's trip when Loupist's browser shows the page", async () => {
   const client = await connected([CONNECTOR_SIGN_IN_ON_PHONE_RUNTIME_CAPABILITY])
   await startLinear(client)
   await answer(client, 'browser.tabCreate', { browserPageId: 'p1' })
@@ -140,7 +140,7 @@ it("keeps today's not-routed on a host that can't take the sign-in back", async 
   expect(opened).toEqual([])
 })
 
-it("asks to update Orca Mobile for Linear and GitHub where Open Orca's link can't reach the waiting trip", async () => {
+it("asks to update Loupist Mobile for Linear and GitHub where Open Loupist's link can't reach the waiting trip", async () => {
   const client = await connected([CONNECTOR_SIGN_IN_ON_PHONE_RUNTIME_CAPABILITY])
   await startLinear(client)
   await answer(client, 'browser.tabCreate', null)
@@ -164,7 +164,7 @@ it("asks to update Orca Mobile for Linear and GitHub where Open Orca's link can'
   expect(opened).toEqual([])
 })
 
-it("opens the page in this phone's browser and redeems its own Open Orca link on its host", async () => {
+it("opens the page in this phone's browser and redeems its own Open Loupist link on its host", async () => {
   publishConnectorReturnReach(true)
   const client = await connected([CONNECTOR_SIGN_IN_ON_PHONE_RUNTIME_CAPABILITY])
   await startLinear(client)
@@ -179,11 +179,11 @@ it("opens the page in this phone's browser and redeems its own Open Orca link on
   expect(trips!.current?.trip).toMatchObject({ status: 'waiting', page: null, here: AUTHORIZE })
 
   // Another source's link finds no trip waiting here and is dropped.
-  expect(takeConnectorReturn(`orca://github/link?t=${RESULT}`)).toBe(true)
+  expect(takeConnectorReturn(`loupist://github/link?t=${RESULT}`)).toBe(true)
   expect(client.requests).toHaveLength(answered)
 
   await act(async () => {
-    takeConnectorReturn(`orca://linear/link?t=${RESULT}`)
+    takeConnectorReturn(`loupist://linear/link?t=${RESULT}`)
   })
   expect(await answer(client, 'bots.connect.redeem', { ok: true, value: LINKED })).toEqual({
     source: 'linear',
@@ -191,7 +191,7 @@ it("opens the page in this phone's browser and redeems its own Open Orca link on
   })
   expect(trips!.current?.trip).toEqual({ status: 'linked', link: LINKED })
   // Spent: a second link reaches no host.
-  expect(takeConnectorReturn(`orca://linear/link?t=${RESULT}`)).toBe(true)
+  expect(takeConnectorReturn(`loupist://linear/link?t=${RESULT}`)).toBe(true)
   expect(client.requests).toHaveLength(answered)
 })
 
@@ -285,7 +285,7 @@ it('releases a phone-browser return listener and host fallback on unmount', asyn
   expect(client.requests.slice(answered).map((request) => request.method)).toEqual([
     'bots.connect.cancel'
   ])
-  expect(takeConnectorReturn(`orca://linear/link?t=${RESULT}`)).toBe(true)
+  expect(takeConnectorReturn(`loupist://linear/link?t=${RESULT}`)).toBe(true)
   expect(client.requests.slice(answered).map((request) => request.method)).toEqual([
     'bots.connect.cancel'
   ])
@@ -316,11 +316,11 @@ it('drops a replaced fallback start that finishes in flight without opening or c
   })
   expect(opened).toEqual([])
   expect(client.requests.slice(answered)).toEqual([])
-  expect(takeConnectorReturn(`orca://linear/link?t=${RESULT}`)).toBe(true)
+  expect(takeConnectorReturn(`loupist://linear/link?t=${RESULT}`)).toBe(true)
   expect(client.requests.slice(answered)).toEqual([])
 })
 
-it('routes GitHub Open Orca links strictly to the claiming document, resists stray links, and blocks resume swap through redemption', async () => {
+it('routes GitHub Open Loupist links strictly to the claiming document, resists stray links, and blocks resume swap through redemption', async () => {
   const previousDocument = globalThis.document
   // Minimal idle DOM stub so createPageSwapSafety answers true when no trip is active.
   const idleDoc = {
@@ -372,7 +372,7 @@ it('routes GitHub Open Orca links strictly to the claiming document, resists str
     })
 
     // Unclaimed return links are dropped instead of reaching any WebView.
-    const validLink = parseConnectorLinkUrl(`orca://github/link?t=${RESULT}`)!
+    const validLink = parseConnectorLinkUrl(`loupist://github/link?t=${RESULT}`)!
     expect(forwardConnectorReturnToShell(validLink)).toBe(false)
     expect(hostB.host.sendConnectorReturn(validLink)).toBe(false)
 
@@ -422,7 +422,7 @@ it('routes GitHub Open Orca links strictly to the claiming document, resists str
     })
 
     // A malformed code is ignored without hitting the server or ending the trip.
-    const garbageLink = parseConnectorLinkUrl('orca://github/link?t=garbage')!
+    const garbageLink = parseConnectorLinkUrl('loupist://github/link?t=garbage')!
     await act(async () => {
       expect(forwardConnectorReturnToShell(garbageLink)).toBe(true)
       await hostA.flush()
@@ -430,7 +430,7 @@ it('routes GitHub Open Orca links strictly to the claiming document, resists str
     expect(hostA.rpc.requests).toHaveLength(answered)
 
     // A stranger's wrong_account result leaves the trip waiting for the real link.
-    const foreignLink = parseConnectorLinkUrl(`orca://github/link?t=${'x'.repeat(43)}`)!
+    const foreignLink = parseConnectorLinkUrl(`loupist://github/link?t=${'x'.repeat(43)}`)!
     await act(async () => {
       expect(forwardConnectorReturnToShell(foreignLink)).toBe(true)
       await hostA.flush()
@@ -508,7 +508,7 @@ it('routes GitHub Open Orca links strictly to the claiming document, resists str
 })
 
 it('refuses connectorReturn on legacy pages and preserves claims across host rebuilds', () => {
-  const link = parseConnectorLinkUrl(`orca://github/link?t=${RESULT}`)!
+  const link = parseConnectorLinkUrl(`loupist://github/link?t=${RESULT}`)!
   const legacyPosts: string[] = []
   const legacyHost = createBridgeHost({
     client: createFakeRpcClient(),
@@ -621,7 +621,7 @@ it('does not let a keyboard-inset reassert from an earlier claimant steal same-p
     hostA.client.claimConnectorReturns(['github', 'slack'])
     await hostA.flush()
 
-    const link = parseConnectorLinkUrl(`orca://github/link?t=${RESULT}`)!
+    const link = parseConnectorLinkUrl(`loupist://github/link?t=${RESULT}`)!
     expect(forwardConnectorReturnToShell(link)).toBe(true)
     await hostA.flush()
     await hostB.flush()
@@ -638,7 +638,7 @@ it('does not let a keyboard-inset reassert from an earlier claimant steal same-p
     hostA.host.receive(JSON.stringify({ v: 1, type: 'ready', connectorReturnFrames: true }))
     await hostA.flush()
     await hostB.flush()
-    const link2 = parseConnectorLinkUrl(`orca://github/link?t=${'z'.repeat(43)}`)!
+    const link2 = parseConnectorLinkUrl(`loupist://github/link?t=${'z'.repeat(43)}`)!
     expect(forwardConnectorReturnToShell(link2)).toBe(true)
     await hostA.flush()
     await hostB.flush()
@@ -652,7 +652,7 @@ it('does not let a keyboard-inset reassert from an earlier claimant steal same-p
     // Once B finishes and releases GitHub, A's remaining GitHub claim takes over automatically.
     hostB.client.claimConnectorReturns([])
     await hostB.flush()
-    const link3 = parseConnectorLinkUrl(`orca://github/link?t=${'y'.repeat(43)}`)!
+    const link3 = parseConnectorLinkUrl(`loupist://github/link?t=${'y'.repeat(43)}`)!
     expect(forwardConnectorReturnToShell(link3)).toBe(true)
     await hostA.flush()
     expect(hostA.readToPage()).toContainEqual({
@@ -766,7 +766,7 @@ it('keeps resume swap protection active if the return-link timeout fires while r
     pair.host.sendAppFrame({ type: 'appInactive' })
     await pair.flush()
     await act(async () => {
-      expect(takeConnectorReturn(`orca://github/link?t=${RESULT}`)).toBe(true)
+      expect(takeConnectorReturn(`loupist://github/link?t=${RESULT}`)).toBe(true)
       await pair.flush()
     })
     expect(pair.rpc.requests[answered]?.method).toBe('bots.connect.redeem')

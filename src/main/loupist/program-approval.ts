@@ -1,19 +1,19 @@
 import { watchFile, unwatchFile } from 'node:fs'
 import { programTarget } from './program-process'
-import type { StoredProgram } from './program-view'
+import { revoke, type StoredProgram } from './program-view'
+export { revoke }
 import type { Owner } from './program-runtime'
 
 export type LoadPrograms = (
-  owner: Owner
-) => Promise<{ items: StoredProgram[]; save: () => Promise<void> }>
-export type EnqueueProgram = <T>(scope: string, work: () => Promise<T>) => Promise<T>
+  owner: Owner,
+  bookkeeping?: boolean
+) => Promise<{
+  items: StoredProgram[]
+  save: () => Promise<void>
+  checkEdit: (id: string) => Promise<void>
+}>
+export type EnqueueProgram = <T>(owner: Owner, work: () => Promise<T>) => Promise<T>
 export const programKey = (owner: Owner, id: string) => JSON.stringify([owner.scope, id])
-
-export function revoke(p: StoredProgram) {
-  delete p.approvedDigest
-  delete p.pausedDigest
-  delete p.background
-}
 
 export async function inspect(owner: Owner, item: StoredProgram) {
   try {
@@ -45,7 +45,7 @@ export function programWatchers(
     const name = programKey(owner, id)
     const dispose = () => files.forEach((file) => unwatchFile(file, check))
     const check = () => {
-      void enqueue(owner.scope, async () => {
+      void enqueue(owner, async () => {
         if (watchers.get(name) !== dispose || !owner.current()) {
           return
         }

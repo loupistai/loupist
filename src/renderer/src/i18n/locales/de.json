@@ -36513,6 +36513,7 @@
       "openSource": "{{workspace}} öffnen",
       "retrySource": "Quelle nicht verfügbar · Erneut versuchen",
       "chooseSource": "Projekt verknüpfen",
+      "linkWorkspace": "Arbeitsbereich verknüpfen",
       "changeSource": "Arbeitsbereich wechseln",
       "sourceUnavailable": "Projekte konnten nicht geladen werden. Bitte erneut versuchen.",
       "sourceNotSaved": "Die Verknüpfung konnte nicht gespeichert werden. Bitte erneut versuchen.",

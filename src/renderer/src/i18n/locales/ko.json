@@ -233,6 +233,7 @@
       "showInspector": "인스펙터 열기",
       "visibleSections": "사이드바 섹션",
       "resize": "워크스페이스 목록 높이 조절",
+      "linkWorkspace": "워크스페이스 연결",
       "changeSource": "워크스페이스 전환",
       "sourceUnavailable": "프로젝트 목록을 불러오지 못했습니다. 다시 시도하세요.",
       "sourceNotSaved": "연결을 저장하지 못했습니다. 다시 시도하세요.",

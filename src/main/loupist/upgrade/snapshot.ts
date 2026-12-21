@@ -42,6 +42,7 @@ export function pathFor(root: string, key: string) {
   verify(
     key === indexFile ||
       key === `${indexFile}.bak` ||
+      key === 'host-installation.json' ||
       key === 'orca-data.json' ||
       key === '.orca/keybindings.json' ||
       key === '.loupist/keybindings.json' ||

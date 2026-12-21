@@ -59,7 +59,7 @@ export function createWorkspaceRoom(
     }
   }
   const scopeKey = chartScope(project, workspace, access.instance, access.cwd)
-  const imports = importQueue(storage, scopeKey, publish, (state) =>
+  const imports = importQueue(storage, access.data.chart, publish, (state) =>
     publishChart({
       workspace,
       scopeKey,

@@ -162,13 +162,15 @@ class ProfileDatabase {
     if (request.op === 'programWorkspaces') {
       const workspaces = this.db
         .prepare(
-          `SELECT DISTINCT json_extract(CAST(body AS TEXT),'$.workspace') AS workspace FROM records
-          WHERE family='programs' AND json_array_length(CAST(body AS TEXT),'$.items')>0
-          AND (?=0 OR EXISTS(SELECT 1 FROM json_each(CAST(records.body AS TEXT),'$.items')
-            WHERE json_extract(value,'$.background')=1 AND json_type(value,'$.approvedDigest')='text'))`
+          `SELECT DISTINCT r.scope, coalesce(json_extract(b.value,'$.workspace'),
+            json_extract(CAST(r.body AS TEXT),'$.workspace')) AS workspace
+          FROM records r, json_each(CAST(r.body AS TEXT),'$.items') i
+          LEFT JOIN json_each(CAST(r.body AS TEXT),'$.bindings') b ON b.key=json_extract(i.value,'$.id')
+          WHERE family='programs' AND (?=0 OR
+            (json_extract(i.value,'$.background')=1 AND json_type(i.value,'$.approvedDigest')='text'))`
         )
         .all(request.backgroundOnly ? 1 : 0)
-        .map((row) => String(row.workspace))
+        .map((row) => ({ workspace: String(row.workspace), scope: String(row.scope) }))
       return { id, workspaces }
     }
     const { scope } = request
@@ -203,6 +205,7 @@ class ProfileDatabase {
       checkFormat(row.body instanceof Uint8Array)
       return { id, row: { version: Number(row.version), body: row.body } }
     }
+    checkFormat(family !== 'project_data')
     const { body, expected, guard } = request
     checkFormat(!guard || recordFamilies.includes(guard.family))
     checkFormat(body.length <= 32 * 1024 * 1024)

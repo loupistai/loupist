@@ -11,8 +11,8 @@ import type { WorldContext } from './graph/context'
 import { profileStorage } from './storage/client'
 
 let workerPath: string
-vi.mock('../worker-threads/worker-thread-entry-path', () => ({
-  currentWorkerEntryLayout: () => ({}),
+vi.mock(import('../worker-threads/worker-thread-entry-path'), async (original) => ({
+  ...(await original()),
   resolveWorkerThreadEntryPath: () => workerPath
 }))
 
@@ -25,9 +25,7 @@ export const addonPath = resolve(
 export const nativeTest: ReturnType<typeof test.skipIf> = test.skipIf(
   !existsSync(addonPath) || !['darwin', 'win32'].includes(process.platform)
 )
-export function fixture() {
-  const directory = workerDirectory('loupist-world-')
-  const profileId = 'test'
+export function fixture(directory = workerDirectory('loupist-world-'), profileId = 'test') {
   const workspace = 'folder:example'
   const sessionId = 'desktop'
   const scope = {
@@ -36,7 +34,7 @@ export function fixture() {
     kind: 'project',
     view: 'world',
     owner: '["project","project"]',
-    viewer: '["test",null,null,null]',
+    viewer: JSON.stringify([profileId, null, null, null]),
     sessionId
   } as const
   function start(missing = false): WorldContext {

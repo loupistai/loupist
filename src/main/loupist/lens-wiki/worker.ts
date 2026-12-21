@@ -95,7 +95,6 @@ function runRequest(
   }
   const { action, input, id: requested, expectedRevision } = request
   const direct = work.direct === true && !work.passive
-  requireThat(desktop || direct || lensWriteAction(request) !== 'source-update', 'denied')
   const id = requested && (redirects.get(requested) ?? requested)
   const head = pages.find((p) => p.id === id)
   const active = pages.filter((p) => !p.archived)
@@ -240,7 +239,8 @@ export function runLens(directory: string, work: LensWork, live: () => void): Le
   live()
   requireThat(/^[a-f0-9]{64}$/.test(work.scopeKey), 'denied')
   const root = join(directory, 'loupist', 'lens', work.scopeKey)
-  const action = work.request.action
+  const { request } = work
+  const { action } = request
   if (action === 'status' && !lensRoot(root, false)) {
     return { pages: 0, checks: 0, rulesEnabled: false }
   }
@@ -250,6 +250,9 @@ export function runLens(directory: string, work: LensWork, live: () => void): Le
   }
   if (action === 'hasContent' || action === 'hasEnabledChecks') {
     return lensExists(root, action)
+  }
+  if (action !== 'worldCommit' && work.actor !== 'user' && (work.direct !== true || work.passive)) {
+    requireThat(lensWriteAction(request) !== 'source-update', 'denied')
   }
   const world = new WorldBindingAdapter(...(work.world ?? [[]]))
   try {

@@ -36513,6 +36513,7 @@
       "openSource": "打开{{workspace}}",
       "retrySource": "来源不可用 · 重试",
       "chooseSource": "关联项目",
+      "linkWorkspace": "关联工作区",
       "changeSource": "切换工作区",
       "sourceUnavailable": "无法加载项目列表，请重试。",
       "sourceNotSaved": "无法保存关联，请重试。",

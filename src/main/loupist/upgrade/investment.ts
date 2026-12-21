@@ -5,7 +5,7 @@ import Database from '../../sqlite/sync-database'
 import formats from '../../../shared/loupist/upgrade/formats.json'
 import { initializeCache } from '../asset-cache/format'
 import { watchlist } from '../asset-watchlist'
-import { ChatKnowledgeWorkspaceRecordSchema } from '../context/chat-knowledge-settings'
+import { ChatKnowledgeWorkspaceRecordSchema } from '../context/chat-knowledge-record'
 import { initializeExecution } from '../execution-format'
 import { runReceipt } from '../receipts'
 import { checkDatabasePath, checkFormat, verifyCatalog } from '../sqlite-format'
@@ -51,7 +51,7 @@ export function upgradeAssetCache(path: string) {
 export function verifyInvestmentSource(db: Database) {
   const id = db.pragma('application_id', { simple: true })
   const version = db.pragma('user_version', { simple: true })
-  if (id === investmentId && (version === formats.investment || version === 2)) {
+  if (id === investmentId && (version === formats.investment || version === 3 || version === 2)) {
     const tables = verifyCatalog(db, investmentSchema, false)
     verifyInvestmentFormat(db, version)
     return tables
@@ -71,7 +71,7 @@ export function verifyInvestmentSource(db: Database) {
   return tables
 }
 
-function save(db: Database, family: string, scope: string, version: number, body: Buffer) {
+export function save(db: Database, family: string, scope: string, version: number, body: Buffer) {
   checkFormat(Number.isSafeInteger(version) && version > 0)
   db.prepare(
     'INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(family,scope) DO UPDATE SET version=excluded.version,body=excluded.body'
@@ -223,7 +223,7 @@ export function upgradeInvestment(path: string, sources: Sources = {}) {
             db.exec(sql)
           }
         }
-        if (prior === 2) {
+        if (prior === 2 || prior === 3) {
           db.exec("DELETE FROM imports WHERE family='investment' AND scope='*'")
         } else {
           if (sources.charts) {
@@ -256,7 +256,9 @@ export function upgradeInvestment(path: string, sources: Sources = {}) {
           convertProcessing(db, sources.journals ?? [])
           convertCharts(db)
         }
-        convertPrograms(db)
+        if (prior !== 3) {
+          convertPrograms(db)
+        }
         recordInvestmentFormat(db)
         db.exec(`PRAGMA application_id=${investmentId}; PRAGMA user_version=${formats.investment}`)
         verifyInvestmentSource(db)

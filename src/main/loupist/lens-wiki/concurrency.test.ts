@@ -50,6 +50,16 @@ function chat(project = first, passive?: true, direct = true) {
     direct,
     sessionAuthenticated: current,
     project,
+    data: {
+      projectId: project,
+      lens: project,
+      watch: project,
+      imports: project,
+      chart: project,
+      chatDefaults: project,
+      programs: project,
+      legacyChart: undefined
+    },
     projectName: project,
     projectId: project,
     installation: 'local',

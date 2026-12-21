@@ -4,6 +4,7 @@ import { Worker } from 'node:worker_threads'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { localPrograms } from './programs'
+import { linkedProgramAllowed } from './program-view'
 import { mayBeRunning } from './program-recovery'
 import { admitWork, drainForRestart, restartBlocked } from './updates/drain'
 import type { Approve } from './program-controls'
@@ -614,5 +615,60 @@ it('requires fresh approval before restarting or resuming changed code on disk',
     expect(afterAccept.autoStart).toBe(false)
   } finally {
     await Promise.allSettled([s.close(), paused.close(), manual.close()])
+  }
+}, 30000)
+
+// A real daemon must start, exit and persist its process state across the shared worker.
+it('retains the running program grant and exit record when a sibling session writes the same library', async () => {
+  const s = await setup()
+  const data = { programs: s.owner.scope }
+  const primary = { ...s.owner, data }
+  const sibling = {
+    ...primary,
+    workspace: 'folder:other',
+    scope: 'b'.repeat(64),
+    sibling: async () => true
+  }
+  try {
+    await s.jobs.control(primary, { ...s.control, program: 'enable-background' }, current)
+    const list = { program: 'list' as const, selector }
+    expect(await s.jobs.request(sibling, list)).toMatchObject([{ autoStart: false }])
+    const edit = {
+      program: 'edit' as const,
+      selector: 'id:@source',
+      id: s.control.id,
+      expectedRevision: s.control.revision,
+      changes: { name: 'changed by a linked session' }
+    }
+    expect(linkedProgramAllowed(edit, true)).toBe(true)
+    await expect(s.jobs.request({ ...sibling, sibling: undefined }, edit)).rejects.toThrow('stale')
+    await expect(s.jobs.request(sibling, edit)).rejects.toThrow('stale')
+    await expect(
+      s.jobs.request(sibling, {
+        program: 'remove',
+        selector,
+        id: s.control.id,
+        expectedRevision: s.control.revision
+      })
+    ).rejects.toThrow('stale')
+    await s.jobs.request(sibling, {
+      program: 'register',
+      selector,
+      definition: { ...definition, name: 'other' }
+    })
+    expect(await s.storage().programWorkspaces(current, true)).toEqual([selector])
+    expect(await s.jobs.request(primary, list)).toMatchObject([
+      { autoStart: true, background: true },
+      { name: 'other', autoStart: false }
+    ])
+    await s.jobs.control(primary, { ...s.control, program: 'stop' }, current)
+    const record = await s.storage().read({ family: 'programs', scope: data.programs }, current)
+    const saved = JSON.parse(record.body!.toString())
+    expect(
+      saved.items.find((item: { id: string }) => item.id === s.control.id).processId
+    ).toBeUndefined()
+    expect(saved.bindings[s.control.id].grant).toBe(primary.scope)
+  } finally {
+    await s.close()
   }
 }, 30000)

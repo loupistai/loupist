@@ -14,7 +14,8 @@ import { programRuntime, type Owner } from './program-runtime'
 import { mayBeRunning } from './program-recovery'
 import { managedServer } from './program-connection'
 import { programControls, type Approve, type ProgramPolicy } from './program-controls'
-import { programView, readPrograms, type StoredProgram } from './program-view'
+import { programLibrary } from './program-library'
+import { programView, type StoredProgram } from './program-view'
 import { revoke } from './program-approval'
 import { scriptInvocation } from './program-inputs'
 import { nextTime } from './program-schedule'
@@ -49,7 +50,8 @@ export function localPrograms(
   let closed = false
   const runtime = programRuntime(load, enqueue, changed)
   const control = programControls(runtime, load, enqueue, approve, policy, () => closed)
-  function enqueue<T>(scope: string, work: () => Promise<T>) {
+  function enqueue<T>(owner: Owner, work: () => Promise<T>) {
+    const scope = owner.data?.programs ?? owner.scope
     const task = (queues.get(scope) ?? Promise.resolve()).then(work, work)
     queues.set(scope, task)
     const release = () => {
@@ -60,29 +62,23 @@ export function localPrograms(
     void task.then(release, release)
     return task
   }
-  async function load(owner: Owner) {
-    const row = { family: 'programs' as const, scope: owner.scope }
+  async function load(owner: Owner, bookkeeping = false) {
+    const row = { family: 'programs' as const, scope: owner.data?.programs ?? owner.scope }
     const { version, body } = await storage.read(row, owner.current)
-    const items = readPrograms(body)
-    const hasLogin = () => items.some((p) => p.background && p.approvedDigest)
-    const priorLogin = hasLogin()
+    const { items, checkEdit, encode, priorLogin } = programLibrary(body, owner, bookkeeping)
     const save = async () => {
-      await storage.write(
-        row,
-        version,
-        Buffer.from(JSON.stringify({ schemaVersion: 2, workspace: owner.workspace, items })),
-        owner.current
-      )
+      const saved = encode()
+      await storage.write(row, version, Buffer.from(JSON.stringify(saved)), owner.current)
       changed(owner.workspace)
-      if (priorLogin && !hasLogin()) {
+      if (priorLogin && !saved.items.some((p) => p.background && p.approvedDigest)) {
         policy?.reconcileLogin?.()
       }
     }
-    return { items, save }
+    return { items, save, checkEdit }
   }
   async function dispatch(owner: Owner, req: ProgramRequest): Promise<Program[]> {
     requireThat(!closed && owner.current(), 'denied')
-    const { items, save } = await load(owner)
+    const { items, save, checkEdit } = await load(owner)
     const view = async (p: StoredProgram, log = false) => {
       const output = programView(p, runtime.get(owner, p.id), log)
       if (!p.canAutoStart && scriptInvocation(p)?.script) {
@@ -117,6 +113,7 @@ export function localPrograms(
     if (!('expectedRevision' in req)) {
       return [await view(p, req.program === 'logs')]
     }
+    await checkEdit(p.id)
     const entry = runtime.get(owner, p.id)
     requireThat(
       req.expectedRevision === p.revision && (!entry || entry.item.revision === p.revision),
@@ -183,7 +180,7 @@ export function localPrograms(
           // Restore only previously running daemons, with normal approval and file checks.
           await Promise.all(
             daemons.map(({ owner, item }) =>
-              enqueue(owner.scope, async () => {
+              enqueue(owner, async () => {
                 if (!closed && owner.current()) {
                   await runtime.restore(owner, {
                     onlyId: item.id,
@@ -203,12 +200,12 @@ export function localPrograms(
     },
     restore: (owner: Owner, foregroundOnly = false) =>
       admitWork(() =>
-        enqueue(owner.scope, () =>
+        enqueue(owner, () =>
           runtime.restore(owner, { backgroundOnly: policy?.backgroundOnly(), foregroundOnly })
         )
       ),
     request: (owner: Owner, req: ProgramRequest) =>
-      admitWork(() => enqueue(owner.scope, () => dispatch(owner, req))),
+      admitWork(() => enqueue(owner, () => dispatch(owner, req))),
     control: (owner: Owner, req: ProgramControl, confirm: () => void) =>
       admitWork(() => control(owner, req, confirm)).finally(() => {
         if (req.program === 'enable-background') {

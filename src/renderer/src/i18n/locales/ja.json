@@ -36513,6 +36513,7 @@
       "openSource": "{{workspace}} を開く",
       "retrySource": "ソースを利用できません · 再試行",
       "chooseSource": "プロジェクトを連携",
+      "linkWorkspace": "ワークスペースをリンク",
       "changeSource": "ワークスペースを切り替え",
       "sourceUnavailable": "プロジェクトを読み込めませんでした。もう一度お試しください。",
       "sourceNotSaved": "連携を保存できませんでした。もう一度お試しください。",

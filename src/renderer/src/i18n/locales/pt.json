@@ -37154,6 +37154,7 @@
       "openSource": "Abrir {{workspace}}",
       "retrySource": "Fonte indisponível · Tentar de novo",
       "chooseSource": "Vincular projeto",
+      "linkWorkspace": "Vincular espaço de trabalho",
       "changeSource": "Trocar de espaço de trabalho",
       "sourceUnavailable": "Não foi possível carregar os projetos. Tente novamente.",
       "sourceNotSaved": "Não foi possível salvar o vínculo. Tente novamente.",

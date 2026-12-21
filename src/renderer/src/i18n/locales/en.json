@@ -488,6 +488,7 @@
       "openSource": "Open {{workspace}}",
       "retrySource": "Source unavailable · Retry",
       "chooseSource": "Link project",
+      "linkWorkspace": "Link workspace",
       "changeSource": "Switch workspace",
       "sourceUnavailable": "Could not load project choices. Try again.",
       "sourceNotSaved": "Could not save this link. Try again.",

@@ -290,6 +290,16 @@ it('uses exact signed cross-products for bounds and derived values and refuses m
   })
 })
 
+it('denies an indirect first edit without leaving a partial Lens library for upgrade', () => {
+  const { run, dir } = fixture()
+  const request = {
+    action: 'rules.set',
+    input: { expectedRevision: 0, markdown: 'Use dates' }
+  } as const
+  expect(() => run(request, undefined, 'agent')).toThrow('denied')
+  expect(existsSync(join(dir, 'loupist', 'lens'))).toBe(false)
+})
+
 it('reads passive Lens snapshots without initializing or repairing the target library', () => {
   const { run, dir } = fixture()
   const root = join(dir, 'loupist', 'lens', 'a'.repeat(64))

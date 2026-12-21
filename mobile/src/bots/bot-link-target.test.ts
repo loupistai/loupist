@@ -6,7 +6,7 @@ import {
 import { redirectSystemPath } from '../../app/+native-intent'
 import { parseBotLinkTarget, withLinkedItem } from './bot-link-target'
 
-const ITEM_LINK = 'orca://bot/pilot?conversation=slack%3AT1%3AC1%3A1.0&botItem=737'
+const ITEM_LINK = 'loupist://bot/pilot?conversation=slack%3AT1%3AC1%3A1.0&botItem=737'
 
 it('keeps the linked item on whichever computer opens it, the picked one too', () => {
   const target = parseBotLinkTarget(ITEM_LINK)
@@ -16,16 +16,16 @@ it('keeps the linked item on whichever computer opens it, the picked one too', (
   expect(withLinkedItem({ kind: 'bot', botId: 'pilot' }, picked)).toBe(picked)
 })
 
-it('keeps orca://bot links out of the route table, which has no /bot route, for usePairingLinks to open', () => {
+it('keeps loupist://bot links out of the route table, which has no /bot route, for usePairingLinks to open', () => {
   const thread = formatBotDeepLink({
     botId: 'pilot',
     conversation: { source: 'slack', externalId: 'T1:C1:1.0:U1' }
   })
   const access = formatBotAccessRequestDeepLink({ token: 'a'.repeat(43) })
-  for (const link of [thread, 'orca://bot/pilot', ITEM_LINK, access]) {
+  for (const link of [thread, 'loupist://bot/pilot', ITEM_LINK, access]) {
     expect(redirectSystemPath({ path: link })).toBeNull()
   }
-  expect(redirectSystemPath({ path: 'orca://slack/link?t=fixture-token' })).toBeNull()
+  expect(redirectSystemPath({ path: 'loupist://slack/link?t=fixture-token' })).toBeNull()
   expect(redirectSystemPath({ path: '/settings' })).toBe('/settings')
-  expect(redirectSystemPath({ path: 'orca://pair?code=abc' })).toBe('orca://pair?code=abc')
+  expect(redirectSystemPath({ path: 'loupist://pair?code=abc' })).toBe('loupist://pair?code=abc')
 })

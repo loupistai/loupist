@@ -4,6 +4,22 @@ import type { ProgramRequest, Program, ProgramRun } from '../../shared/rpc-contr
 import { mayBeRunning } from './program-recovery'
 import { requireThat } from './contract'
 
+export function revoke(p: StoredProgram) {
+  delete p.approvedDigest
+  delete p.pausedDigest
+  delete p.background
+}
+
+export function detachProgram(p: StoredProgram) {
+  revoke(p)
+  if (p.remoteSession) {
+    delete p.remoteSession
+    delete p.controllerDigest
+    p.recovery = 'unconfirmed'
+    p.connectionState = { status: 'unknown' }
+  }
+}
+
 export function readPrograms(body: Buffer | null): StoredProgram[] {
   if (!body) {
     return []
@@ -13,6 +29,7 @@ export function readPrograms(body: Buffer | null): StoredProgram[] {
   return saved.items
 }
 
+export type ProgramBinding = { workspace: string; grant: string }
 export type StoredProgram = Program & {
   approvedDigest?: string
   pausedDigest?: string

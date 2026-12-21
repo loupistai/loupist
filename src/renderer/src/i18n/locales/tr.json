@@ -36513,6 +36513,7 @@
       "openSource": "{{workspace}} çalışma alanını aç",
       "retrySource": "Kaynak kullanılamıyor · Tekrar dene",
       "chooseSource": "Proje bağla",
+      "linkWorkspace": "Çalışma alanını bağla",
       "changeSource": "Çalışma alanını değiştir",
       "sourceUnavailable": "Projeler yüklenemedi. Tekrar deneyin.",
       "sourceNotSaved": "Bağlantı kaydedilemedi. Tekrar deneyin.",

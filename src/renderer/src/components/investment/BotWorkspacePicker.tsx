@@ -13,10 +13,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 export function BotWorkspacePicker({ bot, compact = false }: { bot: Bot; compact?: boolean }) {
   const t = useTranslate()
   const [open, setOpen] = useState(false)
-  const label = bot.projectId
+  const switching = !!bot.investmentSource
+  const label = switching
     ? t('investment.tree.changeSource', 'Switch workspace')
-    : t('investment.tree.chooseSource', 'Link project')
-  const Icon = bot.projectId ? ArrowLeftRight : Link2
+    : bot.projectId
+      ? t('investment.tree.linkWorkspace', 'Link workspace')
+      : t('investment.tree.chooseSource', 'Link project')
+  const Icon = switching ? ArrowLeftRight : Link2
   const trigger = (
     <PopoverTrigger asChild>
       <Button
@@ -143,7 +146,7 @@ function WorkspaceChoices({ bot, close }: { bot: Bot; close: () => void }) {
         )}
         {choices?.map((entry) => {
           const { project, workspace, choice } = entry
-          const selected = entry.selected && !!bot.projectId
+          const selected = entry.selected && (!!bot.projectId || !project)
           const projectOnly = !!project && entry.singleWorkspace
           return (
             <CommandItem

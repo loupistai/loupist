@@ -73,9 +73,14 @@ function owners(path: string, profile: Generation) {
   return result
 }
 
-export function discoverLensSources(knowledgePath: string, profile: Generation, corePath?: string) {
+export function discoverLensSources(
+  knowledgePath: string,
+  profile: Generation,
+  corePath?: string,
+  history: Generation[] = []
+) {
   const sources = new Map<string, LensSource>()
-  if (!corePath || !existsSync(corePath) || !existsSync(knowledgePath)) {
+  if ((!history.length && (!corePath || !existsSync(corePath))) || !existsSync(knowledgePath)) {
     return sources
   }
   return withLensKnowledge(knowledgePath, (db) => {
@@ -98,10 +103,13 @@ export function discoverLensSources(knowledgePath: string, profile: Generation, 
     if (!hosts.size) {
       return sources
     }
-    const projects = owners(corePath, profile)
+    const active = corePath && existsSync(corePath) ? owners(corePath, profile) : []
+    const projects = new Map(
+      [...active, ...history].map((p) => [JSON.stringify([p.id, p.createdAt]), p])
+    )
     const matches = new Map<string, LensSource | undefined>()
     for (const installation of hosts) {
-      for (const project of projects) {
+      for (const project of projects.values()) {
         const scope = watchlistScope(installation, profile, 'project', project)
         const id = project.id.startsWith('[') ? key('workspace.project', scope) : project.id
         const source = lensSource(installation, profile, id, scope)

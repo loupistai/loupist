@@ -13,6 +13,7 @@ import { profileStorage } from './storage/client'
 import { resolveWatchOwner } from './watchlist-owner'
 import { requireThat, key } from './contract'
 import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { projectData } from './project-data'
 import { chartScope, watchlistScope } from './investment-storage'
 import { mainWindow, mainWindowWebContents } from '../window/app-window-registry'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
@@ -102,9 +103,10 @@ export function bindDesktopCharts(
     const scope = chartScope(project, binding.workspace, binding.instance, binding.directory)
     requireThat(!request.expectedScope || request.expectedScope === scope, 'Workspace unavailable')
     const current = () => profileCurrent() && attached() && binding.current()
+    const data = await projectData(directory, installation, profile, { ...binding, current })
     const legacy =
       author === 'user' && request.command.action === 'list'
-        ? key('chart', project, binding.workspace)
+        ? (data.legacyChart ?? key('chart', project, binding.workspace))
         : undefined
     if (request.command.action === 'list' && request.command.recoverLegacy) {
       const window = mainWindow()
@@ -132,7 +134,7 @@ export function bindDesktopCharts(
       requireThat(current(), 'denied')
       if (!result.response) {
         const result = await charts.chart(
-          scope,
+          data.chart,
           { ...request, command: { action: 'list' } },
           author,
           current,
@@ -143,7 +145,7 @@ export function bindDesktopCharts(
       }
     }
     signals.check(request, author, binding.workspace, scope)
-    const result = await charts.chart(scope, request, author, current, legacy)
+    const result = await charts.chart(data.chart, request, author, current, legacy)
     requireThat(current(), 'Workspace unavailable')
     const { command } = request
     signals.publish(result, binding.workspace, request.objectId, current)

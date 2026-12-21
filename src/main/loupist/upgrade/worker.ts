@@ -2,7 +2,6 @@ import { parentPort, workerData, type MessagePort } from 'node:worker_threads'
 import { installWorkerSendLedger } from '../../worker-threads/worker-send-ledger'
 import { verify, UpgradeError } from '../../../shared/loupist/upgrade/compatibility'
 import { metadata, requireCurrentRoot } from '../../../shared/loupist/upgrade/inventory'
-import { maintainRoot } from './session'
 import type { Addon } from './stage'
 
 type Request = {
@@ -29,6 +28,7 @@ async function upgradeWorker(port: MessagePort, request: Request) {
       port.postMessage({ ok: true })
       return
     }
+    const { maintainRoot } = await import('./session')
     const result = await maintainRoot(request.root, {
       rollback: request.rollback,
       approvePortfolios(profile) {

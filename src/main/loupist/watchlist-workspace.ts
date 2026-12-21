@@ -7,6 +7,7 @@ import { registerInvestmentControl, runWatchCommand } from './watchlist-control'
 import { investmentEvents } from './investment-events'
 import { requireThat } from './contract'
 import type { LiveQuotes } from './live-quotes'
+import { projectData } from './project-data'
 import { chartScope, watchlistScope } from './investment-storage'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
@@ -65,8 +66,14 @@ export function bindWorkspaceAssets(
       : 'catalog'
     const chart =
       binding && chartScope(scope, binding.workspace, binding.instance, binding.directory)
+    const data =
+      binding &&
+      (await projectData(directory, installation, profile, {
+        ...binding,
+        current: () => attached() && binding.current()
+      }))
     const session = assets.connect({
-      scope,
+      scope: data?.watch ?? scope,
       onAdded:
         notify && binding
           ? investmentEvents(
@@ -81,7 +88,7 @@ export function bindWorkspaceAssets(
       current: () => attached() && (binding ? binding.current() : !reader || reader.current()),
       close
     })
-    return session && { ...session, chartScope: chart }
+    return session && { ...session, chartScope: data?.chart }
   }
   const stopSources = registerBotSources(runtime, store, profileCurrent, getMainSystemLocale())
   const stopControl = registerInvestmentControl(async (command, reader, ownerAdd) => {

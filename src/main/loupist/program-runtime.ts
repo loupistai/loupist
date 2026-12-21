@@ -11,11 +11,13 @@ import {
   type EnqueueProgram
 } from './program-approval'
 import { launchVerified, type Active } from './program-launch'
-import type { StoredProgram } from './program-view'
+import type { StoredProgram, ProgramBinding } from './program-view'
 import type { Access } from './workspace-access'
 import type { programWriters } from './program-data'
 
 export type Owner = Pick<Access, 'scope' | 'workspace' | 'cwd' | 'current'> & {
+  sibling?: (binding: ProgramBinding) => Promise<boolean>
+  data?: Pick<Access['data'], 'programs'>
   writes?: ReturnType<ReturnType<typeof programWriters>>
 }
 export function programRuntime(
@@ -28,7 +30,7 @@ export function programRuntime(
   const lifetime = new AbortController()
   // Finish PID bookkeeping against this profile's storage after workspace access has ended.
   const processRecords: LoadPrograms = (owner) =>
-    load({ ...owner, current: () => !lifetime.signal.aborted })
+    load({ ...owner, current: () => !lifetime.signal.aborted }, true)
   const clock = programClock(() => active.values(), tick)
   const get = (owner: Owner, id: string) => active.get(programKey(owner, id))
   const watchers = programWatchers(load, enqueue, (key) => {
@@ -93,7 +95,7 @@ export function programRuntime(
       runOnce ? entry.digest : undefined
     )
     const finish = (failed: boolean) =>
-      enqueue(owner.scope, async () => {
+      enqueue(owner, async () => {
         if (entry.child !== child) {
           return
         }
@@ -229,7 +231,7 @@ export function programRuntime(
     try {
       await Promise.all(
         [...active.values()].map((entry) =>
-          enqueue(entry.owner.scope, async () => {
+          enqueue(entry.owner, async () => {
             try {
               await due(entry, now)
             } catch {
@@ -247,7 +249,7 @@ export function programRuntime(
   async function stopAll(entries: Active[], foregroundOnly = false) {
     const stopped = await Promise.allSettled(
       entries.map((entry) =>
-        enqueue(entry.owner.scope, async () => {
+        enqueue(entry.owner, async () => {
           const { owner, item } = entry
           if (get(owner, item.id) !== entry || (foregroundOnly && item.background)) {
             return

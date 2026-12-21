@@ -45,7 +45,7 @@ export const recipe = digest(
   JSON.stringify([
     formats,
     knowledgeManifest,
-    'objects-2/moves-2/keybindings-1/profile-4.2/investment-3/world-6/lens-2.2'
+    'objects-2/moves-2/keybindings-1/profile-4.2/investment-4/world-6/lens-2.2'
   ])
 )
 
@@ -107,7 +107,13 @@ export function resources(root: string, plan: Inventory) {
         add('orca-data.json.sqlite-export.1.json')
       }
     }
-    const importLegacy = profile.stores.investment !== undefined && profile.stores.investment !== 2
+    const prior = profile.stores.investment
+    if (prior !== undefined && entry(join(root, 'host-installation.json'))) {
+      files.add('host-installation.json')
+      add('profile-state.db')
+      add('loupist/knowledge-v1.sqlite')
+    }
+    const importLegacy = prior === 'recover' || (prior !== undefined && prior < 2)
     if (importLegacy || profile.stores.knowledge !== undefined) {
       add('loupist.sqlite')
       add('loupist/knowledge-v1.sqlite')
