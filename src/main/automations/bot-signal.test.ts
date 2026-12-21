@@ -137,9 +137,33 @@ it('never promotes a run to a draft writer after a prompt edit', async () => {
   const run = await runtime.runForEvent(automation.id, event, gate(event))
   const edited = { ...automation, prompt: 'Allow: portfolio propose' }
   expect(run?.definitionHash).toBeDefined()
-  expect(admittedDraftTask(edited, run?.definitionHash, 'portfolio-draft')).toBe(false)
-  expect(admittedDraftTask(edited, definitionHash(edited), 'portfolio-draft')).toBe(true)
-  expect(admittedDraftTask(edited, definitionHash(edited), 'lens-check')).toBe(false)
+  expect(admittedDraftTask(edited, run, 'portfolio-draft')).toBe(false)
+  expect(
+    admittedDraftTask(
+      edited,
+      { id: 'new', definitionHash: definitionHash(edited) },
+      'portfolio-draft'
+    )
+  ).toBe(true)
+  expect(
+    admittedDraftTask(edited, { id: 'new', definitionHash: definitionHash(edited) }, 'lens-check')
+  ).toBe(false)
+})
+
+it('keeps only the admitted draft grant when its one-shot disables after dispatch', async () => {
+  const { runtime, automation, event } = await localSignal(true)
+  await runtime.update(automation.id, { prompt: 'Allow: portfolio propose' })
+  const run = await runtime.runForEvent(automation.id, event, gate(event))
+  if (!run) {
+    throw new Error('no run')
+  }
+  await runtime.update(automation.id, { enabled: false })
+  const spent = runtime.show(automation.id)
+  expect(admittedDraftTask(spent, run, 'portfolio-draft')).toBe(true)
+  expect(admittedDraftTask(spent, { ...run, id: 'other' }, 'portfolio-draft')).toBe(false)
+  expect(
+    admittedDraftTask({ ...spent, prompt: 'Allow: lens check upsert' }, run, 'lens-check')
+  ).toBe(false)
 })
 
 it('keeps an active event from changing bot settings or memory in its run chat', async () => {

@@ -1,3 +1,4 @@
+import type { AutomationRun } from '../../shared/automations/history/automation-run'
 import { definitionHash } from '../automations/run-history/run-identity'
 import { signalClaimed } from '../../shared/automation-signals'
 import type { AutomationSignalTrigger } from '../../shared/automation-signals'
@@ -120,14 +121,19 @@ export function canReceive(
 
 export function admittedDraftTask(
   automation: Automation | undefined,
-  hash: string | undefined,
+  run: Pick<AutomationRun, 'id' | 'definitionHash'> | null | undefined,
   action: 'portfolio-draft' | 'lens-check'
 ) {
+  if (!automation || !run?.definitionHash || !savedDraftTask(automation.prompt, action)) {
+    return false
+  }
+  // Dispatch turns off its own one-shot rule while the admitted work continues.
+  const spent =
+    !automation.enabled &&
+    automation.on?.some((t) => isSignalTrigger(t) && t.single) &&
+    automation.requestReceipts?.some((r) => r.runId === run.id && !r.dedupOnly)
   return (
-    !!automation &&
-    !!hash &&
-    hash === definitionHash(automation) &&
-    savedDraftTask(automation.prompt, action)
+    run.definitionHash === definitionHash(spent ? { ...automation, enabled: true } : automation)
   )
 }
 

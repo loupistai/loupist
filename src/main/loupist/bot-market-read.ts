@@ -159,7 +159,7 @@ export function privateSourceCurrent(
   const projectId = bot.projectId ?? binding?.owner.id
   if (
     (action === 'portfolio-draft' || action === 'lens-check') &&
-    !admittedDraftTask(automation, run?.definitionHash, action)
+    !admittedDraftTask(automation, run, action)
   ) {
     return false
   }
