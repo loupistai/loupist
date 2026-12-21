@@ -49,6 +49,6 @@ it('reports a failed journal discover under the Orca journal code with the verba
     kind: 'scope',
     path: dbPath,
     messageCode: 'orcaJournalScanIncomplete',
-    messageDetail: 'Unexpected Orca journal discover response.'
+    messageDetail: 'Unexpected Loupist journal discover response.'
   })
 })

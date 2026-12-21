@@ -10,7 +10,7 @@ const KWALLET_SERVICES = [
   { destination: 'org.kde.kwalletd6', path: '/modules/kwalletd6' },
   { destination: 'org.kde.kwalletd5', path: '/modules/kwalletd5' }
 ]
-const KWALLET_APP_ID = 'Orca'
+const KWALLET_APP_ID = 'Loupist'
 const KWALLET_PORTAL_FOLDER = 'xdg-desktop-portal'
 
 async function nameOwner(connection: DbusSessionConnection, name: string): Promise<string | null> {

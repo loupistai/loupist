@@ -27,7 +27,7 @@ export type PluginDevRequestResult = { pluginKey: string; name: string; result: 
 export const PLUGIN_DEV_REQUEST_PANEL_ID = 'orca-cli'
 
 const LOGS_HINT =
-  'Worker errors appear in `orca plugin logs <plugin-key>` and `orca plugin dev watch`.'
+  'Worker errors appear in `loupist plugin logs <plugin-key>` and `loupist plugin dev watch`.'
 
 function requestNextStep(code: PluginErrorCode, name: string): string {
   if (code === 'unknown_method') {
@@ -66,7 +66,7 @@ export async function requestPluginDevPanelHandler(input: {
       PLUGIN_INVALID_CODE,
       'That plugin is invalid, so its worker cannot run.',
       {
-        nextSteps: ['Run `orca plugin validate <dir>` and fix the manifest.']
+        nextSteps: ['Run `loupist plugin validate <dir>` and fix the manifest.']
       }
     )
   }
@@ -76,13 +76,13 @@ export async function requestPluginDevPanelHandler(input: {
     throw new PluginCliError(
       'invalid_argument',
       `${key} is not approved and enabled, so its worker cannot run.`,
-      { nextSteps: ['Run `orca plugin dev load <dir>` and approve it with `--approve`.'] }
+      { nextSteps: ['Run `loupist plugin dev load <dir>` and approve it with `--approve`.'] }
     )
   }
   if (!plugin.manifest.main) {
     throw new PluginCliError('invalid_argument', `${key} has no worker to answer ${name}.`, {
       nextSteps: [
-        'Add "main" (a trusted-worker plugin) whose activate(orca) calls orca.panels.handle; `orca plugin create --template worker-panel` scaffolds one.'
+        'Add "main" (a trusted-worker plugin) whose activate(orca) calls orca.panels.handle; `loupist plugin create --template worker-panel` scaffolds one.'
       ]
     })
   }

@@ -55,7 +55,7 @@ export function formatAddress(entry: string): string {
   const email = (named?.[2] ?? clean).trim()
   if (!EMAIL.test(email)) {
     throw new GoogleToolError(
-      `"${sliceAtCodeUnitLimit(text, 80)}" isn't an email address. \`orca contacts find <name>\` looks one up.`
+      `"${sliceAtCodeUnitLimit(text, 80)}" isn't an email address. \`loupist contacts find <name>\` looks one up.`
     )
   }
   const name = named?.[1]

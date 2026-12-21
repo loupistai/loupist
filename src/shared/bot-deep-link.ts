@@ -7,7 +7,7 @@ import {
 } from './connectors/connector-return-link-url'
 import { CONNECTOR_SOURCES, type ConnectorSource } from './connectors/external-conversation-link'
 
-/** `orca://bot/<botId>?conversation=<source>:<externalId>`, the "Open in Orca" link on bot thread posts; bare `orca://bot/<botId>` opens the bot's Home. `&botItem=<n>` opens that item instead. */
+/** `loupist://bot/<botId>?conversation=<source>:<externalId>`, the "Open in Loupist" link on bot thread posts; bare `loupist://bot/<botId>` opens the bot's Home. `&botItem=<n>` opens that item instead. */
 export type BotDeepLink = {
   botId: string
   conversation?: { source: ConnectorSource; externalId: string }
@@ -25,7 +25,7 @@ export {
   type ConnectorLinkSource
 }
 
-/** `orca://bot/access-request?t=<token>`, the owner's "Review in Orca" on a request for access to a bot. */
+/** `loupist://bot/access-request?t=<token>`, the owner's "Review in Loupist" on a request for access to a bot. */
 export type BotAccessRequestDeepLink = { token: string }
 
 /** A pulled bot link: main focused its terminal, the renderer opens its chat, or it is gone. */
@@ -57,7 +57,7 @@ export function parseBotDeepLink(value: string): BotDeepLink | null {
   } catch {
     return null
   }
-  if (url.protocol !== 'orca:' || url.host !== 'bot') {
+  if (url.protocol !== 'loupist:' || url.host !== 'bot') {
     return null
   }
   const botId = url.pathname.match(/^\/([^/]+)\/?$/)?.[1]
@@ -103,7 +103,7 @@ export function formatBotDeepLink({
   itemId,
   botItem
 }: BotDeepLink): string {
-  const url = new URL(`orca://bot/${botId}`)
+  const url = new URL(`loupist://bot/${botId}`)
   if (conversation) {
     url.searchParams.set('conversation', `${conversation.source}:${conversation.externalId}`)
     if (sessionId) {
@@ -127,7 +127,7 @@ export function parseBotAccessRequestDeepLink(value: string): BotAccessRequestDe
     return null
   }
   if (
-    url.protocol !== 'orca:' ||
+    url.protocol !== 'loupist:' ||
     url.host !== 'bot' ||
     url.pathname !== `/${ACCESS_REQUEST_PATH}`
   ) {
@@ -138,5 +138,5 @@ export function parseBotAccessRequestDeepLink(value: string): BotAccessRequestDe
 }
 
 export function formatBotAccessRequestDeepLink({ token }: BotAccessRequestDeepLink): string {
-  return `orca://bot/${ACCESS_REQUEST_PATH}?t=${encodeURIComponent(token)}`
+  return `loupist://bot/${ACCESS_REQUEST_PATH}?t=${encodeURIComponent(token)}`
 }

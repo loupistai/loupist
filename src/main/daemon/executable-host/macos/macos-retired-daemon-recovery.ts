@@ -17,7 +17,7 @@ import {
 import { sendDaemonHello } from '../../transport/client/daemon-client-hello-handshake'
 import { releaseMacDaemonJob } from './macos-daemon-job-state'
 import {
-  listMacDaemonJobVersions,
+  listMacPrimaryDaemonJobLabels,
   listMacHandoverDaemonJobLabels,
   readMacDaemonRecoveryJob,
   type RetiredMacDaemonJob
@@ -191,7 +191,8 @@ async function sameJob(
     userDataPath,
     runtimeDir,
     job.protocolVersion,
-    job.labelSuffix
+    job.labelSuffix,
+    job.service
   )
   return current?.pid === job.pid && current.launchNonce === job.launchNonce
 }
@@ -275,17 +276,22 @@ export async function recoverRetiredMacDaemonJobs(runtimeDir: string): Promise<v
     return
   }
   const userDataPath = getAppEnvironment().getPath('userData')
-  const targets: { version: number; labelSuffix?: string }[] = (
-    await listMacDaemonJobVersions(userDataPath)
-  ).map((version) => ({ version }))
-  for (const label of await listMacHandoverDaemonJobLabels(userDataPath)) {
-    const version = Number(/\.v([1-9]\d*)\.primary-ho$/.exec(label)?.[1])
-    if (Number.isSafeInteger(version)) {
-      targets.push({ version, labelSuffix: 'primary-ho' })
+  const labels = [
+    ...(await listMacPrimaryDaemonJobLabels(userDataPath)),
+    ...(await listMacHandoverDaemonJobLabels(userDataPath))
+  ]
+  for (const label of labels) {
+    const match = /\.v([1-9]\d*)(?:\.(primary-ho))?$/.exec(label)
+    if (!match) {
+      continue
     }
-  }
-  for (const { version, labelSuffix } of targets) {
-    const job = await readMacDaemonRecoveryJob(userDataPath, runtimeDir, version, labelSuffix)
+    const job = await readMacDaemonRecoveryJob(
+      userDataPath,
+      runtimeDir,
+      Number(match[1]),
+      match[2],
+      `gui/${process.getuid?.()}/${label}`
+    )
     if (job) {
       await recoverJob(job, userDataPath, runtimeDir)
     }

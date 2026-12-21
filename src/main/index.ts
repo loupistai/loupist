@@ -254,7 +254,7 @@ if (preflightReady) {
       }
       const detail = error instanceof Error ? error.message : String(error)
       const message =
-        formatProfileStateStartupFailure(error) ?? `Orca could not finish starting: ${detail}`
+        formatProfileStateStartupFailure(error) ?? `Loupist could not finish starting: ${detail}`
       console.error(`[profile-state] ${message}`)
       if (!state.isServeMode && !isBackgroundLaunch() && !isProgramBackground()) {
         try {
@@ -313,7 +313,7 @@ if (preflightReady) {
                 { detail }
               ),
             ...(failureClass === 'recovery-required' || failureClass === 'ambiguous-authority'
-              ? { recoveryCommand: 'orca profile state exports' }
+              ? { recoveryCommand: 'loupist profile state exports' }
               : {}),
             showMessageBox: (options) => dialog.showMessageBox(options),
             copyToClipboard: (text) => clipboard.writeText(text),

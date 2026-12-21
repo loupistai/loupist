@@ -147,7 +147,7 @@ describe('server sign-in requests', () => {
     vi.stubGlobal('fetch', answer(status, json))
 
     await expect(pollServerSignInRequest(CONFIG, CLAIM, signal())).rejects.toThrow(
-      `Orca Cloud answered ${status} while waiting for approval. Start again.`
+      `Loupist Cloud answered ${status} while waiting for approval. Start again.`
     )
   })
 
@@ -157,7 +157,7 @@ describe('server sign-in requests', () => {
     const error = await pollServerSignInRequest(CONFIG, CLAIM, signal()).catch((e) => e)
 
     expect(error).not.toBeInstanceOf(ServerSignInRequestRetryableError)
-    expect(error.message).toBe('Orca Cloud no longer knows this sign-in. Start again.')
+    expect(error.message).toBe('Loupist Cloud no longer knows this sign-in. Start again.')
   })
 
   it('treats 5xx and network trouble as retryable, with messages that never carry the claim token', async () => {

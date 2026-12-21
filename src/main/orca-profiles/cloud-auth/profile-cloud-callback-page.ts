@@ -133,7 +133,7 @@ export function orcaCallbackSuccessPage(heading: string, line?: string): string 
  */
 export const orcaCallbackReceivedPage = (): string => {
   const translate = callbackTranslate()
-  return `${pageStart('Orca')}${pageMain(
+  return `${pageStart('Loupist')}${pageMain(
     translate('bots.toolApp.finishing', 'Finishing sign-in…'),
     null,
     'waiting',

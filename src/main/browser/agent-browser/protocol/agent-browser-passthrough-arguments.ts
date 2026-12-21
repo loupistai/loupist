@@ -121,9 +121,9 @@ const GLOBAL_OPTIONS = new Set([
 
 const TAB_HINT = 'Use the typed tab commands (tab list, tab create, tab switch, tab close).'
 const VIEWPORT_HINT = 'Use the typed viewport or set device command.'
-const NOT_THE_PAGE = 'It acts outside the selected Orca page.'
+const NOT_THE_PAGE = 'It acts outside the selected Loupist page.'
 const COOKIE_CLEAR_HINT =
-  "It clears every site's cookies and signs the user out everywhere. Use `orca cookie delete --name <name> --domain <domain>`."
+  "It clears every site's cookies and signs the user out everywhere. Use `loupist cookie delete --name <name> --domain <domain>`."
 
 // Commands that leave Orca's page: connect/tab/window/close retarget or create targets behind
 // Orca's tab model; inspect opens the system browser; stream serves an unguarded command relay;
@@ -160,7 +160,7 @@ export function assertAgentBrowserPassthroughStaysOnPage(args: readonly string[]
   for (const arg of args) {
     const option = arg.split('=')[0]
     if (GLOBAL_OPTIONS.has(option)) {
-      refuse(`agent-browser's global option ${option}`, 'Orca sets global options itself.')
+      refuse(`agent-browser's global option ${option}`, 'Loupist sets global options itself.')
     }
   }
   if (args.length === 0) {

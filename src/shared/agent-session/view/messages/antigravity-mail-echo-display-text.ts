@@ -24,7 +24,8 @@ const FOLLOW_UP =
   /^\[(?:Reply: |To give this worker more work: |Its follow-up .+ is running; to message it: |To start more work on .+: |To start a new worker: |To answer its sender: )/
 const ITEM_HINT = '[This worker was started for item '
 const PAYLOAD_PREFIX = '[Payload: '
-const TRUNCATION_MARKER = /\n\[Orca: output truncated \u2014 \d+ bytes total, digest [0-9a-f]+\]$/
+const TRUNCATION_MARKER =
+  /\n\[(?:Loupist|Orca): output truncated \u2014 \d+ bytes total, digest [0-9a-f]+\]$/
 
 function trimBlankLines(lines: string[], start = 0, end = lines.length): string {
   while (start < end && !lines[start]!.trim()) {

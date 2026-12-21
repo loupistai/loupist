@@ -8,7 +8,7 @@ function toBase64Url(payload: Record<string, unknown>): string {
 
 const SAMPLE_KEY = btoa('0123456789abcdef0123456789abcdef')
 
-const VALID_SAMPLE_LINK = `orca://pair?code=${toBase64Url({
+const VALID_SAMPLE_LINK = `loupist://pair?code=${toBase64Url({
   v: 2,
   endpoint: 'ws://192.168.1.25:41000/runtime',
   deviceToken: 'sample-token',
@@ -16,7 +16,7 @@ const VALID_SAMPLE_LINK = `orca://pair?code=${toBase64Url({
   scope: 'runtime'
 })}`
 
-const EXPIRED_MOBILE_LINK = `orca://pair?code=${toBase64Url({
+const EXPIRED_MOBILE_LINK = `loupist://pair?code=${toBase64Url({
   v: 2,
   endpoint: 'ws://192.168.1.25:41000/runtime',
   deviceToken: 'sample-token',
@@ -55,13 +55,13 @@ function formFixture(accessLink: string, failure: RuntimeHostAccessFailure | nul
 }
 
 export const quotedLink = formFixture(`'${VALID_SAMPLE_LINK}'`)
-export const truncatedLink = formFixture('orca://pair?code=eyJ2IjoyLCJlbmR')
+export const truncatedLink = formFixture('loupist://pair?code=eyJ2IjoyLCJlbmR')
 export const whitespaceInCode = formFixture(
   `${VALID_SAMPLE_LINK.slice(0, 32)} ${VALID_SAMPLE_LINK.slice(32)}`
 )
 export const expiredMobileLink = formFixture(EXPIRED_MOBILE_LINK)
 
-const LONG_ENDPOINT_LINK = `orca://pair?code=${toBase64Url({
+const LONG_ENDPOINT_LINK = `loupist://pair?code=${toBase64Url({
   v: 2,
   endpoint: 'wss://orcaruntimemachinewithaverylongsinglelabelhostname1234567890:41000/runtime',
   deviceToken: 'fixture-token',

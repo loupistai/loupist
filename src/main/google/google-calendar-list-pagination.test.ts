@@ -131,7 +131,7 @@ it('reports ambiguous @ names and missing calendar ids after the name fallback',
     'Several calendars are named "Design @ Acme"; pass one\'s id: one@group.calendar.google.com, two@group.calendar.google.com.'
   )
   await expect(pickCalendar(api, 'missing@example.com')).rejects.toThrow(
-    `${EMAIL} has no calendar missing@example.com. \`orca calendar list --calendars\` lists them.`
+    `${EMAIL} has no calendar missing@example.com. \`loupist calendar list --calendars\` lists them.`
   )
   await expect(pickCalendar(api, 'primary')).rejects.toThrow(`${EMAIL} has no calendar primary.`)
 })

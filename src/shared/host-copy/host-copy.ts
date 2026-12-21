@@ -74,7 +74,8 @@ export function hostCopyStatusRowCode(row: {
   }
   return row.tone === 'warning' &&
     row.providerFrame === undefined &&
-    row.text === HOST_COPY.piDialogTooLarge
+    (row.text === HOST_COPY.piDialogTooLarge ||
+      row.text === HOST_COPY.piDialogTooLarge.replace('Loupist', 'Orca'))
     ? 'piDialogTooLarge'
     : null
 }

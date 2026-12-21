@@ -234,7 +234,7 @@ function HostRemoveDialogBody({
                 host: label,
                 count: workspaceCount,
                 defaultValue_one:
-                  'Removes {{host}} and its credentials from this computer. Its {{count}} workspace stays in Orca — remote files are not touched.'
+                  'Removes {{host}} and its credentials from this computer. Its {{count}} workspace stays in Loupist — remote files are not touched.'
               }
             )
           : t(
@@ -245,7 +245,7 @@ function HostRemoveDialogBody({
   const deleteOptionLabel = t(
     'auto.components.sidebar.HostRemoveDialog.alsoRemoveWorkspaces',
     'Also remove these {{count}} workspaces from Orca',
-    { count: workspaceCount, defaultValue_one: 'Also remove this workspace from Orca' }
+    { count: workspaceCount, defaultValue_one: 'Also remove this workspace from Loupist' }
   )
 
   return (

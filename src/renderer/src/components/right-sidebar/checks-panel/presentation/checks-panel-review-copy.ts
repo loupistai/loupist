@@ -181,7 +181,7 @@ const HARD_ERROR_COPY: Record<
     body: {
       key: 'auto.components.right.sidebar.checks.panel.review.cli.body',
       fallback:
-        'Orca could not run {{provider}} CLI in this environment. Set it up here, then retry.'
+        'Loupist could not run {{provider}} CLI in this environment. Set it up here, then retry.'
     }
   }
 }
@@ -219,7 +219,7 @@ const SKIPPED_COPY: Partial<
     body: {
       key: 'auto.components.right.sidebar.checks.panel.review.skipped.disconnected.body',
       fallback:
-        "This repository's execution host is disconnected, so Orca cannot refresh {{reviewLabel}} status."
+        "This repository's execution host is disconnected, so Loupist cannot refresh {{reviewLabel}} status."
     },
     recovery: ['retry']
   },
@@ -241,7 +241,7 @@ const SKIPPED_COPY: Partial<
     },
     body: {
       key: 'auto.components.right.sidebar.checks.panel.review.skipped.archived.body',
-      fallback: 'This repository is archived, so Orca is not refreshing {{reviewLabel}} status.'
+      fallback: 'This repository is archived, so Loupist is not refreshing {{reviewLabel}} status.'
     },
     recovery: []
   },
@@ -252,7 +252,8 @@ const SKIPPED_COPY: Partial<
     },
     body: {
       key: 'auto.components.right.sidebar.checks.panel.review.skipped.not_git.body',
-      fallback: 'Orca could not treat this folder as a Git repository for {{reviewLabel}} status.'
+      fallback:
+        'Loupist could not treat this folder as a Git repository for {{reviewLabel}} status.'
     },
     recovery: []
   },
@@ -264,7 +265,7 @@ const SKIPPED_COPY: Partial<
     body: {
       key: 'auto.components.right.sidebar.checks.panel.review.skipped.host_off.body',
       fallback:
-        'Orca refreshes {{reviewLabel}} status through this project’s WSL host, which is off. Reconnect it to refresh.'
+        'Loupist refreshes {{reviewLabel}} status through this project’s WSL host, which is off. Reconnect it to refresh.'
     },
     recovery: []
   },
@@ -276,7 +277,7 @@ const SKIPPED_COPY: Partial<
     body: {
       key: 'auto.components.right.sidebar.checks.panel.review.skipped.remote.body',
       fallback:
-        'Orca could not refresh {{reviewLabel}} status for this remote context. Retry after the host is available.'
+        'Loupist could not refresh {{reviewLabel}} status for this remote context. Retry after the host is available.'
     },
     recovery: ['retry']
   }

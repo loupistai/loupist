@@ -36,7 +36,7 @@ function googleLines(event: AutomationRunEvent): string[] {
       ]
     }
   }
-  const read = event.source === 'gmail' ? 'orca gmail read' : 'orca calendar get'
+  const read = event.source === 'gmail' ? 'loupist gmail read' : 'loupist calendar get'
   return [
     `Google account ${google.account}: \`${read} ${google.ref} --account ${google.account}\` reads it in full.`
   ]

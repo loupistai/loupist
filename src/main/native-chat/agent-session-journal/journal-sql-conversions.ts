@@ -38,7 +38,7 @@ type Conversion = { promotion: AbortController; result: Promise<string | null> }
 
 function warnLegacy(step: string, sessionId: string, error: unknown): void {
   console.warn(
-    `[agent-session-journal] ${step} a chat an older Orca saved failed`,
+    `[agent-session-journal] ${step} a chat an older Loupist saved failed`,
     sessionId,
     error
   )
@@ -77,7 +77,7 @@ export class JournalSqlConversions {
       () => this.closed,
       (error, sessionId) => warnLegacy('comparing', sessionId, error)
     ).catch((error: unknown) =>
-      console.warn('[agent-session-journal] comparing chats an older Orca saved stopped', error)
+      console.warn('[agent-session-journal] comparing chats an older Loupist saved stopped', error)
     )
   }
 

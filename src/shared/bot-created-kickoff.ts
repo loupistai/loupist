@@ -1,7 +1,7 @@
 const setup = 'you were just created. Start your first-run setup.'
 export const BOT_CREATED_KICKOFF = `Loupist: ${setup}`
 export const BOT_INVESTMENT_KICKOFF = 'Loupist: welcome your owner.'
-const previousKickoff = `Orca: ${setup}`
+const previousKickoff = `Loupist: ${setup}`
 
 /** Older journals store a fingerprint of the whole kickoff, including any setup notes. */
 export function botKickoffVersions(text: string): string[] {

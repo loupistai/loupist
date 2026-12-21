@@ -132,7 +132,7 @@ function googleService(
   ].join('; ')
   return {
     source: 'google',
-    tool: 'orca gmail|calendar|contacts',
+    tool: 'loupist gmail|calendar|contacts',
     actsAs: 'owner',
     signedIn: gap === undefined,
     ...(gap ? { gap } : {}),
@@ -189,7 +189,7 @@ export function botConnectorServices(
     },
     {
       source: 'linear',
-      tool: 'orca linear',
+      tool: 'loupist linear',
       actsAs: 'owner',
       signedIn: local.linear,
       ...(local.linear
@@ -202,7 +202,7 @@ export function botConnectorServices(
     },
     {
       source: 'slack',
-      tool: 'orca slack',
+      tool: 'loupist slack',
       actsAs: 'bot',
       signedIn: slack,
       ...(slackUnknown ? { connectionUnknown: true as const } : {}),

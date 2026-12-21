@@ -113,7 +113,7 @@ export const BotCreateOfferRequest = lazyZodSchema(() =>
       callerSessionId: requiredString("Run this from a bot's chat."),
       on: z
         .string()
-        .refine((value) => value.trim().length > 0, 'Missing saved Orca server for --on.')
+        .refine((value) => value.trim().length > 0, 'Missing saved Loupist server for --on.')
         .optional()
     })
     .refine(({ on, worktrees }) => on === undefined || !worktrees?.length, {

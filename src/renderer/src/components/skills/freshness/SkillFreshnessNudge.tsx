@@ -119,7 +119,10 @@ export function SkillFreshnessNudge(): null {
         : translate(
             'auto.components.skills.SkillFreshnessNudge.title',
             '{{count}} installed Orca skills are out of date',
-            { count: names.size, defaultValue_one: '{{count}} installed Orca skill is out of date' }
+            {
+              count: names.size,
+              defaultValue_one: '{{count}} installed Loupist skill is out of date'
+            }
           ),
       {
         description: translate(

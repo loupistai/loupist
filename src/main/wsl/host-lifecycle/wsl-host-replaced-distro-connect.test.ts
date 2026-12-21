@@ -117,7 +117,7 @@ describe('Connect on a distro the registry shows replaced', () => {
 
   it('never pairs afresh for a connect the user did not ask for', async () => {
     const { connected, deploys } = connectWith(fresh, { automatic: true })
-    await expect(connected).rejects.toThrow(/another Orca/)
+    await expect(connected).rejects.toThrow(/orcad_identity_mismatch:/)
     expect(triedKeys(deploys)).toEqual([OLD_KEY])
     unchanged()
   })
@@ -128,14 +128,14 @@ describe('Connect on a distro the registry shows replaced', () => {
     ['the registry read failed', { registry: new Error('reg.exe failed') }]
   ])('keeps the pinned check when %s', async (_case, registry) => {
     const { connected, deploys } = connectWith({ ...fresh, ...registry })
-    await expect(connected).rejects.toThrow(/another Orca/)
+    await expect(connected).rejects.toThrow(/orcad_identity_mismatch:/)
     expect(triedKeys(deploys)).toEqual([OLD_KEY])
     unchanged()
   })
 
   it('keeps the pinned check for a host added before GUIDs were recorded', async () => {
     const { connected, deploys } = connectWith(fresh, { seed: { distroId: false } })
-    await expect(connected).rejects.toThrow(/another Orca/)
+    await expect(connected).rejects.toThrow(/orcad_identity_mismatch:/)
     expect(triedKeys(deploys)).toEqual([OLD_KEY])
     expect(record()?.distroId).toBeUndefined()
   })

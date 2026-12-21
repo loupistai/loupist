@@ -80,13 +80,13 @@ export function prepareStandaloneDevMenuBar(
   }
   const cacheRoot = path.join(root, 'native/menu-bar-macos/.build/dev')
   const cacheDir = path.join(cacheRoot, `${menuBarBuildIdentity(root)}-${process.arch}`)
-  const appPath = path.join(cacheDir, 'Orca Menu Bar.app')
+  const appPath = path.join(cacheDir, 'Loupist Menu Bar.app')
   const files = menuBarAppFiles(appPath)
   if (!files.every(existsSync)) {
     mkdirSync(cacheRoot, { recursive: true })
     const staging = mkdtempSync(path.join(cacheRoot, 'staging-'))
     try {
-      const stagedApp = path.join(staging, 'Orca Menu Bar.app')
+      const stagedApp = path.join(staging, 'Loupist Menu Bar.app')
       build({ appPath: stagedApp, bundleId: `${DEV_BUNDLE_ID}.menu-bar`, singleArch: true })
       signApp(stagedApp)
       renameSync(staging, cacheDir)

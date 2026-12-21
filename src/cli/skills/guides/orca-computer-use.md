@@ -10,7 +10,7 @@ description: >-
   cannot reach. Do not use for Loupist's embedded browser, MCP settings or approval dialogs (`loupist-cli`).
 ---
 
-# Orca Computer Use
+# Loupist Computer Use
 
 Use this skill to drive an app window through `orca computer`, in the background where the platform allows, so the user can keep working. Prefer a programmatic path (shell, filesystem, git, HTTP, existing CLIs) whenever it can complete the task; use this skill only when an app window needs GUI control those cannot reach. Do not use it for Orca's embedded browser (`orca-cli`).
 

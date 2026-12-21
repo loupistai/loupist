@@ -27,14 +27,14 @@ export default function Panel() {
         </Button>
       </Row>
       <Text muted size="xs">
-        Edit src/panel.tsx and save: Orca reloads the panel. No build step.
+        Edit src/panel.tsx and save: Loupist reloads the panel. No build step.
       </Text>
     </Stack>
   )
 }
 `
 
-const PANEL_TEST_TSX = `// \`orca plugin test .\` runs this in Node with the same runtime and checks Orca uses.
+const PANEL_TEST_TSX = `// \`loupist plugin test .\` runs this in Node with the same runtime and checks Loupist uses.
 import { assert, mount, test } from 'orca/testing'
 import * as panel from './panel'
 
@@ -53,13 +53,13 @@ test('counts presses and resets', async () => {
 })
 `
 
-/** Build-less TSX panel: Orca transpiles src/panel.tsx when the panel loads. */
+/** Build-less TSX panel: Loupist transpiles src/panel.tsx when the panel loads. */
 export function components(input: PluginTemplateInput): PluginTemplate {
   return {
     description:
-      'Right-sidebar panel written in TSX with Orca components, no build step (needs --approve to load)',
+      'Right-sidebar panel written in TSX with Loupist components, no build step (needs --approve to load)',
     files: {
-      'orca-plugin.json': manifest(input, 'A sidebar panel built from Orca components.', {
+      'orca-plugin.json': manifest(input, 'A sidebar panel built from Loupist components.', {
         execution: 'sandboxed-ui',
         pluginApi: 1,
         contributes: {
@@ -79,7 +79,7 @@ export function components(input: PluginTemplateInput): PluginTemplate {
       'tsconfig.json': json({ extends: `./${PLUGIN_TYPES_DIR}/tsconfig.json`, include: ['src'] }),
       'README.md': readme(
         input,
-        `A right-sidebar panel written in TSX. Orca transpiles \`src/panel.tsx\` when the panel loads, so there is no build step and no build folder: edit, save, and the panel reloads. \`orca plugin types .\` (also run by \`orca plugin dev watch\`) writes the editor typings to \`${PLUGIN_TYPES_DIR}/\`, which \`tsconfig.json\` extends; run \`npx tsc -p .\` to type-check. \`orca plugin test .\` runs \`src/panel.test.tsx\` in Node with \`orca/testing\`, and \`orca plugin check .\` renders the panel once and reports errors with file:line. Import only \`orca\` and relative files.`
+        `A right-sidebar panel written in TSX. Loupist transpiles \`src/panel.tsx\` when the panel loads, so there is no build step and no build folder: edit, save, and the panel reloads. \`loupist plugin types .\` (also run by \`loupist plugin dev watch\`) writes the editor typings to \`${PLUGIN_TYPES_DIR}/\`, which \`tsconfig.json\` extends; run \`npx tsc -p .\` to type-check. \`loupist plugin test .\` runs \`src/panel.test.tsx\` in Node with \`orca/testing\`, and \`loupist plugin check .\` renders the panel once and reports errors with file:line. Import only \`orca\` and relative files.`
       ),
       ...COMMON_FILES
     }

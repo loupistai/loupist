@@ -66,7 +66,7 @@ export function openRemoteRuntimePassthroughSocket(
         end(
           new RemoteRuntimeClientError(
             'runtime_timeout',
-            'Timed out connecting to the remote Orca runtime.'
+            'Timed out connecting to the remote Loupist runtime.'
           )
         ),
       options.timeoutMs
@@ -83,7 +83,7 @@ export function openRemoteRuntimePassthroughSocket(
         end(
           new RemoteRuntimeClientError(
             'remote_runtime_unavailable',
-            'Remote Orca runtime stopped responding; the connection was reset.'
+            'Remote Loupist runtime stopped responding; the connection was reset.'
           )
         ),
       options
@@ -116,7 +116,7 @@ export function openRemoteRuntimePassthroughSocket(
     function onBinaryFrame(frame: Uint8Array<ArrayBufferLike>): void {
       liveness.noteActivity()
       if (state !== 'ready') {
-        end(protocolError('Remote Orca runtime returned an unreadable binary frame.'))
+        end(protocolError('Remote Loupist runtime returned an unreadable binary frame.'))
         return
       }
       const opened = openSealedFrame(handshake, frame)
@@ -135,7 +135,7 @@ export function openRemoteRuntimePassthroughSocket(
       liveness.noteActivity()
       if (state === 'awaiting_ready') {
         if (handshake.acceptReadyText(frame) !== 'accepted') {
-          end(protocolError('Remote Orca runtime returned an invalid E2EE handshake frame.'))
+          end(protocolError('Remote Loupist runtime returned an invalid E2EE handshake frame.'))
           return
         }
         state = 'awaiting_authenticated'
@@ -156,7 +156,7 @@ export function openRemoteRuntimePassthroughSocket(
       }
       const plaintext = handshake.channel.openText(frame)
       if (plaintext === null) {
-        end(protocolError('Remote Orca runtime returned an undecryptable frame.'))
+        end(protocolError('Remote Loupist runtime returned an undecryptable frame.'))
         return
       }
       if (state === 'ready') {
@@ -169,9 +169,9 @@ export function openRemoteRuntimePassthroughSocket(
           authenticated.kind === 'rejected' && authenticated.errorCode === 'unauthorized'
             ? new RemoteRuntimeClientError(
                 'unauthorized',
-                'Remote Orca runtime rejected the pairing token.'
+                'Remote Loupist runtime rejected the pairing token.'
               )
-            : protocolError('Remote Orca runtime returned an invalid E2EE auth frame.')
+            : protocolError('Remote Loupist runtime returned an invalid E2EE auth frame.')
         )
         return
       }

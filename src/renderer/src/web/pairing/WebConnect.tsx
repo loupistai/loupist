@@ -33,7 +33,7 @@ export default function WebConnect({
   const t = useTranslate()
   const existingEnvironment = readStoredWebRuntimeEnvironment()
   const [name, setName] = useState(
-    (!confirmReplacingSavedServer && existingEnvironment?.name) || 'Orca Server'
+    (!confirmReplacingSavedServer && existingEnvironment?.name) || 'Loupist Server'
   )
   const [pairingCode, setPairingCode] = useState(initialPairingInput ?? '')
   const [error, setError] = useState<string | null>(null)
@@ -171,7 +171,7 @@ export default function WebConnect({
             id="web-runtime-pairing-code"
             value={pairingCode}
             onChange={(event) => setPairingCode(event.target.value)}
-            placeholder={t('auto.web.WebConnect.27393856e4', 'orca://pair?code=...')}
+            placeholder={t('auto.web.WebConnect.27393856e4', 'loupist://pair?code=...')}
             autoComplete="off"
             spellCheck={false}
           />

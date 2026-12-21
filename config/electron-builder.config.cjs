@@ -836,17 +836,20 @@ module.exports = {
       await signMacStandaloneHelper(packagedTerminalHostBin, 'orca terminal host', context.packager)
       // Strip unreachable foreign CPU slices from host-macOS fat binaries before signing.
       thinMacFatResourceBinaries(resourcesDir, macSliceArch(context.arch, 'macOS binary thinning'))
-      await signMacComputerUseHelper(join(resourcesDir, 'Orca Computer Use.app'), context.packager)
-      const menuBarApp = join(resourcesDir, 'Orca Menu Bar.app')
-      if (!existsSync(join(menuBarApp, 'Contents', 'MacOS', 'orca-menu-bar'))) {
-        throw new Error('Missing Orca Menu Bar helper app')
-      }
-      await signMacStandaloneHelper(
-        join(menuBarApp, 'Contents', 'MacOS', 'orca-menu-bar'),
-        'orca-menu-bar',
+      await signMacComputerUseHelper(
+        join(resourcesDir, 'Loupist Computer Use.app'),
         context.packager
       )
-      await signMacStandaloneHelper(menuBarApp, 'Orca Menu Bar app', context.packager)
+      const menuBarApp = join(resourcesDir, 'Loupist Menu Bar.app')
+      if (!existsSync(join(menuBarApp, 'Contents', 'MacOS', 'loupist-menu-bar'))) {
+        throw new Error('Missing Loupist Menu Bar helper app')
+      }
+      await signMacStandaloneHelper(
+        join(menuBarApp, 'Contents', 'MacOS', 'loupist-menu-bar'),
+        'loupist-menu-bar',
+        context.packager
+      )
+      await signMacStandaloneHelper(menuBarApp, 'Loupist Menu Bar app', context.packager)
       await signMacStandaloneHelper(
         join(resourcesDir, '..', 'MacOS', 'orca-notification-status'),
         'orca-notification-status',
@@ -978,9 +981,9 @@ module.exports = {
       // afterPack signs it before the orcad template hashes it.
       '/Contents/Resources/agent-browser-darwin-[^/]+$',
       // afterPack signs this permission-free nested app before sealing the outer bundle.
-      '/Contents/Resources/Orca Menu Bar\\.app(?:/|$)',
+      '/Contents/Resources/Loupist Menu Bar\\.app(?:/|$)',
       // afterPack signs these with their own entitlements; osx-sign would replace them with entitlementsInherit (#27320).
-      '/Contents/Resources/Orca Computer Use\\.app(?:/|$)',
+      '/Contents/Resources/Loupist Computer Use\\.app(?:/|$)',
       '/Contents/MacOS/orca-(notification-status|keyboard-layout|process-footprint|socket-owner|provider-exec)$',
       ...macTerminalHostSignIgnore
     ],
@@ -1014,12 +1017,12 @@ module.exports = {
         to: 'agent-browser-darwin-${arch}'
       },
       {
-        from: 'native/computer-use-macos/.build/release/Orca Computer Use.app',
-        to: 'Orca Computer Use.app'
+        from: 'native/computer-use-macos/.build/release/Loupist Computer Use.app',
+        to: 'Loupist Computer Use.app'
       },
       {
-        from: 'native/menu-bar-macos/.build/release/Orca Menu Bar.app',
-        to: 'Orca Menu Bar.app'
+        from: 'native/menu-bar-macos/.build/release/Loupist Menu Bar.app',
+        to: 'Loupist Menu Bar.app'
       },
       featureWallResources
     ],
@@ -1215,7 +1218,7 @@ function stripGroupWorldWritePermissions(rootDir) {
 async function signMacComputerUseHelper(helperAppPath, packager) {
   if (!existsSync(helperAppPath)) {
     if (isMacRelease) {
-      throw new Error(`Missing Orca Computer Use helper app at ${helperAppPath}`)
+      throw new Error(`Missing Loupist Computer Use helper app at ${helperAppPath}`)
     }
     return
   }
@@ -1227,10 +1230,10 @@ async function signMacComputerUseHelper(helperAppPath, packager) {
     ? findInstalledMacSigningIdentity(codeSigningInfo?.keychainFile)
     : '-'
   if (!identity) {
-    throw new Error('Missing signing identity for Orca Computer Use helper app')
+    throw new Error('Missing signing identity for Loupist Computer Use helper app')
   }
   // Why: TCC grants attach to this nested app's code identity. Sign it before
-  // the outer Orca.app is sealed so production builds preserve that identity.
+  // the outer Loupist.app is sealed so production builds preserve that identity.
   execFileSync('codesign', codesignArgs(identity, helperAppPath), { stdio: 'inherit' })
   execFileSync('codesign', ['--verify', '--deep', '--strict', helperAppPath], {
     stdio: 'inherit'

@@ -33,13 +33,13 @@ public struct PermissionWindowCopy: Equatable, Sendable {
     }
 
     private static let english = PermissionWindowCopy(
-        windowTitle: "Enable Orca Computer Use",
+        windowTitle: "Enable Loupist Computer Use",
         checkingTitle: "Checking Computer Use",
         readyTitle: "Computer Use is Ready",
-        enableTitle: "Enable Orca Computer Use",
+        enableTitle: "Enable Loupist Computer Use",
         checkingSubtitle: "Checking Accessibility and Screenshots.",
-        readySubtitle: "Orca can use local apps when you ask.",
-        permissionSubtitle: "Grant permissions so Orca can use apps when you ask.",
+        readySubtitle: "Loupist can use local apps when you ask.",
+        permissionSubtitle: "Grant permissions so Loupist can use apps when you ask.",
         accessibilityTitle: "Accessibility",
         accessibilityDetail: "Read and control app interfaces",
         screenshotsTitle: "Screenshots",
@@ -47,20 +47,20 @@ public struct PermissionWindowCopy: Equatable, Sendable {
         screenRecordingDescription: "Screen Recording",
         allowButton: "Allow",
         doneButton: "Done",
-        dragWindowTitle: "Drag Orca Computer Use",
-        dragAccessibilityInstruction: "Drag Orca Computer Use into the list above to allow Accessibility.",
-        dragScreenshotsInstruction: "Drag Orca Computer Use into the list above to allow Screenshots.",
+        dragWindowTitle: "Drag Loupist Computer Use",
+        dragAccessibilityInstruction: "Drag Loupist Computer Use into the list above to allow Accessibility.",
+        dragScreenshotsInstruction: "Drag Loupist Computer Use into the list above to allow Screenshots.",
         closeButtonDescription: "Close"
     )
 
     private static let chinese = PermissionWindowCopy(
-        windowTitle: "启用 Orca 计算机使用功能",
+        windowTitle: "启用 Loupist 计算机使用功能",
         checkingTitle: "正在检查计算机使用权限",
         readyTitle: "计算机使用功能已就绪",
-        enableTitle: "启用 Orca 计算机使用功能",
+        enableTitle: "启用 Loupist 计算机使用功能",
         checkingSubtitle: "正在检查辅助功能和屏幕截图权限",
-        readySubtitle: "当你提出要求时，Orca 可以使用本地应用",
-        permissionSubtitle: "授予权限，以便 Orca 在你提出要求时使用应用",
+        readySubtitle: "当你提出要求时，Loupist 可以使用本地应用",
+        permissionSubtitle: "授予权限，以便 Loupist 在你提出要求时使用应用",
         accessibilityTitle: "辅助功能",
         accessibilityDetail: "读取并控制应用界面",
         screenshotsTitle: "屏幕截图",
@@ -68,9 +68,9 @@ public struct PermissionWindowCopy: Equatable, Sendable {
         screenRecordingDescription: "屏幕录制",
         allowButton: "允许",
         doneButton: "完成",
-        dragWindowTitle: "拖入 Orca Computer Use",
-        dragAccessibilityInstruction: "将 Orca Computer Use 拖入上方列表以允许辅助功能",
-        dragScreenshotsInstruction: "将 Orca Computer Use 拖入上方列表以允许屏幕截图",
+        dragWindowTitle: "拖入 Loupist Computer Use",
+        dragAccessibilityInstruction: "将 Loupist Computer Use 拖入上方列表以允许辅助功能",
+        dragScreenshotsInstruction: "将 Loupist Computer Use 拖入上方列表以允许屏幕截图",
         closeButtonDescription: "关闭"
     )
 

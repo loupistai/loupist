@@ -83,5 +83,5 @@ export function discordHowToAsk(bot: Pick<Bot, 'folder'>): string {
 
 /** Example named mention for Discord. */
 export function discordMention(bot: Pick<Bot, 'folder'>): string {
-  return `@Orca ${bot.folder}`
+  return `@Loupist ${bot.folder}`
 }

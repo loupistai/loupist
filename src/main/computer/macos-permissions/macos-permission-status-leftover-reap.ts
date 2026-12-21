@@ -4,13 +4,18 @@ import { runProcess } from '@orca/process-host'
 
 // Older builds launched probes through LaunchServices, which could leave one suspended forever.
 const LEFTOVER_PROBE =
-  /^\/.*\/Contents\/MacOS\/orca-computer-use-macos --permission-status-file (\/.*\/orca-computer-use-permissions-[A-Za-z0-9]{6}\/status\.json)$/
+  /^\/.*\/Contents\/MacOS\/loupist-computer-use-macos --permission-status-file (\/.*\/loupist-computer-use-permissions-[A-Za-z0-9]{6}\/status\.json)$/
+// The old executable was shared with Orca. Only reap probes inside a Loupist installation.
+const LEGACY_LOUPIST_PROBE =
+  /^\/.*\/Loupist\.app\/Contents\/Resources\/[^/]+\.app\/Contents\/MacOS\/orca-computer-use-macos --permission-status-file (\/.*\/orca-computer-use-permissions-[A-Za-z0-9]{6}\/status\.json)$/
 // Those probes gave up after 10 s, so an older one is leaked even if its probe directory survived a crash.
 const LEFTOVER_PROBE_MIN_AGE_SECONDS = 60
 
 // LaunchServices parents every app it starts to launchd, so a debugger or wrapper with the same argv never matches.
 export function leftoverPermissionStatusPath(parentPid: number, command: string): string | null {
-  return parentPid === 1 ? (LEFTOVER_PROBE.exec(command)?.[1] ?? null) : null
+  return parentPid === 1
+    ? (LEFTOVER_PROBE.exec(command)?.[1] ?? LEGACY_LOUPIST_PROBE.exec(command)?.[1] ?? null)
+    : null
 }
 
 export async function reapLeftoverMacOSPermissionStatusHelpers(): Promise<void> {
@@ -37,7 +42,7 @@ export async function reapLeftoverMacOSPermissionStatusHelpers(): Promise<void> 
     if (!statusPath) {
       continue
     }
-    // A probe deletes its directory when it finishes, so a young probe with one may still be live in another Orca.
+    // A probe deletes its directory when it finishes, so a young probe with one may still be live in another Loupist.
     if (
       elapsedSeconds(match[3]) < LEFTOVER_PROBE_MIN_AGE_SECONDS &&
       (await probeDirectoryMayExist(dirname(statusPath)))

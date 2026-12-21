@@ -100,8 +100,8 @@ export async function readOnWorkspaceAgentHost(
           throw new OrchestrationError(
             'incompatible_runtime',
             read.method === 'preflight.agentModels'
-              ? 'Update Orca on the workspace host to list its agent models.'
-              : 'Update Orca on the workspace host to list its installed agents.'
+              ? 'Update Loupist on the workspace host to list its agent models.'
+              : 'Update Loupist on the workspace host to list its installed agents.'
           )
         }
         if (

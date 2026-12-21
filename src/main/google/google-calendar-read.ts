@@ -114,7 +114,7 @@ function parseCalendarEventRef(
     return { calendarId: calendar, eventId: trimmed }
   }
   throw new GoogleToolError(
-    `"${sliceAtCodeUnitLimit(trimmed, 80)}" isn't an event id. Use the calendar:…:event:… ref \`orca calendar list\` prints.`
+    `"${sliceAtCodeUnitLimit(trimmed, 80)}" isn't an event id. Use the calendar:…:event:… ref \`loupist calendar list\` prints.`
   )
 }
 
@@ -147,8 +147,8 @@ export async function pickCalendar(
     matches.length > 1
       ? `Several calendars are named "${id}"; pass one's id: ${matches.map((entry) => entry.id).join(', ')}.`
       : looksLikeId
-        ? `${api.email} has no calendar ${id}. \`orca calendar list --calendars\` lists them.`
-        : `No calendar is named "${id}". \`orca calendar list --calendars\` lists them.`
+        ? `${api.email} has no calendar ${id}. \`loupist calendar list --calendars\` lists them.`
+        : `No calendar is named "${id}". \`loupist calendar list --calendars\` lists them.`
   )
 }
 

@@ -71,7 +71,7 @@ function eventOf(head: string): Pick<AutomationConnectorEventTrigger, 'source' |
   const known = EVENTS.find(({ source, event }) => `${source}.${event}` === head)
   if (!known) {
     throw invalid(
-      `Unknown event "${head}". Run \`orca automations trigger-options\` for the events each source has.`
+      `Unknown event "${head}". Run \`loupist automations trigger-options\` for the events each source has.`
     )
   }
   return known

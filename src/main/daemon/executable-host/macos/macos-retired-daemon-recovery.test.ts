@@ -58,7 +58,7 @@ describe('macOS retired launchd slot endpoint retirement verification', () => {
 
       try {
         const supersededPrimaryJob: RetiredMacDaemonJob = {
-          service: 'gui/501/com.stablyai.orca.terminal.test.v74',
+          service: 'gui/501/ai.loupist.desktop.terminal.test.v74',
           protocolVersion: PROTOCOL_VERSION,
           pid: process.pid + 99_999,
           launchNonce: 'nonce-old-primary',

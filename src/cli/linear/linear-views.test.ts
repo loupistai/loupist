@@ -365,7 +365,7 @@ describe('LINEAR_VIEW_HANDLERS', () => {
         })
       ).rejects.toMatchObject({
         code: 'invalid_argument',
-        message: expect.stringContaining('orca linear view projects')
+        message: expect.stringContaining('loupist linear view projects')
       })
     }
   })

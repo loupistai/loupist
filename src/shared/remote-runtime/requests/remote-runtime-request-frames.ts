@@ -41,7 +41,7 @@ export type ParsedRemoteRuntimeFrame =
   | { type: 'error'; error: RemoteRuntimeClientError }
 
 export function remoteRuntimeUnavailableError(
-  message = 'Remote Orca runtime closed the connection.'
+  message = 'Remote Loupist runtime closed the connection.'
 ): RemoteRuntimeClientError {
   return new RemoteRuntimeClientError('remote_runtime_unavailable', message)
 }
@@ -49,7 +49,7 @@ export function remoteRuntimeUnavailableError(
 export function remoteRuntimeTimeoutError(): RemoteRuntimeClientError {
   return new RemoteRuntimeClientError(
     'runtime_timeout',
-    'Timed out waiting for the remote Orca runtime to respond.'
+    'Timed out waiting for the remote Loupist runtime to respond.'
   )
 }
 
@@ -68,7 +68,7 @@ export function unparsedRemoteRuntimeFrameError(
   const tooLarge = parseError instanceof JsonTextStructureCapacityError
   return new RemoteRuntimeClientError(
     'invalid_runtime_response',
-    'Remote Orca runtime returned an invalid response frame.',
+    'Remote Loupist runtime returned an invalid response frame.',
     { ...details, ...(tooLarge ? { data: { reason: JSON_STRUCTURE_LIMIT_REASON } } : {}) }
   )
 }
@@ -95,8 +95,8 @@ export function remoteRuntimeReadyError(
   }
   return invalidRemoteRuntimeResponseError(
     verdict === 'invalid'
-      ? 'Remote Orca runtime returned an invalid E2EE handshake frame.'
-      : 'Remote Orca runtime returned an unexpected E2EE handshake frame.'
+      ? 'Remote Loupist runtime returned an invalid E2EE handshake frame.'
+      : 'Remote Loupist runtime returned an unexpected E2EE handshake frame.'
   )
 }
 
@@ -108,12 +108,12 @@ export function remoteRuntimeAuthReplyError(
   }
   if (reply.kind === 'invalid') {
     return invalidRemoteRuntimeResponseError(
-      'Remote Orca runtime returned an invalid E2EE auth frame.'
+      'Remote Loupist runtime returned an invalid E2EE auth frame.'
     )
   }
   return new RemoteRuntimeClientError(
     reply.errorCode === 'unauthorized' ? 'unauthorized' : 'invalid_runtime_response',
-    'Remote Orca runtime rejected the pairing token.'
+    'Remote Loupist runtime rejected the pairing token.'
   )
 }
 
@@ -132,7 +132,7 @@ export function parseRemoteRuntimeRpcFrame(plaintext: string): ParsedRemoteRunti
     return {
       type: 'error',
       error: invalidRemoteRuntimeResponseError(
-        'Remote Orca runtime returned an invalid response frame.'
+        'Remote Loupist runtime returned an invalid response frame.'
       )
     }
   }

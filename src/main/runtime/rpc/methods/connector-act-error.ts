@@ -34,11 +34,11 @@ export function requireCardCapability(
     throw proactive
       ? new ConnectorActError(
           'cloud_lacks_post_card',
-          "This connector service doesn't support cards on `orca slack post` yet. Nothing was posted."
+          "This connector service doesn't support cards on `loupist slack post` yet. Nothing was posted."
         )
       : new ConnectorActError(
           'cloud_lacks_reply_card',
-          "Orca Cloud can't post cards yet; nothing was posted. Put it in --text instead."
+          "Loupist Cloud can't post cards yet; nothing was posted. Put it in --text instead."
         )
   }
 }
@@ -50,13 +50,13 @@ export function requireChoicesCapability(
   if (args.choices && !features?.has(CONNECTOR_CLOUD_REPLY_CHOICES_FEATURE)) {
     throw new ConnectorActError(
       'cloud_lacks_reply_choices',
-      "Orca Cloud can't put buttons on a reply yet; nothing was posted. List the options in --text and ask them to answer in words."
+      "Loupist Cloud can't put buttons on a reply yet; nothing was posted. List the options in --text and ask them to answer in words."
     )
   }
   if (args.clearChoices && !features?.has(CONNECTOR_CLOUD_REPLY_CHOICES_REF_FEATURE)) {
     throw new ConnectorActError(
       'cloud_lacks_reply_choices',
-      "Orca Cloud can't clear reply buttons on edit yet."
+      "Loupist Cloud can't clear reply buttons on edit yet."
     )
   }
 }

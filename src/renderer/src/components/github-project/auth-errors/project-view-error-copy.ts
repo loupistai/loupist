@@ -138,7 +138,7 @@ function typeCopy(
             {
               count: context.totalCount,
               defaultValue_one:
-                "This view has {{count}} item — too large to render in Orca. Narrow the view's filter on GitHub."
+                "This view has {{count}} item — too large to render in Loupist. Narrow the view's filter on GitHub."
             }
           )
     case 'unsupported_layout':

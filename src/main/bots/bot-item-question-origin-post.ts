@@ -86,9 +86,9 @@ export type BotItemQuestionOriginDeps = {
 export const BOT_ITEM_QUESTION_ORIGIN_COPY = {
   notPosted: (number: number, reason: string) =>
     `Item ${formatBotItemNumber(number)}'s question wasn't posted in the Slack thread: ${reason}.`,
-  cloudOff: "Orca Cloud isn't connected",
+  cloudOff: "Loupist Cloud isn't connected",
   refused: 'Slack refused it',
-  failed: "Orca Cloud couldn't post it"
+  failed: "Loupist Cloud couldn't post it"
 }
 
 function rememberPosted(map: Map<string, PostedOriginAsk>, entry: PostedOriginAsk): boolean {

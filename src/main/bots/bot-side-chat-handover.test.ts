@@ -505,9 +505,7 @@ describe('bot side-chat close, delete, and replace handover to Home Chat', () =>
       handOverReplacedBotChatRuns(runtime, currentBot, IDLE_SIDE, nextHome)
     )
     expect(currentRunCoordinatorOrcaSessionId(db.getRun(suppressedRun.id)!)).toBeNull()
-    expect(() => callerMailProvenance({ from: BOT_SIDE_CHAT_NOTICE_SENDER })).toThrow(
-      /Orca's own sender/
-    )
+    expect(() => callerMailProvenance({ from: BOT_SIDE_CHAT_NOTICE_SENDER })).toThrow(/own sender/)
     expect(
       callerMailProvenance({
         from: BOT_SIDE_CHAT_NOTICE_SENDER,

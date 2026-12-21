@@ -181,7 +181,7 @@ export async function addAllSshConfigHostsToOrca({
       translate(
         'auto.components.sidebar.AddRemoteHostDialog.sshImportSynced',
         'Added {{count}} hosts to Orca.',
-        { count: result.targets.length, defaultValue_one: 'Added {{count}} host to Orca.' }
+        { count: result.targets.length, defaultValue_one: 'Added {{count}} host to Loupist.' }
       )
     )
     return { kind: 'added', count: result.targets.length }

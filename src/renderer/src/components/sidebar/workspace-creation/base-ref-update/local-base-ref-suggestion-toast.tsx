@@ -190,7 +190,7 @@ function SuggestionToastPromptCard({
               {
                 count: suggestion.behind,
                 defaultValue_one:
-                  'Local {{branch}} is <count>{{count}} commit behind</count>. Orca can sync it so AI diffs stay accurate.'
+                  'Local {{branch}} is <count>{{count}} commit behind</count>. Loupist can sync it so AI diffs stay accurate.'
               }
             )}
             values={{ branch: suggestion.localBranch }}

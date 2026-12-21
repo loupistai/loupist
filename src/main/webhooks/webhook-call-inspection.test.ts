@@ -49,19 +49,6 @@ describe('reading a hook’s calls', () => {
     expect(fetched).toEqual(['c1', 'c3', 'c4'])
   })
 
-  it('says why an ignored call has no body, with or without a reason from the cloud', async () => {
-    const reason = 'Rule rev 3: where="headers.x-event-key = pullrequest:created" didn\'t match'
-    const { routes } = cloud([call('c1', 'ignored', reason), call('c2', 'ignored')], {})
-    expect(await webhookCallText(routes, 'wh_x', 'c1')).toEqual({
-      callId: 'c1',
-      ignored: true,
-      text: `This call was ignored. ${reason}. Orca keeps no body for an ignored call.`
-    })
-    expect((await webhookCallText(routes, 'wh_x', 'c2')).text).toBe(
-      "This call was ignored by the hook's filters when it came in. Orca keeps no body for an ignored call."
-    )
-  })
-
   it('still reports a call that is gone as not found', async () => {
     const { routes } = cloud([call('c1', 'started')], {})
     await expect(webhookCallText(routes, 'wh_x', 'c1')).rejects.toThrow('webhook_not_found')

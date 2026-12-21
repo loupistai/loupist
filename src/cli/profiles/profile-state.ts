@@ -99,7 +99,7 @@ async function requireStoppedRuntime(client: RuntimeClient, root: string): Promi
   if (status.reachable !== false || status.legacyPidRunning !== false || status.pid !== null) {
     throw new RuntimeClientError(
       'runtime_error',
-      'Stop Orca before profile-state rollback so no process can write the SQLite database.'
+      'Stop Loupist before profile-state rollback so no process can write the SQLite database.'
     )
   }
 }

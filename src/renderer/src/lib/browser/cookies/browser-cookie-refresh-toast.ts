@@ -77,7 +77,7 @@ export function emitBrowserCookieRefreshToast({
           {
             count: keptChangedSites.length,
             sites: formatKeptSiteList(keptChangedSites),
-            defaultValue_one: 'Kept {{count}} site that changed in Orca: {{sites}}'
+            defaultValue_one: 'Kept {{count}} site that changed in Loupist: {{sites}}'
           }
         )
       : null

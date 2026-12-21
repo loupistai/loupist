@@ -42,14 +42,14 @@ export function formatPairingOffer(offer: PairingCreateOfferResult): string {
   if (offer.scope !== 'runtime') {
     return mobileUnavailable
   }
-  lines.push('Paste this link in Settings → Remote Orca Servers → Add Server.', offer.pairingUrl)
+  lines.push('Paste this link in Settings → Remote Loupist Servers → Add Server.', offer.pairingUrl)
   if (offer.webClientUrl) {
     lines.push('', 'Or open it in a browser:', offer.webClientUrl)
   }
   if (offer.endpoint) {
     lines.push('', `The client will connect to ${offer.endpoint}.`)
   }
-  lines.push('Treat the link like a password: it grants access to this Orca.')
+  lines.push('Treat the link like a password: it grants access to this Loupist.')
   return lines.join('\n')
 }
 
@@ -59,7 +59,7 @@ function formatPairingDevices({ devices }: PairingListDevicesResult): string {
   }
   return devices
     .map(({ deviceId, name, scope, pairedAt, lastSeenAt }) => {
-      const kind = scope === 'mobile' ? 'Mobile' : 'Remote Orca'
+      const kind = scope === 'mobile' ? 'Mobile' : 'Remote Loupist'
       const label = escapeTerminalControlCharacters(name, true)
       const id = escapeTerminalControlCharacters(deviceId, true)
       const created = new Date(pairedAt).toJSON() ?? 'Unknown'
@@ -73,7 +73,7 @@ function requirePairingOwner(client: RuntimeClient): void {
   if (client.isRemote) {
     throw new RuntimeClientError(
       'forbidden',
-      'Run this command in a shell on the server as the user running Orca. An SSH shell works. Use --environment local on the server to override a paired selection.'
+      'Run this command in a shell on the server as the user running Loupist. An SSH shell works. Use --environment local on the server to override a paired selection.'
     )
   }
 }
@@ -111,7 +111,7 @@ export const PAIR_HANDLERS: Record<string, CommandHandler> = {
   'pair revoke': async ({ client, flags, json }) => {
     const deviceId = getOptionalStringFlag(flags, 'device-id')
     if (!deviceId) {
-      throw new RuntimeClientError('invalid_argument', 'Usage: orca pair revoke <id>')
+      throw new RuntimeClientError('invalid_argument', 'Usage: loupist pair revoke <id>')
     }
     requirePairingOwner(client)
     const response = await client.call<PairingRevokeDeviceResult>(PAIRING_REVOKE_DEVICE_METHOD, {
@@ -120,7 +120,7 @@ export const PAIR_HANDLERS: Record<string, CommandHandler> = {
     if (response.result.status === 'not_found') {
       throw new RuntimeClientError(
         'device_not_found',
-        'No device or access link has that ID. Run `orca pair devices` to list IDs.'
+        'No device or access link has that ID. Run `loupist pair devices` to list IDs.'
       )
     }
     if (response.result.status === 'cleanup_failed') {

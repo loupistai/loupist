@@ -19,7 +19,7 @@ import {
 import { discordMention } from './bot-discord-copy'
 import { discordNeedsHandle } from './discord-setup-step'
 
-const DISCORD_MENTION_PREFIX = '@Orca'
+const DISCORD_MENTION_PREFIX = '@Loupist'
 
 export function DiscordTryItPreview({
   bot,

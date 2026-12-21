@@ -37,7 +37,7 @@ describe('macOS staged handover guards', () => {
       isMacLaunchdIncumbentIdentity(
         {
           spawnerExecPath:
-            '/Users/alice/Library/Application Support/Orca/daemon-host/macos/terminal-host-abc/app.noindex/orca agents.app/Contents/MacOS/orca agents'
+            '/Users/alice/Library/Application Support/Orca/daemon-host/macos/terminal-host-abc/app.noindex/loupist agents.app/Contents/MacOS/loupist agents'
         },
         userDataPath
       )

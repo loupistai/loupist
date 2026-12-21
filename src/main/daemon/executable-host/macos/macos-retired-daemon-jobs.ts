@@ -45,25 +45,18 @@ async function launchctl(args: string[]): Promise<string | null> {
   return result.stdout
 }
 
-/** Reads only exact profile labels; newer protocols remain owned by their newer app. */
-export async function listMacDaemonJobVersions(userDataPath: string): Promise<number[]> {
-  const prefix = macDaemonJobLabel(userDataPath, 0).slice(0, -1)
-  const versions = new Set<number>()
-  for (const line of (await launchctl(['list']))?.split('\n') ?? []) {
-    const label = line.trim().split(/\s+/)[2]
-    if (!label?.startsWith(prefix)) {
-      continue
-    }
-    const suffix = label.slice(prefix.length)
-    const version = Number(suffix)
-    if (/^[1-9]\d*$/.test(suffix) && Number.isSafeInteger(version) && version <= PROTOCOL_VERSION) {
-      versions.add(version)
-    }
-  }
-  if (versions.size > 32) {
+// Before 0.3.8 Loupist used upstream's prefix. The profile hash still identifies this installation.
+function jobLabels(userDataPath: string, version: number, suffix?: string): string[] {
+  const current = macDaemonJobLabel(userDataPath, version, suffix)
+  return [current, current.replace('ai.loupist.desktop.terminal.', 'com.stablyai.orca.terminal.')]
+}
+
+export async function listMacPrimaryDaemonJobLabels(userDataPath: string): Promise<string[]> {
+  const labels = await listMacSuffixedDaemonJobLabels(userDataPath, /^([1-9]\d*)$/)
+  if (labels.length > 32) {
     throw new Error('Too many macOS terminal services to recover safely')
   }
-  return [...versions]
+  return labels
 }
 
 /** Lists profile-scoped Rust launchd labels (`<prefix><ver>.rust` and `<prefix><ver>.rust.<nonce>`). */
@@ -85,11 +78,12 @@ async function listMacSuffixedDaemonJobLabels(
   userDataPath: string,
   suffixPattern: RegExp
 ): Promise<string[]> {
-  const prefix = macDaemonJobLabel(userDataPath, 0).slice(0, -1)
+  const prefixes = jobLabels(userDataPath, 0).map((label) => label.slice(0, -1))
   const labels = new Set<string>()
   for (const line of (await launchctl(['list']))?.split('\n') ?? []) {
     const label = line.trim().split(/\s+/)[2]
-    if (!label?.startsWith(prefix)) {
+    const prefix = prefixes.find((candidate) => label?.startsWith(candidate))
+    if (!prefix || !label) {
       continue
     }
     const suffix = label.slice(prefix.length)
@@ -110,7 +104,8 @@ export async function readMacDaemonRecoveryJob(
   userDataPath: string,
   runtimeDir: string,
   protocolVersion: number,
-  labelSuffix?: string
+  labelSuffix?: string,
+  targetService?: string
 ): Promise<RetiredMacDaemonJob | null> {
   if (
     !Number.isSafeInteger(protocolVersion) ||
@@ -119,7 +114,13 @@ export async function readMacDaemonRecoveryJob(
   ) {
     return null
   }
-  const service = `gui/${process.getuid?.()}/${macDaemonJobLabel(userDataPath, protocolVersion, labelSuffix)}`
+  const services = jobLabels(userDataPath, protocolVersion, labelSuffix).map(
+    (label) => `gui/${process.getuid?.()}/${label}`
+  )
+  const service = targetService ?? services[0]
+  if (!services.includes(service)) {
+    return null
+  }
   const output = await launchctl(['print', service])
   if (!output || !/^\tstate = running$/m.test(output)) {
     return null

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { formatBotDeepLink, parseBotDeepLink } from '../../shared/bot-deep-link'
 import { openBotDeepLink } from './bot-deep-link-open'
 
-// What the cloud's entry page hands Orca for an agent's link to its tracked work: the thread an
-// older Orca falls back to, and the item.
-const ITEM_LINK = 'orca://bot/bot-1?conversation=slack%3AT1%3AC1%3A1.0&botItem=737'
+// What the cloud's entry page hands Loupist for an agent's link to its tracked work: the thread an
+// older Loupist falls back to, and the item.
+const ITEM_LINK = 'loupist://bot/bot-1?conversation=slack%3AT1%3AC1%3A1.0&botItem=737'
 
 describe("an agent's link to its tracked work", () => {
   it('opens that item, never the thread it was posted in', async () => {
@@ -26,7 +26,7 @@ describe("an agent's link to its tracked work", () => {
 
   it('refuses a malformed item number', () => {
     for (const botItem of ['0', '-1', '7.5', 'x', '12345678901']) {
-      expect(parseBotDeepLink(`orca://bot/bot-1?botItem=${botItem}`)).toBeNull()
+      expect(parseBotDeepLink(`loupist://bot/bot-1?botItem=${botItem}`)).toBeNull()
     }
   })
 })

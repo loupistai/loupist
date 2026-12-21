@@ -4,7 +4,7 @@ import { PROTOCOL_VERSION } from '../protocol/daemon-protocol-version'
 
 const listLiveDaemonProtocols = vi.fn()
 const cleanupDaemonForProtocol = vi.fn()
-const listMacDaemonJobVersions = vi.fn()
+const listMacPrimaryDaemonJobLabels = vi.fn()
 const listMacHandoverDaemonJobLabels = vi.fn()
 const listMacRustDaemonJobLabels = vi.fn()
 const listMacRelayDaemonJobLabels = vi.fn()
@@ -17,7 +17,7 @@ vi.mock('./daemon-protocol-cleanup', () => ({
   cleanupDaemonForProtocol: (...args: unknown[]) => cleanupDaemonForProtocol(...args)
 }))
 vi.mock('../executable-host/macos/macos-retired-daemon-jobs', () => ({
-  listMacDaemonJobVersions: (...args: unknown[]) => listMacDaemonJobVersions(...args),
+  listMacPrimaryDaemonJobLabels: (...args: unknown[]) => listMacPrimaryDaemonJobLabels(...args),
   listMacHandoverDaemonJobLabels: (...args: unknown[]) => listMacHandoverDaemonJobLabels(...args),
   listMacRustDaemonJobLabels: (...args: unknown[]) => listMacRustDaemonJobLabels(...args),
   listMacRelayDaemonJobLabels: (...args: unknown[]) => listMacRelayDaemonJobLabels(...args)
@@ -33,7 +33,7 @@ describe('local-terminal-daemon-stop', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    listMacDaemonJobVersions.mockResolvedValue([])
+    listMacPrimaryDaemonJobLabels.mockResolvedValue([])
     listMacHandoverDaemonJobLabels.mockResolvedValue([])
     listMacRustDaemonJobLabels.mockResolvedValue([])
     listMacRelayDaemonJobLabels.mockResolvedValue([])
@@ -66,10 +66,10 @@ describe('local-terminal-daemon-stop', () => {
       return { cleaned: true, killedCount: 0 }
     })
     listMacHandoverDaemonJobLabels.mockResolvedValue([
-      `com.stablyai.orca.terminal.0123456789abcdef.v${PROTOCOL_VERSION}.primary-ho`
+      `ai.loupist.desktop.terminal.0123456789abcdef.v${PROTOCOL_VERSION}.primary-ho`
     ])
     listMacRelayDaemonJobLabels.mockResolvedValue([
-      `com.stablyai.orca.terminal.0123456789abcdef.v${PROTOCOL_VERSION}.relay`
+      `ai.loupist.desktop.terminal.0123456789abcdef.v${PROTOCOL_VERSION}.relay`
     ])
 
     const { stopLocalTerminalDaemons } = await import('./local-terminal-daemon-stop')

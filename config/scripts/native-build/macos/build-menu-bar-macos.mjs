@@ -16,12 +16,14 @@ export function menuBarBuildIdentity(repoRoot) {
 }
 
 export function menuBarAppFiles(appPath) {
-  return ['MacOS/orca-menu-bar', 'Info.plist'].map((file) => path.join(appPath, 'Contents', file))
+  return ['MacOS/loupist-menu-bar', 'Info.plist'].map((file) =>
+    path.join(appPath, 'Contents', file)
+  )
 }
 
 export function buildDevMenuBarApp(parentAppPath, parentBundleId) {
   buildMenuBarApp({
-    appPath: path.join(parentAppPath, 'Contents/Resources/Orca Menu Bar.app'),
+    appPath: path.join(parentAppPath, 'Contents/Resources/Loupist Menu Bar.app'),
     bundleId: `${parentBundleId}.menu-bar`,
     singleArch: true
   })
@@ -29,21 +31,21 @@ export function buildDevMenuBarApp(parentAppPath, parentBundleId) {
 
 export function buildMenuBarApp({
   appPath,
-  bundleId = 'com.stablyai.orca.menu-bar',
+  bundleId = 'ai.loupist.menu-bar',
   singleArch = false
 } = {}) {
   if (process.platform !== 'darwin') {
     return
   }
   const root = path.resolve(import.meta.dirname, '../../../..')
-  appPath ??= path.join(root, 'native/menu-bar-macos/.build/release/Orca Menu Bar.app')
+  appPath ??= path.join(root, 'native/menu-bar-macos/.build/release/Loupist Menu Bar.app')
   const version = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version.split(
     /[+-]/
   )[0]
-  const executable = path.join(appPath, 'Contents/MacOS/orca-menu-bar')
+  const executable = path.join(appPath, 'Contents/MacOS/loupist-menu-bar')
   buildSwiftCliHelper({
     nativeDir: 'menu-bar-macos',
-    executable: 'orca-menu-bar',
+    executable: 'loupist-menu-bar',
     minimumMacOSVersion: '13.4',
     argv: [...(singleArch ? ['--single-arch'] : []), '--output', executable]
   })
@@ -58,10 +60,10 @@ export function buildMenuBarApp({
     `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>orca-menu-bar</string>
+<key>CFBundleExecutable</key><string>loupist-menu-bar</string>
 <key>CFBundleIdentifier</key><string>${escape(bundleId)}</string>
-<key>CFBundleName</key><string>Orca Menu Bar</string>
-<key>CFBundleDisplayName</key><string>Orca Menu Bar</string>
+<key>CFBundleName</key><string>Loupist Menu Bar</string>
+<key>CFBundleDisplayName</key><string>Loupist Menu Bar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>${escape(version)}</string>
 <key>CFBundleShortVersionString</key><string>${escape(version)}</string>

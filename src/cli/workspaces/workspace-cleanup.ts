@@ -34,7 +34,7 @@ async function callWorkspaceCleanup<TResult>(
     if (error instanceof RuntimeClientError && error.code === 'method_not_found') {
       throw new RuntimeClientError(
         'incompatible_runtime',
-        'This Orca host does not support workspace cleanup commands yet. Update Orca on that host.'
+        'This Loupist host does not support workspace cleanup commands yet. Update Loupist on that host.'
       )
     }
     if (
@@ -44,7 +44,7 @@ async function callWorkspaceCleanup<TResult>(
     ) {
       throw new RuntimeClientError(
         'runtime_timeout',
-        'Timed out waiting for the cleanup run. It may still be going on the host; check `orca workspace cleanup report`.'
+        'Timed out waiting for the cleanup run. It may still be going on the host; check `loupist workspace cleanup report`.'
       )
     }
     throw error

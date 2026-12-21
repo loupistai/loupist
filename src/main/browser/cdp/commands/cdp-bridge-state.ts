@@ -55,7 +55,7 @@ export class CdpBridgeState {
     if (tabs.length === 0) {
       throw new BrowserError(
         'browser_no_tab',
-        'No browser tab is open. Use the Orca UI to open a browser tab first.'
+        'No browser tab is open. Use the Loupist UI to open a browser tab first.'
       )
     }
     if (tabs.length === 1) {
@@ -63,7 +63,7 @@ export class CdpBridgeState {
     } else {
       throw new BrowserError(
         'browser_no_tab',
-        "Multiple browser tabs are open. Run 'orca tab list' and 'orca tab switch --index <n>' to select one."
+        "Multiple browser tabs are open. Run 'loupist tab list' and 'loupist tab switch --index <n>' to select one."
       )
     }
 
@@ -72,7 +72,7 @@ export class CdpBridgeState {
       this.activeWebContentsId = null
       throw new BrowserError(
         'browser_debugger_detached',
-        "The active browser tab was closed. Run 'orca tab list' to find remaining tabs."
+        "The active browser tab was closed. Run 'loupist tab list' to find remaining tabs."
       )
     }
     return guest

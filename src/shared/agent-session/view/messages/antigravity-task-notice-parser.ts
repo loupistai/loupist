@@ -31,7 +31,7 @@ const COMMAND_OUTPUT_LINE = /^Command output:[ \t]*$/
 const OUTPUT_PREVIEW_PREFIX = "The tool's output was truncated due to being too long."
 const OUTPUT_PREVIEW_HEADER = 'Here is a preview with the middle of the output truncated:'
 const TRUNCATION_LINE =
-  /^(?:\u2026 \(\d+ bytes\)|\[Orca: output truncated \u2014 \d+ bytes total, digest [0-9a-f]+\])$/
+  /^(?:\u2026 \(\d+ bytes\)|\[(?:Loupist|Orca): output truncated \u2014 \d+ bytes total, digest [0-9a-f]+\])$/
 type TaskVerb = 'finished' | 'canceled' | 'failed' | 'timed-out'
 export type TaskNoticeHeader =
   | { kind: 'task-result'; verb: TaskVerb; inlineDetail: string }

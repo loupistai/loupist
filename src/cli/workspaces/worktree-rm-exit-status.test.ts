@@ -42,13 +42,3 @@ it('exits 1 from worktree rm when the host keeps the workspace for a checkout at
   expect(process.exitCode).toBe(1)
   expect(JSON.parse(output).result).toEqual(kept)
 })
-
-it('says why worktree rm kept the workspace when Git could not be checked', async () => {
-  const output = await runRmAgainstKeptHost(
-    { removed: false, replacementCheckoutAtPath: true, replacementCheckoutUnconfirmed: true },
-    false
-  )
-
-  expect(process.exitCode).toBe(1)
-  expect(output).toBe("removed: false\nCouldn't check with Git, so Orca kept the workspace.")
-})

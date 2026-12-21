@@ -26,7 +26,7 @@ import { isConnectedRuntimeHostState } from '../../../../../../shared/remote-run
 import { PAIRED_DESKTOP_MOBILE_OFFER_RUNTIME_CAPABILITY } from '../../../../../../shared/remote-runtime/pairing/paired-desktop-mobile-offer-contract'
 import type { MobilePairingConnectionMode } from '../../../../../../shared/remote-runtime/pairing/mobile-pairing-connection-mode'
 
-const TERMINAL_FALLBACK_COMMAND = 'orca pair --mobile --relay'
+const TERMINAL_FALLBACK_COMMAND = 'loupist pair --mobile --relay'
 
 export function RemoteMobilePairingPane({
   environmentId

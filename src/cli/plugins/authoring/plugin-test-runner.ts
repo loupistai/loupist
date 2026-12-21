@@ -56,7 +56,7 @@ export function pluginTestRunner(dir: string): { runner: PluginTestRunner; entry
 export function pluginVitestConfig(files: ReturnType<typeof pluginTestingFiles>): string {
   const url = (path: string): string => JSON.stringify(pathToFileURL(path).href)
   const path = (value: string): string => JSON.stringify(value)
-  return `// Written by \`orca plugin test\`. Do not edit.
+  return `// Written by \`loupist plugin test\`. Do not edit.
 import { transformPluginSourceForTest } from ${url(files.hooks)}
 
 const SOURCE = /\\.(?:tsx?|mts|jsx)$/

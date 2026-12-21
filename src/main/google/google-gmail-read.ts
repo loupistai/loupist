@@ -232,7 +232,7 @@ export async function downloadGmailAttachment(
   const match = ATTACHMENT_REF.exec(ref.trim())
   if (!match?.[1]) {
     throw new GoogleToolError(
-      'Name an attachment as `orca gmail read` lists it: gmail:att:<message>:<part>.'
+      'Name an attachment as `loupist gmail read` lists it: gmail:att:<message>:<part>.'
     )
   }
   const [, messageId] = match
@@ -248,7 +248,7 @@ export async function downloadGmailAttachment(
   const { attachment, body } = found
   if ((attachment.size ?? 0) > TOOL_DOWNLOAD_MAX_BYTES) {
     throw new GoogleToolError(
-      `${attachment.name} is larger than ${formatMegabytes(TOOL_DOWNLOAD_MAX_BYTES)}, more than Orca hands an agent at once; open it in Gmail.`
+      `${attachment.name} is larger than ${formatMegabytes(TOOL_DOWNLOAD_MAX_BYTES)}, more than Loupist hands an agent at once; open it in Gmail.`
     )
   }
   const data = body.attachmentId
