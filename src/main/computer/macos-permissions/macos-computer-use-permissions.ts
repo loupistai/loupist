@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { runProcess } from '@orca/process-host'
+import { closeExistingPermissionHelpers } from './permission-process-cleanup'
 import { assertTeamAllowsComputerUse } from '../computer-team-policy'
 import { RuntimeClientError } from '../runtime-client-error'
 import {
@@ -8,7 +8,10 @@ import {
 } from '../../../shared/computer/computer-use-runtime-types'
 import { isHostShuttingDown } from '../../startup/quit/host-shutdown-state'
 import { readMacosBundleId, resetMacosTccPermission } from '../../macos-permissions/macos-tcc-reset'
-import { resolveMacOSComputerUseAppPath } from '../macos-native/macos-native-provider-paths'
+import {
+  resolveMacOSComputerUseAppPath,
+  resolvePermissionHelperForShutdown
+} from '../macos-native/macos-native-provider-paths'
 import { resolveComputerUseHelperUnavailableReason } from './macos-computer-use-permission-status'
 import { computerUsePermissionStatusGate } from './macos-computer-use-permission-status-gate'
 import type {
@@ -308,17 +311,12 @@ async function resetComputerUsePermissionsAsync(): Promise<ComputerUsePermission
   }
 }
 
-async function closeExistingPermissionHelpers(helperAppPath: string): Promise<void> {
-  // Preserve concurrent status probes when replacing permission-setup helpers.
-  const executable = helperAppPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = `^${executable}/Contents/MacOS/loupist-computer-use-macos[[:space:]]+--permissions?([[:space:]]|$)`
-  // Only actual completion permits a later launch; a timeout can settle before child exit.
-  await runProcess({
-    program: '/usr/bin/pkill',
-    args: ['-f', pattern],
-    timeoutMs: null,
-    stdio: 'ignore'
-  }).catch(() => undefined)
+export async function retirePermissionHelpers(): Promise<void> {
+  await setupLaunchInFlight?.done.catch(() => undefined)
+  const path = await resolvePermissionHelperForShutdown()
+  if (path) {
+    await closeExistingPermissionHelpers(path)
+  }
 }
 
 async function resetTccPermission(service: string, bundleId: string): Promise<void> {

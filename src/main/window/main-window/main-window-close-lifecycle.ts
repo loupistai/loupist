@@ -1,3 +1,4 @@
+import { admitWindowAction } from '../../core-desktop/window-lifecycle'
 import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import { ipcMain, Notification, type BrowserWindow } from 'electron'
 import { QUIT_RENDERER_ACK_TIMEOUT_MS } from '../../../shared/app-lifecycle/shutdown/quit-teardown-deadline'
@@ -153,6 +154,10 @@ export function installMainWindowCloseLifecycle(args: {
   mainWindow.on('focus', onReactivate)
 
   mainWindow.on('close', (e) => {
+    if (!admitWindowAction('window-close')) {
+      e.preventDefault()
+      return
+    }
     const userQuitClose = consumeUserQuitWindowClose(mainWindow)
     if (userQuitClose || windowCloseConfirmed || opts?.getIsQuitting?.()) {
       cancelPendingTrayClose(mainWindow)

@@ -1,3 +1,5 @@
+import { admitWindowAction } from '../../core-desktop/window-lifecycle'
+import { LifecycleError } from '../../core-desktop/lifecycle-coordinator'
 import { randomUUID } from 'node:crypto'
 import { ipcMain, type BrowserWindow, type WebContents } from 'electron'
 import {
@@ -9,7 +11,7 @@ type BeforeReload = (options: { webContentsId: number; ignoreCache: boolean }) =
 /** saved: durable; failed: renderer refused (cancel); unreachable: reload as before; superseded: document already gone. */
 type PrepareOutcome = 'saved' | 'failed' | 'unreachable' | 'superseded'
 type NativeUnload = {
-  prepare(purpose?: 'update'): Promise<PrepareOutcome>
+  prepare(purpose?: 'update', approved?: string[]): Promise<PrepareOutcome>
   /** Tells the last prepared document that main will not reload it after all. */
   cancelPrepared(): void
   beforeReload?: BeforeReload
@@ -69,7 +71,7 @@ export function installNativeUnloadCoordinator(
         cancelPreparedUnload(lastRequest.frame, lastRequest.requestId)
       }
     },
-    prepare(purpose) {
+    prepare(purpose, approved) {
       if (pending) {
         return pending
       }
@@ -132,7 +134,7 @@ export function installNativeUnloadCoordinator(
       // Sent after `pending` is assigned so a throwing send clears it instead of caching 'unreachable'.
       try {
         if (purpose === 'update') {
-          frame.send('app:prepare-native-unload', requestId, purpose)
+          frame.send('app:prepare-native-unload', requestId, purpose, approved)
         } else {
           frame.send('app:prepare-native-unload', requestId)
         }
@@ -166,7 +168,8 @@ export function installNativeUnloadCoordinator(
 
 /** A background update requires the current document's durable checkpoint. */
 export async function prepareRendererForUpdate(
-  contents: WebContents
+  contents: WebContents,
+  approved?: string[]
 ): Promise<(() => void) | null> {
   const coordinator = coordinators.get(contents)
   if (
@@ -180,7 +183,7 @@ export async function prepareRendererForUpdate(
   const preparation = Promise.withResolvers<void>()
   updatesInFlight.set(contents, preparation.promise)
   contents.once('destroyed', preparation.resolve)
-  const outcome = await coordinator.prepare('update')
+  const outcome = await coordinator.prepare('update', approved)
   // Close waits only for the checkpoint: the install that follows closes this window itself.
   preparation.resolve()
   contents.removeListener('destroyed', preparation.resolve)
@@ -199,6 +202,9 @@ export async function reloadWithRendererCheckpoint(
   ignoreCache = false,
   beforeReload?: BeforeReload
 ): Promise<void> {
+  if (!admitWindowAction('renderer-reload')) {
+    return
+  }
   // A reload would discard the quit close the renderer is still answering, silently dropping the quit.
   if (closesInFlight.get(contents) === true || updatesInFlight.has(contents)) {
     return
@@ -250,4 +256,39 @@ export function settleRendererPreparationBeforeClose(
   }
   pending.options.replacedByClose = true
   return pending.promise.catch(() => {})
+}
+
+export function inspectUpdateDrafts(contents: WebContents): Promise<string[]> {
+  const frame = contents.mainFrame
+  const id = randomUUID()
+  return new Promise((resolve, reject) => {
+    const finish = (drafts?: string[]) => {
+      clearTimeout(timer)
+      ipcMain.off('app:update-drafts', receive)
+      if (drafts) {
+        resolve(drafts)
+      } else {
+        reject(new LifecycleError('checkpoint'))
+      }
+    }
+    const receive = (event: Electron.IpcMainEvent, requestId: unknown, drafts: unknown) => {
+      if (requestId !== id || event.sender !== contents || event.senderFrame !== frame) {
+        return
+      }
+      finish(
+        Array.isArray(drafts) &&
+          drafts.length <= 2 &&
+          drafts.every((d) => d === 'settings' || d === 'chart')
+          ? drafts
+          : undefined
+      )
+    }
+    const timer = setTimeout(() => finish(), QUIT_RENDERER_ACK_TIMEOUT_MS)
+    ipcMain.on('app:update-drafts', receive)
+    try {
+      frame.send('app:inspect-update-drafts', id)
+    } catch {
+      finish()
+    }
+  })
 }

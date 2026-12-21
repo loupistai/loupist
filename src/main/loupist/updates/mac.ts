@@ -3,24 +3,14 @@ import { join } from 'node:path'
 import { app, autoUpdater } from 'electron'
 import type { MacUpdater, ResolvedUpdateFileInfo, UpdateInfo } from 'electron-updater'
 import type { ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider'
-import { readFetchResponseBytesWithinLimit } from '../../../shared/network/fetch-response-body'
 import { mainProcessState } from '../../startup/main-process-state'
 import { preparePublicUpdateSession } from '../../updater/lifecycle/electron-updater-proxy-session'
-import {
-  allowMacAssetRequest,
-  macReleaseFiles,
-  parseMacManifest,
-  verifyMacCache,
-  verifyMacUpdateConfig,
-  verifyMacZip
-} from './mac-release'
-import { macRestart, type MacRestart } from './mac-restart'
+import type { DownloadedUpdate } from '../../updater/mac-install/consent-staging'
 import type { MacAssets } from './release'
+import { verifiedDownload } from './verified-download'
 
 let updater: MacUpdater | undefined
 let downloading = false
-let nativeStarted = false
-let generation = 0
 
 async function downloadPinnedZip(manifest: UpdateInfo, zip: string) {
   const { MacUpdater, Provider } = await import('electron-updater')
@@ -61,10 +51,12 @@ async function downloadPinnedZip(manifest: UpdateInfo, zip: string) {
   }
 }
 
-export async function downloadMacUpdate(version: string, assets: MacAssets): Promise<MacRestart> {
+export async function downloadMacUpdate(
+  version: string,
+  assets: MacAssets
+): Promise<DownloadedUpdate> {
   if (
     downloading ||
-    nativeStarted ||
     process.platform !== 'darwin' ||
     process.arch !== 'arm64' ||
     !app.isPackaged ||
@@ -72,54 +64,19 @@ export async function downloadMacUpdate(version: string, assets: MacAssets): Pro
   ) {
     throw new Error('Loupist update unavailable')
   }
-  const files = macReleaseFiles(version, app.getVersion())
-  const attempt = ++generation
   downloading = true
-  let asset: string | null = files.manifest
   try {
-    await verifyMacUpdateConfig(process.resourcesPath)
-    const session = preparePublicUpdateSession(mainProcessState.nativeSettings?.getSettings(), {
-      allow: (url) => allowMacAssetRequest(url, asset),
-      expectedSize: () => (asset === files.zip ? assets.size : undefined)
+    return await verifiedDownload(version, assets, {
+      current: app.getVersion(),
+      darwin: release(),
+      resources: process.resourcesPath,
+      cache: join(homedir(), 'Library', 'Caches', 'loupist-updater'),
+      native: autoUpdater,
+      zip: downloadPinnedZip,
+      session: (policy) =>
+        preparePublicUpdateSession(mainProcessState.nativeSettings?.getSettings(), policy)
     })
-    const response = await session.fetch(files.manifest, {
-      credentials: 'omit',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15_000)
-    })
-    if (response.status !== 200) {
-      await response.body?.cancel()
-      throw new Error('Loupist update manifest unavailable')
-    }
-    const bytes = await readFetchResponseBytesWithinLimit(response, 16 * 1024)
-    const info = parseMacManifest(bytes, files, assets, release())
-    const cache = join(homedir(), 'Library', 'Caches', 'loupist-updater')
-    await verifyMacCache(cache)
-    asset = files.zip
-    const { path, install } = await downloadPinnedZip(info, files.zip)
-    asset = null
-    if (path !== join(cache, 'pending', files.name)) {
-      throw new Error('Unexpected Loupist update path')
-    }
-    const verify = (): Promise<void> => verifyMacZip(path, assets, info.files[0].sha512)
-    await verify()
-    const restart = macRestart(autoUpdater, verify, install)
-    return {
-      version,
-      ...restart,
-      stage(beforeSubmit, onSubmit) {
-        return restart.stage(beforeSubmit, () => {
-          if (attempt !== generation || nativeStarted) {
-            throw new Error('Loupist update superseded')
-          }
-          // Squirrel has one process-wide feed and its asynchronous events have no attempt ID.
-          onSubmit?.()
-          nativeStarted = true
-        })
-      }
-    }
   } finally {
-    asset = null
     downloading = false
   }
 }

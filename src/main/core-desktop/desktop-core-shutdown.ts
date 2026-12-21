@@ -4,7 +4,10 @@ import type { DesktopCoreProfile } from './desktop-core-startup-failure'
 import type { NamedQuitTeardown } from '../startup/quit/quit-teardown-deadline'
 import { settleWithinMs } from '../startup/quit/quit-teardown-deadline'
 import { markHostShuttingDown } from '../startup/quit/host-shutdown-state'
-import { shutdownLoupist } from '../loupist/lifetime'
+import { quiesceDesktop } from './desktop-lifecycle'
+import { isSystemSessionEnding } from '../crash-reporting/process-exits/expected-teardown-state'
+import { lifecycle } from './lifecycle-coordinator'
+import { traceLifecycle, flushLifecycleTrace } from '../updater/lifecycle/update-trace'
 import { killAllPty } from '../ipc/pty/provider/kill-all'
 import * as daemon from '../daemon/providers/lifecycle/daemon-provider-state'
 import { beginSshShutdown } from '../ipc/ssh/ssh-shutdown-drain'
@@ -152,7 +155,13 @@ export function beginDesktopCoreShutdown(
   const paintLedgerSave = runtime?.saveReattachedPaintLedger() ?? null
   // A renderer can veto before-quit; push must survive until quit is committed.
   markHostShuttingDown()
-  const loupistShutdown = shutdownLoupist()
+  const loupistShutdown = quiesceDesktop(
+    isSystemSessionEnding()
+      ? 'session-end'
+      : trigger === 'update'
+        ? 'manual-update'
+        : (lifecycle.intent ?? 'user-quit')
+  )
   runtime?.stopRestoredMailRedrive()
   const profileCheckpoint = core.checkpointProfile(profile.store, () => paneGridFlush)
   const removalShutdown = worktreeRemovalLifetime.close()
@@ -211,10 +220,12 @@ export function beginDesktopCoreShutdown(
       try {
         await finalStore.flushFinalOrThrowAsync()
         await finalStore.freezeWritesAsync()
+        traceLifecycle('profile-saved')
         if (removalStopped) {
           profile.releaseAdmission()
         }
       } catch (error) {
+        traceLifecycle('profile-failed')
         console.error('[persistence] Failed to finalize profile state:', error)
       }
     })()
@@ -223,14 +234,22 @@ export function beginDesktopCoreShutdown(
   // Removal writers and pending pane grids must settle before the profile freezes.
   const pendingDisabledAutomationPersistence = core.pendingDisabledPluginAutomationPersistence
   core.pendingDisabledPluginAutomationPersistence = null
-  const finalSaves = Promise.all([
-    paneGridFlush,
-    paintLedgerSave,
-    removalQuiescence,
-    pendingDisabledAutomationPersistence?.catch(() => {}),
-    profileCheckpoint.catch(() => {}),
-    loupistShutdown
-  ]).then(([, , stopped]) => beginSshShutdownAndFinalSave(stopped))
+  const finalSaves = settleWithinMs(
+    Promise.allSettled([
+      paneGridFlush,
+      paintLedgerSave,
+      removalQuiescence,
+      pendingDisabledAutomationPersistence?.catch(() => {}),
+      profileCheckpoint
+    ]),
+    trigger === 'update' ? 6000 : 12000
+  ).then((result) => {
+    const stopped = result.outcome === 'settled' ? result.value[2] : undefined
+    if (result.outcome !== 'settled' || result.value.some((s) => s.status === 'rejected')) {
+      traceLifecycle('checkpoint-incomplete')
+    }
+    return beginSshShutdownAndFinalSave(stopped?.status === 'fulfilled' && stopped.value)
+  })
   const sshShutdown = finalSaves.then((saves) => saves.sshShutdown)
   const storeFlush = finalSaves.then((saves) => saves.storeFlush)
   const watcherShutdown = finalSaves.then((saves) => saves.watcherShutdown)
@@ -272,6 +291,11 @@ export function beginDesktopCoreShutdown(
     native.isDevParentShutdown() ? daemon.shutdownDaemon() : daemon.disconnectDaemon()
   )
   return [
+    { name: 'loupist', promise: loupistShutdown },
+    {
+      name: 'lifecycle-log',
+      promise: Promise.allSettled([loupistShutdown, storeFlush]).then(flushLifecycleTrace)
+    },
     { name: 'worktree-removals', promise: removalShutdown },
     { name: 'state-checkpoint', promise: profileCheckpoint },
     { name: 'daemon', promise: daemonTeardown },

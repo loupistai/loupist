@@ -1,4 +1,3 @@
-import { restartBlocked } from '../../loupist/updates/drain'
 import { recordDurableCrashBreadcrumb } from '../../crash-reporting/breadcrumbs/durable-crash-breadcrumb'
 import {
   isNativeUpdateInstallUnderWay,
@@ -21,11 +20,8 @@ export function isQuittingOrUpdating(): boolean {
 
 export const installedBundleRestart = createInstalledBundleRestartGate({
   isInstalledBundleReplaced: () => isInstalledBundleReplaced(),
-  isQuitting: () => isQuittingOrUpdating() || restartBlocked(),
+  isQuitting: () => isQuittingOrUpdating(),
   registerRelaunch: () => {
-    if (restartBlocked()) {
-      throw new Error('Loupist will wait for active work before restarting.')
-    }
     relaunchApp('installed-bundle-replaced')
   },
   // Late-bound so modules that only import the quit path do not read app-relaunch at load.

@@ -115,7 +115,7 @@ export class AgentStateRulesLiveUpdater {
     this.stop()
     const settings = this.deps.readSettings()
     const live =
-      product.updatesEnabled &&
+      product.orcaReleaseServicesEnabled &&
       this.deps.isPackaged &&
       settings.agentStateRulesLiveUpdates !== false
     const run = { channel: live ? agentStateRulesChannelForAppVersion(this.deps.appVersion) : null }

@@ -1,3 +1,4 @@
+import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { createHash } from 'node:crypto'
 import type {
   AgentJournalRenderItem,
@@ -83,37 +84,49 @@ export async function submitOrder(
   if (!c.orders || !c.app.orders || c.environment !== ctx.environment || c.app.id !== ctx.id) {
     throw new OrderDenied()
   }
-  if (c.environment === 'paper' && c.app.paper) {
-    return place(ctx, order)
-  }
-  if (!session) {
-    throw new OrderDenied()
-  }
-  const turn = await read(session)
-  if (
-    !turn ||
-    !(await ask(
-      { broker: c.app.name, account: account(ctx), order, notional: `${total(order)} KRW` },
-      signal
-    ))
-  ) {
-    throw new OrderDenied()
-  }
-  const check = async () => {
-    if ((await read(session)) !== turn) {
+  lifecycle.assertOpen()
+  let reviewing = false
+  const release = lifecycle.register({
+    inspect: () => [{ severity: 'hard-safety', code: reviewing ? 'order-review' : 'order-submit' }]
+  })
+  try {
+    if (c.environment === 'paper' && c.app.paper) {
+      signal.throwIfAborted()
+      return await place(ctx, order)
+    }
+    if (!session) {
       throw new OrderDenied()
     }
-    signal.throwIfAborted()
-  }
-  await check()
-  return place(
-    {
-      ...ctx,
-      request: async (url, init) => {
-        await check()
-        return ctx.request(url, init)
+    reviewing = true
+    const turn = await read(session)
+    if (
+      !turn ||
+      !(await ask(
+        { broker: c.app.name, account: account(ctx), order, notional: `${total(order)} KRW` },
+        signal
+      ))
+    ) {
+      throw new OrderDenied()
+    }
+    reviewing = false
+    const check = async () => {
+      if ((await read(session)) !== turn) {
+        throw new OrderDenied()
       }
-    },
-    order
-  )
+      signal.throwIfAborted()
+    }
+    await check()
+    return await place(
+      {
+        ...ctx,
+        request: async (url, init) => {
+          await check()
+          return ctx.request(url, init)
+        }
+      },
+      order
+    )
+  } finally {
+    release()
+  }
 }

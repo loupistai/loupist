@@ -1,3 +1,4 @@
+import { draining } from './write-barrier'
 import { nextAutomationOccurrenceAfter } from '../../shared/automations/scheduling/automation-schedule-occurrences'
 import { isValidAutomationCronSchedule } from '../../shared/automations/scheduling/automation-schedule-parsing'
 import type { Definition } from '../../shared/rpc-contract/program-params'
@@ -45,7 +46,7 @@ export function programClock(
         const next = () => update(Math.min(delay * 2, 30000))
         void tick().then(next, next)
       },
-      Math.max(0, wait)
+      Math.max(draining() ? 1000 : 0, wait)
     )
   }
   return {

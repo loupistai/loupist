@@ -82,7 +82,7 @@ export function configureRemoteServerUpdater(
   installMode: RemoteServerUpdateInstallMode,
   advertisesCapability = true
 ): void {
-  if (!product.updatesEnabled) {
+  if (!product.orcaReleaseServicesEnabled) {
     return
   }
   adapter = next

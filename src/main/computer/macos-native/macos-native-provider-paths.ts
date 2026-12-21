@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   currentWorkerEntryLayout,
@@ -11,6 +12,25 @@ export function resolveMacOSComputerUseAppPath(): string | null {
     return override
   }
 
+  return appPaths().find((candidate) => candidate && existsSync(candidate)) ?? null
+}
+
+export async function resolvePermissionHelperForShutdown() {
+  const override = process.env.ORCA_COMPUTER_MACOS_HELPER_APP_PATH
+  for (const path of override ? [override, ...appPaths()] : appPaths()) {
+    if (
+      await access(path).then(
+        () => true,
+        () => false
+      )
+    ) {
+      return path
+    }
+  }
+  return null
+}
+
+function appPaths() {
   const layout = currentWorkerEntryLayout(__dirname)
   const packaged = layout.resourcesPath
     ? [join(layout.resourcesPath, 'Loupist Computer Use.app')]
@@ -20,9 +40,7 @@ export function resolveMacOSComputerUseAppPath(): string | null {
   const dev = checkoutRoot
     ? [join(checkoutRoot, 'native/computer-use-macos/.build/release/Loupist Computer Use.app')]
     : []
-  const candidates = [...packaged, ...dev]
-
-  return candidates.find((candidate) => candidate && existsSync(candidate)) ?? null
+  return [...packaged, ...dev]
 }
 
 export function resolveMacOSComputerUseExecutablePath(): string | null {

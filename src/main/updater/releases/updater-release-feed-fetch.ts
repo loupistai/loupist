@@ -20,7 +20,7 @@ let inFlightFeedFetch: Promise<DatedReleaseTag[] | null> | null = null
 export async function fetchReleaseFeedTags(
   signal?: AbortSignal
 ): Promise<DatedReleaseTag[] | null> {
-  if (!product.updatesEnabled || signal?.aborted) {
+  if (!product.orcaReleaseServicesEnabled || signal?.aborted) {
     return null
   }
   const existing = inFlightFeedFetch

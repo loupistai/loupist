@@ -1,3 +1,6 @@
+import { admitWindowAction } from '../../core-desktop/window-lifecycle'
+import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
+import { installNativeUnloadCoordinator } from '../renderer-relays/native-unload-coordinator'
 import type { BrowserWindow } from 'electron'
 import { clampEditorFontZoomLevel } from '../../../shared/editor/editor-font-zoom'
 import type { KeybindingOverrides } from '../../../shared/keybindings/types'
@@ -141,6 +144,10 @@ export function createSecondaryFullWindowOpener(deps: {
       onQuitAborted
     })
     window.on('close', (event) => {
+      if (!admitWindowAction('window-close')) {
+        event.preventDefault()
+        return
+      }
       if (bypassCloseKeys.has(windowKey)) {
         return
       }
@@ -197,6 +204,7 @@ export function createSecondaryFullWindowOpener(deps: {
     readonly fullScreen?: boolean
     readonly showOnReady: boolean
   }): BrowserWindow => {
+    lifecycle.assertOpen()
     const minimum = minimumSizeForAppWindowKind(params.kind)
     const defaults = DEFAULT_SECONDARY_WINDOW_SIZE[params.kind]
     const trimmedTitle = params.title?.trim()
@@ -225,6 +233,7 @@ export function createSecondaryFullWindowOpener(deps: {
       nativeSettings,
       getKeybindings
     })
+    installNativeUnloadCoordinator(win)
     installCloseInterceptor(params.windowKey, win)
     return win
   }

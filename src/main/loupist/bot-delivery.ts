@@ -14,7 +14,7 @@ import {
   type BotEvent,
   type Delivery
 } from './bot-events'
-import { admitWork, draining } from './updates/drain'
+import { admitOperation, draining } from './write-barrier'
 import { isProgramBackground } from './program-mode'
 import type { Access } from './workspace-access'
 
@@ -214,7 +214,7 @@ export function createBotDelivery<Room extends SignalRoom>(
       }
       pending++
       try {
-        return await admitWork(() => deliver(input))
+        return await admitOperation(() => deliver(input))
       } finally {
         pending--
       }

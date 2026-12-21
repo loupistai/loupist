@@ -1,3 +1,4 @@
+import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { protection } from './transport'
 import { afterEach, expect, it } from 'vitest'
 import type { AgentJournalRenderItem } from '../../../shared/agent-session/journal/agent-session-journal-types'
@@ -130,12 +131,17 @@ it('requires a fresh desktop decision per real order and aborts on turn change o
     fields,
     protect: () => {},
     request: async (_url, init) => {
+      expect(lifecycle.inspect('manual-update')).toEqual([
+        { severity: 'hard-safety', code: 'order-submit' }
+      ])
+      expect(() => lifecycle.reserve('relaunch')).toThrow('order-submit')
       submitted.push(String(init?.body))
       return { uuid: 'receipt' }
     }
   }
   const owner = async () => 'turn'
   const approve = async (review: Review) => {
+    expect(() => lifecycle.reserve('manual-update')).toThrow('order-review')
     reviews.push(review)
     return true
   }
@@ -165,6 +171,7 @@ it('requires a fresh desktop decision per real order and aborts on turn change o
     order
   })
   expect(submitted).toHaveLength(2)
+  expect(lifecycle.inspect('manual-update')).toEqual([])
 })
 
 it('protects query credentials and blocks repeat OpenDART quota calls without forwarding errors', async () => {

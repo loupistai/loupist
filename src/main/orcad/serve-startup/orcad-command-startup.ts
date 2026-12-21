@@ -27,7 +27,7 @@ export type OrcadLaunch = {
 }
 
 const defaultBeforeStart = async (launch: OrcadLaunch): Promise<unknown> => {
-  if (!product.updatesEnabled) {
+  if (!product.orcaReleaseServicesEnabled) {
     return false
   }
   return configureOrcadRemoteUpdaterForLaunch(

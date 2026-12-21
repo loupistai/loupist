@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { onRestartCheck } from './updates/drain'
+import { reviewProgram } from './program-review'
 import type { Program, ProgramControl } from '../../shared/rpc-contract/program-params'
 import { requireThat } from './contract'
 import { managedServer } from './program-connection'
@@ -17,7 +17,11 @@ export function needsProgramReview(request: ProgramControl) {
 }
 
 type Runtime = ReturnType<typeof programRuntime>
-export type Approve = (program: Program, autoStart: boolean) => Promise<boolean>
+export type Approve = (
+  program: Program,
+  autoStart: boolean,
+  signal: AbortSignal
+) => Promise<boolean>
 export type ProgramPolicy = {
   login: (enabled: boolean) => Promise<void>
   reconcileLogin?: () => void
@@ -165,7 +169,6 @@ export function programControls(
     const grant = program === 'enable-auto-start' || program === 'start-and-enable' || background
     requireThat(!reviewing.has(key), 'running')
     reviewing.add(key)
-    const release = onRestartCheck(() => true)
     try {
       const review = await enqueue(owner, async () => {
         const { p, entry } = await lookup()
@@ -205,7 +208,7 @@ export function programControls(
       })
       if (review.needsReview) {
         confirm()
-        requireThat(approve && (await approve(review.program, grant)), 'approval_required')
+        await reviewProgram(review.program, grant, key, approve)
       }
       return await enqueue(owner, async () => {
         const { p, entry, save } = await lookup()
@@ -287,7 +290,6 @@ export function programControls(
         return view(p)
       })
     } finally {
-      release()
       reviewing.delete(key)
     }
   }

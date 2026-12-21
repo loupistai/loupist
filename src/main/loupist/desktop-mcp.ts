@@ -14,7 +14,8 @@ import { mcpHostListFolder } from '../mcp-servers/mcp-host-list-folder'
 import { blockedUpstream } from '../network/upstream-policy'
 import { macLocalQa } from '../startup/mac-local-build'
 import { requireThat } from './contract'
-import { admitWork, onRestartCheck } from './updates/drain'
+import { lifecycle } from '../core-desktop/lifecycle-coordinator'
+import { admitOperation } from './write-barrier'
 import type { Access } from './workspace-access'
 
 type ReviewAccess = Pick<Access, 'workspace' | 'cwd' | 'current'>
@@ -29,10 +30,12 @@ const reviews = new BoundedMap<
   }
 >({ maxEntries: 32 })
 let pending = false
-onRestartCheck(() => pending)
+lifecycle.register({
+  inspect: () => (pending ? [{ severity: 'hard-safety', code: 'mcp-review' }] : [])
+})
 
 export function addWorkspaceMcpServer(...args: Parameters<typeof reviewAndAdd>) {
-  return admitWork(() => reviewAndAdd(...args))
+  return admitOperation(() => reviewAndAdd(...args))
 }
 
 async function reviewAndAdd(
@@ -104,6 +107,7 @@ async function reviewAndAdd(
     detail.length <= 1600 && !/[\p{Cf}\p{Zl}\p{Zp}]/u.test(detail),
     'This request is too long or contains hidden characters. Ask the user to review it in Loupist Settings.'
   )
+  lifecycle.assertOpen()
   requireThat(!resume || resume(), 'denied')
   pending = true
   try {
@@ -152,7 +156,7 @@ export async function resumeWorkspaceMcpReview(
     'denied'
   )
   const { request, access, lifetime, folder } = review
-  return admitWork(() =>
+  return admitOperation(() =>
     reviewAndAdd(
       request,
       { ...access, current: () => trusted() && access.current() },

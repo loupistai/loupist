@@ -269,10 +269,10 @@ export const AppRootSurfaces = memo(function AppRootSurfaces({
           </OverlayBoundary>
         </Suspense>
       ) : null}
-      {product.updatesEnabled ? <MacosUpdateRequirementHost /> : null}
+      {product.orcaReleaseServicesEnabled ? <MacosUpdateRequirementHost /> : null}
       <AppNotificationCards
         activeView={activeView}
-        shouldMountUpdateCard={product.updatesEnabled && shouldMountUpdateCard}
+        shouldMountUpdateCard={product.orcaReleaseServicesEnabled && shouldMountUpdateCard}
         chatUiHereCornerCardOpen={onboardingGate.chatUiHereCornerCardOpen}
         onChatUiHereCornerCardClose={() => onboardingGate.setChatUiHereCornerCardOpen(false)}
         onboardingClosedAt={onboardingGate.onboarding?.closedAt}

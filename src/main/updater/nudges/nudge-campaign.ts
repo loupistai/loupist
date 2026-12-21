@@ -10,7 +10,7 @@ export type NudgeConfig = {
 }
 
 export async function fetchNudge(): Promise<NudgeConfig | null> {
-  if (!product.updatesEnabled) {
+  if (!product.orcaReleaseServicesEnabled) {
     return null
   }
   try {

@@ -78,6 +78,14 @@ function ScriptDraft({
   const contentId = useId()
   const section = useRef<HTMLDivElement>(null)
   const { target, open, busy, dirty, pending } = panel
+  useEffect(() => {
+    if (!dirty) {
+      return
+    }
+    const protect = (event: Event) => event.preventDefault()
+    window.addEventListener('loupist:inspect-chart-draft', protect)
+    return () => window.removeEventListener('loupist:inspect-chart-draft', protect)
+  }, [dirty])
   const [initialSlug] = useState(() => `study-${createNonSecureContextUuid().slice(0, 6)}`)
   const [slug, setSlug] = useState(target.slug ?? initialSlug)
   const [source, setSource] = useState(target.source ?? example)

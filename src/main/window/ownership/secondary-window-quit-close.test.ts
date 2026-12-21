@@ -161,9 +161,6 @@ vi.mock('../../macos-permissions/macos-tcc-prompt-notice', () => ({
 vi.mock('../../startup/configure-process', () => ({ isDevParentShutdownRequested: () => false }))
 vi.mock('../../ipc/pty/provider/kill-all', () => ({}))
 vi.mock('../../updater/updater-service-slot', () => ({
-  setLoupistInstallInProgress: (active: boolean) => {
-    mocks.updaterFlags.nativeUpdateInstallUnderWay = active
-  },
   applyTeamPolicyBeforeQuit: vi.fn(),
   isQuittingForUpdate: () => mocks.updaterFlags.nativeUpdateInstallUnderWay,
   isNativeUpdateInstallUnderWay: () => mocks.updaterFlags.nativeUpdateInstallUnderWay
@@ -192,7 +189,6 @@ vi.mock('../window-list/app-window-list-coordinator', () => ({
   appWindowList: mocks.appWindowList
 }))
 
-import { quitForMacInstall } from '../../loupist/updates/mac-quit'
 import { mainProcessState } from '../../startup/main-process-state'
 import {
   abortMainProcessQuit,
@@ -287,71 +283,6 @@ describe('secondary full window quit and cancel lifecycle', () => {
     })
     return mocks.fakeWindows.at(-1)!
   }
-
-  it('waits for native window removal and never resubmits on a later window close', async () => {
-    const { mainWin } = openMain()
-    let installs = 0
-    const pending = quitForMacInstall(() => {
-      installs++
-      setImmediate(() => mocks.autoUpdater.emit('error', new Error('relaunch failed')))
-    })
-    mocks.ipcMain.emit('window:confirm-close', { sender: mainWin.webContents })
-    expect(mainWin.isDestroyed()).toBe(true)
-    // Electron's JS window list is empty during 'closed', before native WindowList removal.
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    expect(installs).toBe(0)
-    mocks.app.emit('window-all-closed')
-    await expect(pending).rejects.toThrow('relaunch failed')
-    expect(installs).toBe(1)
-    const reopened = openMain().mainWin
-    reopened.close()
-    mocks.ipcMain.emit('window:confirm-close', { sender: reopened.webContents })
-    expect(reopened.isDestroyed()).toBe(true)
-    mocks.app.emit('window-all-closed')
-    expect(installs).toBe(1)
-  })
-
-  it.each(['renderer veto', 'concurrent quit'])(
-    'unwinds a pending installer close on %s',
-    async (cause) => {
-      const { mainWin, resumeBoundsPersistence } = openMain()
-      const event = { sender: mainWin.webContents }
-      let installs = 0
-      const pending = quitForMacInstall(() => {
-        installs++
-      })
-      const request = latestCloseRequest(mainWin)
-      mocks.ipcMain.emit('window:close-cancelled', event)
-      expect(quitAttemptCoordinator.hasActiveAttempt()).toBe(true)
-      mocks.ipcMain.emit('window:close-request-received', event, request.requestId)
-      if (cause === 'renderer veto') {
-        mocks.ipcMain.emit('window:close-cancelled', event)
-      } else {
-        const quit = {
-          defaultPrevented: false,
-          preventDefault() {
-            this.defaultPrevented = true
-          }
-        }
-        mocks.app.emit('before-quit', quit)
-        expect(quit.defaultPrevented).toBe(true)
-      }
-      await expect(pending).rejects.toThrow('quit canceled')
-      expect(installs).toBe(0)
-      expect(mainProcessState.isQuitting).toBe(false)
-      expect(mocks.updaterFlags.nativeUpdateInstallUnderWay).toBe(false)
-      expect(quitAttemptCoordinator.hasActiveAttempt()).toBe(false)
-      expect(getWindowCloseInFlight(asWebContents(mainWin.webContents))).toBeUndefined()
-      expect(resumeBoundsPersistence).toHaveBeenCalled()
-      if (cause === 'concurrent quit') {
-        mocks.ipcMain.emit('window:confirm-close', event)
-      }
-      expect(mainWin.isDestroyed()).toBe(false)
-      mainWin.close()
-      mocks.ipcMain.emit('window:confirm-close', event)
-      expect(mainWin.isDestroyed()).toBe(true)
-    }
-  )
 
   it('prompts on Quit with main closed, restores all state on Cancel, and allows a second Quit to confirm', () => {
     const sec = openSecondary()

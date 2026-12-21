@@ -1,3 +1,4 @@
+import { lifecycle } from '../core-desktop/lifecycle-coordinator'
 import { tickListeners } from './tick-listeners'
 import { admitImmediate, failedLaunch, isLatestDue } from './run-history/run-admission'
 import type { Store } from '../persistence/loading-store/store'
@@ -29,11 +30,7 @@ import {
 } from './dispatch/automation-restart-catch-up'
 import { createAutomationRunWriter, type AutomationRunWriter } from './run-history/run-writer'
 import { reportAutomationScheduleDrift } from './dispatch/schedule-drift-report'
-import {
-  canDispatchTo,
-  describeScheduledTickRefusal,
-  recordRefusedAutomationRun
-} from './dispatch/dispatch-refusal'
+import * as refusal from './dispatch/dispatch-refusal'
 import type { RunTerminalRetention } from './terminal-retention/run-terminal-retention'
 import { AutomationWakeGate } from './dispatch/automation-wake-settle'
 import type { AutomationsChangedPayload } from '../../shared/remote-runtime/session-graph/runtime-client-events'
@@ -50,8 +47,6 @@ import type { AutomationServiceOptions } from './automation-service-options'
 const DEFAULT_TICK_MS = 60 * 1000
 
 export class AutomationService {
-  private readonly opts: AutomationServiceOptions
-  private readonly store: Store
   private readonly tickMs: number
   private timer: ReturnType<typeof setInterval> | null = null
   private readonly duePasses = createCoalescingKeyedRunner<void>()
@@ -75,9 +70,10 @@ export class AutomationService {
   externalProbePriority: (<T>(run: () => T) => T) | null = null
   readonly wakeGate = new AutomationWakeGate()
 
-  constructor(store: Store, opts: AutomationServiceOptions = {}) {
-    this.opts = opts
-    this.store = store
+  constructor(
+    private readonly store: Store,
+    private readonly opts: AutomationServiceOptions = {}
+  ) {
     this.tickMs = opts.tickMs ?? DEFAULT_TICK_MS
     this.allowRemoteHostScheduling = opts.allowRemoteHostScheduling ?? false
     this.runs = createAutomationRunWriter(store, opts.onAutomationsChanged ?? null)
@@ -103,7 +99,7 @@ export class AutomationService {
     }
     this.stopped = false
     this.timer = setInterval(() => {
-      if (!this.opts.isBackgroundSuspended?.()) {
+      if (!lifecycle.sealed && !this.opts.isBackgroundSuspended?.()) {
         this.ticks.notify(this.onTick)
       }
       void this.evaluateDueRuns()
@@ -133,6 +129,7 @@ export class AutomationService {
     trigger: 'manual' | 'event' = 'manual',
     origin: AutomationRequest = {}
   ): Promise<AutomationRun> {
+    lifecycle.assertOpen()
     return admitImmediate(this.store, this.triggerRunContext(), this.allowRemoteHostScheduling, {
       automationId,
       trigger,
@@ -173,7 +170,7 @@ export class AutomationService {
 
   /** One run per source event; null when the automation no longer takes it (removed, paused, trigger gone). */
   runForEvent(automationId: string, event: AutomationRunEvent, gate?: EventRunOptions) {
-    if (this.opts.isBackgroundSuspended?.()) {
+    if (lifecycle.sealed || this.opts.isBackgroundSuspended?.()) {
       return Promise.resolve(null)
     }
     return runForEvent(this.triggerRunContext(0, gate), automationId, event, gate)
@@ -182,7 +179,7 @@ export class AutomationService {
   async recordRefusedRun(automationId: string): Promise<void> {
     const automation = this.store.listAutomations().find((entry) => entry.id === automationId)
     if (automation) {
-      await recordRefusedAutomationRun({
+      await refusal.recordRefusedAutomationRun({
         store: this.store,
         runs: this.runs,
         automation,
@@ -232,7 +229,7 @@ export class AutomationService {
     const now = Date.now()
     return this.duePasses('due', 'due', async () => {
       // A run started in a dark wake is cut off by the next sleep.
-      if (this.stopped || !this.wakeGate.admits(this.store)) {
+      if (lifecycle.sealed || this.stopped || !this.wakeGate.admits(this.store)) {
         return
       }
       const generation = this.dispatchGeneration
@@ -242,7 +239,8 @@ export class AutomationService {
       const pass = {
         ctx: this.triggerRunContext(this.wakeGate.takeDelayMs(now, this.tickMs)),
         now,
-        isActive: () => !this.stopped && generation === this.dispatchGeneration,
+        isActive: () =>
+          !lifecycle.sealed && !this.stopped && generation === this.dispatchGeneration,
         captureTarget: (listed: Automation) =>
           captureLegacyRunTarget(this.store, listed, this.allowRemoteHostScheduling),
         alert: (automation: Automation) => this.opts.onRunNotLaunched?.(automation)
@@ -265,11 +263,11 @@ export class AutomationService {
       wakeGateDelayMs: delayMs,
       inLane: (automationId, operation) => this.runInAutomationLane(automationId, operation),
       describeRefusal: (target) => {
-        const canDispatch = canDispatchTo(
+        const canDispatch = refusal.canDispatchTo(
           { repo: Boolean(this.availableLauncher()), bot: Boolean(this.opts.botDispatcher) },
           target
         )
-        return describeScheduledTickRefusal(this.store, { target, canDispatch })
+        return refusal.describeScheduledTickRefusal(this.store, { target, canDispatch })
       },
       resolveTarget: (automation) => this.resolveTarget(automation),
       dispatch: (automation, run, target) =>
@@ -311,7 +309,8 @@ export class AutomationService {
           isBackgroundSuspended: this.opts.isBackgroundSuspended,
           signalCurrent,
           runs: this.runs,
-          isActive: () => !this.stopped && generation === this.dispatchGeneration,
+          isActive: () =>
+            !lifecycle.sealed && !this.stopped && generation === this.dispatchGeneration,
           launcher: () => this.availableLauncher(),
           botDispatcher: this.opts.botDispatcher ?? null,
           chatDispatcher:

@@ -1,8 +1,8 @@
+import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
 import { fixture, openStorage } from '../cold-profile.test-fixture'
 import { retireStorage } from '../storage/client'
-import { drainForRestart, restartBlocked } from '../updates/drain'
 import { draftStore } from './draft-store'
 
 it('blocks restart across draft confirmation and removal of the committed proposal', async () => {
@@ -24,13 +24,13 @@ it('blocks restart across draft confirmation and removal of the committed propos
       expires: Number.MAX_SAFE_INTEGER
     })
     await store.approve(id, async () => {
-      expect(restartBlocked()).toBe(true)
-      await expect(drainForRestart()).rejects.toThrow()
+      expect(lifecycle.inspect('unattended-auto').length).toBeGreaterThan(0)
+      expect(() => lifecycle.reserve('manual-update')).toThrow()
       await store.remove(id)
-      expect(restartBlocked()).toBe(true)
+      expect(lifecycle.inspect('unattended-auto').length).toBeGreaterThan(0)
     })
     expect(await store.list()).toEqual([])
-    expect(restartBlocked()).toBe(false)
+    expect(lifecycle.inspect('manual-update')).toEqual([])
   } finally {
     await retireStorage(directory)
     await close()

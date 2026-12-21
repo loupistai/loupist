@@ -18,7 +18,8 @@ import type { MainProcessRuntimeLaunchOptions } from './main-process-runtime-lau
 
 export async function launchIsolatedDesktop(
   runtime: OrcaRuntimeService,
-  options: MainProcessRuntimeLaunchOptions
+  options: MainProcessRuntimeLaunchOptions,
+  restoreSecondaryWindows: (window: Electron.BrowserWindow) => void
 ): Promise<void> {
   const runtimeRpc = new OrcaRuntimeRpcServer({
     runtime,
@@ -28,8 +29,6 @@ export async function launchIsolatedDesktop(
   state.core.runtimeRpc = runtimeRpc
   setSharedHosts(NO_SHARED_HOSTS)
   // Answer renderer startup queries without starting services absent from the local desktop.
-  ipcMain.handle('ownership:get', () => ({ claims: [], ownerByWorkspace: {} }))
-  ipcMain.handle('ownership:consumePendingBotOpen', () => null)
   ipcMain.handle('sharedBotHosts:list', () => ({ hosts: [], sharing: false }))
   ipcMain.handle(PR_REFRESH_BACKEND_INCARNATION, () => null)
   ipcMain.handle('mobile:consumePendingUnpairedDeviceAuthFailure', () => false)
@@ -64,7 +63,7 @@ export async function launchIsolatedDesktop(
       state.core.automations?.start()
     }
   } else {
-    await options.openMainWindow()
+    restoreSecondaryWindows(await options.openMainWindow())
   }
   chatJournalHostServing()
 }

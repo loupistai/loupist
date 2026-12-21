@@ -1,5 +1,5 @@
 import type { MarketReader } from './bot-market-read'
-import { admitWork } from './updates/drain'
+import { admitOperation } from './write-barrier'
 import { randomUUID } from 'node:crypto'
 import { workspaceObjectPlacement, type ChartPlacement } from '../../shared/chart-placement'
 import { translateMain } from '../i18n/main-i18n'
@@ -217,11 +217,11 @@ export function bindDesktopCharts(
     return { ...result, scopeKey: scope }
   }
   const removeCharts = registerChartControl((request, attached, reader) =>
-    admitWork(() => chart(request, 'agent', attached, reader))
+    admitOperation(() => chart(request, 'agent', attached, reader))
   )
   ipcMain.handle('assets:chart', (event, input: unknown) => {
     requireThat(trusted(event), 'Untrusted renderer')
-    return admitWork(() => chart(ChartParams.parse(input), 'user', () => trusted(event)))
+    return admitOperation(() => chart(ChartParams.parse(input), 'user', () => trusted(event)))
   })
 
   return () => {

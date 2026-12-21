@@ -7,7 +7,7 @@ export function supportedBunAotTarget(
   platform: NodeJS.Platform,
   arch: string
 ): { platform: SupportedBunAotPlatform; arch: SupportedBunAotArch } | null {
-  if (!product.updatesEnabled || !product.hostedServicesEnabled) {
+  if (!product.orcaReleaseServicesEnabled || !product.hostedServicesEnabled) {
     return null
   }
   if (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32') {

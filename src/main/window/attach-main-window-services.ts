@@ -33,7 +33,6 @@ import {
   requestSystemMediaAccess
 } from '../browser/site-settings/permissions/browser-media-access'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
-import { hasWorkingUpdateAgents } from '../updater/lifecycle/update-agent-activity'
 import type { RuntimeWorktreeLifecycleEvent } from '../runtime/workspaces/lifecycle/worktree-lifecycle-event'
 import type {
   PreQuitCleanupFailureMode,
@@ -207,7 +206,7 @@ export async function attachMainWindowServices(
       await options?.onBeforeUpdateQuit?.()
       await nativeSettings.requestCoreWrite({ kind: 'flush-pending' })
     },
-    hasWorkingAgents: () => hasWorkingUpdateAgents(runtime.getAgentStatusSnapshotFn?.() ?? [])
+    agents: () => runtime.getAgentStatusSnapshotFn?.() ?? []
   })
   registerRuntimeWindowLifecycle(mainWindow, runtime)
 

@@ -21,6 +21,7 @@ export const ROOT_HELP_TEXT_PRIMARY = [
   '  status                    Show app/runtime/graph readiness',
   '',
   'Diagnostics:',
+  '  diagnostics updates       Show recent Loupist update and shutdown events',
   '  diagnostics memory        Collect a memory snapshot for Orca and managed terminals',
   '',
   'Agent Discovery:',

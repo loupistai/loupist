@@ -82,7 +82,7 @@ export function requestReleaseHead(
   redirect: 'manual' | 'follow' = 'manual',
   signal?: AbortSignal
 ): Promise<ReleaseHeadResponse | null> {
-  if (!product.updatesEnabled || signal?.aborted) {
+  if (!product.orcaReleaseServicesEnabled || signal?.aborted) {
     return Promise.resolve(null)
   }
   return new Promise((resolve) => {
@@ -138,7 +138,7 @@ async function getReleaseAssetReadiness(
   forceManualRedirect = false,
   signal?: AbortSignal
 ): Promise<ReleaseReadiness> {
-  if (!product.updatesEnabled || signal?.aborted) {
+  if (!product.orcaReleaseServicesEnabled || signal?.aborted) {
     return 'unavailable'
   }
   const key = `${tag}\0${assetName}\0${forceManualRedirect ? 1 : 0}`
@@ -217,7 +217,7 @@ export async function getPlatformManifestStatus(
     readiness,
     daemonProtocolVersion
   })
-  if (!product.updatesEnabled || signal?.aborted) {
+  if (!product.orcaReleaseServicesEnabled || signal?.aborted) {
     return status('unavailable')
   }
   try {

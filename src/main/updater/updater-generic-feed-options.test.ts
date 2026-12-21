@@ -14,7 +14,7 @@ vi.mock(
   import('../../shared/app-lifecycle/identity/loupist-product.json'),
   async (importOriginal) => {
     const { default: product } = await importOriginal()
-    return { default: { ...product, updatesEnabled: true } }
+    return { default: { ...product, orcaReleaseServicesEnabled: true } }
   }
 )
 vi.mock('../network/http-client', () => ({

@@ -93,7 +93,7 @@ export class WslHostsPolicyLiveUpdater extends ReleaseAssetPolicyLiveUpdater<Wsl
 /** Fetches only where the launch environment opened the gate, even while a cached block closes it. */
 export function startWslHostsPolicyLiveUpdates(): void {
   if (
-    !product.updatesEnabled ||
+    !product.orcaReleaseServicesEnabled ||
     process.platform !== 'win32' ||
     !isWslHostsInternalGateOpen(process.env)
   ) {

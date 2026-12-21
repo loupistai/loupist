@@ -4,8 +4,9 @@ import { focused } from './desktop-controls'
 import { managedServer } from './program-connection'
 import type { Approve } from './program-controls'
 
-export const approveProgram: Approve = async (p, autoStart) => {
+export const approveProgram: Approve = async (p, autoStart, signal) => {
   const result = await dialog.showMessageBox(focused(), {
+    signal,
     type: 'warning',
     message: p.background
       ? translateMain(

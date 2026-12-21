@@ -257,7 +257,7 @@ export async function dispatchRemoteServerUpdaterPolicy(options: {
   signal?: AbortSignal
   wake?: boolean
 }): Promise<RemoteServerUpdaterPolicyDecision> {
-  if (!product.updatesEnabled) {
+  if (!product.orcaReleaseServicesEnabled) {
     return fail(
       options.method,
       'remote_update_manual_required',

@@ -1,6 +1,7 @@
+import { lifecycle } from '../core-desktop/lifecycle-coordinator'
 import { expect, it } from 'vitest'
 import { createProgramMode } from './program-mode'
-import { admitWork, drainForRestart, restartBlocked } from './updates/drain'
+import { admitWork, sealWrites } from './write-barrier'
 
 it('serializes desktop reattachment and discards queued transitions for a retired owner', async () => {
   const mode = createProgramMode()
@@ -25,18 +26,17 @@ it('serializes desktop reattachment and discards queued transitions for a retire
   })
   try {
     await Promise.all([mode.start(), mode.start()])
-    expect(restartBlocked()).toBe(true)
-    expect(restartBlocked('update')).toBe(false)
+    expect(lifecycle.inspect('unattended-auto').length).toBeGreaterThan(0)
+    expect(lifecycle.inspect('manual-update')).toEqual([])
     const open = mode.setBackground(false)
     await entered.promise
-    await expect(drainForRestart()).rejects.toThrow('work is running')
     const close = mode.setBackground(true)
     unregister()
     gate.resolve()
     await Promise.all([open, close])
     expect(journal).toEqual(['login', 'resume', 'restored'])
     expect(mode.isBackground()).toBe(true)
-    const release = await drainForRestart()
+    const release = await sealWrites()
     release()
   } finally {
     gate.resolve()
@@ -58,8 +58,8 @@ it('retires a detached profile only after startup, scheduled work and in-flight 
     expect(mode.canRetire()).toBe(false)
     await start
     expect(mode.canRetire()).toBe(false)
-    expect(restartBlocked()).toBe(true)
-    expect(restartBlocked('update')).toBe(false)
+    expect(lifecycle.inspect('unattended-auto').length).toBeGreaterThan(0)
+    expect(lifecycle.inspect('manual-update')).toEqual([])
     const pending = Promise.withResolvers<void>()
     const saving = admitWork(() => pending.promise)
     scheduled = false

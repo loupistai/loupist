@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { win32 } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { admitWork } from './updates/drain'
+import { admitOperation } from './write-barrier'
 import type {
   Program,
   ProgramControl,
@@ -171,7 +171,7 @@ export function localPrograms(
   }
 
   return {
-    busy: (intent: 'automatic' | 'update') => queues.size > 0 || runtime.busy(intent),
+    impacts: runtime.impacts,
     prepareUpdate() {
       const daemons = runtime.daemons()
       return {
@@ -186,6 +186,7 @@ export function localPrograms(
                     onlyId: item.id,
                     backgroundOnly: policy?.backgroundOnly()
                   })
+                  requireThat(runtime.get(owner, item.id)?.child, 'restore_failed')
                 }
               })
             )
@@ -199,15 +200,15 @@ export function localPrograms(
       await runtime.enterBackground()
     },
     restore: (owner: Owner, foregroundOnly = false) =>
-      admitWork(() =>
+      admitOperation(() =>
         enqueue(owner, () =>
           runtime.restore(owner, { backgroundOnly: policy?.backgroundOnly(), foregroundOnly })
         )
       ),
     request: (owner: Owner, req: ProgramRequest) =>
-      admitWork(() => enqueue(owner, () => dispatch(owner, req))),
+      admitOperation(() => enqueue(owner, () => dispatch(owner, req))),
     control: (owner: Owner, req: ProgramControl, confirm: () => void) =>
-      admitWork(() => control(owner, req, confirm)).finally(() => {
+      admitOperation(() => control(owner, req, confirm)).finally(() => {
         if (req.program === 'enable-background') {
           policy?.reconcileLogin?.()
         }

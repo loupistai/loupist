@@ -39,7 +39,6 @@ import {
   showMessageBoxOnMainWindow
 } from './main-window/main-window-actions'
 import { readInstalledBundleChange } from './quit/installed-bundle-replacement'
-import { restartBlocked } from '../loupist/updates/drain'
 import { installedBundleRestart, isQuittingOrUpdating } from './quit/installed-bundle-restart'
 import { createElectronRuntimeDesktopHostPorts } from '../host/electron-runtime-host-ports'
 import type { Store } from '../persistence/loading-store/store'
@@ -250,7 +249,7 @@ function startInstalledBundleReplacedWatch(fallbackMs: number): void {
       .then(({ createInstalledBundleReplacedWatch }) => {
         const watch = createInstalledBundleReplacedWatch({
           readChange: readInstalledBundleChange,
-          isQuitting: () => isQuittingOrUpdating() || restartBlocked(),
+          isQuitting: () => isQuittingOrUpdating(),
           showMessageBox: (options) => {
             const win = mainWindow()
             if (win && !win.isDestroyed()) {

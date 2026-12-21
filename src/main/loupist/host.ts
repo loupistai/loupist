@@ -26,7 +26,7 @@ import { desktopPrograms } from './desktop-programs'
 import { registerBotRules } from './desktop-bot-rules'
 import { createWorkspaceRoom } from './desktop-room'
 import type { LiveQuotes } from './live-quotes'
-import { ownDesktopAssets } from './lifetime'
+import { desktopKnowledgeSignal, ownDesktopAssets } from './lifetime'
 import { registerWorkspaceService } from './rpc'
 import { profileStorage, retireStorage } from './storage/client'
 import {
@@ -45,7 +45,16 @@ export async function registerLoupist(state: typeof mainProcessState) {
     return
   }
   const retire = bind(state, assets.current, assets.trusted, assets.quotes)
-  ownDesktopAssets(() => assets.close().then(retire))
+  ownDesktopAssets(async () => {
+    const results = await Promise.allSettled([
+      Promise.resolve().then(() => assets.close()),
+      retire()
+    ])
+    const failure = results.find((r) => r.status === 'rejected')
+    if (failure) {
+      throw failure.reason
+    }
+  })
 }
 
 function bind(
@@ -264,7 +273,9 @@ function bind(
     worldProcessor.clearHistory()
     quotes.clear()
     chatKnowledgeHost.invalidateContent()
-    programs.reset()
+    if (!desktopKnowledgeSignal.aborted) {
+      programs.reset()
+    }
     rooms.forEach((target) => target.close())
     rooms.clear()
     lifetime = new AbortController()
