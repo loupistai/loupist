@@ -6,6 +6,7 @@ export const green = 'status-success'
 export const red = 'destructive'
 export const muted = 'muted-foreground'
 export const averages = ['SMA', 'EMA', 'WMA', 'RMA']
+export const ribbonMethods = [...averages, 'HMA', 'DEMA', 'TEMA', 'LSMA']
 const prices = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'hlcc4', 'volume']
 
 export function length(value: number, key = 'length', label = 'Length', min = 1): InputDef {
@@ -100,3 +101,8 @@ export function study(
 ): IndicatorSpec {
   return { type, name, category, overlay: category === 'trend', inputs, plots, ...options }
 }
+
+export const fastSlow = (fast: number, slow: number) => [
+  length(fast, 'fast', 'Fast length'),
+  length(slow, 'slow', 'Slow length')
+]

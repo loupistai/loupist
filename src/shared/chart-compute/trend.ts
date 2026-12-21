@@ -1,46 +1,9 @@
+import { movingAverage, regression } from './averages'
 import { rolling } from './window'
 import type { PlotRow, StudyInstance } from './model'
 import { atr, average, type Calculate, type Sample } from './rolling'
 
 type Inputs = StudyInstance['params']
-
-export function averages(instance: StudyInstance): Calculate {
-  const {
-    origin: { type },
-    params: p
-  } = instance
-  const n = Number(p.length)
-  if (type === 'HMA') {
-    const half = average(Math.max(1, Math.floor(n / 2)), 'WMA')
-    const full = average(n, 'WMA')
-    const hull = average(Math.round(Math.sqrt(n)), 'WMA')
-    return ({ source }, commit) => ({
-      hma: hull(2 * half(source, commit) - full(source, commit), commit)
-    })
-  }
-  if (type === 'MA_RIBBON') {
-    const lines = [1, 2, 3, 4].map((i) => average(Number(p[`length${i}`]), p[`method${i}`]))
-    return ({ source }, commit) => {
-      const row: PlotRow = {}
-      lines.forEach((line, i) => {
-        row[`ma${i + 1}`] = line(source, commit)
-      })
-      return row
-    }
-  }
-  if (type === 'EMA' || type === 'VOL') {
-    const [a, b, c] = [n, Number(p.length2), Number(p.length3)].map((length) =>
-      average(length, type === 'EMA' ? 'EMA' : 'SMA', p.seed === 'SMA')
-    )
-    return ({ source, volume }, commit): PlotRow =>
-      type === 'VOL'
-        ? { volume, ma1: a(volume, commit), ma2: b(volume, commit), ma3: c(volume, commit) }
-        : { ema: a(source, commit), ema2: b(source, commit), ema3: c(source, commit) }
-  }
-  const line = average(n, type)
-  const key = type.toLowerCase()
-  return ({ source }, commit) => ({ [key]: line(source, commit) })
-}
 
 export function bands(instance: StudyInstance): Calculate {
   const {
@@ -49,13 +12,35 @@ export function bands(instance: StudyInstance): Calculate {
   } = instance
   const n = Number(p.length)
   const factor = Number(p.multiplier)
-  if (type === 'DC') {
+  if (type === 'ENVELOPES' || type === 'LINREG_CHANNEL') {
+    const avg = type === 'ENVELOPES' ? movingAverage(n, p.method) : regression(n)
+    const mean = rolling(n, 'SMA')
+    const varianceOf = rolling(n, 'variance')
+    return ({ source }, commit) => {
+      const basis = avg(source, commit)
+      let width = (Math.abs(basis) * Number(p.percent)) / 100
+      if (type === 'LINREG_CHANNEL') {
+        const variance = varianceOf(source, commit)
+        const explained =
+          n === 1 ? 0 : ((basis - mean(source, commit)) ** 2 * (n + 1)) / (3 * (n - 1))
+        width = factor * Math.sqrt(Math.max(0, variance - explained))
+      }
+      return { basis, upper: basis + width, lower: basis - width }
+    }
+  }
+  if (type === 'DC' || type === 'PRICE_CHANNEL') {
+    let previous: PlotRow = {}
     const highest = rolling(n, 'high')
     const lowest = rolling(n, 'low')
-    return ({ high, low }, commit) => {
+    return ({ high, low }, commit): PlotRow => {
       const upper = highest(high, commit)
       const lower = lowest(low, commit)
-      return { basis: (upper + lower) / 2, upper, lower }
+      const row = { basis: (upper + lower) / 2, upper, lower }
+      const result = type === 'PRICE_CHANNEL' ? previous : row
+      if (commit) {
+        previous = row
+      }
+      return result
     }
   }
   const line = average(n, type === 'KC' ? 'EMA' : p.basis)

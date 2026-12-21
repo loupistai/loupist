@@ -28,9 +28,75 @@ export const builtinStudies = [
   'WILLR',
   'ATR',
   'ADX',
-  'BBW'
+  'BBW',
+  'DEMA',
+  'TEMA',
+  'SMMA',
+  'VWMA',
+  'ALMA',
+  'KAMA',
+  'LSMA',
+  'MCGINLEY',
+  'ENVELOPES',
+  'LINREG_CHANNEL',
+  'PIVOT_POINTS',
+  'ALLIGATOR',
+  'ZIGZAG',
+  'PRICE_CHANNEL',
+  'AROON',
+  'AROON_OSC',
+  'TRIX',
+  'AO',
+  'UO',
+  'MOM',
+  'CMO',
+  'DPO',
+  'TSI',
+  'FISHER',
+  'COPPOCK',
+  'BOP',
+  'VORTEX',
+  'KST',
+  'ELDER_RAY',
+  'RVI',
+  'ADL',
+  'CHAIKIN_OSC',
+  'FORCE_INDEX',
+  'EOM',
+  'PVT',
+  'NVI',
+  'PVI',
+  'KLINGER',
+  'VOL_OSC',
+  'RVOL',
+  'HV',
+  'CHOP',
+  'NATR',
+  'STDDEV',
+  'MASS_INDEX',
+  'ULCER',
+  'CHAIKIN_VOL',
+  'SQUEEZE'
 ] as const
 export type BuiltinStudyType = (typeof builtinStudies)[number]
+export const averageTypes = [
+  'SMA',
+  'EMA',
+  'WMA',
+  'HMA',
+  'DEMA',
+  'TEMA',
+  'SMMA',
+  'VWMA',
+  'LSMA',
+  'ALMA',
+  'KAMA',
+  'MCGINLEY'
+] as const satisfies readonly BuiltinStudyType[]
+export type AverageType = (typeof averageTypes)[number]
+export function averageType(type: string) {
+  return averageTypes.find((value) => value === type)
+}
 export type StudyOrigin = ScriptOrigin | { kind: 'builtin'; type: BuiltinStudyType; version: 1 }
 export type StudyValue = string | number | boolean
 

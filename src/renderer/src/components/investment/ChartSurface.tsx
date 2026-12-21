@@ -313,6 +313,8 @@ export function ChartSurface({
                 hovered={hovered}
                 magnet={magnet}
                 onPanes={setPanes}
+                panes={panes}
+                edit={edit}
                 onValues={readout.receive}
                 tool={tool}
                 note={note}

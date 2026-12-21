@@ -146,21 +146,19 @@ export function createMainChunkGrouping(): MainChunkGrouping {
         normalizeModulePath(id).endsWith('/src/main/backend/usage-service.ts')
       )
 
-      const lensWorker = findModuleBySuffix('/src/main/loupist/lens-wiki/worker.ts')
-      const lensOnly = lensWorker
-        ? collectReachableModules([lensWorker], getModuleInfo, true)
-        : new Set<string>()
+      // Keep on-demand chart computations and Lens out of unrelated workers.
+      const deferredStorageIds = reachableFor(['loupist-worker-entry'])
       for (const id of collectReachableModules(
         idsFor(ZOD_LIGHT_WORKER_ENTRY_NAMES),
         getModuleInfo,
         false
       )) {
-        lensOnly.delete(id)
+        deferredStorageIds.delete(id)
       }
 
       const sets: MainChunkGraphSets = {
         rawMainStaticIds,
-        lensOnly,
+        deferredStorageIds,
         // Tiny pre-whenReady leaf helpers stay isolated from controller/menu backend-ready chunks.
         mainPreReadyLeafStaticIds: staticClosureForSuffixes(PRE_READY_LEAF_ROOT_SUFFIXES),
         // Backend-owned desktop boot (`ORCA_DESKTOP_CORE_OWNER=backend`) stays separate from main's desktop core.

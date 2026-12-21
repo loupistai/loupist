@@ -1,6 +1,6 @@
 export type Series = (value: number, commit: boolean) => number
 
-type Kind = 'sum' | 'SMA' | 'WMA' | 'deviation' | 'high' | 'low'
+type Kind = 'sum' | 'SMA' | 'WMA' | 'deviation' | 'variance' | 'high' | 'low'
 type Aggregate = { n: number; total: number; moment: number }
 const empty = { n: 0, total: 0, moment: 0 }
 
@@ -18,6 +18,7 @@ function combine(kind: Kind, left: Aggregate, right: Aggregate): Aggregate {
       return { n, total: Math.max(left.total, right.total), moment: 0 }
     case 'low':
       return { n, total: Math.min(left.total, right.total), moment: 0 }
+    case 'variance':
     case 'deviation': {
       // Pairwise variance stores a mean and centered sum of squares, avoiding cancellation on eviction.
       const delta = right.total - left.total
@@ -86,7 +87,7 @@ export function rollingAggregate<T extends { n: number }>(
 
 export function rolling(length: number, kind: Kind): Series {
   if (length === 1) {
-    return (v) => (kind === 'deviation' && Number.isFinite(v) ? 0 : v)
+    return (v) => ((kind === 'deviation' || kind === 'variance') && Number.isFinite(v) ? 0 : v)
   }
   const aggregate = rollingAggregate(length, empty, (a, b) => combine(kind, a, b))
   return (v, commit) => {
@@ -100,6 +101,8 @@ export function rolling(length: number, kind: Kind): Series {
         return window.total / length
       case 'WMA':
         return (2 * window.moment) / (length * (length + 1))
+      case 'variance':
+        return window.moment / length
       case 'deviation':
         return Math.sqrt(window.moment / length)
       case 'high':

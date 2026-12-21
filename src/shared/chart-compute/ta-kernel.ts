@@ -1,65 +1,10 @@
 import type { ChartBar } from '../rpc-contract/chart-params'
 import { studySpec } from './catalog'
-import { commodity } from './cci'
 import type { PlotRow, StudyInstance, StudyValue } from './model'
-import { directional, macd, relativeStrength, roc, stochastic } from './momentum'
-import { atr, type Calculate, type Sample } from './rolling'
-import { averages, bands, ichimoku, parabolic, supertrend } from './trend'
-import { cmf, mfi, obv, vwap } from './volume'
-
-export function compileStudy(study: StudyInstance): Calculate {
-  const p = study.params
-  const n = Number(p.length)
-  switch (study.origin.type) {
-    case 'SCRIPT':
-      throw new Error('Use the Chart Script kernel')
-    case 'SMA':
-    case 'EMA':
-    case 'WMA':
-    case 'HMA':
-    case 'MA_RIBBON':
-    case 'VOL':
-      return averages(study)
-    case 'VWAP':
-      return vwap(p)
-    case 'BB':
-    case 'BBW':
-    case 'KC':
-    case 'DC':
-      return bands(study)
-    case 'SUPERTREND':
-      return supertrend(p)
-    case 'PSAR':
-      return parabolic(p)
-    case 'ICHIMOKU':
-      return ichimoku(p)
-    case 'OBV':
-      return obv(p)
-    case 'CMF':
-      return cmf(n)
-    case 'MFI':
-      return mfi(n)
-    case 'RSI':
-      return relativeStrength(p)
-    case 'MACD':
-      return macd(p)
-    case 'STOCH':
-    case 'STOCH_RSI':
-    case 'KDJ':
-    case 'WILLR':
-      return stochastic(study)
-    case 'CCI':
-      return commodity(n)
-    case 'ROC':
-      return roc(n)
-    case 'ATR': {
-      const range = atr(n, p.method)
-      return (bar, commit) => ({ atr: range(bar, commit) })
-    }
-    case 'ADX':
-      return directional(p)
-  }
-}
+import type { Calculate, Sample } from './rolling'
+import { ZigZag } from './levels'
+import { compileStudy } from './compile'
+export { compileStudy }
 
 export function barSample(bar: ChartBar): Sample {
   return {
@@ -122,12 +67,21 @@ export function studyLead(study: StudyInstance): number {
   if (study.origin.kind === 'script') {
     return 0
   }
+  if (study.origin.type === 'ALLIGATOR') {
+    return Math.max(...shifts(study))
+  }
   return study.origin.type === 'ICHIMOKU'
     ? studyLag(study)
     : Math.max(0, Number(study.params.offset ?? 0))
 }
 
+function shifts(study: StudyInstance) {
+  return [1, 2, 3].map((i) => Number(study.params[`shift${i}`]))
+}
+
 export class TaKernel {
+  private readonly zigzag?: ZigZag
+  private readonly shifts?: number[]
   private readonly study: StudyInstance
   private readonly candles: boolean
   private readonly volume: boolean
@@ -142,6 +96,12 @@ export class TaKernel {
   constructor(study: StudyInstance, options?: { projectForward: boolean }) {
     const spec = studySpec(study.origin.type)
     this.study = study
+    if (spec.type === 'ALLIGATOR') {
+      this.shifts = shifts(study)
+    }
+    if (spec.type === 'ZIGZAG') {
+      this.zigzag = new ZigZag(Number(study.params.percent))
+    }
     this.candles = !!spec.candles
     this.volume = !!spec.volume
     this.offset = Number(study.params.offset ?? 0)
@@ -153,9 +113,11 @@ export class TaKernel {
     const sample = barSample(bar)
     sample.source = sourceValue(sample, this.study.params.source)
     if (
+      !Number.isFinite(bar.close) ||
       !Number.isFinite(sample.source) ||
-      (this.candles && (bar.high == null || bar.low == null || bar.open == null)) ||
-      (this.volume && bar.volume == null)
+      (this.candles &&
+        (!Number.isFinite(bar.high) || !Number.isFinite(bar.low) || !Number.isFinite(bar.open))) ||
+      (this.volume && !Number.isFinite(bar.volume))
     ) {
       if (commit) {
         this.calculate = undefined
@@ -167,6 +129,14 @@ export class TaKernel {
   }
 
   private align(index: number): PlotRow {
+    if (this.shifts) {
+      const [jaw, teeth, lips] = this.shifts
+      return compact({
+        jaw: this.raw[index - jaw]?.jaw,
+        teeth: this.raw[index - teeth]?.teeth,
+        lips: this.raw[index - lips]?.lips
+      })
+    }
     if (!this.lag || this.offset) {
       return this.raw[index - this.offset] ?? {}
     }
@@ -184,8 +154,9 @@ export class TaKernel {
   reset(bars: readonly ChartBar[]): PlotRow[] {
     this.calculate = undefined
     this.raw = bars.map((bar, i) => this.sample(bar, i < bars.length - 1))
-    this.rows =
-      this.lag || this.offset
+    this.rows = this.zigzag
+      ? this.zigzag.reset(this.raw)
+      : this.shifts || this.lag || this.offset
         ? Array.from({ length: bars.length ? bars.length + this.lead : 0 }, (_, i) => this.align(i))
         : this.raw
     const last = bars.at(-1)
@@ -204,6 +175,9 @@ export class TaKernel {
     const index = this.raw.length - (append ? 0 : 1)
     this.last = { ...bar }
     this.raw[index] = this.sample(bar, false)
+    if (this.zigzag) {
+      return this.zigzag.update(this.rows, index, this.raw[index].zigzag, append)
+    }
     const row = this.align(index)
     this.rows[index] = row
     const patches = [{ index, row }]
@@ -213,6 +187,20 @@ export class TaKernel {
       patches.unshift({ index: index - lag, row: this.rows[index - lag] })
     }
     if (this.lead) {
+      if (this.shifts) {
+        for (const shift of new Set(this.shifts)) {
+          if (!shift) {
+            continue
+          }
+          const pos = index + shift
+          this.rows[pos] = this.align(pos)
+          patches.push({ index: pos, row: this.rows[pos] })
+        }
+        for (let i = index + 1; i < index + this.lead; i++) {
+          this.rows[i] ??= {}
+        }
+        return patches
+      }
       const projected = index + this.lead
       while (this.rows.length < projected) {
         this.rows.push({})

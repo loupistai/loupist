@@ -41,7 +41,7 @@ import { AgentBadge, PaneActions, StudyAction } from './ChartStudyActions'
 import {
   defaultSettings,
   duplicateStudy,
-  studySummary,
+  studyDisplayName,
   studyUnavailable,
   studyVisible,
   type ChartReadout,
@@ -108,7 +108,7 @@ export const ChartStudyLegends = memo(function ChartStudyLegends({
   }
   function row(study: StudyInstance) {
     const { id, origin } = study
-    const name = studySummary(study)
+    const name = studyDisplayName(study, t)
     const left = study.paneId === layout.leftAxis
     const primary =
       activePlots(study).find((p) => p.kind === 'plot') ??
@@ -129,7 +129,7 @@ export const ChartStudyLegends = memo(function ChartStudyLegends({
         data-study-id={id}
         role="group"
         aria-label={name}
-        className="group/legend pointer-events-auto flex h-6 w-fit max-w-full items-center gap-1.5 rounded-md bg-background/85 px-1.5 text-2xs whitespace-nowrap hover:bg-background focus-within:bg-background"
+        className="pointer-events-auto flex h-6 w-fit max-w-full items-center gap-1.5 rounded-md bg-background/85 px-1.5 text-2xs whitespace-nowrap hover:bg-background focus-within:bg-background"
       >
         {first && (
           <span
@@ -138,11 +138,21 @@ export const ChartStudyLegends = memo(function ChartStudyLegends({
             style={{ background: studyColor(plotStyle(study, first).color) }}
           />
         )}
-        <span
-          className={shown && !status ? 'truncate font-medium' : 'truncate text-muted-foreground'}
-        >
-          {name}
-        </span>
+        {pinned ? (
+          <span className="truncate font-medium">{name}</span>
+        ) : (
+          <Button
+            variant="ghost-inset"
+            size="inlineInherit"
+            className="min-w-0 shrink px-1 font-medium"
+            disabled={busy}
+            onClick={() => edit(study)}
+          >
+            <span className={shown && !status ? 'truncate' : 'truncate text-muted-foreground'}>
+              {name}
+            </span>
+          </Button>
+        )}
         {(left || usesVolumeAxis(study)) && (
           <span className="text-muted-foreground">
             {t('investment.chart.leftAxis', 'Left axis')}
@@ -157,7 +167,7 @@ export const ChartStudyLegends = memo(function ChartStudyLegends({
           <EyeOff className="size-3 shrink-0 text-muted-foreground" />
         )}
         {!pinned && (
-          <div className="flex w-0 shrink-0 overflow-hidden group-focus-within/legend:w-auto group-hover/legend:w-auto pointer-coarse:w-auto has-[[aria-expanded=true]]:w-auto">
+          <div className="flex shrink-0 items-center">
             <StudyAction
               label={toggle}
               disabled={busy}

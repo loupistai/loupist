@@ -1,3 +1,5 @@
+import { levelCatalog } from './level-catalog'
+import { extendedCatalog } from './extended-catalog'
 import type { IndicatorSpec, PlotDef, StudyInstance } from './model'
 import {
   blue,
@@ -5,6 +7,7 @@ import {
   green,
   red,
   muted,
+  ribbonMethods,
   averages,
   length,
   factor,
@@ -58,9 +61,10 @@ export const catalog: IndicatorSpec[] = [
     'Moving Average Ribbon',
     [
       source(),
+      offset,
       ...[5, 10, 30, 60].flatMap((n, i) => [
         length(n, `length${i + 1}`, `Length ${i + 1}`),
-        choice(`method${i + 1}`, `Average ${i + 1}`, averages)
+        choice(`method${i + 1}`, `Average ${i + 1}`, ribbonMethods)
       ])
     ],
     [blue, amber, green, red].map((c, i) => line(`ma${i + 1}`, `MA ${i + 1}`, c)),
@@ -94,7 +98,10 @@ export const catalog: IndicatorSpec[] = [
     channel,
     candle
   ),
-  study('trend', 'DC', 'Donchian Channels', [length(20)], channel, candle),
+  study('trend', 'DC', 'Donchian Channels', [length(20), offset], channel, {
+    ...candle,
+    aliases: ['DONCHIAN']
+  }),
   study(
     'trend',
     'SUPERTREND',
@@ -262,7 +269,9 @@ export const catalog: IndicatorSpec[] = [
     [line('adx', 'ADX'), line('plusDI', '+DI', green), line('minusDI', '−DI', red)],
     { ...candle, aliases: ['DMI'] }
   ),
-  study('volatility', 'BBW', 'Bollinger Band Width', bands, [line('bbw', 'BBW')])
+  study('volatility', 'BBW', 'Bollinger Band Width', bands, [line('bbw', 'BBW')]),
+  ...levelCatalog,
+  ...extendedCatalog
 ]
 
 export function studySpec(type: string): IndicatorSpec {
