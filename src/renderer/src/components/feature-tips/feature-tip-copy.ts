@@ -14,11 +14,11 @@ const FEATURE_TIP_COPY: Record<
   }
 > = {
   [LOUPIST_WHATS_NEW_ID]: {
-    title: () => translate('bots.templates.teamTitle', 'Build your investment team'),
+    title: () => translate('loupist.whatsNew.title', 'Research in a private room'),
     description: () =>
       translate(
         'loupist.whatsNew.team',
-        'Choose a starter desk to create a team of bots and a shared room in one step. Or start with a single bot template.'
+        'Choose a starter desk and link its bots to a local project.'
       ),
     ctaLabel: () => translate('investment.botRules.templates', 'Browse bot templates')
   },

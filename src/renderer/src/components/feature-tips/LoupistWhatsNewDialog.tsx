@@ -75,14 +75,14 @@ export function LoupistWhatsNewDialog({
           <span className="block">{tip.description}</span>
           <span className="mt-3 block">
             {t(
-              'loupist.whatsNew.linked',
-              'Open the linked project’s data right below the bot list.'
+              'loupist.whatsNew.watchlist',
+              'In the private room, ask a bot to add a stock to your watchlist and check it with a teammate.'
             )}
           </span>
           <span className="mt-3 block">
             {t(
-              'loupist.whatsNew.watchlist',
-              'In Watchlist, choose “Assign to bot” to set a task for each new listing. Keep Loupist open for the automation to run.'
+              'loupist.whatsNew.automation',
+              'When a bot shares an automation, open its details or pause it right in chat.'
             )}
           </span>
         </DialogDescription>

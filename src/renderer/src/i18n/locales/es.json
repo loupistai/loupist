@@ -36375,9 +36375,10 @@
     },
     "whatsNew": {
       "label": "Novedades de Loupist",
-      "linked": "Abre los datos del proyecto vinculado justo debajo de la lista de bots.",
-      "watchlist": "En Lista de seguimiento, elige «Asignar al bot» para definir una tarea por cada valor nuevo. Mantén Loupist abierto para que se ejecute la automatización.",
-      "team": "Elige un equipo inicial para crear un grupo de bots y una sala compartida en un solo paso. También puedes empezar con una plantilla para un solo bot."
+      "title": "Investiga en una sala privada",
+      "team": "Elige un equipo inicial y vincula sus bots a un proyecto local.",
+      "watchlist": "En la sala privada, pide a un bot que añada una acción a tu lista de seguimiento y la analice con otro bot.",
+      "automation": "Si un bot comparte una automatización, puedes consultar los detalles o pausarla en el chat."
     }
   },
   "investment": {

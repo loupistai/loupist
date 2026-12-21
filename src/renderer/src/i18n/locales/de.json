@@ -35739,9 +35739,10 @@
     },
     "whatsNew": {
       "label": "Neues in Loupist",
-      "linked": "Öffne die Daten des verknüpften Projekts direkt unter der Bot-Liste.",
-      "watchlist": "Wähle in der Watchlist „Bot zuweisen“, um für jeden neuen Eintrag eine Aufgabe festzulegen. Lass Loupist geöffnet, damit die Automatisierung läuft.",
-      "team": "Wähle ein vorgefertigtes Bot-Team mit gemeinsamem Raum oder eine Vorlage für einen einzelnen Bot."
+      "title": "Gemeinsam im privaten Raum recherchieren",
+      "team": "Wähle ein Starter-Team und verknüpfe seine Bots mit einem lokalen Projekt.",
+      "watchlist": "Bitte einen Bot im privaten Raum, eine Aktie auf die Watchlist zu setzen und mit einem anderen Bot zu prüfen.",
+      "automation": "Teilt ein Bot eine Automatisierung, kannst du im Chat die Details ansehen oder sie pausieren."
     }
   },
   "investment": {

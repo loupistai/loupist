@@ -37121,9 +37121,10 @@
     },
     "whatsNew": {
       "label": "What’s new in Loupist",
-      "linked": "Open the linked project’s data right below the bot list.",
-      "watchlist": "In Watchlist, choose “Assign to bot” to set a task for each new listing. Keep Loupist open for the automation to run.",
-      "team": "Choose a starter desk to create a team of bots and a shared room in one step. Or start with a single bot template."
+      "title": "Research in a private room",
+      "team": "Choose a starter desk and link its bots to a local project.",
+      "watchlist": "In the private room, ask a bot to add a stock to your watchlist and check it with a teammate.",
+      "automation": "When a bot shares an automation, open its details or pause it right in chat."
     }
   },
   "rightSidebar": {
