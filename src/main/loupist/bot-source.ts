@@ -256,7 +256,7 @@ export async function updateBotSource(
     await sync.revokeBotProjectAccess(ctx.runtime, saved)
     await sync.refreshBotProjectSkills(ctx.runtime, saved)
   }
-  const memory = await rememberCriterion(ctx, saved, request)
+  const memory = await rememberCriterion(ctx, saved, request, reader).catch(() => 'not-saved')
   return {
     ...(memory ? { memory } : {}),
     ...(selected

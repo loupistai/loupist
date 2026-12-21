@@ -4,35 +4,32 @@ import type { Bot } from '../../shared/bot-types'
 import type { InvestmentSourceRequest } from '../../shared/rpc-contract/investment-params'
 import { botHomeFolder } from '../bots/bot-home'
 import type { RpcContext } from '../runtime/rpc/core'
+import type { MarketReader } from './bot-market-read'
 import { requireThat } from './contract'
 export async function rememberCriterion(
   ctx: RpcContext,
   saved: Bot,
-  request: InvestmentSourceRequest
+  request: InvestmentSourceRequest,
+  reader: MarketReader & { bot: Bot }
 ) {
   if (request.action !== 'source-set' || !request.remember) {
     return
   }
   const criterion = request.remember
-  // Selecting a different source retires the previous reader.
-  const { marketReader } = await import('./bot-market-read')
-  const reader = await marketReader(ctx, request)
   const sessionId = saved.chatSessionId
   requireThat(
-    reader &&
-      'bot' in reader &&
-      sessionId &&
+    sessionId &&
+      reader.afterSelection?.(saved) &&
       reader.bot.id === saved.id &&
       reader.bot.createdAt === saved.createdAt &&
+      reader.bot.folderWorkspaceId === saved.folderWorkspaceId &&
       reader.bot.chatSessionId === sessionId &&
-      saved.investmentSource &&
-      reader.bot.investmentSource?.fingerprint === saved.investmentSource.fingerprint &&
-      reader.bot.investmentSource.selectedAt === saved.investmentSource.selectedAt,
+      saved.investmentSource,
     'Source changed. Check the linked project again.'
   )
   const { savedSourceBinding } = await import('./bot-source')
   const source = await savedSourceBinding(ctx.runtime, saved)
-  const check = () => requireThat(reader.current() && source?.current(), 'denied')
+  const check = () => requireThat(reader.afterSelection?.(saved) && source?.current(), 'denied')
   check()
   let stated = false
   try {

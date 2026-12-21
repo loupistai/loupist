@@ -38,6 +38,7 @@ export function privateAudience(runtime: OrcaRuntimeService, bot: Bot, session: 
   if (
     !runtime.bots.enabled() ||
     !live ||
+    live.hostId !== 'local' ||
     !privateInvestmentBot(live) ||
     live.createdAt !== bot.createdAt ||
     live.projectId !== bot.projectId ||

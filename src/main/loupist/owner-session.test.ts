@@ -1,0 +1,278 @@
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { createOrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
+import { agentJournalSubmissionKey } from '../../shared/agent-session/journal/agent-session-journal-item-key'
+import { AGENT_JOURNAL_THREAD_SCOPE } from '../../shared/agent-session/journal/agent-session-journal-types'
+import { agentSessionMessagePayload } from '../../shared/agent-session/requests/structured-agent-session-send-mutation'
+import { setStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import {
+  createQueuedMessageTestRig,
+  QUEUED_RIG_CALLER
+} from '../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig.test-fixture'
+import {
+  HOST_TEST_NOW,
+  HOST_TEST_THREAD,
+  HOST_TEST_LOCATION,
+  hostTestMessage,
+  hostTestOperationId
+} from '../native-chat/agent-session-wire/host/testing/structured-agent-session-host-test-data.test-fixture'
+import {
+  mintStructuredWorkerHandle,
+  mintStructuredWorkerPaneKey,
+  structuredWorkerIdentities,
+  structuredWorkerProcessIncarnation
+} from '../runtime/orchestration/terminal-authority/structured-sessions/structured-worker-identity'
+import {
+  issueSessionCallerToken,
+  revokeSessionCallerToken
+} from '../runtime/agent-session/environment/session-caller-tokens'
+import { createOrchestrationRpcHarness } from '../runtime/rpc/methods/orchestration/rpc-test-harness'
+import type { RpcContext } from '../runtime/rpc/core'
+import { testState, createStore, closeTestStores } from '../persistence/persistence-test-harness'
+import { linkedQuestion, questionCurrent } from './private-audience'
+import { makeTestBot } from '../bots/bot.test-fixture'
+import type { BotActingTurn } from '../bots/bot-request-asker'
+import { marketReader } from './bot-market-read'
+import { workspaceSessionCheck } from './workspace-session-check'
+import { StorageClient } from './storage/client'
+import { localPrograms } from './programs'
+import { programResults } from './program-view'
+
+it('retires the worker grant, then authenticates only a new host-typed turn in the same tab', async () => {
+  const h = createOrchestrationRpcHarness()
+  const sessionId = createOrcaSessionId(() => '6134626b-c14d-4d80-8045-6df6a26d0948')
+  const terminalHandle = mintStructuredWorkerHandle()
+  const paneKey = mintStructuredWorkerPaneKey(sessionId)
+  const workspaceId = HOST_TEST_LOCATION.workspaceId
+  const spawnToken = 'worker-test'
+  vi.setSystemTime(HOST_TEST_NOW - 1000)
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const rig = await createQueuedMessageTestRig({ sessionId })
+  testState.dir = rig.root
+  const { runtime, db } = h.setup(false, createStore())
+  setStructuredAgentSessionHost(rig.host)
+  issueSessionCallerToken(sessionId, spawnToken)
+  onTestFinished(async () => {
+    revokeSessionCallerToken(sessionId, spawnToken)
+    setStructuredAgentSessionHost(null)
+    structuredWorkerIdentities.forget(terminalHandle)
+    await closeTestStores()
+    await rig.dispose()
+    h.cleanup()
+    vi.restoreAllMocks()
+  })
+  await rig.store.setSessionTabVisibility(sessionId, true)
+  vi.spyOn(runtime, 'ensureStructuredAgentSessionHost').mockResolvedValue(undefined)
+  vi.spyOn(runtime, 'chatTabPersonOf').mockReturnValue('owner')
+  vi.spyOn(runtime, 'teammateChatTabSessionIds').mockReturnValue(new Set())
+  vi.spyOn(runtime.bots, 'list').mockReturnValue([])
+  const run = db.createRun({
+    objective: 'charts',
+    coordinatorHandle: 'term_coordinator',
+    coordinatorPaneKey: 'tab_coordinator:11111111-1111-4111-8111-111111111111'
+  })
+  const task = db.createTask({ spec: 'build', runId: run.id })
+  const { dispatch } = db.createStartingWorkerDispatch({
+    creator: { kind: 'system' },
+    maxDepth: 10,
+    taskId: task.id,
+    startOptions: {}
+  })
+  db.prepareStartingWorkerAuthority({
+    dispatchId: dispatch.id,
+    handle: terminalHandle,
+    paneKey,
+    processIncarnation: structuredWorkerProcessIncarnation(sessionId),
+    hostScope: JSON.stringify({ kind: 'local', hostId: 'local' }),
+    worktreeId: workspaceId,
+    terminalOwnership: 'created',
+    effects: [],
+    setupState: 'not_applicable'
+  })
+  db.markWorkerDispatchReady(dispatch.id)
+  const caller = {
+    workspaceId,
+    sessionId,
+    orcaSessionId: sessionId,
+    address: `orca_session_id:${sessionId}`,
+    terminalHandle,
+    paneKey,
+    verifiedLaunch: { spawnToken, fence: 1 }
+  }
+  const access = () => workspaceSessionCheck(runtime, workspaceId, sessionId, caller)
+  const during = await access()
+  expect(during()).toBe(true)
+  db.settleWorkerReport({
+    taskId: task.id,
+    dispatchId: dispatch.id,
+    outcome: 'succeeded',
+    result: 'ready'
+  })
+  expect(during()).toBe(false)
+  expect((await access())()).toBe(false)
+  vi.setSystemTime(HOST_TEST_NOW)
+  const op = hostTestOperationId()
+  const body = { ...hostTestMessage('Check the connection'), typedBy: { by: 'host' as const } }
+  const envelope = rig.envelope({ body: agentSessionMessagePayload(body) }, 'agentSession.send', op)
+  await rig.host.send(QUEUED_RIG_CALLER, { envelope, body, userSend: true })
+  rig.proveOpen()
+  await rig.settleAccepted(op, 'owner')
+  const identity = {
+    provider: 'codex' as const,
+    threadId: HOST_TEST_THREAD,
+    turnId: 'owner',
+    ordinal: 0
+  }
+  rig.providerEvents().appendLifecycleBatch!(
+    'owner:running',
+    [
+      {
+        kind: 'item',
+        identity,
+        body: {
+          kind: 'turn',
+          turnId: 'owner',
+          userItemId: agentJournalSubmissionKey(op),
+          state: 'running',
+          startedAt: HOST_TEST_NOW
+        },
+        turnScope: AGENT_JOURNAL_THREAD_SCOPE
+      }
+    ],
+    { lifecycle: true }
+  )
+  await rig.host.flushStreamedEvents(sessionId)
+  const fresh = await access()
+  expect(fresh.direct).toBe(true)
+  expect(fresh()).toBe(true)
+  const ctx: RpcContext = { runtime, caller: { kind: 'local-cli' }, orchestrationCaller: caller }
+  const selector = `id:${workspaceId}`
+  for (const request of [
+    { action: 'list', selector },
+    { command: { action: 'list' }, objectId: 'chart', selector }
+  ] as const) {
+    expect((await marketReader(ctx, request))?.current()).toBe(true)
+  }
+  const storage = new StorageClient(() => {
+    throw new Error('read only')
+  })
+  const programs = localPrograms(storage, () => {})
+  onTestFinished(async () => {
+    await programs.close()
+    await storage.close()
+  })
+  const id = 'script'
+  const item = {
+    id,
+    name: 'feed',
+    status: 'stopped',
+    command: 'python',
+    args: ['private'],
+    kind: 'daemon',
+    cwd: '.',
+    last: { started: 1, log: 'Disconnected\nappsecret: TOP_SECRET' }
+  }
+  vi.spyOn(storage, 'read').mockResolvedValue({
+    version: 1,
+    body: Buffer.from(JSON.stringify({ schemaVersion: 2, items: [item] }))
+  })
+  const owner = { scope: 'programs', workspace: workspaceId, cwd: rig.root, current: fresh }
+  const read = async (program: 'show' | 'logs') => {
+    const request = { program, id, selector }
+    const [result] = programResults(await programs.request(owner, request), request)
+    return result
+  }
+  expect((await read('show')).last?.log).toBe('')
+  const logs = await read('logs')
+  expect(logs.last?.log).toContain('Disconnected')
+  expect(JSON.stringify(logs)).not.toContain('TOP_SECRET')
+  await rig.store.setSessionTabVisibility(sessionId, false)
+  expect(fresh()).toBe(false)
+  await expect(read('logs')).rejects.toThrow('denied')
+})
+
+it('binds an admitted consultation to the owner, both links, the return chat and the unanswered question', async () => {
+  const sessionId = 'owner-side-tab'
+  const rig = await createQueuedMessageTestRig({
+    sessionId,
+    location: { ...HOST_TEST_LOCATION, workspaceId: 'folder:w1', workspaceKind: 'folder' }
+  })
+  const h = createOrchestrationRpcHarness()
+  const { runtime, db } = h.setup(false)
+  setStructuredAgentSessionHost(rig.host)
+  onTestFinished(async () => {
+    setStructuredAgentSessionHost(null)
+    await rig.dispose()
+    h.cleanup()
+    vi.restoreAllMocks()
+  })
+  const source = { workspace: 'research', fingerprint: 'same-project', selectedAt: 5 }
+  const sender = makeTestBot({ templateId: 'company-tracker', investmentSource: source })
+  const target = { ...sender, id: 'analyst', folderWorkspaceId: 'w2' }
+  const bots = vi.spyOn(runtime.bots, 'list').mockReturnValue([sender, target])
+  vi.spyOn(runtime.bots, 'enabled').mockReturnValue(true)
+  vi.spyOn(runtime, 'chatTabPersonOf').mockReturnValue('owner')
+  vi.spyOn(runtime, 'teammateChatTabSessionIds').mockReturnValue(new Set())
+  const turn: BotActingTurn = {
+    askers: [{ kind: 'owner' }],
+    askedBy: [],
+    rootItemId: 'post',
+    rootObservedAt: 7,
+    typedByOwner: true,
+    typedByPerson: true,
+    singleMessage: true,
+    request: null,
+    requestIds: [],
+    actingOnRequestId: null,
+    wokenAt: null
+  }
+  const grant = (t: BotActingTurn) => linkedQuestion(runtime, sender, sessionId, target, t)
+  const linkedRead = grant(turn)
+  expect(linkedRead).toBeDefined()
+  expect(grant({ ...turn, readBack: true })).toBeUndefined()
+  expect(grant({ ...turn, askers: [...turn.askers, { kind: 'unknown' }] })).toBeUndefined()
+  expect(grant({ ...turn, actingOnRequestId: 'mail' })).toBeUndefined()
+  const record = {
+    purpose: 'question',
+    fromBotId: sender.id,
+    toBotId: target.id,
+    askers: turn.askers,
+    linkedRead
+  }
+  const admitted = db.admitBotRequest({
+    ...record,
+    rootKey: 'consult',
+    purpose: 'question',
+    depth: 1,
+    record: JSON.stringify(record),
+    message: {
+      from: 'orca_session_id:owner-side-tab',
+      to: 'orca_session_id:analyst-chat',
+      subject: 'verify',
+      type: 'question'
+    }
+  })
+  if (admitted.kind !== 'sent') {
+    throw new Error('Question was refused')
+  }
+  const id = admitted.message.id
+  const current = () => questionCurrent(runtime, target, 'analyst-chat', id)
+  expect(current()).toEqual({ session: sessionId, workspace: 'folder:w1' })
+  expect(questionCurrent(runtime, target, 'another-chat', id)).toBe(false)
+  expect(
+    questionCurrent(
+      runtime,
+      { ...target, investmentSource: { ...source, selectedAt: 9 } },
+      'analyst-chat',
+      id
+    )
+  ).toBe(false)
+  bots.mockReturnValue([{ ...sender, paused: true }, target])
+  expect(current()).toBe(false)
+  bots.mockReturnValue([{ ...sender, investmentSource: { ...source, selectedAt: 9 } }, target])
+  expect(current()).toBe(false)
+  bots.mockReturnValue([sender, target])
+  db.recordBotAnswer(id)
+  expect(current()).toBe(false)
+})

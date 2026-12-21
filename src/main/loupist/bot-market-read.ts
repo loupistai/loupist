@@ -31,6 +31,7 @@ export type MarketReader = {
   projectId?: string
   source?: Bot['investmentSource']
   current: () => boolean
+  afterSelection?: (saved: Bot) => boolean
 }
 
 export type RoomAction =
@@ -255,8 +256,7 @@ export async function marketReader(
   if ('selector' in request && !saved) {
     requireThat(bot.projectId, denied)
   }
-  const current = () => liveLaunch() && privateSourceCurrent(runtime, bot, caller.sessionId)
-  requireThat(current(), denied)
+  requireThat(liveLaunch() && privateAudience(runtime, bot, caller.sessionId), denied)
   const { turn, conversation } = await readBotTurn(
     runtime,
     runtime.getOrchestrationDb(),
@@ -270,13 +270,13 @@ export async function marketReader(
   const work = await getStructuredAgentSessionHost()?.currentWork(session)
   requireThat(!!question || !!runId || group || turn.typedByOwner, denied)
   requireThat(!turn.automationRun || (turn.singleMessage && !!runId), denied)
-  const authorized = () =>
+  const authorized = (selected = bot) =>
     liveLaunch() &&
     !!turn.turnItemId &&
     work?.activeTurn()?.item.itemId === turn.turnItemId &&
     privateSourceCurrent(
       runtime,
-      bot,
+      selected,
       session,
       runId,
       binding,
@@ -302,6 +302,7 @@ export async function marketReader(
     direct: directOwner(turn),
     projectId: bot.projectId,
     source: saved ? source : undefined,
-    current: authorized
+    current: () => authorized(),
+    afterSelection: 'action' in request && request.action === 'source-set' ? authorized : undefined
   }
 }
