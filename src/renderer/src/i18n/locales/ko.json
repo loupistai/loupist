@@ -200,7 +200,18 @@
       "outputRisk": "이 범위는 이 연결로 받는 데이터에 적용됩니다. 프로그램 자체는 운영체제에서 허용한 권한으로 실행됩니다.",
       "writerBusy": "다른 프로그램에서 이 차트나 계좌를 갱신 중입니다. 전환하려면 먼저 해당 프로그램을 중지하세요.",
       "confirmStopped": "이전 로컬 실행이 끝난 것을 확인했어요",
-      "serverRisk": "이 연결로 서버의 프로그램을 시작하고 상태를 확인하거나 중지할 수 있습니다. 백그라운드 실행을 켜지 않으면 Loupist를 닫을 때 연결이 끊어집니다. 서버는 계속 실행될 수 있습니다."
+      "serverRisk": "이 연결로 서버의 프로그램을 시작하고 상태를 확인하거나 중지할 수 있습니다. 백그라운드 실행을 켜지 않으면 Loupist를 닫을 때 연결이 끊어집니다. 서버는 계속 실행될 수 있습니다.",
+      "details": "상세",
+      "refreshLogs": "새로 고침",
+      "loadingLogs": "로그 불러오는 중…",
+      "logsFailed": "로그를 불러오지 못했습니다.",
+      "closeDrawer": "닫기",
+      "openInAutomations": "자동화에서 열기",
+      "drawerDescription": "채팅을 벗어나지 않고 이 프로그램의 제어, 대상, 로그를 확인합니다.",
+      "approveRestart": "승인 후 재시작",
+      "linkedTargets": "연결된 대상",
+      "commandDetails": "명령",
+      "confirmModified": "변경된 코드를 승인하고 이 프로그램을 실행할까요?"
     },
     "menu": {
       "research": "리서치"
@@ -908,7 +919,9 @@
         }
       },
       "folderRuns": "실행할 때마다 이 폴더의 같은 파일을 수정할 수 있습니다.",
-      "folder": "폴더"
+      "folder": "폴더",
+      "label": "자동화",
+      "drawerDescription": "채팅을 벗어나지 않고 이 자동화의 일정, 실행 기록, 제어를 확인합니다."
     },
     "watchInvalidQuery": "제어 문자와 보이지 않는 서식 문자를 제외하고 256자 이내로 입력하세요.",
     "watchMissing": "관심 자산에서 삭제된 항목입니다.",
@@ -25195,8 +25208,8 @@
         "loading": "로드 중",
         "deleted": "이 자동화는 삭제되었습니다",
         "loadFailed": "이 자동화를 읽지 못했습니다",
-        "openFullPage": "페이지 열기",
-        "onAgent": "{{name}}에서"
+        "onAgent": "{{name}}에서",
+        "openPanel": "상세"
       },
       "botContext": {
         "soul": "업데이트된 소울 적용됨",

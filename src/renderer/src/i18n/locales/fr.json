@@ -24819,8 +24819,8 @@
         "loading": "Chargement",
         "deleted": "Cette automatisation a été supprimée",
         "loadFailed": "Impossible de lire cette automatisation",
-        "openFullPage": "Ouvrir la page",
-        "onAgent": "avec {{name}}"
+        "onAgent": "avec {{name}}",
+        "openPanel": "Détails"
       },
       "botContext": {
         "soul": "Mise à jour de l’âme prise en compte",
@@ -36812,7 +36812,18 @@
       "confirmStopped": "J’ai vérifié que l’exécution locale précédente est terminée",
       "mutable": "Le programme ou ses dépendances peuvent changer. Vérifiez chaque exécution avant de la lancer.",
       "pinned": "Toute modification de ce fichier nécessite votre accord. Les fichiers importés peuvent encore changer.",
-      "serverRisk": "Cette connexion permet de lancer, vérifier et arrêter le programme sur le serveur. Fermer Loupist coupe la connexion, sauf si l’exécution en arrière-plan est activée. Le serveur peut rester actif."
+      "serverRisk": "Cette connexion permet de lancer, vérifier et arrêter le programme sur le serveur. Fermer Loupist coupe la connexion, sauf si l’exécution en arrière-plan est activée. Le serveur peut rester actif.",
+      "details": "Détails",
+      "refreshLogs": "Actualiser",
+      "loadingLogs": "Chargement des journaux…",
+      "logsFailed": "Impossible de charger les journaux.",
+      "closeDrawer": "Fermer",
+      "openInAutomations": "Ouvrir dans Automatisations",
+      "drawerDescription": "Consultez les commandes, cibles et journaux de ce programme sans quitter la discussion.",
+      "approveRestart": "Approuver et redémarrer",
+      "linkedTargets": "Cibles liées",
+      "commandDetails": "Commande",
+      "confirmModified": "Approuver le code modifié et exécuter ce programme ?"
     },
     "automations": {
       "scopeLabel": "Portée de l’automatisation",
@@ -36853,7 +36864,9 @@
         }
       },
       "folderRuns": "Des exécutions distinctes peuvent modifier les mêmes fichiers dans ce dossier.",
-      "folder": "Dossier"
+      "folder": "Dossier",
+      "label": "Automatisation",
+      "drawerDescription": "Consultez la planification, les exécutions et les commandes de cette automatisation sans quitter la discussion."
     },
     "lens": {
       "forecasts": {

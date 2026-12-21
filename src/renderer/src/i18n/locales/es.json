@@ -24196,8 +24196,8 @@
         "loading": "Cargando",
         "deleted": "Esta automatización se eliminó",
         "loadFailed": "No se pudo leer esta automatización",
-        "openFullPage": "Abrir página",
-        "onAgent": "con {{name}}"
+        "onAgent": "con {{name}}",
+        "openPanel": "Detalles"
       },
       "botContext": {
         "soul": "Se aplicó el alma actualizada",
@@ -36812,7 +36812,18 @@
       "confirmStopped": "He comprobado que se detuvo la ejecución local anterior",
       "mutable": "El programa o sus dependencias pueden cambiar. Revisa cada ejecución antes de iniciarla.",
       "pinned": "Los cambios en este archivo requieren tu aprobación. Los archivos importados pueden cambiar.",
-      "serverRisk": "Esta conexión permite iniciar, comprobar y detener el programa en el servidor. Al cerrar Loupist se desconecta, salvo que esté activada la ejecución en segundo plano. El servidor puede seguir funcionando."
+      "serverRisk": "Esta conexión permite iniciar, comprobar y detener el programa en el servidor. Al cerrar Loupist se desconecta, salvo que esté activada la ejecución en segundo plano. El servidor puede seguir funcionando.",
+      "details": "Detalles",
+      "refreshLogs": "Actualizar",
+      "loadingLogs": "Cargando registros…",
+      "logsFailed": "No se pudieron cargar los registros.",
+      "closeDrawer": "Cerrar",
+      "openInAutomations": "Abrir en Automatizaciones",
+      "drawerDescription": "Consulta controles, destinos y registros de este programa sin salir del chat.",
+      "approveRestart": "Aprobar y reiniciar",
+      "linkedTargets": "Destinos vinculados",
+      "commandDetails": "Comando",
+      "confirmModified": "¿Aprobar el código modificado y ejecutar este programa?"
     },
     "automations": {
       "scopeLabel": "Alcance de automatización",
@@ -36853,7 +36864,9 @@
         }
       },
       "folderRuns": "Varias ejecuciones pueden modificar los mismos archivos de esta carpeta.",
-      "folder": "Carpeta"
+      "folder": "Carpeta",
+      "label": "Automatización",
+      "drawerDescription": "Consulta la programación, ejecuciones y controles de esta automatización sin salir del chat."
     },
     "lens": {
       "forecasts": {

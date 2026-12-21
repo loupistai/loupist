@@ -420,3 +420,88 @@ it('clears the provisional process marker after a command fails to spawn', async
     await s.close()
   }
 })
+
+it('requires fresh approval before restarting a modified pinned program', async () => {
+  let allow = true
+  let approvals = 0
+  const s = await setup(async () => {
+    approvals++
+    return allow
+  })
+  try {
+    await s.jobs.control(s.owner, { ...s.control, program: 'start-and-enable' }, current)
+    await vi.waitFor(async () => expect(await s.count()).toBe('x'), { timeout: 5000 })
+    const row = { family: 'programs' as const, scope: s.owner.scope }
+    const db = s.storage()
+    const record = await db.read(row, current)
+    const saved = JSON.parse(record.body!.toString())
+    saved.items[0].status = 'modified'
+    delete saved.items[0].approvedDigest
+    delete saved.items[0].pausedDigest
+    await db.write(row, record.version, Buffer.from(JSON.stringify(saved)), current)
+    await writeFile(
+      s.file,
+      "require('node:fs').appendFileSync('count','y');setInterval(()=>{},1000)"
+    )
+    await s.restart()
+    const modified = await s.read()
+    expect(modified.status).toBe('modified')
+    approvals = 0
+    allow = false
+    await expect(
+      s.jobs.control(
+        s.owner,
+        { ...s.control, revision: modified.revision, program: 'restart' },
+        current
+      )
+    ).rejects.toThrow('approval_required')
+    expect(approvals).toBe(1)
+    expect(await s.count()).toBe('x')
+    expect((await s.read()).status).toBe('modified')
+    approvals = 0
+    allow = true
+    await s.jobs.control(
+      s.owner,
+      { ...s.control, revision: modified.revision, program: 'restart' },
+      current
+    )
+    expect(approvals).toBe(1)
+    await vi.waitFor(async () => expect(await s.count()).toBe('xy'), { timeout: 5000 })
+    expect((await s.read()).status).toBe('running')
+    // Also verify a live running daemon whose file changes on disk still requires approval before restart.
+    await writeFile(
+      s.file,
+      "require('node:fs').appendFileSync('count','z');setInterval(()=>{},1000)"
+    )
+    const live = await s.read()
+    const liveDb = s.storage()
+    const liveRecord = await liveDb.read(row, current)
+    const liveSaved = JSON.parse(liveRecord.body!.toString())
+    liveSaved.items[0].status = 'modified'
+    await liveDb.write(row, liveRecord.version, Buffer.from(JSON.stringify(liveSaved)), current)
+    approvals = 0
+    allow = false
+    await expect(
+      s.jobs.control(
+        s.owner,
+        { ...s.control, revision: live.revision, program: 'restart' },
+        current
+      )
+    ).rejects.toThrow('approval_required')
+    expect(approvals).toBe(1)
+    expect(await s.count()).toBe('xy')
+    expect((await s.read()).status).toBe('modified')
+    approvals = 0
+    allow = true
+    await s.jobs.control(
+      s.owner,
+      { ...s.control, revision: live.revision, program: 'restart' },
+      current
+    )
+    expect(approvals).toBe(1)
+    await vi.waitFor(async () => expect(await s.count()).toBe('xyz'), { timeout: 5000 })
+    expect((await s.read()).status).toBe('running')
+  } finally {
+    await s.close()
+  }
+})

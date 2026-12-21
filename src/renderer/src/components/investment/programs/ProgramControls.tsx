@@ -1,4 +1,5 @@
 import { type MouseEvent, type ReactNode, useState } from 'react'
+import { RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
@@ -13,11 +14,10 @@ import {
 import { parseWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
 import type { Program, ProgramControl } from '../../../../../shared/rpc-contract/program-params'
 import { Button } from '../../ui/button'
-import { Badge } from '../../ui/badge'
 import { SwitchIndicator } from '../../ui/switch'
 import { useMountedRef } from '@/hooks/useMountedRef'
 import { labels } from './ProgramForm'
-import { ProgramConnection } from './ProgramConnection'
+export { ProgramCommand } from './ProgramCommand'
 
 const loadEditor = () => import('../../file-actions/quick-open/quick-open-file-navigation')
 
@@ -71,47 +71,6 @@ export function ProgramStatus({ p }: { p: Program }) {
         ? t('investment.programs.paused', 'Paused')
         : labels(t)[p.status]}
     </span>
-  )
-}
-
-export function ProgramCommand({ p }: { p: Program }) {
-  const t = useTranslate()
-  const words = labels(t)
-  return (
-    <div className="space-y-1.5 text-xs">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-        {p.mode && (
-          <Badge variant={p.mode === 'live' ? 'destructive' : 'secondary'}>{words[p.mode]}</Badge>
-        )}
-        <span>{words[p.kind]}</span>
-        {p.schedule && <span className="font-mono wrap-anywhere">{p.schedule}</span>}
-        {p.cwd !== '.' && (
-          <span className="wrap-anywhere">
-            {t('investment.programs.cwd', 'Working folder in this workspace')}{' '}
-            <code className="font-mono whitespace-pre-wrap">{p.cwd}</code>
-          </span>
-        )}
-      </div>
-      <code className="block max-h-24 overflow-auto whitespace-pre-wrap rounded-md border border-border/60 bg-muted/40 px-2.5 py-1.5 font-mono text-xs text-foreground [overflow-wrap:anywhere] scrollbar-sleek">
-        {[p.command, ...p.args]
-          .map((arg) => (/^[\w./-]+$/.test(arg) ? arg : JSON.stringify(arg)))
-          .join(' ')}
-      </code>
-      <p className="text-muted-foreground">
-        {p.autoStart
-          ? t('investment.programs.approved', 'Approved files are checked before each start.')
-          : p.mutable !== false
-            ? t(
-                'investment.programs.mutable',
-                'The program or its dependencies can change. Review each run before it starts.'
-              )
-            : t(
-                'investment.programs.pinned',
-                'Changes to this file need your approval. Imported files can still change.'
-              )}
-      </p>
-      <ProgramConnection p={p} />
-    </div>
   )
 }
 
@@ -234,10 +193,14 @@ export function ProgramActionBar({
   const t = useTranslate()
   const { busy, control, perform, open } = actions
   const canAutoStart = p.canAutoStart ?? !!p.file
-  const active = programIsRunning(p) || !!p.next
+  const running = programIsRunning(p)
+  const active = running || !!p.next
+  const modified = p.status === 'modified'
   const independent = p.connection?.management === 'independent'
   const uncertain = p.recovery === 'unconfirmed'
   const detach = uncertain && p.connectionState?.status !== 'connected'
+  const canApproveRestart = modified && !p.pendingLaunch && !uncertain && !p.remoteSession
+  const canRestart = running && p.kind === 'daemon' && !uncertain && !p.remoteSession
   const startServer = p.connection?.location === 'server' && !independent && !p.remoteSession
   return (
     <>
@@ -253,19 +216,57 @@ export function ProgramActionBar({
             {t('investment.programs.confirmStopped', 'I verified the previous local run stopped')}
           </Button>
         ) : active ? (
+          <>
+            {canApproveRestart ? (
+              <Button
+                key="approve-restart"
+                type="button"
+                size="xs"
+                disabled={busy}
+                onClick={control('restart')}
+              >
+                <RotateCw className="size-3" aria-hidden />
+                {t('investment.programs.approveRestart', 'Approve & restart')}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              key="stop"
+              onClick={control(independent || detach ? 'disconnect' : 'stop')}
+            >
+              {independent || detach
+                ? t('investment.programs.disconnect', 'Disconnect')
+                : p.remoteSession
+                  ? t('investment.programs.stopServer', 'Stop on server')
+                  : t('investment.programs.stop', 'Stop')}
+            </Button>
+            {!canApproveRestart && canRestart ? (
+              <Button
+                key="restart"
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={control('restart')}
+              >
+                <RotateCw className="size-3" aria-hidden />
+                {t('investment.programs.restart', 'Restart')}
+              </Button>
+            ) : null}
+          </>
+        ) : canApproveRestart ? (
           <Button
+            key="approve-restart"
             type="button"
             size="xs"
-            variant="outline"
             disabled={busy}
-            key="stop"
-            onClick={control(independent || detach ? 'disconnect' : 'stop')}
+            onClick={control('restart')}
           >
-            {independent || detach
-              ? t('investment.programs.disconnect', 'Disconnect')
-              : p.remoteSession
-                ? t('investment.programs.stopServer', 'Stop on server')
-                : t('investment.programs.stop', 'Stop')}
+            <RotateCw className="size-3" aria-hidden />
+            {t('investment.programs.approveRestart', 'Approve & restart')}
           </Button>
         ) : (
           <Button
@@ -282,6 +283,17 @@ export function ProgramActionBar({
                 : p.paused
                   ? t('investment.programs.resume', 'Resume')
                   : t('investment.programs.start', 'Start')}
+          </Button>
+        )}
+        {p.kind === 'scheduled' && !p.pendingLaunch && !uncertain && !p.remoteSession && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy || running}
+            onClick={control('run')}
+          >
+            {t('investment.programs.run', 'Run now')}
           </Button>
         )}
         {!active &&

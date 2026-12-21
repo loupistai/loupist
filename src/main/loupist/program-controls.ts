@@ -173,6 +173,7 @@ export function programControls(
         const previouslyApproved = (p.approvedDigest ?? p.pausedDigest) === target.digest
         const needsReview =
           grant ||
+          p.status === 'modified' ||
           (target.mutable && !previouslyApproved) ||
           (p.connection?.writes && !previouslyApproved && !p.remoteSession) ||
           (managedServer(p) && !previouslyApproved && !p.remoteSession)

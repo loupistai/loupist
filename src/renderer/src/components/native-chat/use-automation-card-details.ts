@@ -21,7 +21,8 @@ export type AutomationCardDetails =
 export function useAutomationCardDetails(
   /** The chat's host; null for this computer. */
   environmentId: string | null,
-  automationId: string
+  automationId: string,
+  limit = AUTOMATION_CARD_RECENT_RUNS
 ): {
   details: AutomationCardDetails
   reload: () => void
@@ -39,7 +40,7 @@ export function useAutomationCardDetails(
     try {
       const [automation, runs] = await Promise.all([
         showAutomationForTarget(target, automationId),
-        listRecentAutomationRunsForTarget(target, automationId, AUTOMATION_CARD_RECENT_RUNS)
+        listRecentAutomationRunsForTarget(target, automationId, limit)
       ])
       if (read === reads.current) {
         setDetails({ status: 'ready', automation, runs })
@@ -51,7 +52,7 @@ export function useAutomationCardDetails(
         })
       }
     }
-  }, [automationId, environmentId])
+  }, [automationId, environmentId, limit])
 
   useEffect(() => {
     void load()

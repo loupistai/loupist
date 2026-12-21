@@ -26188,8 +26188,8 @@
         "loading": "Carregando",
         "deleted": "Esta automação foi excluída",
         "loadFailed": "Não foi possível ler esta automação",
-        "openFullPage": "Abrir página",
-        "onAgent": "em {{name}}"
+        "onAgent": "em {{name}}",
+        "openPanel": "Detalhes"
       },
       "connectorOffer": {
         "heading": "Conectar um serviço",
@@ -36817,7 +36817,18 @@
       "outputRisk": "Esses limites se aplicam aos dados recebidos por esta conexão. O programa continua com suas permissões do sistema operacional.",
       "confirmStopped": "Confirmei que a execução local anterior foi encerrada",
       "mutable": "O programa ou as dependências dele podem mudar. Confira cada execução antes de iniciá-la.",
-      "pinned": "As alterações neste arquivo exigem sua aprovação. Os arquivos importados ainda podem mudar."
+      "pinned": "As alterações neste arquivo exigem sua aprovação. Os arquivos importados ainda podem mudar.",
+      "details": "Detalhes",
+      "refreshLogs": "Atualizar",
+      "loadingLogs": "Carregando logs…",
+      "logsFailed": "Não foi possível carregar os logs.",
+      "closeDrawer": "Fechar",
+      "openInAutomations": "Abrir em Automações",
+      "drawerDescription": "Inspecione controles, destinos e logs deste programa sem sair do chat.",
+      "approveRestart": "Aprovar e reiniciar",
+      "linkedTargets": "Destinos vinculados",
+      "commandDetails": "Comando",
+      "confirmModified": "Aprovar o código alterado e executar este programa?"
     },
     "automations": {
       "scopeLabel": "Escopo da automação",
@@ -36858,7 +36869,9 @@
         }
       },
       "folderRuns": "Execuções diferentes podem alterar os mesmos arquivos nesta pasta.",
-      "folder": "Pasta"
+      "folder": "Pasta",
+      "label": "Automação",
+      "drawerDescription": "Inspecione agendamento, execuções e controles desta automação sem sair do chat."
     },
     "lens": {
       "forecasts": {
