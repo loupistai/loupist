@@ -100,7 +100,7 @@ export function ChatAutomationCard({
   const t = useTranslate()
   const intlLocale = useIntlLocale()
   const now = useNow(60_000)
-  const { details, reload, replace } = useAutomationCardDetails(environmentId, automationId, 1)
+  const { details, reload } = useAutomationCardDetails(environmentId, automationId, 1)
   const [saving, setSaving] = useState(false)
   const [running, setRunning] = useState(false)
 
@@ -116,7 +116,7 @@ export function ChatAutomationCard({
   const toggleEnabled = (enabled: boolean): void => {
     setSaving(true)
     void updateAutomationForTarget(automation, { enabled }, target)
-      .then(replace)
+      .then(() => reload())
       .catch((error: unknown) => toast.error(botErrorMessage(error)))
       .finally(() => setSaving(false))
   }
@@ -128,7 +128,7 @@ export function ChatAutomationCard({
         toast.message(
           t('auto.components.automations.AutomationsPage.a1bdb57008', 'Automation run queued.')
         )
-        reload()
+        return reload()
       })
       .catch((error: unknown) => toast.error(botErrorMessage(error)))
       .finally(() => setRunning(false))

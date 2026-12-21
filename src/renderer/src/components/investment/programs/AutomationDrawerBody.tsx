@@ -62,8 +62,8 @@ function AutomationDrawerContent({
   runs: readonly AutomationRun[]
   hostTarget: AutomationHostTarget
   hostId: ExecutionHostId
-  onSaved: (next: Automation) => void
-  onRan: () => void
+  onSaved: () => Promise<void>
+  onRan: () => Promise<void>
   onClose: (options?: ChatObjectDrawerCloseOptions) => void
 }): React.JSX.Element {
   const t = useTranslate()
@@ -83,7 +83,7 @@ function AutomationDrawerContent({
   const toggleEnabled = (enabled: boolean): void => {
     setSaving(true)
     void updateAutomationForTarget(automation, { enabled }, hostTarget)
-      .then(onSaved)
+      .then(() => onSaved())
       .catch((error: unknown) => toast.error(botErrorMessage(error)))
       .finally(() => setSaving(false))
   }
@@ -95,7 +95,7 @@ function AutomationDrawerContent({
         toast.message(
           t('auto.components.automations.AutomationsPage.a1bdb57008', 'Automation run queued.')
         )
-        onRan()
+        return onRan()
       })
       .catch((error: unknown) => toast.error(botErrorMessage(error)))
       .finally(() => setRunning(false))
@@ -249,7 +249,7 @@ export function AutomationDrawerBody({
   const runtimeEnvironments = useAppStoreKey('runtimeEnvironments')
   const hostTarget = getAutomationListedTargetFromHostId(target.hostId, { runtimeEnvironments })
   const environmentId = hostTarget.kind === 'environment' ? hostTarget.environmentId : null
-  const { details, reload, replace } = useAutomationCardDetails(
+  const { details, reload } = useAutomationCardDetails(
     environmentId,
     target.automationId,
     DRAWER_RECENT_RUNS
@@ -323,7 +323,7 @@ export function AutomationDrawerBody({
                 'Couldn’t read this automation'
               )}
             </span>
-            <Button type="button" variant="outline" size="xs" onClick={reload}>
+            <Button type="button" variant="outline" size="xs" onClick={() => void reload()}>
               {t('investment.programs.tryAgain', 'Try again')}
             </Button>
           </div>
@@ -337,7 +337,7 @@ export function AutomationDrawerBody({
             runs={details.runs}
             hostTarget={hostTarget}
             hostId={target.hostId}
-            onSaved={replace}
+            onSaved={reload}
             onRan={reload}
             onClose={onClose}
           />
@@ -352,11 +352,15 @@ export function AutomationDrawerBody({
             size="xs"
             onClick={() => {
               onClose({ restoreFocus: false })
-              openWorkspaceAutomations({
-                page: 'detail',
-                automationId: target.automationId,
-                hostId: target.hostId
-              })
+              if (target.scope) {
+                openWorkspaceAutomations({
+                  page: 'detail',
+                  automationId: target.automationId,
+                  hostId: target.hostId
+                })
+              } else {
+                openBotAutomation(target.hostId, target.automationId, null)
+              }
             }}
           >
             {t('investment.programs.openInAutomations', 'Open in Automations')}
