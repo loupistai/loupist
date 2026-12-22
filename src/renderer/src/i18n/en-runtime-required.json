@@ -3402,18 +3402,7 @@
     "transcriptUnavailable": "Transcript unavailable"
   },
   "investment": {
-    "extraction": {
-      "bot": "Standalone bot",
-      "effect": "Only this passage will be sent. The extracted relationship will be saved in World. Charges may apply.",
-      "profile": "Profile",
-      "project": "Project",
-      "question": "Send the selected passage to this model?",
-      "restricted": "The extracted facts will have restricted sources.",
-      "send": "Send once",
-      "workspace": "Workspace"
-    },
     "study": {
-      "adopt": "Applying changes makes this indicator yours. Agents can no longer edit it.",
       "fields": {
         "ADXsmoothing": "ADX smoothing",
         "ATRlength": "ATR length",
@@ -3599,14 +3588,6 @@
         "WMA": "Weighted Moving Average",
         "ZIGZAG": "Zig Zag"
       }
-    },
-    "worldCanvas": {
-      "authorityShort10": "Unverified",
-      "authorityShort15": "Low",
-      "authorityShort20": "Web",
-      "authorityShort30": "MCP",
-      "authorityShort40": "Verified",
-      "authorityShort50": "Filing"
     }
   },
   "jira": {

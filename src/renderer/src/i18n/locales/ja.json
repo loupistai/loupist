@@ -36061,16 +36061,6 @@
       "extractAction": "送信前に確認",
       "external": "外部ブラウザーで開く"
     },
-    "extraction": {
-      "project": "プロジェクト",
-      "bot": "独立したボット",
-      "profile": "プロファイル",
-      "workspace": "ワークスペース",
-      "restricted": "抽出した事実の出典にはアクセス制限が付きます。",
-      "question": "選択した箇所をこのモデルに送信しますか？",
-      "effect": "この箇所だけを送信し、抽出した関係を World に保存します。料金が発生する場合があります。",
-      "send": "今回のみ送信"
-    },
     "programs": {
       "autoStart": "アプリ起動時に自動開始",
       "links": "チャートとポートフォリオをリンク",
@@ -36411,12 +36401,6 @@
       "authority20": "ウェブ情報",
       "authority15": "信頼度の低い二次情報",
       "authority10": "未検証",
-      "authorityShort50": "開示書類",
-      "authorityShort40": "検証済み",
-      "authorityShort30": "MCP",
-      "authorityShort20": "ウェブ",
-      "authorityShort15": "低",
-      "authorityShort10": "未検証",
       "unlabeledEntity": "名前のないエンティティ",
       "unlabeledSecurity": "ラベルのない証券",
       "factsCountShort": "事実 {{count}} 件",
@@ -36795,7 +36779,6 @@
       "signalEmpty": "ここにリンクするには、このワークスペースで実行する Agent のオートメーションを有効にしてください。",
       "allIntervals": "すべての時間足を選択",
       "changed": "チャートまたはテンプレートが変更されました。このダイアログを閉じて変更内容を確認してください。",
-      "adopt": "変更を適用すると、この指標はあなたの所有になり、Agent は編集できなくなります。",
       "preview": "適用する前にチャートで変更をプレビューできます。",
       "inputs": "入力値",
       "style": "スタイル",

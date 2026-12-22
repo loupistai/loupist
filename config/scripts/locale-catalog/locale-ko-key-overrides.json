@@ -6620,9 +6620,6 @@
   "investment.study.changed": {
     "ko": "차트 또는 템플릿이 변경되었습니다. 이 창을 닫고 변경 사항을 확인하세요."
   },
-  "investment.study.adopt": {
-    "ko": "변경 사항을 적용하면 에이전트가 이 지표를 더 이상 수정할 수 없습니다."
-  },
   "investment.study.preview": {
     "ko": "변경 사항을 적용하기 전에 차트에서 미리 확인하세요."
   },

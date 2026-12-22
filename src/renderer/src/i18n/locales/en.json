@@ -79,16 +79,6 @@
       "allExcept": "All workspaces except {{names}}",
       "selectedOnly": "Selected workspaces · {{names}}"
     },
-    "extraction": {
-      "project": "Project",
-      "bot": "Standalone bot",
-      "profile": "Profile",
-      "workspace": "Workspace",
-      "restricted": "The extracted facts will have restricted sources.",
-      "question": "Send the selected passage to this model?",
-      "effect": "Only this passage will be sent. The extracted relationship will be saved in World. Charges may apply.",
-      "send": "Send once"
-    },
     "programs": {
       "view": "View in Automations",
       "more": "+{{count}} more",
@@ -842,12 +832,6 @@
       "authority20": "Web source",
       "authority15": "Low secondary",
       "authority10": "Unverified",
-      "authorityShort50": "Filing",
-      "authorityShort40": "Verified",
-      "authorityShort30": "MCP",
-      "authorityShort20": "Web",
-      "authorityShort15": "Low",
-      "authorityShort10": "Unverified",
       "unlabeledEntity": "Unnamed entity",
       "unlabeledSecurity": "Unlabeled security",
       "factsCountShort": "{{count}} facts",
@@ -1045,7 +1029,6 @@
       "signalEmpty": "Enable an Agent Automation that runs in this existing workspace to link it here.",
       "allIntervals": "Select all intervals",
       "changed": "The chart or template changed. Close this dialog and review the changes.",
-      "adopt": "Applying changes makes this indicator yours. Agents can no longer edit it.",
       "preview": "Preview changes on the chart before applying.",
       "inputs": "Inputs",
       "style": "Style",

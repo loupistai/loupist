@@ -36061,16 +36061,6 @@
       "extractAction": "发送前检查",
       "external": "在外部浏览器中打开"
     },
-    "extraction": {
-      "project": "项目",
-      "bot": "独立机器人",
-      "profile": "配置文件",
-      "workspace": "工作区",
-      "restricted": "提取的事实将标记为来源受限。",
-      "question": "将所选段落发送给此模型吗？",
-      "effect": "仅发送此段落。提取的关系将保存到 World。可能会产生费用。",
-      "send": "仅发送一次"
-    },
     "programs": {
       "autoStart": "应用启动时自动运行",
       "links": "关联图表和投资组合",
@@ -36411,12 +36401,6 @@
       "authority20": "网络来源",
       "authority15": "低可信度二手来源",
       "authority10": "未经验证",
-      "authorityShort50": "披露文件",
-      "authorityShort40": "已验证",
-      "authorityShort30": "MCP",
-      "authorityShort20": "网络",
-      "authorityShort15": "低可信度",
-      "authorityShort10": "未经验证",
       "unlabeledEntity": "未命名实体",
       "unlabeledSecurity": "无标签证券",
       "factsCountShort": "{{count}} 条事实",
@@ -36795,7 +36779,6 @@
       "signalEmpty": "请先启用在当前工作区中运行的智能体自动化，再在此关联。",
       "allIntervals": "选择所有周期",
       "changed": "图表或模板已更改。请关闭此对话框并检查更改。",
-      "adopt": "应用更改后，此指标将由你管理，智能体将无法再编辑它。",
       "preview": "应用前在图表上预览更改。",
       "inputs": "输入参数",
       "style": "样式",

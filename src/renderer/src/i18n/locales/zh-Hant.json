@@ -36061,16 +36061,6 @@
       "extractAction": "傳送前檢查",
       "external": "在外部瀏覽器開啟"
     },
-    "extraction": {
-      "project": "專案",
-      "bot": "獨立機器人",
-      "profile": "設定檔",
-      "workspace": "工作區",
-      "restricted": "擷取的事實會標示為來源受限。",
-      "question": "將所選段落傳送給這個模型嗎？",
-      "effect": "僅傳送此段落。擷取的關係會儲存至 World。可能會產生費用。",
-      "send": "僅傳送一次"
-    },
     "programs": {
       "autoStart": "應用程式啟動時自動執行",
       "links": "連結圖表和投資組合",
@@ -36411,12 +36401,6 @@
       "authority20": "網路來源",
       "authority15": "低可信度二手來源",
       "authority10": "未經驗證",
-      "authorityShort50": "披露檔案",
-      "authorityShort40": "已驗證",
-      "authorityShort30": "MCP",
-      "authorityShort20": "網路",
-      "authorityShort15": "低可信度",
-      "authorityShort10": "未經驗證",
       "unlabeledEntity": "未命名實體",
       "unlabeledSecurity": "無標籤證券",
       "factsCountShort": "{{count}} 條事實",
@@ -36795,7 +36779,6 @@
       "signalEmpty": "請先啟用在當前工作區中執行的智慧體自動化，再在此關聯。",
       "allIntervals": "選擇所有周期",
       "changed": "圖表或模板已更改。請關閉此對話方塊並檢查更改。",
-      "adopt": "應用更改後，此指標將由你管理，智慧體將無法再編輯它。",
       "preview": "應用前在圖表上預覽更改。",
       "inputs": "輸入引數",
       "style": "樣式",

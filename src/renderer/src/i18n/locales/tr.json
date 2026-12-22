@@ -36061,16 +36061,6 @@
       "extractAction": "Göndermeden önce incele",
       "external": "Harici tarayıcıda aç"
     },
-    "extraction": {
-      "project": "Proje",
-      "bot": "Bağımsız bot",
-      "profile": "Profil",
-      "workspace": "Çalışma alanı",
-      "restricted": "Çıkarılan bilgilerin kaynaklarına erişim kısıtlanacak.",
-      "question": "Seçilen metin bu modele gönderilsin mi?",
-      "effect": "Yalnızca bu metin gönderilecek. Çıkarılan ilişki World bölümüne kaydedilecek. Ücret alınabilir.",
-      "send": "Bir kez gönder"
-    },
     "programs": {
       "autoStart": "Uygulama açıldığında otomatik başlat",
       "links": "Grafikleri ve portföyleri bağla",
@@ -36411,12 +36401,6 @@
       "authority20": "Web kaynağı",
       "authority15": "Düşük güvenli ikincil kaynak",
       "authority10": "Doğrulanmamış",
-      "authorityShort50": "Bildirim",
-      "authorityShort40": "Doğrulanmış",
-      "authorityShort30": "MCP",
-      "authorityShort20": "Web",
-      "authorityShort15": "Düşük",
-      "authorityShort10": "Doğrulanmamış",
       "unlabeledEntity": "Adsız varlık",
       "unlabeledSecurity": "Etiketsiz menkul kıymet",
       "factsCountShort": "{{count}} olgu",
@@ -36795,7 +36779,6 @@
       "signalEmpty": "Buraya bağlamak için bu çalışma alanında çalışan bir ajan otomasyonunu etkinleştirin.",
       "allIntervals": "Tüm aralıkları seç",
       "changed": "Grafik veya şablon değişti. İletişim kutusunu kapatıp değişiklikleri inceleyin.",
-      "adopt": "Değişiklikleri uyguladığınızda bu gösterge size ait olur. Ajanlar artık düzenleyemez.",
       "preview": "Uygulamadan önce değişiklikleri grafikte önizleyin.",
       "inputs": "Girdiler",
       "style": "Stil",

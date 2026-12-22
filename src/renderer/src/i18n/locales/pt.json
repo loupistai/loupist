@@ -36702,16 +36702,6 @@
       "extractAction": "Revisar antes de enviar",
       "external": "Abrir em navegador externo"
     },
-    "extraction": {
-      "project": "Projeto",
-      "bot": "Bot independente",
-      "profile": "Perfil",
-      "workspace": "Espaço de trabalho",
-      "restricted": "O acesso às fontes dos fatos extraídos será restrito.",
-      "question": "Enviar o trecho selecionado para este modelo?",
-      "effect": "Apenas este trecho será enviado. A relação extraída será salva no World. Pode haver cobranças.",
-      "send": "Enviar uma vez"
-    },
     "programs": {
       "autoStart": "Iniciar ao abrir o aplicativo",
       "links": "Vincular gráficos e carteiras",
@@ -37052,12 +37042,6 @@
       "authority20": "Fonte da web",
       "authority15": "Fonte secundária de baixa confiança",
       "authority10": "Não verificado",
-      "authorityShort50": "Documento oficial",
-      "authorityShort40": "Verificado",
-      "authorityShort30": "MCP",
-      "authorityShort20": "Web",
-      "authorityShort15": "Baixa",
-      "authorityShort10": "Não verificado",
       "unlabeledEntity": "Entidade sem nome",
       "unlabeledSecurity": "Ativo sem rótulo",
       "factsCountShort": "{{count}} fatos",
@@ -37436,7 +37420,6 @@
       "signalEmpty": "Ative uma automação de agente que seja executada neste espaço de trabalho para vinculá-la aqui.",
       "allIntervals": "Selecionar todos os intervalos",
       "changed": "O gráfico ou o modelo mudou. Feche esta caixa de diálogo e revise as alterações.",
-      "adopt": "Ao aplicar as alterações, o indicador passa a ser seu. Os agentes não poderão mais editá-lo.",
       "preview": "Visualize as alterações no gráfico antes de aplicá-las.",
       "inputs": "Parâmetros",
       "style": "Estilo",

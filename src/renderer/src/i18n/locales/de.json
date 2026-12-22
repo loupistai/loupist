@@ -36061,16 +36061,6 @@
       "extractAction": "Vor dem Senden prüfen",
       "external": "Im externen Browser öffnen"
     },
-    "extraction": {
-      "project": "Projekt",
-      "bot": "Eigenständiger Bot",
-      "profile": "Profil",
-      "workspace": "Arbeitsbereich",
-      "restricted": "Der Zugriff auf die Quellen der extrahierten Fakten ist eingeschränkt.",
-      "question": "Die ausgewählte Textstelle an dieses Modell senden?",
-      "effect": "Nur diese Textstelle wird gesendet. Die extrahierte Beziehung wird in World gespeichert. Es können Kosten anfallen.",
-      "send": "Einmal senden"
-    },
     "programs": {
       "autoStart": "Beim Öffnen automatisch starten",
       "links": "Charts und Portfolios verknüpfen",
@@ -36411,12 +36401,6 @@
       "authority20": "Webquelle",
       "authority15": "Schwache Sekundärquelle",
       "authority10": "Ungeprüft",
-      "authorityShort50": "Einreichung",
-      "authorityShort40": "Geprüft",
-      "authorityShort30": "MCP",
-      "authorityShort20": "Web",
-      "authorityShort15": "Gering",
-      "authorityShort10": "Ungeprüft",
       "unlabeledEntity": "Unbenannte Entität",
       "unlabeledSecurity": "Wertpapier ohne Bezeichnung",
       "factsCountShort": "{{count}} Fakten",
@@ -36795,7 +36779,6 @@
       "signalEmpty": "Aktiviere eine Agentenautomatisierung, die in diesem bestehenden Arbeitsbereich läuft, um sie hier zu verknüpfen.",
       "allIntervals": "Alle Intervalle auswählen",
       "changed": "Der Chart oder die Vorlage hat sich geändert. Schließe diesen Dialog und prüfe die Änderungen.",
-      "adopt": "Mit dem Anwenden der Änderungen übernimmst du diesen Indikator. Agenten können ihn dann nicht mehr bearbeiten.",
       "preview": "Prüfe die Änderungen vor dem Anwenden in der Chartvorschau.",
       "inputs": "Eingaben",
       "style": "Stil",

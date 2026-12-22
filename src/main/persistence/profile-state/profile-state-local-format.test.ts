@@ -30,7 +30,7 @@ import { getActiveProfileStateLocation } from './offline-access/profile-state-ac
 
 vi.mock(import('../../startup/mac-local-build'), async (importOriginal) => ({
   ...(await importOriginal()),
-  macLocalBuild: true
+  isolatedDesktop: true
 }))
 
 let root: string

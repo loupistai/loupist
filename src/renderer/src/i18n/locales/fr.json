@@ -36697,16 +36697,6 @@
       "extractAction": "Vérifier avant l’envoi",
       "external": "Ouvrir dans un navigateur externe"
     },
-    "extraction": {
-      "project": "Projet",
-      "bot": "Bot autonome",
-      "profile": "Profil",
-      "workspace": "Espace de travail",
-      "restricted": "L’accès aux sources des faits extraits sera restreint.",
-      "question": "Envoyer le passage sélectionné à ce modèle ?",
-      "effect": "Seul ce passage sera envoyé. La relation extraite sera enregistrée dans World. Des frais peuvent s’appliquer.",
-      "send": "Envoyer une fois"
-    },
     "programs": {
       "autoStart": "Démarrer à l’ouverture",
       "links": "Lier des graphiques et des portefeuilles",
@@ -37047,12 +37037,6 @@
       "authority20": "Source web",
       "authority15": "Source secondaire peu fiable",
       "authority10": "Non vérifié",
-      "authorityShort50": "Dépôt",
-      "authorityShort40": "Vérifié",
-      "authorityShort30": "MCP",
-      "authorityShort20": "Web",
-      "authorityShort15": "Faible",
-      "authorityShort10": "Non vérifié",
       "unlabeledEntity": "Entité sans nom",
       "unlabeledSecurity": "Titre sans étiquette",
       "factsCountShort": "{{count}} faits",
@@ -37431,7 +37415,6 @@
       "signalEmpty": "Pour la lier ici, activez une automatisation d’agent qui s’exécute dans cet espace de travail existant.",
       "allIntervals": "Sélectionner tous les intervalles",
       "changed": "Le graphique ou le modèle a changé. Fermez cette boîte de dialogue et vérifiez les modifications.",
-      "adopt": "En appliquant les modifications, vous devenez propriétaire de cet indicateur. Les agents ne pourront plus le modifier.",
       "preview": "Prévisualisez les modifications sur le graphique avant de les appliquer.",
       "inputs": "Paramètres",
       "style": "Style",
