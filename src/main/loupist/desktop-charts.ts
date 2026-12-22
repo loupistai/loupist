@@ -1,5 +1,5 @@
 import type { MarketReader } from './bot-market-read'
-import { abortWhenRendererGone } from '../ipc/renderer-requests/renderer-lifetime-abort'
+import { rendererRequest } from './renderer-request'
 import { admitOperation } from './write-barrier'
 import { randomUUID } from 'node:crypto'
 import { workspaceObjectPlacement, type ChartPlacement } from '../../shared/chart-placement'
@@ -29,7 +29,8 @@ export function bindDesktopCharts(
   quotes: LiveQuotes,
   profileCurrent: () => boolean,
   trusted: (event: IpcMainInvokeEvent) => boolean,
-  listPrograms: (workspace: string, scope: string) => Promise<Program[]>
+  listPrograms: (workspace: string, scope: string) => Promise<Program[]>,
+  profileSignal: () => AbortSignal
 ) {
   const { store, activeOrcaProfile: active } = state
   const { runtime } = state.core
@@ -58,12 +59,6 @@ export function bindDesktopCharts(
 
   function reveal(notice: ChartNotice, sessionId?: string, revision?: string) {
     return new Promise<ChartPlacement>((resolve) => {
-      const owner = ownerWindow(workspaceIdentityFor(notice.workspace, 'local'))
-      const sender = owner?.trust === 'full' ? owner.window.webContents : undefined
-      if (!sender || sender.isDestroyed()) {
-        resolve({ status: 'unavailable', reason: 'no-renderer' })
-        return
-      }
       const requestId = randomUUID()
       const expiresAt = Date.now() + 1500
       const finish = (result: ChartPlacement) => {
@@ -76,6 +71,12 @@ export function bindDesktopCharts(
         1500
       )
       try {
+        const owner = ownerWindow(workspaceIdentityFor(notice.workspace, 'local'))
+        const sender = owner?.trust === 'full' ? owner.window.webContents : undefined
+        if (!sender || sender.isDestroyed()) {
+          finish({ status: 'unavailable', reason: 'no-renderer' })
+          return
+        }
         const frame = sender.mainFrame
         pending.set(requestId, { frame, finish })
         frame.send('assets:chartChanged', {
@@ -92,22 +93,22 @@ export function bindDesktopCharts(
     author: 'user' | 'agent',
     attached: () => boolean,
     reader?: MarketReader,
-    signal?: AbortSignal
+    caller?: AbortSignal
   ) => {
-    requireThat(profileCurrent() && attached(), 'Profile unavailable')
+    const session = profileSignal()
+    const signal = caller ? AbortSignal.any([session, caller]) : session
+    const valid = () => !signal.aborted && profileCurrent() && attached()
+    requireThat(valid(), 'Profile unavailable')
     const binding = await resolveWatchOwner(runtime, store, request.selector, reader)
     const installation = await readStoreInstallationId(
       runtime.getRuntimeId(),
       getCanonicalUserDataPath()
     )
-    requireThat(
-      installation && profileCurrent() && attached() && binding.current(),
-      'Workspace unavailable'
-    )
+    requireThat(installation && valid() && binding.current(), 'Workspace unavailable')
     const project = watchlistScope(installation, profile, 'project', binding.owner)
     const scope = chartScope(project, binding.workspace, binding.instance, binding.directory)
     requireThat(!request.expectedScope || request.expectedScope === scope, 'Workspace unavailable')
-    const current = () => profileCurrent() && attached() && binding.current()
+    const current = () => valid() && binding.current()
     const data = await projectData(directory, installation, profile, { ...binding, current })
     signals.check(request, binding.workspace, scope)
     const result = await charts.chart(data.chart, request, author, current, signal)
@@ -198,19 +199,14 @@ export function bindDesktopCharts(
     }
     return { ...result, scopeKey: scope }
   }
-  const removeCharts = registerChartControl((request, attached, reader) =>
-    admitOperation(() => chart(request, 'agent', attached, reader))
+  const removeCharts = registerChartControl((request, attached, reader, signal) =>
+    admitOperation(() => chart(request, 'agent', attached, reader, signal))
   )
-  ipcMain.handle('assets:chart', async (event, input: unknown) => {
+  rendererRequest('assets:chart', async (event, input, signal) => {
     requireThat(trusted(event), 'Untrusted renderer')
-    const lifetime = abortWhenRendererGone(event.sender)
-    try {
-      return await admitOperation(() =>
-        chart(ChartParams.parse(input), 'user', () => trusted(event), undefined, lifetime.signal)
-      )
-    } finally {
-      lifetime.dispose()
-    }
+    return admitOperation(() =>
+      chart(ChartParams.parse(input), 'user', () => trusted(event), undefined, signal)
+    )
   })
 
   return () => {

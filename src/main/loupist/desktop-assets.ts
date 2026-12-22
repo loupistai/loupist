@@ -131,7 +131,7 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
       const session = await workspaceSession(
         `id:${target.workspace}`,
         attached,
-        controller,
+        controller.signal,
         close,
         true,
         undefined,

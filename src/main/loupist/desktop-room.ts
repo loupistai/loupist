@@ -37,7 +37,6 @@ export function createWorkspaceRoom(
 ) {
   const { scope, workspace, project } = access
   const { storage, signal } = deps
-  const editor = desktopReader(access, signal)
   const changed = (domain: Domain, revoked = false) => {
     if (domain === 'knowledge') {
       deps.onKnowledgeChanged(workspace)
@@ -65,7 +64,6 @@ export function createWorkspaceRoom(
   )
   const active = () => access.current() && !signal.aborted
   const events = investmentEvents(workspace, active, access.owner.id)
-  const research = builtin(storage, scope, active, signal, publish)
   const bookChange = (
     receipt: PortfolioReceipt,
     request: PortfolioRequest,
@@ -103,7 +101,8 @@ export function createWorkspaceRoom(
         chat,
         (structured) => guarded('world', (context) => importWorld(context, structured)),
         live,
-        !cross || direct
+        !cross || direct,
+        lifetime
       )
     }
     const result = await builtin(storage, scope, live, lifetime, publish, session).run(
@@ -123,11 +122,12 @@ export function createWorkspaceRoom(
   async function dispatch(
     req: PortfolioRequest | KnowledgeRequest | LensWorkspaceRequest,
     a: Access,
-    ctx?: RpcContext
+    ctx?: RpcContext,
+    callerSignal = ctx?.signal
   ) {
     const caller = ctx?.orchestrationCaller
     const cross = !!a.session && caller?.kind !== 'peer' && caller?.workspaceId !== workspace
-    const live = ctx?.signal ? AbortSignal.any([signal, ctx.signal]) : signal
+    const live = callerSignal ? AbortSignal.any([signal, callerSignal]) : signal
     const valid = () => !live.aborted && a.current() && access.current()
     requireThat(valid(), 'denied')
     if ('lens' in req) {
@@ -204,8 +204,14 @@ export function createWorkspaceRoom(
 
   async function manage(
     input: ControlInput,
-    sender: Electron.WebContents
+    sender: Electron.WebContents,
+    caller: AbortSignal
   ): Promise<WorkspaceStatus> {
+    const live = AbortSignal.any([signal, caller])
+    const valid = () => !live.aborted && active()
+    requireThat(valid(), 'denied')
+    const editor = desktopReader(access, live)
+    const research = builtin(storage, scope, valid, live, publish)
     const { domain, action, id } = input
     if (action === 'promoteWorld') {
       requireThat(domain === 'knowledge' && id && /^[0-9a-f]{64}$/.test(id), 'denied')

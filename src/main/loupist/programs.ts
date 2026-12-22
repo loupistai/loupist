@@ -47,9 +47,16 @@ export function localPrograms(
   policy?: ProgramPolicy
 ) {
   const queues = new Map<string, Promise<unknown>>()
-  let closed = false
+  const operations = new AbortController()
   const runtime = programRuntime(load, enqueue, changed)
-  const control = programControls(runtime, load, enqueue, approve, policy, () => closed)
+  const control = programControls(
+    runtime,
+    load,
+    enqueue,
+    approve,
+    policy,
+    () => operations.signal.aborted
+  )
   function enqueue<T>(owner: Owner, work: () => Promise<T>) {
     const scope = owner.data?.programs ?? owner.scope
     const task = (queues.get(scope) ?? Promise.resolve()).then(work, work)
@@ -64,11 +71,18 @@ export function localPrograms(
   }
   async function load(owner: Owner, bookkeeping = false) {
     const row = { family: 'programs' as const, scope: owner.data?.programs ?? owner.scope }
-    const { version, body } = await storage.read(row, owner.current)
+    const signal = bookkeeping
+      ? owner.signal
+      : owner.signal
+        ? AbortSignal.any([owner.signal, operations.signal])
+        : operations.signal
+    const { version, body } = await storage.read(row, owner.current, signal)
     const { items, checkEdit, encode, priorLogin } = programLibrary(body, owner, bookkeeping)
     const save = async () => {
       const saved = encode()
-      await storage.write(row, version, Buffer.from(JSON.stringify(saved)), owner.current)
+      await storage.write(row, version, Buffer.from(JSON.stringify(saved)), owner.current, {
+        signal
+      })
       changed(owner.workspace)
       if (priorLogin && !saved.items.some((p) => p.background && p.approvedDigest)) {
         policy?.reconcileLogin?.()
@@ -77,7 +91,7 @@ export function localPrograms(
     return { items, save, checkEdit }
   }
   async function dispatch(owner: Owner, req: ProgramRequest, linked: boolean): Promise<Program[]> {
-    requireThat(!closed && owner.current(), 'denied')
+    requireThat(!operations.signal.aborted && owner.current(), 'denied')
     const { items, save, checkEdit } = await load(owner)
     const view = async (p: StoredProgram, log = false) => {
       const output = programView(p, runtime.get(owner, p.id), log)
@@ -187,7 +201,7 @@ export function localPrograms(
           await Promise.all(
             daemons.map(({ owner, item }) =>
               enqueue(owner, async () => {
-                if (!closed && owner.current()) {
+                if (!operations.signal.aborted && owner.current()) {
                   await runtime.restore(owner, {
                     onlyId: item.id,
                     backgroundOnly: policy?.backgroundOnly()
@@ -221,7 +235,7 @@ export function localPrograms(
       }),
     tick: runtime.tick,
     async close() {
-      closed = true
+      operations.abort()
       await runtime.close(queues)
     }
   }

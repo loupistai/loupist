@@ -1,4 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { readEnvironmentVariable } from '../../../shared/shell/launch/environment-overlay'
+import { extractionVariables } from './environment'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadClaudeAgentSdk } from '../../claude/claude-agent-sdk-loader'
@@ -11,7 +13,7 @@ import type { Execution } from './processor'
 // Keep account routing while excluding configuration, plugins and unrelated provider credentials.
 export function claudeExtractionEnvironment(env: Record<string, string>) {
   const cloud = ['BEDROCK', 'VERTEX', 'FOUNDRY'].find((backend) =>
-    /^(?:1|true)$/i.test(env[`CLAUDE_CODE_USE_${backend}`] ?? '')
+    /^(?:1|true)$/i.test(readEnvironmentVariable(env, `CLAUDE_CODE_USE_${backend}`) ?? '')
   )
   const common = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS']
   const keys =
@@ -39,15 +41,13 @@ export function claudeExtractionEnvironment(env: Record<string, string>) {
               'ANTHROPIC_FOUNDRY_BASE_URL'
             ]
           : ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']
-  if (!cloud && !keys.some((name) => env[name]?.trim())) {
+  if (!cloud && !keys.some((name) => readEnvironmentVariable(env, name)?.trim())) {
     return undefined
   }
   if (cloud) {
     keys.push(`CLAUDE_CODE_USE_${cloud}`)
   }
-  return Object.fromEntries(
-    [...common, ...keys].filter((name) => env[name]).map((name) => [name, env[name]])
-  )
+  return extractionVariables(env, [...common, ...keys])
 }
 
 export async function executeClaude(
@@ -76,7 +76,7 @@ export async function executeClaude(
       TMPDIR: cwd,
       CLAUDE_CONFIG_DIR: cwd,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-      PATH: env.PATH,
+      PATH: readEnvironmentVariable(env, 'PATH') ?? '',
       ...account
     }
     const turn = query({

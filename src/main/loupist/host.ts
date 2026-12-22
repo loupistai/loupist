@@ -4,6 +4,7 @@ import {
   LensParams,
   PortfolioParams
 } from '../../shared/rpc-contract/loupist-params'
+import { rendererRequest } from './renderer-request'
 import { isKnowledgeLookup } from './context/knowledge-access-policy'
 import type { RoomAction } from './bot-market-read'
 import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
@@ -81,7 +82,14 @@ function bind(
     requireThat(a.scope === scope && valid() && a.current(), 'denied')
     return target.streamAccount(req, () => valid() && a.current())
   })
-  const removeCharts = bindDesktopCharts(state, quotes, current, trusted, programs.list)
+  const removeCharts = bindDesktopCharts(
+    state,
+    quotes,
+    current,
+    trusted,
+    programs.list,
+    () => lifetime.signal
+  )
   const rooms = new Map<string, ReturnType<typeof createWorkspaceRoom>>()
   let chatKnowledgeHost: ReturnType<typeof bindChatKnowledge>
   const room = (access: Access) =>
@@ -184,7 +192,7 @@ function bind(
           ctx,
           status ? 'source-lookup' : 'source-update'
         )
-        return programs.linked(a, req)
+        return programs.linked(a, req, ctx.signal)
       }
       return programs.request(req, ctx)
     }
@@ -225,10 +233,10 @@ function bind(
     }
   })
 
-  ipcMain.handle('loupist:worldQueue', async (event, input) => {
+  rendererRequest('loupist:worldQueue', async (event, input, caller) => {
     const { selector, cancelRunId } = worldQueueControl.parse(input)
     const { a } = await resolve(selector, event)
-    return desktopReader(a, lifetime.signal)('world', (context) => {
+    return desktopReader(a, AbortSignal.any([lifetime.signal, caller]))('world', (context) => {
       return worldProcessor.activity(context, cancelRunId)
     })
   })
@@ -242,25 +250,20 @@ function bind(
     state.core.runtime?.notifyMcpServersChanged()
     return true
   })
-  ipcMain.handle('loupist:lens', async (event, input) => {
-    const req = LensParams.parse(input)
-    const { a, target } = await resolve(req.selector, event)
-    return target.dispatch(req, a)
-  })
-
-  ipcMain.handle('loupist:control', async (event, input) => {
+  rendererRequest('loupist:control', async (event, input, caller) => {
     const request = control.parse(input)
     const { target, a } = await resolve(request.selector, event)
-    const status = await target.manage(request, event.sender)
+    const status = await target.manage(request, event.sender, caller)
     requireThat(a.current(), 'denied')
     return status
   })
 
-  for (const domain of ['portfolio', 'knowledge'] as const) {
-    ipcMain.handle(`loupist:${domain}`, async (event, input) => {
-      const req = (domain === 'portfolio' ? PortfolioParams : KnowledgeParams).parse(input)
+  const requests = { portfolio: PortfolioParams, knowledge: KnowledgeParams, lens: LensParams }
+  for (const [domain, schema] of Object.entries(requests)) {
+    rendererRequest(`loupist:${domain}`, async (event, input, caller) => {
+      const req = schema.parse(input)
       const { a, target } = await resolve(req.selector, event)
-      return target.dispatch(req, a)
+      return target.dispatch(req, a, undefined, caller)
     })
   }
 

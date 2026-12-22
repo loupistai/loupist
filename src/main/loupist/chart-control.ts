@@ -6,7 +6,8 @@ import { chartReceipt, type ChartReply } from './chart-receipt'
 type Handler = (
   request: ChartRequest,
   attached: () => boolean,
-  reader?: MarketReader
+  reader?: MarketReader,
+  signal?: AbortSignal
 ) => Promise<ChartReply>
 let current: Handler | undefined
 export function registerChartControl(handler: Handler) {
@@ -20,10 +21,11 @@ export function registerChartControl(handler: Handler) {
 export async function runChartRequest(
   request: ChartRequest,
   attached = () => true,
-  reader?: MarketReader
+  reader?: MarketReader,
+  signal?: AbortSignal
 ) {
   requireThat(current, 'Desktop chart service unavailable or unauthorized')
-  const result = await current(request, attached, reader)
+  const result = await current(request, attached, reader, signal)
   const receipt = result.receipt ?? chartReceipt(result, request.command)
   return reader && !reader.workspaceId && !reader.source && 'link' in receipt
     ? { ...receipt, link: undefined, selectionLink: undefined }

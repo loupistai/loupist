@@ -7,7 +7,7 @@ delete process.env.ORCA_RUNTIME_SOCKET
 if (macLocalBuild) {
   checkMacLocalProfile(app)
 }
-if (!app.isPackaged || (macLocalBuild && hasIsolatedMacHome())) {
+if (!app.isPackaged || hasIsolatedMacHome()) {
   withholdSafeStorage('Isolated Loupist development')
   if (!macLocalBuild && process.platform === 'darwin') {
     app.commandLine.appendSwitch('use-mock-keychain')

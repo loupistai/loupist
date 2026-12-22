@@ -1,5 +1,6 @@
 import {
   getConnectionExecutionHostId,
+  getRepoDialableSshTargetId,
   isOwnedSshTargetId
 } from '../../shared/execution-host/execution-host'
 import type { MarketReader } from './bot-market-read'
@@ -23,11 +24,12 @@ export async function resolveWatchOwner(
     readOnly: true
   })
   const { repo, folderWorkspace: folder } = workspace
-  const host = getConnectionExecutionHostId(workspace.connectionId)
+  const source = folder ?? repo
+  const connection = workspace.connectionId ?? (source && getRepoDialableSshTargetId(source))
+  const host = getConnectionExecutionHostId(connection)
   requireThat(host === watchHost && (folder || repo), 'unsupported_host')
   // SSH watchlists are desktop profile records. Never resolve remote paths through local filesystem APIs.
   if (host !== 'local') {
-    const connection = workspace.connectionId
     requireThat(
       connection && !reader && !isOwnedSshTargetId(connection) && target === `id:${workspace.id}`,
       'unsupported_host'
@@ -50,7 +52,8 @@ export async function resolveWatchOwner(
           executionHostId: host,
           instanceId: instance
         }) ||
-        record.connectionId !== connection ||
+        (record.connectionId != null && record.connectionId !== connection) ||
+        getRepoDialableSshTargetId(record) !== connection ||
         (record.executionHostId ?? host) !== host
       ) {
         return false

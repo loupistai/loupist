@@ -12,7 +12,8 @@ type Session = NonNullable<ReturnType<ReturnType<typeof createAssetProfile>['con
 type Control = (
   request: InvestmentRequest,
   reader?: MarketReader,
-  ownerAdd?: boolean
+  ownerAdd?: boolean,
+  signal?: AbortSignal
 ) => ReturnType<typeof runWatchCommand>
 let control: Control | undefined
 
@@ -28,10 +29,11 @@ export function registerInvestmentControl(handler: Control) {
 export async function runInvestmentRequest(
   request: InvestmentRequest,
   reader?: MarketReader,
-  ownerAdd = false
+  ownerAdd = false,
+  signal?: AbortSignal
 ) {
   requireThat(control, 'Desktop investment service unavailable')
-  return control(request, reader, ownerAdd)
+  return control(request, reader, ownerAdd, signal)
 }
 
 export async function runWatchCommand(

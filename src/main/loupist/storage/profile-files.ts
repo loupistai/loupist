@@ -37,8 +37,9 @@ export async function secure(path: string, kind: 'directory' | 'database' | 'sid
     checkFormat(await hardenWindowsCredentialPath(path, directory))
   } else {
     checkFormat(info.uid === process.getuid?.())
-    if (info.mode & 0o077) {
-      await chmod(path, directory ? 0o700 : 0o600)
+    const mode = directory ? 0o700 : 0o600
+    if ((info.mode & 0o7777) !== mode) {
+      await chmod(path, mode)
     }
   }
 }

@@ -32,7 +32,8 @@ export function importQueue(
     chat: boolean,
     process: ProcessImport,
     current: () => boolean,
-    allowChart = true
+    allowChart = true,
+    signal?: AbortSignal
   ) {
     requireThat(current(), 'denied')
     for (const [key, item] of completed) {
@@ -125,7 +126,13 @@ export function importQueue(
             source: `Import ${digest}`
           }
         })
-        const { state } = await storage.chart(chartScope, payload, chat ? 'agent' : 'user', current)
+        const { state } = await storage.chart(
+          chartScope,
+          payload,
+          chat ? 'agent' : 'user',
+          current,
+          signal
+        )
         check()
         requireThat(state, 'unavailable')
         chartChanged?.(state)

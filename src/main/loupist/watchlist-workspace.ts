@@ -49,7 +49,7 @@ export function bindWorkspaceAssets(
   const workspaceSession = async (
     selector: string | undefined,
     attached: () => boolean,
-    controller: AbortController,
+    signal: AbortSignal,
     close: () => void,
     notify: boolean | 'owner-cli' = false,
     reader?: MarketReader,
@@ -88,25 +88,28 @@ export function bindWorkspaceAssets(
           : undefined,
       quotes:
         chart && watchHost === 'local' ? (entries) => quotes.snapshot(chart, entries) : undefined,
-      signal: controller.signal,
+      signal,
       current: () => attached() && (binding ? binding.current() : !reader || reader.current()),
       close
     })
     return session && { ...session, chartScope: data?.chart }
   }
   const stopSources = registerBotSources(runtime, store, profileCurrent, getMainSystemLocale())
-  const stopControl = registerInvestmentControl(async (command, reader, ownerAdd) => {
+  const stopControl = registerInvestmentControl(async (command, reader, ownerAdd, caller) => {
     const controller = new AbortController()
-    const session = await workspaceSession(
-      command.selector,
-      profileCurrent,
-      controller,
-      () => controller.abort(),
-      ownerAdd ? 'owner-cli' : false,
-      reader
-    )
-    requireThat(session, 'Investment service unavailable')
+    const stop = () => controller.abort()
+    const unsubscribe = account.onSignOutStarted(stop)
+    const signal = caller ? AbortSignal.any([controller.signal, caller]) : controller.signal
     try {
+      const session = await workspaceSession(
+        command.selector,
+        () => !signal.aborted && profileCurrent(),
+        signal,
+        stop,
+        ownerAdd ? 'owner-cli' : false,
+        reader
+      )
+      requireThat(session, 'Investment service unavailable')
       return await runWatchCommand(
         session,
         command,
@@ -117,7 +120,8 @@ export function bindWorkspaceAssets(
         !reader || Boolean(reader.workspaceId || reader.source)
       )
     } finally {
-      session.close()
+      unsubscribe()
+      stop()
     }
   })
   return {

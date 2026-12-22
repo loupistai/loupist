@@ -18,7 +18,7 @@ export const LOUPIST_EXECUTION_METHODS = [
     params: ChartParams,
     handler: async (request, ctx) => {
       const reader = await marketReader(ctx, request)
-      return runChartRequest(request, reader?.current, reader)
+      return runChartRequest(request, reader?.current, reader, ctx.signal)
     }
   }),
   defineMethod({
@@ -37,7 +37,7 @@ export const LOUPIST_EXECUTION_METHODS = [
       }
       const ownerAdd =
         request.action === 'add' && (!ctx.orchestrationCaller || reader?.direct === true)
-      return runInvestmentRequest(request, reader, ownerAdd)
+      return runInvestmentRequest(request, reader, ownerAdd, ctx.signal)
     }
   }),
   defineMethod({

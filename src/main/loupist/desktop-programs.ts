@@ -1,3 +1,4 @@
+import { rendererRequest } from './renderer-request'
 import { linkedProgramAllowed, programResults, type ProgramBinding } from './program-view'
 import { lifecycle } from '../core-desktop/lifecycle-coordinator'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
@@ -76,9 +77,9 @@ export function desktopPrograms(
         (!event || trusted(event)),
       ctx
     )
-    return withProgramAccess(owner)
+    return withProgramAccess(owner, ctx?.signal)
   }
-  function withProgramAccess(owner: Access) {
+  function withProgramAccess(owner: Access, signal?: AbortSignal) {
     const sibling = async (binding: ProgramBinding) => {
       if (binding.workspace === owner.workspace) {
         return false
@@ -88,7 +89,7 @@ export function desktopPrograms(
       )
       return !!other && other.current() && other.scope === binding.grant
     }
-    return { ...owner, sibling, writes: writers(owner) }
+    return { ...owner, signal, sibling, writes: writers(owner) }
   }
   const pending = new Map<string, ReturnType<typeof setTimeout>>()
   function cancelPending() {
@@ -197,11 +198,11 @@ export function desktopPrograms(
     requireThat(owner.current() && result.entries, 'denied')
     return result.entries.map(({ chartId, asset }) => ({ chartId, asset }))
   })
-  ipcMain.handle('loupist:programs', async (event, input) => {
+  rendererRequest('loupist:programs', async (event, input, signal) => {
     const draft = ProgramParams.safeParse(input)
     if (draft.success) {
       const owner = await programOwner(draft.data.selector, event)
-      return programs.request(owner, draft.data)
+      return programs.request({ ...owner, signal }, draft.data)
     }
     const request = DesktopProgramControl.parse(input)
     const sender = await programOwner(request.selector, event)
@@ -250,9 +251,9 @@ export function desktopPrograms(
       )
       return programs.request(owner, { selector, program: 'list' })
     },
-    async linked(access: Access, req: ProgramRequest) {
+    async linked(access: Access, req: ProgramRequest, signal?: AbortSignal) {
       requireThat(linkedProgramAllowed(req, access.direct), 'denied')
-      const result = await programs.request(withProgramAccess(access), req, true)
+      const result = await programs.request(withProgramAccess(access, signal), req, true)
       requireThat(access.current(), 'denied')
       return programResults(result, req)
     },
