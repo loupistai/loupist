@@ -1,3 +1,4 @@
+import { knowledgeAccessFailure } from './knowledge-access'
 import { useCallback, useEffect, useEffectEvent, useReducer, useState } from 'react'
 import { z } from 'zod'
 import { forecastHistory } from '../../../../shared/loupist/forecast-history'
@@ -56,6 +57,7 @@ const bound = z.object({
 })
 const detailSchema = z.object({
   page: lensPage,
+  worldBindingStatus: z.object({ status: z.string(), reason: z.unknown().optional() }).optional(),
   readOnly: z.boolean(),
   citations: z.array(citationSnapshot),
   evolution: z.array(evolutionEntry),
@@ -138,19 +140,22 @@ export async function loadPage(request: LensCall, id: string, includeHistory: bo
     return { rules: lensRules.parse(await request({ action: 'rules.get' })) }
   }
   const detail = detailSchema.parse(await request({ action: 'page.show', id, includeHistory }))
-  const [backlinks, suggestions] = await Promise.all([
-    pageList(request, { action: 'backlinks', id: detail.page.id }),
-    request({ action: 'suggestion.list', id: detail.page.id, limit: 1 }).then((r) =>
-      z.array(lensSuggestion).parse(r)
-    )
-  ])
   const forecasts = detail.page.kind === 'thesis' ? pageForecasts(detail.evolution) : undefined
-  return { detail: { ...detail, forecasts }, backlinks, suggestions }
+  return { detail: { ...detail, forecasts } }
+}
+export async function loadSuggestions(request: LensCall, id: string) {
+  return z.array(lensSuggestion).parse(await request({ action: 'suggestion.list', id, limit: 1 }))
 }
 
-export function useLensRead<T>(key: string, version: number, load: () => Promise<T>) {
+export function useLensRead<T>(
+  key: string,
+  version: number,
+  load: () => Promise<T>,
+  cancel?: () => void
+) {
   const [result, set] = useState<{ key: string; data?: T; error?: boolean }>()
   const read = useEffectEvent(load)
+  const cancelPending = useEffectEvent(() => cancel?.())
   useEffect(() => {
     if (!key) {
       return
@@ -162,9 +167,17 @@ export function useLensRead<T>(key: string, version: number, load: () => Promise
           set({ key, data })
         }
       },
-      () => {
+      (reason: unknown) => {
         if (active) {
-          set({ key, error: true })
+          const revoked = knowledgeAccessFailure(reason)
+          if (revoked) {
+            cancelPending()
+          }
+          set((previous) => ({
+            key,
+            error: true,
+            data: !revoked && previous?.key === key ? previous.data : undefined
+          }))
         }
       }
     )
@@ -195,7 +208,9 @@ export function lensLinkResolver<T extends LensRow>(pages: T[]) {
 }
 
 async function loadLensPreview(request: LensCall, id: string) {
-  const { page } = detailSchema.parse(await request({ action: 'page.show', id }))
+  const { page } = z
+    .object({ page: lensPage })
+    .parse(await request({ action: 'page.show', id, input: { excerptOnly: true } }))
   return page.body
     .slice(0, 1024)
     .replace(/^#+\s*/gm, '')
@@ -203,7 +218,8 @@ async function loadLensPreview(request: LensCall, id: string) {
     .replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, '$1')
 }
 
-export function useLensVersion(workspace: string) {
+export function useLensVersion(workspace: string, cancel: () => void) {
+  const cancelPending = useEffectEvent(cancel)
   const [version, refresh] = useReducer((n) => n + 1, 0)
   const [epoch, reset] = useReducer((n) => n + 1, 0)
   useEffect(
@@ -212,7 +228,11 @@ export function useLensVersion(workspace: string) {
         if (notice.workspace !== workspace || notice.domain !== 'knowledge') {
           return
         }
+        if (notice.chatKnowledge && !notice.revoked) {
+          return
+        }
         if (notice.revoked) {
+          cancelPending()
           reset()
         }
         refresh()

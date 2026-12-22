@@ -219,12 +219,12 @@ export function studyPlots(chart: Chart, node: HTMLElement) {
         }
       }
     },
-    setValues(rows: StudyValues, pending = false) {
+    setValues(rows: StudyValues, pending = false, changed = rows) {
       const old = values
       values = rows
       version++
       for (const id of attached.keys()) {
-        if (old[id] !== rows[id] || (rows[id] && !pending)) {
+        if (old[id] !== rows[id] || (changed[id] && !pending)) {
           chart.overrideIndicator({ name, id, calcParams: [version] })
         }
       }

@@ -1,3 +1,16 @@
+import { BoundedMap } from '../../../../../shared/collections/bounded-map'
+const measurements = new BoundedMap<string, number>({ maxEntries: 8192 })
+const truncations = new BoundedMap<string, string>({ maxEntries: 4096 })
+export function measureLabel(ctx: WorldCanvasContext, text: string) {
+  const key = `${ctx.font}\n${text}`
+  const width = measurements.get(key)
+  if (width !== undefined) {
+    return width
+  }
+  const measured = ctx.measureText(text).width
+  measurements.set(key, measured)
+  return measured
+}
 export type WorldCanvasContext = CanvasRenderingContext2D
 
 export function roundedRectPath(
@@ -33,7 +46,7 @@ export function drawInlinePill(
   fontFamily: string
 ): number {
   ctx.font = `500 10px ${fontFamily}`
-  const width = Math.ceil(ctx.measureText(label).width) + 10
+  const width = Math.ceil(measureLabel(ctx, label)) + 10
   const height = 16
   roundedRectPath(ctx, x, y, width, height, 8)
   ctx.fillStyle = fill
@@ -53,7 +66,12 @@ export function truncateCanvasText(
   text: string,
   maxWidth: number
 ): string {
-  if (ctx.measureText(text).width <= maxWidth) {
+  const key = `${ctx.font}\n${maxWidth}\n${text}`
+  const cached = truncations.get(key)
+  if (cached !== undefined) {
+    return cached
+  }
+  if (measureLabel(ctx, text) <= maxWidth) {
     return text
   }
   const chars = Array.from(text)
@@ -67,5 +85,7 @@ export function truncateCanvasText(
       high = mid - 1
     }
   }
-  return `${chars.slice(0, Math.max(1, low)).join('')}…`
+  const result = `${chars.slice(0, Math.max(1, low)).join('')}…`
+  truncations.set(key, result)
+  return result
 }

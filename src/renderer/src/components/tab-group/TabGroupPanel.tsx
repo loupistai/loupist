@@ -1,6 +1,8 @@
 import { PaneCard } from './panel/PaneCard'
 import { lazyWithRetry } from '@/app-shell/startup/lazy-with-retry'
-import { Suspense, useCallback, useMemo, useRef, useState } from 'react'
+import { useAppStoreEntry } from '@/store/use-app-store-keys'
+import { create } from 'zustand'
+import { Suspense, useLayoutEffect, useCallback, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../store/index'
 import type { AppState } from '../../store/types'
 import { TabGroupHeaderStrip } from './panel/TabGroupHeaderStrip'
@@ -39,6 +41,61 @@ import { isFocusKeepingPress } from '@/lib/overlay-interaction/focus-keeping-pre
 import { dispatchWorkspaceTabCommand } from '@/lib/workspace/tabs/workspace-tab-commands'
 
 const InvestmentPane = lazyWithRetry(() => import('../investment/InvestmentPane'))
+
+const useRecentInvestments = create<readonly string[]>(() => [])
+
+function InvestmentSlots({
+  worktreeId,
+  groupId,
+  active,
+  isFocused
+}: {
+  worktreeId: string
+  groupId: string
+  active: string | null
+  isFocused: boolean
+}) {
+  const recent = useRecentInvestments()
+  const tabs = useAppStoreEntry('unifiedTabsByWorktree', worktreeId)
+  useLayoutEffect(() => {
+    if (active) {
+      useRecentInvestments.setState(
+        (previous) => [active, ...previous.filter((id) => id !== active)].slice(0, 4),
+        true
+      )
+    }
+  }, [active])
+  return tabs
+    ?.filter(
+      (tab) =>
+        tab.contentType === 'investment' &&
+        tab.groupId === groupId &&
+        (tab.id === active || recent.includes(tab.id))
+    )
+    .map((tab) => {
+      const visible = tab.id === active
+      return (
+        <PaneCard
+          key={tab.id}
+          className="absolute inset-0"
+          surfaceClassName="bg-background"
+          style={visible ? undefined : { display: 'none' }}
+          inert={!visible}
+          active={visible && isFocused}
+        >
+          <Suspense fallback={null}>
+            <InvestmentPane
+              tabId={tab.id}
+              workspaceId={worktreeId}
+              entityId={tab.entityId}
+              visible={visible}
+              isFocused={visible && isFocused}
+            />
+          </Suspense>
+        </PaneCard>
+      )
+    })
+}
 
 const EMPTY_GROUPS: readonly TabGroup[] = []
 const EMPTY_UNIFIED_TABS: readonly Tab[] = []
@@ -301,23 +358,12 @@ export default function TabGroupPanel({
             data-active-content-type={activeTabContentType ?? undefined}
           />
         ) : null}
-        {isVisible && activeTabContentType === 'investment' && activeTabEntityId && (
-          <PaneCard
-            className="absolute inset-0"
-            surfaceClassName="bg-background"
-            active={isFocused}
-          >
-            <Suspense fallback={null}>
-              <InvestmentPane
-                key={activeTabId}
-                tabId={activeTabId ?? activeTabEntityId}
-                workspaceId={worktreeId}
-                entityId={activeTabEntityId}
-                isFocused={isFocused}
-              />
-            </Suspense>
-          </PaneCard>
-        )}
+        <InvestmentSlots
+          worktreeId={worktreeId}
+          groupId={groupId}
+          isFocused={isFocused}
+          active={isVisible && activeTabContentType === 'investment' ? activeTabId : null}
+        />
         {activeTabId &&
           activeTabEntityId &&
           activeTabContentType !== 'investment' &&

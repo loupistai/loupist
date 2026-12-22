@@ -1,3 +1,4 @@
+import { WorldPartial } from './WorldPartial'
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
@@ -210,6 +211,7 @@ export function WorldExplorer({
     )
   }
   const isTrulyEmpty =
+    !queries.errorMessage &&
     queries.rawPage !== null &&
     queries.rawPage.entityCount === 0 &&
     queries.rawPage.nodes.length === 0 &&
@@ -293,6 +295,7 @@ export function WorldExplorer({
           errorMessage={queries.errorMessage}
           onRetry={queries.refresh}
         />
+        <WorldPartial resolvedPage={resolvedPage} refresh={queries.refresh} />
         {noPath && resolvedPage.nodes.length > 0 && (
           <p
             role="status"
@@ -303,7 +306,7 @@ export function WorldExplorer({
         )}
 
         <div className="min-h-0 min-w-0 flex-1">
-          {resolvedPage.nodes.length === 0 && !pending ? (
+          {resolvedPage.nodes.length === 0 && !queries.errorMessage && !pending ? (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-xs">
               <p role="status" className="max-w-full font-medium text-foreground break-words">
                 {noPath ??
@@ -399,7 +402,7 @@ export function WorldExplorer({
           dispatch({ type: 'drillDownCommunity', communityId, label })
         }
         onCompareInLens={onCompareInLens}
-        onRefresh={queries.refresh}
+        onRefresh={queries.refreshAfterEdit}
       />
     </section>
   )

@@ -12,11 +12,13 @@ import type { ChartCoverage, ChartView } from '../../../../shared/chart'
 import { supportsStudy, type StudyInstance } from '../../../../shared/chart-compute'
 import type { ChartBar, ChartLayout, Drawing } from '../../../../shared/rpc-contract/chart-params'
 import { ChartDrawingToolbar, AgentDetails } from './ChartDrawingToolbar'
+import { useInvestmentVisible } from './investment-visibility'
 import { ChartSeriesClient } from './chart-series-client'
 import { chartMinHeight } from './chart-panes'
 import { mountChart } from './chart-engine'
 import { studyVisible, hasVisiblePlots } from './chart-studies'
 import type { StudyErrors } from './chart-compute.worker'
+import { Button } from '../ui/button'
 import { ChartStudyClient } from './chart-study-client'
 import {
   barChange,
@@ -102,7 +104,24 @@ export default function ChartCanvas({
   const reportPanes = useEffectEvent(onPanes)
   const reportValues = useEffectEvent(onValues)
 
+  const [ready, setReady] = useState(false)
   useLayoutEffect(() => {
+    const node = root.current!
+    const measure = () => {
+      if (node.clientWidth && node.clientHeight) {
+        setReady(true)
+        observer.disconnect()
+      }
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    measure()
+    return () => observer.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    if (!ready) {
+      return
+    }
     const viewport = mountChart(
       root.current!,
       (index) => reportHover(index),
@@ -116,8 +135,8 @@ export default function ChartCanvas({
       }
     )
     const client = new ChartStudyClient(
-      (rows, pending, errors) => {
-        viewport.setValues(rows, pending)
+      (rows, pending, errors, changed) => {
+        viewport.setValues(rows, pending, changed)
         reportValues(rows, errors)
       },
       () => setFailed(true)
@@ -130,7 +149,11 @@ export default function ChartCanvas({
       viewport.destroy()
       mounted.current = null
     }
-  }, [])
+  }, [ready])
+  const shown = useInvestmentVisible()
+  useLayoutEffect(() => {
+    mounted.current?.viewport.visible(shown)
+  }, [shown, ready])
   const preview =
     tool === 'select' && data.layoutRevision === selection?.layoutRevision ? selection : undefined
   const paint = useEffectEvent((frame: ChartView) => {
@@ -152,7 +175,10 @@ export default function ChartCanvas({
   }, [preview, tool, range, magnet, note, pinned, t])
 
   useLayoutEffect(() => {
-    const current = mounted.current!
+    const current = mounted.current
+    if (!current) {
+      return
+    }
     const show = (bars: ChartBar[]) => {
       const change = barChange(current.previous, data)
       current.viewport.update(data, change, layout, visible, bars)
@@ -169,7 +195,7 @@ export default function ChartCanvas({
       current.series.stop()
       show(data.bars)
     }
-  }, [data, layout, available, visible, pinned])
+  }, [data, layout, available, visible, pinned, ready])
 
   function point(event: PointerEvent<HTMLDivElement>) {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -287,10 +313,19 @@ export default function ChartCanvas({
             role="alert"
             className="absolute bottom-6 left-2 z-20 rounded-md bg-background px-2 py-1 text-xs text-destructive"
           >
-            {t(
-              'investment.chart.studyError',
-              'Could not calculate indicators. Reopen the chart to try again.'
-            )}
+            {t('investment.chart.studyError', 'Indicator values may be out of date.')}
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                setFailed(false)
+                const client = mounted.current?.client
+                client?.restart()
+                client?.update(data, 'reset', available, pinned)
+              }}
+            >
+              {t('common.retry', 'Retry')}
+            </Button>
           </p>
         )}
       </div>

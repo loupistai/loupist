@@ -1,3 +1,4 @@
+import { barCounts } from './chart-coverage'
 import type { BoundChart, ChartView, ChartNotice } from './chart'
 
 export function applyChartTail(
@@ -11,7 +12,7 @@ export function applyChartTail(
     state.cursor !== tail.baseCursor ||
     state.tf !== tail.tf ||
     state.revision !== tail.baseRevision ||
-    cursor !== state.cursor + 1 ||
+    (tail.coalesced ? cursor <= state.cursor : cursor !== state.cursor + 1) ||
     tail.from < 0 ||
     tail.from + tail.drop > state.bars.length
   ) {
@@ -31,12 +32,15 @@ export function applyChartTail(
   if (tail.first && bars.length) {
     bars[0] = tail.first
   }
+  barCounts(bars, state.bars)
   const prior = state.delta
   const previous = prior
     ? [{ from: prior.from, baseRevision: prior.baseRevision }, ...prior.previous.slice(0, 31)]
     : []
   const delta = tail.first || tail.drop ? undefined : { from, baseRevision, previous }
-  return { ...state, cursor, revision, bars, coverage, delta, feed }
+  const roll =
+    tail.first || tail.drop ? { from, drop: tail.drop, baseRevision, first: tail.first } : undefined
+  return { ...state, cursor, revision, bars, coverage, delta, roll, feed }
 }
 
 export function chartTailStart(previous: ChartView, next: ChartView) {

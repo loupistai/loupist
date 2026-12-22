@@ -1,3 +1,4 @@
+import { maxChartStudies } from '../../../../shared/rpc-contract/chart-params'
 import { memo, useRef, useState } from 'react'
 import { usesVolumeAxis } from './chart-panes'
 import { ChartStudyValues } from './ChartStudyValues'
@@ -247,7 +248,7 @@ export const ChartStudyLegends = memo(function ChartStudyLegends({
               </Tooltip>
               <DropdownMenuContent align="start">
                 <DropdownMenuItem
-                  disabled={totalStudies >= 24}
+                  disabled={totalStudies >= maxChartStudies}
                   onSelect={() => apply(duplicateStudy(study, layoutRevision))}
                 >
                   <CopyPlus />

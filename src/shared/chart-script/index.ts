@@ -64,6 +64,7 @@ export function createScriptKernel(source: string, params: Record<string, StudyV
       }
       valid = false
       retryTimestamp = undefined
+      graph.historySize = bars.length
       rows = []
       last = undefined
       for (const [index, bar] of bars.entries()) {

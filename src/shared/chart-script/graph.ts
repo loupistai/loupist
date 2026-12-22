@@ -22,8 +22,7 @@ export type Frame = {
 }
 
 type Node = { at: Position; cost: number; run: (frame: Frame) => void }
-const barFuel = 25_000
-const totalFuel = 2_000_000
+const barFuel = 50_000
 
 export function spend(frame: Frame, at: Position, cost = 1) {
   frame.fuel -= cost
@@ -81,25 +80,26 @@ export class Graph {
   private used = 0
   private block = this.nodes
   loop = 0
+  historySize = 0
   opsUsed = 0
 
   constructor(readonly params: Record<string, StudyValue>) {}
 
   enter(at: Position) {
-    if (++this.expansion > 2048) {
+    if (++this.expansion > 8192) {
       fail(at, 'LIMIT_EXCEEDED', 'Reduce the size of the study or the number of function calls.')
     }
   }
 
   reserve(at: Position, bytes: number) {
     this.scratch += bytes
-    if (!(this.scratch <= 8 * 1024 * 1024)) {
+    if (!(this.scratch <= 32 * 1024 * 1024)) {
       fail(at, 'LIMIT_EXCEEDED', 'Reduce window sizes or the number of series.')
     }
   }
 
   output(at: Position, columns: number) {
-    const extra = Math.max(0, this.columns + columns - 16)
+    const extra = Math.max(0, this.columns + columns - 32)
     this.columns += columns
     this.reserve(at, Math.min(extra, columns) * maxBars * 32)
   }
@@ -232,6 +232,7 @@ export class Graph {
 
   sample(bar: ChartBar, index: number, commit: boolean) {
     const sample = barSample(bar)
+    const totalFuel = Math.max(20_000_000, Math.max(this.historySize, index + 1) * 2500)
     const fuel = Math.min(totalFuel - this.used, barFuel)
     const frame: Frame = { sample, index, commit, fuel, row: {} }
     spend(frame, start, this.sources.size + this.saves.length)

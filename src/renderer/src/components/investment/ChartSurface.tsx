@@ -16,7 +16,7 @@ import { useChartImport } from './ChartImport'
 import type { InvestmentModel } from './investment-context'
 import { useStudyPanels } from './use-study-panels'
 import { useChart } from './use-chart'
-import { ChartTable, Legend } from './ChartPrices'
+import { ChartHints, ChartTable, Legend } from './ChartPrices'
 import { ChartEmptyState } from './ChartEmptyState'
 import { ChartStatusFooter } from './ChartStatusFooter'
 import { ChartCitation } from './ChartCitation'
@@ -40,7 +40,7 @@ export function ChartSurface({
   const { workspace, host } = model.scope
   const api = host === 'local' ? window.api?.assets : undefined
   const pinned = openCsvOnMount ? undefined : revision
-  const { state, program, deleted, error, setError, selector, run } = useChart(
+  const { state, program, deleted, stale, retry, error, setError, selector, run } = useChart(
     api,
     workspace,
     symbol,
@@ -134,6 +134,11 @@ export function ChartSurface({
     return (
       <div className="space-y-2 p-4">
         <p>{error || t('investment.chart.loading', 'Loading chart…')}</p>
+        {stale && (
+          <Button variant="outline" size="sm" onClick={retry}>
+            {t('common.retry', 'Retry')}
+          </Button>
+        )}
         {pinned && error && (
           <Button
             size="sm"
@@ -242,6 +247,11 @@ export function ChartSurface({
       {error && (
         <p role="alert" className="px-3 text-xs text-destructive">
           {error}
+          {stale && (
+            <Button variant="outline" size="sm" onClick={retry}>
+              {t('common.retry', 'Retry')}
+            </Button>
+          )}
         </p>
       )}
       <div className="flex flex-wrap items-center">
@@ -257,30 +267,7 @@ export function ChartSurface({
         )}
         <Legend data={data} readout={readout} />
       </div>
-      {scaleFallback && !table && (
-        <p className="px-3 text-xs text-muted-foreground">
-          {t(
-            'investment.chart.linearFallback',
-            'Using a linear scale because the series includes zero or negative prices.'
-          )}
-        </p>
-      )}
-      {!!bars.length && !table && !coverage.candles && (
-        <p className="px-3 py-1 text-xs text-muted-foreground">
-          {t(
-            'investment.chart.lineHint',
-            'Showing closing prices. Candles need open, high and low for every bar.'
-          )}
-        </p>
-      )}
-      {!!bars.length && !table && !coverage.volume && (
-        <p className="px-3 text-xs text-muted-foreground">
-          {t(
-            'investment.study.volumeMissing',
-            'Some bars lack volume. Indicators that use volume are hidden.'
-          )}
-        </p>
-      )}
+      {!table && <ChartHints scaleFallback={scaleFallback} coverage={coverage} bars={bars} />}
       {!bars.length ? (
         <p className="flex-1 p-4 text-xs text-muted-foreground">
           {t(
@@ -288,88 +275,92 @@ export function ChartSurface({
             'No prices yet. Ask your agent to load data for this chart.'
           )}
         </p>
-      ) : table ? (
-        <ChartTable data={data} choose={pinned ? undefined : select} />
       ) : (
-        <div className="flex min-h-72 min-w-0 flex-1 flex-col has-[aside]:min-h-112 @3xl:flex-row @3xl:has-[aside]:min-h-72">
-          <div className="flex min-h-56 min-w-0 flex-1">
-            {!pinned && (
-              <ChartTools
-                tool={tool}
-                setTool={setTool}
-                run={send}
-                magnet={magnet}
-                setMagnet={setMagnet}
-                layoutRevision={layoutRevision}
-                canUndo={state.canUndo}
-                canRedo={state.canRedo}
-                canClear={data.drawings.some((d) => d.author === 'user')}
-              />
-            )}
-            <Suspense
-              fallback={
-                <div className="p-3">{t('investment.chart.loading', 'Loading chart…')}</div>
-              }
-            >
-              <Canvas
+        <>
+          <div
+            style={table ? { display: 'none' } : undefined}
+            className="flex min-h-72 min-w-0 flex-1 flex-col has-[aside]:min-h-112 @3xl:flex-row @3xl:has-[aside]:min-h-72"
+          >
+            <div className="flex min-h-56 min-w-0 flex-1">
+              {!pinned && (
+                <ChartTools
+                  tool={tool}
+                  setTool={setTool}
+                  run={send}
+                  magnet={magnet}
+                  setMagnet={setMagnet}
+                  layoutRevision={layoutRevision}
+                  canUndo={state.canUndo}
+                  canRedo={state.canRedo}
+                  canClear={data.drawings.some((d) => d.author === 'user')}
+                />
+              )}
+              <Suspense
+                fallback={
+                  <div className="p-3">{t('investment.chart.loading', 'Loading chart…')}</div>
+                }
+              >
+                <Canvas
+                  data={data}
+                  coverage={coverage}
+                  pinned={!!pinned}
+                  layout={layout}
+                  gestures={gestures}
+                  drawing={drawing}
+                  hovered={hovered}
+                  magnet={magnet}
+                  onPanes={setPanes}
+                  panes={panes}
+                  edit={edit}
+                  onValues={readout.receive}
+                  tool={tool}
+                  note={note}
+                  range={selected ? [selected.from, selected.to] : undefined}
+                  hover={(i) => {
+                    if (i >= 0 || !dataWindow) {
+                      readout.hover(i)
+                    }
+                  }}
+                >
+                  <ChartStudyLegends
+                    tf={tf}
+                    studies={data.studies}
+                    totalStudies={fullView.studies.length}
+                    layoutRevision={layoutRevision}
+                    captured={!!data.studyValues}
+                    coverage={coverage}
+                    panes={panes}
+                    store={readout.store}
+                    maximized={maximized}
+                    pinned={!!pinned}
+                    layout={layout}
+                    changeLayout={changeLayout}
+                    onError={setError}
+                    run={send}
+                    edit={edit}
+                    editScript={editScript}
+                    inspect={inspect}
+                    cite={cite}
+                  />
+                </Canvas>
+              </Suspense>
+            </div>
+            {dataWindow && (
+              <ChartDataWindow
                 data={data}
                 coverage={coverage}
                 pinned={!!pinned}
-                layout={layout}
-                gestures={gestures}
-                drawing={drawing}
-                hovered={hovered}
-                magnet={magnet}
-                onPanes={setPanes}
-                panes={panes}
-                edit={edit}
-                onValues={readout.receive}
-                tool={tool}
-                note={note}
-                range={selected ? [selected.from, selected.to] : undefined}
-                hover={(i) => {
-                  if (i >= 0 || !dataWindow) {
-                    readout.hover(i)
-                  }
+                readout={readout}
+                cite={cite}
+                close={() => {
+                  setDataWindow(false)
+                  readout.hover(-1)
                 }}
-              >
-                <ChartStudyLegends
-                  tf={tf}
-                  studies={data.studies}
-                  totalStudies={fullView.studies.length}
-                  layoutRevision={layoutRevision}
-                  captured={!!data.studyValues}
-                  coverage={coverage}
-                  panes={panes}
-                  store={readout.store}
-                  maximized={maximized}
-                  pinned={!!pinned}
-                  layout={layout}
-                  changeLayout={changeLayout}
-                  onError={setError}
-                  run={send}
-                  edit={edit}
-                  editScript={editScript}
-                  inspect={inspect}
-                  cite={cite}
-                />
-              </Canvas>
-            </Suspense>
+              />
+            )}
           </div>
-          {dataWindow && (
-            <ChartDataWindow
-              data={data}
-              coverage={coverage}
-              pinned={!!pinned}
-              readout={readout}
-              cite={cite}
-              close={() => {
-                setDataWindow(false)
-                readout.hover(-1)
-              }}
-            />
-          )}
-        </div>
+          {table && <ChartTable data={data} choose={pinned ? undefined : select} />}
+        </>
       )}
       <ChartStatusFooter
         tool={tool}

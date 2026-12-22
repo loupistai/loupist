@@ -25,7 +25,7 @@ export type StoredChart = ChartState & {
   series?: Partial<Record<Timeframe, ChartSeries>>
 }
 
-const maxEdits = 100
+const maxEdits = 500
 
 function initialStack(drawings: Drawing[], author: Actor): Stack {
   const own = drawings.filter((d) => d.author === author).slice(-maxEdits)
@@ -129,7 +129,7 @@ export function editDrawings(state: StoredChart, command: Edit, author: Actor): 
     requireThat(!byId.has(drawing.id), 'Invalid drawing history')
     byId.set(drawing.id, drawing)
   }
-  requireThat(byId.size <= 256, 'Drawing limit reached')
+  requireThat(byId.size <= 2000, 'Drawing limit reached')
   const inverse = { drop: change.put.map((d) => d.id), put: removed }
   const history = { ...prior }
   history[author] =

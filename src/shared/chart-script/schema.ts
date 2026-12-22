@@ -3,7 +3,7 @@ import { plotStyles, studyColors } from '../chart-compute/model'
 import type { ChartBarSchema, StudyPatchSchema } from '../rpc-contract/chart-params'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 
-export const scriptSourceBytes = 32 * 1024
+export const scriptSourceBytes = 128 * 1024
 const source = lazyZodSchema(() =>
   z
     .string()
@@ -14,7 +14,7 @@ const source = lazyZodSchema(() =>
       (text) =>
         text.length <= scriptSourceBytes &&
         new TextEncoder().encode(text).length <= scriptSourceBytes,
-      'Chart Script is limited to 32 KiB'
+      'Chart Script is limited to 128 KiB'
     )
 )
 export const scriptSlugPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
@@ -88,8 +88,8 @@ export const ScriptOriginSchema = lazyZodSchema(() => {
       shortTitle: text.optional(),
       precision: z.int().min(0).max(12).optional(),
       overlay: z.boolean(),
-      inputs: z.array(input).max(32),
-      plots: z.array(plot).max(16)
+      inputs: z.array(input).max(64),
+      plots: z.array(plot).max(32)
     })
   })
 })
@@ -136,9 +136,9 @@ export function scriptCommands(bar: typeof ChartBarSchema, patch: typeof StudyPa
     z.strictObject({
       action: z.literal('script-test'),
       ...read,
-      bars: z.array(bar).min(1).max(10000).optional(),
-      updates: z.array(bar).max(256).optional(),
-      expected: z.record(chartField, z.array(z.number().nullable()).max(10000)).optional(),
+      bars: z.array(bar).min(1).max(100_000).optional(),
+      updates: z.array(bar).max(4096).optional(),
+      expected: z.record(chartField, z.array(z.number().nullable()).max(100_000)).optional(),
       tolerance: z.number().nonnegative().optional()
     }),
     z.strictObject({ action: z.literal('script-preview'), ...read }),

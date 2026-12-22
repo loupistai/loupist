@@ -36537,7 +36537,7 @@
       "utc": "UTC",
       "local": "Os gráficos exigem um espaço de trabalho local de projeto ou pasta.",
       "loading": "Carregando gráfico…",
-      "large": "O arquivo ultrapassa 2 MiB.",
+      "large": "O arquivo ultrapassa 32 MiB.",
       "keys": "Gráfico. Use Shift e as setas para selecionar barras.",
       "openCsv": "Abrir CSV",
       "prices": "Preços",
@@ -36568,7 +36568,7 @@
       "chat": "Abra um chat do espaço de trabalho para anexar este intervalo",
       "copy": "Copiar citação e pergunta",
       "unavailable": "O chat não está mais disponível.",
-      "expected": "São esperadas de 1 a 10.000 linhas diárias com data e preço de fechamento.",
+      "expected": "São esperadas de 1 a 100.000 linhas diárias com data e preço de fechamento.",
       "badFile": "Dados diários em CSV ou JSON inválidos.",
       "paneTitle": "{{symbol}} · Gráfico",
       "status": {
@@ -36622,7 +36622,7 @@
       "limit": "O limite de desenhos foi atingido. Remova um desenho e tente de novo.",
       "selectAgain": "O gráfico mudou. Selecione as barras novamente.",
       "updateFailed": "Não foi possível atualizar o gráfico. Tente de novo.",
-      "studyError": "Não foi possível calcular os indicadores. Reabra o gráfico para tentar novamente.",
+      "studyError": "Os valores dos indicadores podem estar desatualizados.",
       "compareUnavailable": "Os preços mais recentes estão indisponíveis para este intervalo.",
       "compareHistory": "O histórico de preços agora começa em {{date}}. Preços anteriores podem afetar os valores dos indicadores.",
       "seriesFailed": "Heikin Ashi não está disponível. Escolha outro tipo de gráfico.",
@@ -36975,6 +36975,8 @@
       "importAlertsOff": "Alertas indisponíveis"
     },
     "worldCanvas": {
+      "omitted": "{{count}} links omitidos. Refine a busca para ver mais.",
+      "partial": "Alguns links estão ocultos. Refine a busca para ver mais.",
       "legacyPrivate": "Privado · oculto nos chats",
       "citedSource": "Fonte citada",
       "shareFact": "Compartilhar com os chats do projeto",
@@ -37336,7 +37338,7 @@
     "watchInvalidQuery": "Digite até 256 caracteres sem caracteres de controle ou de formatação invisíveis.",
     "script": {
       "changed": "Este script mudou ou foi excluído. Procure a versão mais recente em Meus scripts ou salve uma cópia com outro nome.",
-      "chartLimit": "Um gráfico aceita até 8 scripts e 48 saídas de scripts.",
+      "chartLimit": "Um gráfico aceita até 24 scripts e 128 saídas de scripts.",
       "confirm": "Remover este script de Meus scripts? Você poderá recuperá-lo no histórico recente de scripts. Gráficos, modelos e citações mantêm as próprias cópias.",
       "delete": "Excluir {{name}}",
       "drawer": {
@@ -37433,7 +37435,7 @@
       "noTemplates": "Salve os indicadores deste gráfico como modelo.",
       "noResults": "Nenhuma correspondência",
       "saveTemplate": "Salvar modelo",
-      "limit": "Remova um indicador antes de adicionar outro. Este gráfico tem 24 indicadores.",
+      "limit": "Remova um indicador antes de adicionar outro. Este gráfico tem 64 indicadores.",
       "integerRange": "{{label}} deve ser um número inteiro de {{min}} a {{max}}.",
       "range": "{{label}} deve estar entre {{min}} e {{max}}.",
       "fastSlow": "O período rápido deve ser menor que o lento.",
@@ -37684,6 +37686,8 @@
       "signalIncomplete": "Não foi possível verificar os sinais até as {{time}}."
     },
     "wiki": {
+      "bindingUnavailable": "Os links do World estão indisponíveis. Você pode continuar lendo esta página.",
+      "partial": "Não foi possível atualizar alguns detalhes da página.",
       "alert": "Uma verificação do Lens requer atenção.",
       "local": "Abra este projeto no host local para usar o Lens.",
       "entity": "Entidade",

@@ -15,13 +15,14 @@ import {
   studyVisible,
   createStudy,
   normalizeStudies,
-  savedStudies,
+  savedStudies as validateBatch,
   patchStudy,
   studySpec,
   type StudyInstance
 } from '../../shared/chart-compute'
 import {
   ChartLayoutSchema,
+  maxChartStudies,
   type ChartCommand,
   type ChartLayout
 } from '../../shared/rpc-contract/chart-params'
@@ -82,6 +83,16 @@ export function paneLayout(input: ChartLayout, studies: StudyInstance[]): ChartL
     'Invalid pane'
   )
   return mapped
+}
+
+function savedStudies(studies: StudyInstance[]) {
+  requireThat(Array.isArray(studies) && studies.length <= maxChartStudies, 'Invalid chart layout')
+  const result: StudyInstance[] = []
+  for (let i = 0; i < studies.length; i += 24) {
+    result.push(...validateBatch(studies.slice(i, i + 24)))
+  }
+  requireThat(new Set(result.map((s) => s.id)).size === result.length, 'Invalid chart layout')
+  return result
 }
 
 export function normalizeLayout<T extends ChartView>(view: T): T {
@@ -221,7 +232,7 @@ export function editStudies(
       return { ...state, studies: applied, layout }
     }
   }
-  requireThat(studies.length <= 24, 'Study limit reached')
+  requireThat(studies.length <= maxChartStudies, 'Study limit reached')
   return { ...state, studies, layout: state.layout && remapLayout(state.layout, studies) }
 }
 
@@ -235,7 +246,7 @@ export function readTemplates(db: Database, scope: string): Templates {
   }
   requireThat(row.body instanceof Uint8Array, 'Invalid chart layout')
   const data: ChartTemplate[] = JSON.parse(Buffer.from(row.body).toString())
-  requireThat(Array.isArray(data) && data.length <= 32, 'Invalid chart layout')
+  requireThat(Array.isArray(data) && data.length <= 256, 'Invalid chart layout')
   const templates = data.map(({ name, author, studies, layout }) => {
     requireThat(
       typeof name === 'string' && name.length <= 64 && (author === 'agent' || author === 'user'),
@@ -259,7 +270,7 @@ export function writeTemplates(
   const index = templates.findIndex((t) => t.name === c.name)
   if (c.action === 'template-save') {
     requireThat(index === -1, 'Template already exists')
-    requireThat(templates.length < 32, 'Template limit reached')
+    requireThat(templates.length < 256, 'Template limit reached')
     templates.push({
       name: c.name,
       author,

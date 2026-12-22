@@ -83,9 +83,9 @@ const PageLink = RichMarkdownLink.extend({
 export function lensMarkdownOptions(
   source: string,
   citation = LensCitation,
-  wikiLink?: NodeViewRenderer
+  wikiLink?: NodeViewRenderer,
+  codec = createRichMarkdownEditorCodec()
 ) {
-  const codec = createRichMarkdownEditorCodec()
   // Keep two numeric ranges in one paragraph from pairing as a GFM deletion.
   codec.marked.use({
     extensions: [
@@ -148,4 +148,13 @@ export function canEditLensMarkdown(source: string, canonical = serializeLensMar
   const meaningful = (text: string) =>
     text.replace(/(\|[ \t]*:?)---+(?=:?[ \t]*\|)/g, '$1---').replace(/\s/g, '')
   return meaningful(source) === meaningful(canonical)
+}
+
+export function refreshWikiLinks(editor: Editor, isResolved: (target: string) => boolean) {
+  const links = editor.storage.markdownDocLink
+  if (links) {
+    links.atomic = true
+    links.isResolved = isResolved
+    editor.view.dispatch(editor.state.tr.setMeta('docLinksUpdated', true))
+  }
 }

@@ -1,8 +1,10 @@
+import type { SpatialGrid } from './world-spatial'
 import type { WorldNode } from '../../../../../shared/loupist/world-query'
 import {
   drawInlinePill,
   roundedRectPath,
   truncateCanvasText,
+  measureLabel,
   type WorldCanvasContext
 } from './world-canvas-primitives'
 import type { WorldCanvasDrawInput } from './world-canvas-renderer'
@@ -15,14 +17,16 @@ import {
 
 export type LabelBounds = { x: number; y: number; w: number; h: number }
 
-export function collides(rect: LabelBounds, placed: LabelBounds[]): boolean {
-  return placed.some(
-    (box) =>
-      rect.x < box.x + box.w + 3 &&
-      rect.x + rect.w + 3 > box.x &&
-      rect.y < box.y + box.h + 3 &&
-      rect.y + rect.h + 3 > box.y
-  )
+export function collides(rect: LabelBounds, placed: SpatialGrid<LabelBounds>): boolean {
+  return placed
+    .query({ x: rect.x - 3, y: rect.y - 3, w: rect.w + 6, h: rect.h + 6 })
+    .some(
+      (box) =>
+        rect.x < box.x + box.w + 3 &&
+        rect.x + rect.w + 3 > box.x &&
+        rect.y < box.y + box.h + 3 &&
+        rect.y + rect.h + 3 > box.y
+    )
 }
 
 export function drawWorldNodeCard(
@@ -32,7 +36,7 @@ export function drawWorldNodeCard(
   size: WorldCardSize,
   input: WorldCanvasDrawInput,
   dimmed: boolean,
-  placed: LabelBounds[]
+  placed: SpatialGrid<LabelBounds>
 ): void {
   const { theme, camera } = input
   const r = nodeOrbRadius(size)
@@ -134,7 +138,7 @@ export function drawWorldNodeCard(
   ctx.scale(scale, scale)
   ctx.font = `${strong ? 600 : 500} ${strong ? 14 : compact ? 12 : 13}px ${theme.fontSans}`
   const text = truncateCanvasText(ctx, title, labelWidth) + compactCount
-  const w = Math.ceil(ctx.measureText(text).width) + 12
+  const w = Math.ceil(measureLabel(ctx, text)) + 12
   const h = compact ? 20 : 22
   const gap = r * camera.zoom + (compact ? 4 : 8)
   const { x: sx, y: sy } = worldToScreen(pos.x, pos.y, camera, input.width, input.height)
@@ -146,7 +150,7 @@ export function drawWorldNodeCard(
       if (collides(rect, placed) && !(active && y === candidates.at(-1))) {
         continue
       }
-      placed.push(rect)
+      placed.add(rect, rect)
       roundedRectPath(ctx, x, y, w, h, 5)
       ctx.fillStyle = active ? theme.card : theme.labelBackdrop
       ctx.fill()

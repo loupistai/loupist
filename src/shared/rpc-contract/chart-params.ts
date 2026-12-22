@@ -2,14 +2,28 @@ import { z } from 'zod'
 import { averageTypes, builtinStudies } from '../chart-compute/model'
 import { chartField, chartStyle, scriptCommands } from '../chart-script/schema'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
-import { ChartLayoutSchema, drawingFields, shapes, validDrawingSteps } from './chart-view-params'
+import {
+  ChartLayoutSchema as baseLayout,
+  drawingFields,
+  shapes,
+  validDrawingSteps
+} from './chart-view-params'
 
 export const intervals = ['1m', '5m', '15m', '1H', '4H', '1D', '1W', '1M'] as const
 export const studies = ['MA', 'EMA', 'BOLL', 'VOL', 'MACD', 'RSI', 'KDJ'] as const
-export { ChartLayoutSchema, shapes, validDrawingSteps }
+export { shapes, validDrawingSteps }
+export const maxChartStudies = 64
+export const ChartLayoutSchema = lazyZodSchema(() =>
+  baseLayout.extend({
+    panes: z
+      .array(baseLayout.shape.panes.unwrap().element)
+      .max(maxChartStudies + 1)
+      .optional()
+  })
+)
 export { drawingSteps } from './chart-view-params'
 
-export const maxBars = 10000
+export const maxBars = 100_000
 export const ChartBarSchema = lazyZodSchema(() =>
   z
     .strictObject({
@@ -220,7 +234,7 @@ export const ChartParams = lazyZodSchema(() => {
         synthetic: z.boolean().optional(),
         expectedCursor: z.int().nonnegative().optional(),
         replace: z.literal(true).optional(),
-        events: z.array(event).max(128).optional()
+        events: z.array(event).max(2000).optional()
       }),
       z.strictObject({
         action: z.literal('stream'),
@@ -228,7 +242,7 @@ export const ChartParams = lazyZodSchema(() => {
         tf: interval.optional(),
         seq: z.int().positive(),
         streamId: label,
-        frames: z.array(frame).min(1).max(256)
+        frames: z.array(frame).min(1).max(4096)
       })
     ])
   })

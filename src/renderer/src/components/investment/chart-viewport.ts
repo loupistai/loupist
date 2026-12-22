@@ -37,6 +37,7 @@ export type ChartMarks = {
   range?: [number, number]
 }
 export type ChartViewportAdapter = {
+  visible: (value: boolean) => void
   update: (
     view: ChartView,
     change: BarChange,
@@ -44,15 +45,23 @@ export type ChartViewportAdapter = {
     studies: StudyInstance[],
     display: ChartBar[]
   ) => void
-  setValues: (values: StudyValues, pending?: boolean) => void
+  setValues: (values: StudyValues, pending?: boolean, changed?: StudyValues) => void
   paint: (marks: ChartMarks) => void
   timestamp: (x: number, y: number) => number | undefined
   destroy: () => void
 }
 
-export function studyKey({ origin, params, styles }: StudyInstance, includeStyles = false) {
+const keys = new WeakMap<StudyInstance, string[]>()
+export function studyKey(study: StudyInstance, includeStyles = false) {
+  const values = keys.get(study) ?? []
+  const index = Number(includeStyles)
+  if (values[index]) {
+    return values[index]
+  }
+  const { origin, params, styles } = study
+  keys.set(study, values)
   const formula = origin.kind === 'script' ? origin.versionHash : origin
-  return JSON.stringify([formula, params, includeStyles ? styles : null])
+  return (values[index] = JSON.stringify([formula, params, includeStyles ? styles : null]))
 }
 
 export function barChange(previous: ChartView | undefined, next: ChartView): BarChange {

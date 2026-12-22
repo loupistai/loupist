@@ -1,5 +1,5 @@
 // @protected-copy scope=file
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import 'katex/dist/katex.min.css'
 import '@/assets/rich-markdown-editor.css'
 import { EditorContent, ReactNodeViewRenderer, useEditor, type Editor } from '@tiptap/react'
@@ -17,7 +17,11 @@ import {
   commitRow,
   syncDocLinkMenu
 } from '../editor/rich-markdown/doc-links/rich-markdown-commands'
-import { commitRichMarkdownSerialization } from '../editor/rich-markdown/document/rich-markdown-serialization-commit'
+import { useRichMarkdownPendingSerialization } from '../editor/rich-markdown/document/useRichMarkdownPendingSerialization'
+import { createRichMarkdownEditorCodec } from '../editor/rich-markdown/document/rich-markdown-source-transport'
+import { encodeRawMarkdownHtmlForRichEditor } from '../editor/rich-markdown/raw-source/raw-markdown-html'
+import { captureViewEditGeneration } from '../editor/save/flush/editor-stale-view-edit'
+import { useInvestmentVisible } from './investment-visibility'
 import { groupCitedSources, lensLinkResolver, type LensLibraryPage } from './lens-api'
 import {
   citationChip,
@@ -29,9 +33,12 @@ import { LensWikiLink, WikiLinks } from './LensWikiLink'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Textarea } from '../ui/textarea'
-import { lensMarkdownMode, lensMarkdownOptions, serializeLensMarkdown } from './lens-markdown'
+import { LensMarkdownBoundary } from './LensMarkdownBoundary'
+import { refreshWikiLinks, canEditLensMarkdown, lensMarkdownOptions } from './lens-markdown'
 
 type LensPageEditorProps = {
+  cancelRef?: React.RefObject<(() => void) | null>
+  flushRef?: React.RefObject<(() => void) | null>
   body: string
   readOnly: boolean
   pages: LensLibraryPage[]
@@ -39,37 +46,6 @@ type LensPageEditorProps = {
   onChange: (body: string) => void
   onCitation: (id: string) => void
   onLink: (url: string) => void
-}
-
-export function scrollToLensHeading(article: HTMLElement | null, index: number) {
-  if (!article) {
-    return
-  }
-  const source = article.querySelector<HTMLTextAreaElement>('textarea[data-lens-markdown]')
-  if (!source) {
-    article
-      .querySelectorAll('.rich-markdown-editor > :is(h1,h2,h3,h4,h5,h6)')
-      [index]?.scrollIntoView({ block: 'start' })
-    return
-  }
-  let offset = 0
-  for (const section of split(source.value)) {
-    if (section.depth && index-- === 0) {
-      source.focus()
-      source.setSelectionRange(offset, offset + section.text.split('\n', 1)[0].length)
-      return
-    }
-    offset += section.text.length
-  }
-}
-
-function refreshWikiLinks(editor: Editor, isResolved: (target: string) => boolean) {
-  const links = editor.storage.markdownDocLink
-  if (links) {
-    links.atomic = true
-    links.isResolved = isResolved
-    editor.view.dispatch(editor.state.tr.setMeta('docLinksUpdated', true))
-  }
 }
 
 function LensRichMarkdownEditor({
@@ -80,8 +56,14 @@ function LensRichMarkdownEditor({
   onChange,
   onCitation,
   onLink,
-  showSource
-}: LensPageEditorProps & { showSource: () => void }) {
+  showSource,
+  cancelRef,
+  flushRef,
+  setMode
+}: LensPageEditorProps & {
+  showSource: () => void
+  setMode: (mode: 'preview' | 'rich' | 'source') => void
+}) {
   const t = useTranslate()
   const root = useRef<HTMLDivElement>(null)
   const badge = useRef<HTMLSpanElement>(null)
@@ -91,17 +73,79 @@ function LensRichMarkdownEditor({
     [body, citations, onCitation]
   )
   const sourcesByIdRef = useRef(sources.byId)
+  const sectionsRef = useRef(ownedSections)
+  const [codec] = useState(() => createRichMarkdownEditorCodec())
   const [options] = useState(() =>
     lensMarkdownOptions(
       body,
       citationChip,
-      ReactNodeViewRenderer(LensWikiLink, { stopEvent: () => false })
+      ReactNodeViewRenderer(LensWikiLink, { stopEvent: () => false }),
+      codec
     )
   )
   const originalSourceRef = useRef(body)
   const baseCanonicalRef = useRef('')
   const lastCommittedMarkdownRef = useRef(body)
   const active = useRef<Editor | null>(null)
+  const fileId = useId()
+  const visible = useInvestmentVisible()
+  const onContentChangeRef = useRef(onChange)
+  const reconcileRoundTripRef = useRef((markdown: string) => {
+    const editor = active.current
+    if (!editor?.markdown) {
+      return null
+    }
+    const json = editor.markdown.parse(encodeRawMarkdownHtmlForRichEditor(markdown, codec))
+    const doc = editor.schema.nodeFromJSON(json)
+    doc.check()
+    return editor.markdown.serialize(doc.toJSON())
+  })
+  const {
+    serializeTimerRef,
+    pendingEditGenerationRef,
+    flushPendingSerialization,
+    flushOnFocusLeave
+  } = useRichMarkdownPendingSerialization({
+    fileId,
+    editorRef: active,
+    originalSourceRef,
+    baseCanonicalRef,
+    lastCommittedMarkdownRef,
+    onContentChangeRef,
+    reconcileRoundTripRef
+  })
+  useLayoutEffect(() => {
+    onContentChangeRef.current = onChange
+  }, [onChange])
+  useLayoutEffect(() => {
+    if (cancelRef) {
+      cancelRef.current = () => {
+        if (serializeTimerRef.current !== null) {
+          window.clearTimeout(serializeTimerRef.current)
+          serializeTimerRef.current = null
+          pendingEditGenerationRef.current = null
+        }
+      }
+    }
+    if (flushRef) {
+      flushRef.current = flushPendingSerialization
+    }
+    window.addEventListener('beforeunload', flushPendingSerialization)
+    return () => {
+      window.removeEventListener('beforeunload', flushPendingSerialization)
+      if (cancelRef) {
+        cancelRef.current = null
+      }
+      if (flushRef) {
+        flushRef.current = null
+      }
+    }
+  }, [flushPendingSerialization, flushRef, cancelRef, serializeTimerRef, pendingEditGenerationRef])
+  useLayoutEffect(() => {
+    if (!visible) {
+      flushPendingSerialization()
+    }
+  }, [visible, flushPendingSerialization])
   const markdownDocuments = useMemo(
     () =>
       pages.flatMap((page) =>
@@ -140,7 +184,7 @@ function LensRichMarkdownEditor({
         spellcheck: 'false'
       },
       decorations: ({ doc }) => {
-        const notes = noteBadges(doc, badge.current, ownedSections)
+        const notes = noteBadges(doc, badge.current, sectionsRef.current)
         const hidden = duplicateCitationDecorations(doc, sourcesByIdRef.current)
         return hidden.length ? notes.add(doc, hidden) : notes
       },
@@ -212,15 +256,12 @@ function LensRichMarkdownEditor({
         return
       }
       syncDocLinkMenu(next, root.current, menu.setDocLinkMenu)
-      const previous = lastCommittedMarkdownRef.current
-      const result = commitRichMarkdownSerialization(
-        next,
-        { originalSourceRef, baseCanonicalRef, lastCommittedMarkdownRef },
-        serializeLensMarkdown
-      )
-      if (result.didSerialize && result.markdown !== previous) {
-        onChange(result.markdown)
+      if (serializeTimerRef.current !== null) {
+        window.clearTimeout(serializeTimerRef.current)
+      } else {
+        pendingEditGenerationRef.current = captureViewEditGeneration(fileId)
       }
+      serializeTimerRef.current = window.setTimeout(flushPendingSerialization, 300)
     }
   })
   useLayoutEffect(() => {
@@ -228,17 +269,25 @@ function LensRichMarkdownEditor({
       return
     }
     active.current = editor
-    baseCanonicalRef.current = editor.getMarkdown()
+    try {
+      editor.state.doc.check()
+      const canonical = editor.getMarkdown()
+      baseCanonicalRef.current = canonical
+      setMode(canEditLensMarkdown(originalSourceRef.current, canonical) ? 'rich' : 'preview')
+    } catch {
+      setMode('source')
+    }
     return () => {
       active.current = null
     }
-  }, [editor])
+  }, [editor, setMode])
   useLayoutEffect(() => {
+    sectionsRef.current = ownedSections
     sourcesByIdRef.current = sources.byId
     if (editor) {
       editor.view.dispatch(editor.state.tr.setMeta('citationsUpdated', true))
     }
-  }, [editor, sources.byId])
+  }, [editor, sources.byId, ownedSections])
   useLayoutEffect(() => {
     if (editor) {
       refreshWikiLinks(editor, (target) => !!links.resolve(target))
@@ -248,7 +297,15 @@ function LensRichMarkdownEditor({
     editor?.setEditable(!readOnly, false)
   }, [editor, readOnly])
   return (
-    <div ref={root} className="group/editor min-w-0 [&_[data-doc-link-target]]:cursor-pointer">
+    <div
+      ref={root}
+      onBlur={flushOnFocusLeave}
+      onCompositionEnd={() => {
+        flushPendingSerialization()
+        queueMicrotask(flushPendingSerialization)
+      }}
+      className="group/editor min-w-0 [&_[data-doc-link-target]]:cursor-pointer"
+    >
       <div hidden>
         <Badge ref={badge} variant="compactMuted" className="ml-2 select-none align-middle">
           <Lock />
@@ -281,8 +338,11 @@ function LensRichMarkdownEditor({
 
 export function LensPageEditor(props: LensPageEditorProps) {
   const t = useTranslate()
-  const [mode, setMode] = useState(() => lensMarkdownMode(props.body))
-  const showSource = () => setMode('source')
+  const [mode, setMode] = useState<'rich' | 'preview' | 'source' | 'checking'>('checking')
+  const showSource = () => {
+    props.flushRef?.current?.()
+    setMode('source')
+  }
   if (mode !== 'source') {
     return (
       <>
@@ -294,11 +354,14 @@ export function LensPageEditor(props: LensPageEditorProps) {
             </Button>
           </div>
         )}
-        <LensRichMarkdownEditor
-          {...props}
-          readOnly={props.readOnly || mode === 'preview'}
-          showSource={showSource}
-        />
+        <LensMarkdownBoundary onFailure={showSource}>
+          <LensRichMarkdownEditor
+            {...props}
+            readOnly={props.readOnly || mode !== 'rich'}
+            setMode={setMode}
+            showSource={showSource}
+          />
+        </LensMarkdownBoundary>
       </>
     )
   }
@@ -310,17 +373,7 @@ export function LensPageEditor(props: LensPageEditorProps) {
           variant="ghost"
           size="xs"
           onClick={() => {
-            const next = lensMarkdownMode(props.body)
-            if (next === 'source') {
-              toast.warning(
-                t(
-                  'investment.lens.keepMarkdown',
-                  'Use Markdown to keep all formatting on this page.'
-                )
-              )
-            } else {
-              setMode(next)
-            }
+            setMode('checking')
           }}
         >
           {t('investment.lens.richText', 'Rich text')}

@@ -109,8 +109,8 @@ export class Outputs {
     if (!signature) {
       fail(at, 'TYPE_ERROR', 'Expected a visual output or signal.')
     }
-    if (plots.length >= 16) {
-      fail(at, 'LIMIT_EXCEEDED', 'Use at most 16 outputs.')
+    if (plots.length >= 32) {
+      fail(at, 'LIMIT_EXCEEDED', 'Use at most 32 outputs.')
     }
     const [kind, order] = signature
     const args = new Arguments(call, order, ['key'])

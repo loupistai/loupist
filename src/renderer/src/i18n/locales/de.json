@@ -35896,7 +35896,7 @@
       "utc": "UTC",
       "local": "Für Charts ist ein lokales Projekt oder ein lokaler Ordner als Arbeitsbereich erforderlich.",
       "loading": "Chart wird geladen…",
-      "large": "Datei ist größer als 2 MiB.",
+      "large": "Datei ist größer als 32 MiB.",
       "keys": "Chart. Mit Umschalt- und Pfeiltasten wählst du Balken aus.",
       "openCsv": "CSV öffnen",
       "prices": "Kurse",
@@ -35927,7 +35927,7 @@
       "chat": "Öffne einen Chat im Arbeitsbereich, um diesen Bereich anzuhängen",
       "copy": "Quellenverweis und Frage kopieren",
       "unavailable": "Der Chat ist nicht mehr verfügbar.",
-      "expected": "Erwartet werden 1 bis 10.000 Tagesdatensätze mit Datum und Schlusskurs.",
+      "expected": "Erwartet werden 1 bis 100.000 Tagesdatensätze mit Datum und Schlusskurs.",
       "badFile": "Ungültige Tagesdaten im CSV- oder JSON-Format.",
       "paneTitle": "{{symbol}} · Chart",
       "status": {
@@ -35981,7 +35981,7 @@
       "limit": "Maximale Anzahl an Zeichnungen erreicht. Entferne eine Zeichnung und versuche es erneut.",
       "selectAgain": "Der Chart hat sich geändert. Wähle die Balken erneut aus.",
       "updateFailed": "Chart konnte nicht aktualisiert werden. Versuche es erneut.",
-      "studyError": "Indikatoren konnten nicht berechnet werden. Öffne den Chart erneut.",
+      "studyError": "Die Indikatorwerte sind möglicherweise veraltet.",
       "compareUnavailable": "Für dieses Intervall sind keine aktuellen Kurse verfügbar.",
       "compareHistory": "Der Kursverlauf beginnt jetzt am {{date}}. Frühere Kurse können die Indikatorwerte beeinflussen.",
       "seriesFailed": "Heikin Ashi ist nicht verfügbar. Wähle einen anderen Charttyp.",
@@ -36334,6 +36334,8 @@
       "importAlertsOff": "Benachrichtigungen nicht verfügbar"
     },
     "worldCanvas": {
+      "omitted": "{{count}} Verknüpfungen ausgelassen. Grenzen Sie die Suche ein, um mehr zu sehen.",
+      "partial": "Einige Verknüpfungen sind ausgeblendet. Grenzen Sie die Suche ein, um mehr zu sehen.",
       "legacyPrivate": "Privat · für Chats verborgen",
       "citedSource": "Quelle angegeben",
       "shareFact": "Mit Projektchats teilen",
@@ -36695,7 +36697,7 @@
     "watchInvalidQuery": "Gib höchstens 256 Zeichen ohne Steuerzeichen oder unsichtbare Formatierungszeichen ein.",
     "script": {
       "changed": "Dieses Skript wurde geändert oder gelöscht. Prüfe die aktuelle Version unter „Meine Skripte“ oder speichere eine Kopie unter einem neuen Namen.",
-      "chartLimit": "Ein Chart kann bis zu 8 Skripte und 48 Skriptausgaben enthalten.",
+      "chartLimit": "Ein Chart kann bis zu 24 Skripte und 128 Skriptausgaben enthalten.",
       "confirm": "Dieses Skript aus „Meine Skripte“ entfernen? Du kannst es über den jüngsten Skriptverlauf wiederherstellen. Charts, Vorlagen und Quellenverweise behalten ihre Kopien.",
       "delete": "{{name}} löschen",
       "drawer": {
@@ -36792,7 +36794,7 @@
       "noTemplates": "Speichere die Indikatoren dieses Charts als Vorlage.",
       "noResults": "Keine Treffer",
       "saveTemplate": "Vorlage speichern",
-      "limit": "Dieser Chart enthält 24 Indikatoren. Entferne einen, bevor du einen weiteren hinzufügst.",
+      "limit": "Dieser Chart enthält 64 Indikatoren. Entferne einen, bevor du einen weiteren hinzufügst.",
       "integerRange": "{{label}} muss eine ganze Zahl zwischen {{min}} und {{max}} sein.",
       "range": "{{label}} muss zwischen {{min}} und {{max}} liegen.",
       "fastSlow": "Die schnelle Periode muss kürzer als die langsame sein.",
@@ -37043,6 +37045,8 @@
       "signalIncomplete": "Signale bis {{time}} konnten nicht bestätigt werden."
     },
     "wiki": {
+      "bindingUnavailable": "World-Verknüpfungen sind nicht verfügbar. Sie können diese Seite weiterlesen.",
+      "partial": "Einige Seitendetails konnten nicht aktualisiert werden.",
       "alert": "Eine Lens-Prüfung erfordert deine Aufmerksamkeit.",
       "local": "Öffne dieses Projekt auf seinem lokalen Host, um Lens zu verwenden.",
       "entity": "Entität",

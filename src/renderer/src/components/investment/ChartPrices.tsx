@@ -1,3 +1,5 @@
+import { useRef } from 'react'
+import { useWindowedVirtualizer } from '@/lib/list-interaction/use-windowed-command-virtualizer'
 import { useStore } from 'zustand'
 import type { ChartReadout } from './chart-studies'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
@@ -15,8 +17,19 @@ export function ChartTable({
 }) {
   const t = useTranslate()
   const headings = chartFieldLabels(t)
+  const scroll = useRef<HTMLDivElement>(null)
+  const {
+    virtualizer: list,
+    virtualItems: items,
+    totalSize
+  } = useWindowedVirtualizer<HTMLTableRowElement>({
+    count: data.bars.length,
+    getScrollElement: () => scroll.current,
+    estimateSize: () => 32,
+    overscan: 10
+  })
   return (
-    <div className="min-h-40 flex-1 overflow-auto scrollbar-sleek">
+    <div ref={scroll} className="min-h-40 flex-1 overflow-auto scrollbar-sleek">
       <table className="w-full text-right font-mono text-xs tabular-nums">
         <thead className="sticky top-0 bg-muted">
           <tr>
@@ -29,24 +42,42 @@ export function ChartTable({
           </tr>
         </thead>
         <tbody>
-          {data.bars.map((row, index) => (
-            <tr key={row.timestamp} className="border-b hover:bg-accent">
-              <td className="text-left">
-                {choose ? (
-                  <Button size="toolbar" variant="ghost" onClick={(e) => choose(index, e.shiftKey)}>
-                    {chartTime(row.timestamp)}
-                  </Button>
-                ) : (
-                  <span className="px-2">{chartTime(row.timestamp)}</span>
-                )}
-              </td>
-              {fields.map((key) => (
-                <td key={key} className="px-2">
-                  {row[key] ?? '—'}
+          <tr aria-hidden>
+            <td colSpan={6} style={{ height: items[0]?.start ?? 0 }} />
+          </tr>
+          {items.map(({ index }) => {
+            const row = data.bars[index]
+            return (
+              <tr
+                key={row.timestamp}
+                data-index={index}
+                ref={list.measureElement}
+                className="border-b hover:bg-accent"
+              >
+                <td className="text-left">
+                  {choose ? (
+                    <Button
+                      size="toolbar"
+                      variant="ghost"
+                      onClick={(e) => choose(index, e.shiftKey)}
+                    >
+                      {chartTime(row.timestamp)}
+                    </Button>
+                  ) : (
+                    <span className="px-2">{chartTime(row.timestamp)}</span>
+                  )}
                 </td>
-              ))}
-            </tr>
-          ))}
+                {fields.map((key) => (
+                  <td key={key} className="px-2">
+                    {row[key] ?? '—'}
+                  </td>
+                ))}
+              </tr>
+            )
+          })}
+          <tr aria-hidden>
+            <td colSpan={6} style={{ height: totalSize - (items.at(-1)?.end ?? 0) }} />
+          </tr>
         </tbody>
       </table>
     </div>
@@ -93,5 +124,46 @@ export function Legend({ data, readout }: { data: ChartView; readout: ChartReado
         </span>
       )}
     </div>
+  )
+}
+
+export function ChartHints({
+  scaleFallback,
+  coverage,
+  bars
+}: {
+  scaleFallback: boolean
+  coverage: { volume: boolean; candles: boolean }
+  bars: ChartView['bars']
+}) {
+  const t = useTranslate()
+  return (
+    <>
+      {' '}
+      {scaleFallback && (
+        <p className="px-3 text-xs text-muted-foreground">
+          {t(
+            'investment.chart.linearFallback',
+            'Using a linear scale because the series includes zero or negative prices.'
+          )}
+        </p>
+      )}
+      {!!bars.length && !coverage.candles && (
+        <p className="px-3 py-1 text-xs text-muted-foreground">
+          {t(
+            'investment.chart.lineHint',
+            'Showing closing prices. Candles need open, high and low for every bar.'
+          )}
+        </p>
+      )}
+      {!!bars.length && !coverage.volume && (
+        <p className="px-3 text-xs text-muted-foreground">
+          {t(
+            'investment.study.volumeMissing',
+            'Some bars lack volume. Indicators that use volume are hidden.'
+          )}
+        </p>
+      )}
+    </>
   )
 }

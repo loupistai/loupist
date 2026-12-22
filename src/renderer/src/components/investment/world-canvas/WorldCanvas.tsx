@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Maximize2, Minus, Plus } from 'lucide-react'
+import { useEffect, useRef, useEffectEvent, type KeyboardEvent } from 'react'
+import { WorldZoom } from './WorldZoom'
 import { useTranslate } from '@/i18n/use-translate'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
 import type { WorldNode, WorldPage } from '../../../../../shared/loupist/world-query'
@@ -55,7 +55,6 @@ export function WorldCanvas({
     nodeY: number
     moved: boolean
   } | null>(null)
-  const [hovered, setHovered] = useState<WorldSelection | null>(null)
 
   const {
     viewport,
@@ -64,7 +63,11 @@ export function WorldCanvas({
     cardSizes,
     positions,
     curveOffsets,
-    camera,
+    cameraRef,
+    zoom,
+    setHovered,
+    finishDrag,
+    geometry,
     fitCamera,
     applyCamera,
     moveNode
@@ -76,20 +79,20 @@ export function WorldCanvas({
     view,
     displayLabels,
     selection,
-    hovered,
     t
   })
   const zoomCentered = (factor: number) =>
     applyCamera(
       zoomAtPoint(
-        camera,
+        cameraRef.current,
         factor,
         viewport.width / 2,
         viewport.height / 2,
         viewport.width,
         viewport.height,
         fitCamera
-      )
+      ),
+      true
     )
 
   const pointerWorldCoords = (clientX: number, clientY: number) => {
@@ -102,8 +105,8 @@ export function WorldCanvas({
     return {
       sx,
       sy,
-      wx: (sx - viewport.width / 2) / camera.zoom + camera.x,
-      wy: (sy - viewport.height / 2) / camera.zoom + camera.y
+      wx: (sx - viewport.width / 2) / cameraRef.current.zoom + cameraRef.current.x,
+      wy: (sy - viewport.height / 2) / cameraRef.current.zoom + cameraRef.current.y
     }
   }
 
@@ -121,33 +124,45 @@ export function WorldCanvas({
     const hitEdge = hitTestWorldEdge(
       wx,
       wy,
-      page.edges,
+      geometry.query({
+        x: wx - 10 / cameraRef.current.zoom,
+        y: wy - 10 / cameraRef.current.zoom,
+        w: 20 / cameraRef.current.zoom,
+        h: 20 / cameraRef.current.zoom
+      }),
       positions,
       cardSizes,
       curveOffsets,
-      10 / camera.zoom
+      10 / cameraRef.current.zoom
     )
     return hitEdge ? { kind: 'edge', id: hitEdge.id } : null
   }
 
+  const wheel = useEffectEvent((event: WheelEvent) => {
+    const canvas = canvasRef.current
+    if (!canvas) {
+      return
+    }
+    event.preventDefault()
+    const rect = canvas.getBoundingClientRect()
+    const sx = event.clientX - rect.left
+    const sy = event.clientY - rect.top
+    const factor = event.deltaY < 0 ? 1.12 : 0.89
+    applyCamera(
+      zoomAtPoint(cameraRef.current, factor, sx, sy, viewport.width, viewport.height, fitCamera)
+    )
+  })
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) {
       return
     }
-    const handleWheel = (event: WheelEvent) => {
-      event.preventDefault()
-      const rect = canvas.getBoundingClientRect()
-      const sx = event.clientX - rect.left
-      const sy = event.clientY - rect.top
-      const factor = event.deltaY < 0 ? 1.12 : 0.89
-      applyCamera(zoomAtPoint(camera, factor, sx, sy, viewport.width, viewport.height, fitCamera))
-    }
+    const handleWheel = (event: WheelEvent) => wheel(event)
     canvas.addEventListener('wheel', handleWheel, { passive: false })
     return () => {
       canvas.removeEventListener('wheel', handleWheel)
     }
-  }, [applyCamera, camera, fitCamera, viewport.height, viewport.width])
+  }, [])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || isImeOwnedKeyboardEvent(event)) {
@@ -194,14 +209,20 @@ export function WorldCanvas({
       onSelect({ kind: 'node', id: nextNode.id })
       const pos = positions[nextNode.id]
       if (pos) {
-        const screen = worldToScreen(pos.x, pos.y, camera, viewport.width, viewport.height)
+        const screen = worldToScreen(
+          pos.x,
+          pos.y,
+          cameraRef.current,
+          viewport.width,
+          viewport.height
+        )
         if (
           screen.x < 40 ||
           screen.x > viewport.width - 40 ||
           screen.y < 40 ||
           screen.y > viewport.height - 40
         ) {
-          applyCamera({ ...camera, x: pos.x, y: pos.y })
+          applyCamera({ ...cameraRef.current, x: pos.x, y: pos.y })
         }
       }
       return
@@ -220,6 +241,7 @@ export function WorldCanvas({
 
   const clearDrag = (pointerId: number) => {
     if (dragRef.current?.pointerId === pointerId) {
+      finishDrag()
       dragRef.current = null
     }
   }
@@ -243,9 +265,7 @@ export function WorldCanvas({
         className={
           !page.nodes.length
             ? 'invisible min-h-0 w-full flex-1'
-            : hovered
-              ? 'block min-h-0 w-full flex-1 cursor-pointer'
-              : 'block min-h-0 w-full flex-1 cursor-grab active:cursor-grabbing'
+            : 'block min-h-0 w-full flex-1 cursor-grab active:cursor-grabbing'
         }
         onPointerDown={(event) => {
           if (event.button !== 0) {
@@ -261,8 +281,8 @@ export function WorldCanvas({
             pointerId: event.pointerId,
             startX: event.clientX,
             startY: event.clientY,
-            camX: camera.x,
-            camY: camera.y,
+            camX: cameraRef.current.x,
+            camY: cameraRef.current.y,
             nodeId: hit && nodePos ? hit.id : null,
             nodeX: nodePos?.x ?? 0,
             nodeY: nodePos?.y ?? 0,
@@ -280,13 +300,17 @@ export function WorldCanvas({
             }
             if (drag.moved) {
               if (drag.nodeId) {
-                applyCamera(camera)
-                moveNode(drag.nodeId, drag.nodeX + dx / camera.zoom, drag.nodeY + dy / camera.zoom)
+                applyCamera(cameraRef.current)
+                moveNode(
+                  drag.nodeId,
+                  drag.nodeX + dx / cameraRef.current.zoom,
+                  drag.nodeY + dy / cameraRef.current.zoom
+                )
               } else {
                 applyCamera({
-                  ...camera,
-                  x: drag.camX - dx / camera.zoom,
-                  y: drag.camY - dy / camera.zoom
+                  ...cameraRef.current,
+                  x: drag.camX - dx / cameraRef.current.zoom,
+                  y: drag.camY - dy / cameraRef.current.zoom
                 })
               }
               return
@@ -295,9 +319,7 @@ export function WorldCanvas({
           const coords = pointerWorldCoords(event.clientX, event.clientY)
           if (coords) {
             const next = pickAt(coords.wx, coords.wy)
-            if (next?.id !== hovered?.id || next?.kind !== hovered?.kind) {
-              setHovered(next)
-            }
+            setHovered(next)
           }
         }}
         onPointerUp={(event) => {
@@ -371,38 +393,7 @@ export function WorldCanvas({
             </div>
           ) : null}
         </div>
-        <div className="ml-auto flex items-center gap-1 rounded-xl border bg-card/95 p-1 shadow-xs">
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={t('investment.worldCanvas.zoomOut', 'Zoom out')}
-            onClick={() => zoomCentered(0.85)}
-          >
-            <Minus className="size-3.5" />
-          </Button>
-          <span className="min-w-10 text-center font-mono text-2xs text-muted-foreground tabular-nums">
-            {Math.round(camera.zoom * 100)}%
-          </span>
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={t('investment.worldCanvas.zoomIn', 'Zoom in')}
-            onClick={() => zoomCentered(1.18)}
-          >
-            <Plus className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={t('investment.worldCanvas.fitView', 'Fit graph to view')}
-            onClick={() => applyCamera(fitCamera)}
-          >
-            <Maximize2 className="size-3.5" />
-          </Button>
-        </div>
+        <WorldZoom zoom={zoom} zoomCentered={zoomCentered} fit={() => applyCamera(fitCamera)} />
       </div>
     </div>
   )

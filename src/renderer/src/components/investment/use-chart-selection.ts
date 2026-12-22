@@ -1,9 +1,23 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, type KeyboardEvent } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { useLatestHandler } from '@/lib/use-latest-handler'
 import type { ChartView } from '../../../../shared/chart'
 import type { RunChart, ChartReadout } from './chart-studies'
 import type { useChartInteractions } from './use-chart-interactions'
+
+export function barIndex(bars: ChartView['bars'], timestamp: number) {
+  let low = 0,
+    high = bars.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (bars[mid].timestamp < timestamp) {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+  return bars[low]?.timestamp === timestamp ? low : -1
+}
 
 export function useChartSelection(
   data: ChartView | undefined,
@@ -17,8 +31,12 @@ export function useChartSelection(
 ) {
   const t = useTranslate()
   const { drawing, gestures, setTool } = tools
-  const [cursor, setCursor] = useState<number>()
+  const cursor = useRef<number | undefined>(undefined)
   const anchor = useRef<number | undefined>(undefined)
+  function clearCursor() {
+    cursor.current = undefined
+    anchor.current = undefined
+  }
   const select = useLatestHandler((index: number, extend: boolean) => {
     if (!data?.bars.length) {
       return
@@ -26,10 +44,15 @@ export function useChartSelection(
     const { bars, tf, revision, layoutRevision } = data
     const i = Math.min(Math.max(0, index), bars.length - 1)
     if (!extend || anchor.current == null) {
-      anchor.current = extend ? (cursor ?? bars.length - 1) : i
+      anchor.current = extend ? (cursor.current ?? bars.at(-1)!.timestamp) : bars[i].timestamp
     }
-    const start = Math.min(anchor.current, bars.length - 1)
-    setCursor(i)
+    const start = barIndex(bars, anchor.current)
+    if (start === -1) {
+      clearCursor()
+      setError(t('investment.chart.selectAgain', 'The chart changed. Select the bars again.'))
+      return
+    }
+    cursor.current = bars[i].timestamp
     readout.hover(i)
     if (pinned) {
       return
@@ -44,7 +67,7 @@ export function useChartSelection(
     })
   })
   const cite = useLatestHandler((timestamp: number) => {
-    const index = data?.bars.findIndex((bar) => bar.timestamp === timestamp) ?? -1
+    const index = barIndex(data?.bars ?? [], timestamp)
     if (index === -1) {
       setError(t('investment.chart.selectAgain', 'The chart changed. Select the bars again.'))
       return
@@ -98,12 +121,14 @@ export function useChartSelection(
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault()
       e.stopPropagation()
-      select((cursor ?? bars.length - 1) + (e.key === 'ArrowLeft' ? -1 : 1), e.shiftKey)
+      const at = cursor.current === undefined ? bars.length - 1 : barIndex(bars, cursor.current)
+      if (at === -1) {
+        clearCursor()
+        setError(t('investment.chart.selectAgain', 'The chart changed. Select the bars again.'))
+        return
+      }
+      select(at + (e.key === 'ArrowLeft' ? -1 : 1), e.shiftKey)
     }
-  }
-  function clearCursor() {
-    setCursor(undefined)
-    anchor.current = undefined
   }
   return { select, cite, key, clearCursor }
 }

@@ -178,3 +178,14 @@ it('clears a denied cursor without leaving earlier evidence on display', async (
   expect(result.current.displayPage).toBeNull()
   expect(result.current.errorMessage).toBeTruthy()
 })
+
+it('keeps authorized results on a temporary cursor failure and clears them after a withdrawal', async () => {
+  const { result, requests } = await open()
+  act(result.current.handleLoadMore)
+  await act(async () => requests[1].reject(new Error('timeout')))
+  expect(result.current.displayPage?.generation).toBe(4)
+  act(result.current.refreshAfterEdit)
+  expect(result.current.displayPage).toBeNull()
+  await act(async () => requests[2].reject(new Error('timeout')))
+  expect(result.current.displayPage).toBeNull()
+})

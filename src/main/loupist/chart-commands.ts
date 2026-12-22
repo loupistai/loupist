@@ -17,6 +17,7 @@ import {
 } from '../../shared/chart-sample'
 import {
   intervals,
+  type ChartBar,
   type ChartCommand,
   type Timeframe
 } from '../../shared/rpc-contract/chart-params'
@@ -25,6 +26,66 @@ import { editDrawings, visibleChart, type StoredChart } from './chart-drawings'
 import { editStudies, paneLayout, type Actor } from './chart-layout'
 import { applyFrames } from './chart-feed'
 import { requireThat } from './contract'
+
+type Buckets = { closed: ChartBar[]; display: ChartBar[] }
+const aggregates = new WeakMap<ChartBar[], Map<Timeframe, Buckets>>()
+
+function withTail(closed: ChartBar[], bars: ChartBar[], tf: Timeframe) {
+  const last = closed.at(-1)
+  if (!last || !bars.length || last.timestamp !== bucket(bars[0].timestamp, tf)) {
+    return closed.concat(aggregate(bars, tf))
+  }
+  return closed.slice(0, -1).concat(aggregate([last, ...bars], tf))
+}
+
+function aggregated(bars: ChartBar[], tf: Timeframe) {
+  const cache = aggregates.get(bars) ?? new Map<Timeframe, Buckets>()
+  if (!cache.has(tf)) {
+    const closed = aggregate(bars.slice(0, -1), tf)
+    cache.set(tf, { closed, display: withTail(closed, bars.slice(-1), tf) })
+    aggregates.set(bars, cache)
+  }
+  return cache.get(tf)!.display
+}
+
+function stream(state: StoredChart, c: Extract<ChartCommand, { action: 'stream' }>) {
+  const next = applyFrames(state, c, Date.now())
+  const cache = aggregates.get(state.bars)
+  if (!cache || next.bars === state.bars || c.frames.some((f) => f.type === 'correct')) {
+    return next
+  }
+  const updated = new Map<Timeframe, Buckets>()
+  const { bars } = next
+  let drop = 0
+  while (drop < state.bars.length && state.bars[drop].timestamp < bars[0].timestamp) {
+    drop++
+  }
+  const from = Math.max(0, state.bars.length - drop - 1)
+  for (const [tf, old] of cache) {
+    let closed = old.closed
+    if (drop) {
+      const head = bucket(bars[0].timestamp, tf)
+      let offset = 0
+      while (offset < closed.length && closed[offset].timestamp < head) {
+        offset++
+      }
+      closed = closed.slice(offset)
+      if (closed.length && closed[0].timestamp === head) {
+        let end = 1
+        while (end < from && bucket(bars[end].timestamp, tf) === head) {
+          end++
+        }
+        closed[0] = aggregate(bars.slice(0, end), tf)[0]
+      }
+    }
+    if (from < bars.length - 1) {
+      closed = withTail(closed, bars.slice(from, -1), tf)
+    }
+    updated.set(tf, { closed, display: withTail(closed, bars.slice(-1), tf) })
+  }
+  aggregates.set(bars, updated)
+  return next
+}
 
 export function view(stored: StoredChart, tf: Timeframe, author?: Actor): ChartState {
   const resolutions = intervals.filter((r) => stored.resolution === r || stored.series?.[r])
@@ -47,7 +108,7 @@ export function view(stored: StoredChart, tf: Timeframe, author?: Actor): ChartS
     : state.source === sampleSource
       ? sampleMinutes()
       : []
-  return { ...state, tf, bars: aggregate(bars, tf) }
+  return { ...state, tf, bars: aggregated(bars, tf) }
 }
 
 function selectFeed(state: StoredChart, tf?: Timeframe): StoredChart {
@@ -163,13 +224,12 @@ export function update(
         'Switch the chart to Live before streaming'
       )
       requireThat(state.source !== sampleSource, 'Load a provider series before streaming')
-      return applyFrames(
+      return stream(
         selectFeed(
           state.acceptFirstFeed ? { ...state, mode: 'live', acceptFirstFeed: undefined } : state,
           c.tf
         ),
-        c,
-        Date.now()
+        c
       )
     case 'select': {
       requireThat(

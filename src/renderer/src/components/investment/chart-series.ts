@@ -1,3 +1,4 @@
+import { barCounts } from '../../../../shared/chart-coverage'
 import type { ChartBar, ChartLayout } from '../../../../shared/rpc-contract/chart-params'
 
 export type SeriesMode = NonNullable<ChartLayout['series']>
@@ -23,12 +24,12 @@ export function priceScale(
   bars: ChartBar[],
   series?: SeriesMode
 ): PriceScale {
-  if (requested === 'logarithm' && bars.some((b) => (b.low ?? b.close) <= 0)) {
+  if (requested === 'logarithm' && barCounts(bars).nonpositiveLow) {
     return 'normal'
   }
   if (
     requested === 'percentage' &&
-    bars.some((b) => b.close <= 0 || (series === 'heikin' && (b.low ?? 0) <= 0))
+    (barCounts(bars).nonpositiveClose || (series === 'heikin' && barCounts(bars).nonpositiveLow))
   ) {
     return 'normal'
   }

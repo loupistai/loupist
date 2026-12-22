@@ -5,6 +5,34 @@ import type { StoredChart } from './chart-drawings'
 import { checkedScriptRows } from './chart-script-run'
 import { key, requireThat } from './contract'
 
+export type SignalSnapshot = { previous: StoredChart; next: StoredChart; command: ChartCommand }
+export type SignalResult = {
+  cursor: number
+  links?: ChartSignalLink[]
+  signals: ChartResult['signals']
+}
+export type SignalRequest = {
+  signalWork?: 'prepare' | { compute: SignalSnapshot } | { commit: SignalResult }
+}
+export type SignalReply = ChartResult & { snapshot?: SignalSnapshot; computed?: SignalResult }
+
+export function computeSignals(
+  scope: string,
+  { previous, next, command }: SignalSnapshot
+): SignalResult {
+  const signals = advanceChartSignals(scope, previous, next, command)
+  return { cursor: previous.cursor, links: next.signalLinks, signals }
+}
+
+export function needsSnapshot(previous: StoredChart, next: StoredChart, c: ChartCommand) {
+  return (
+    (c.action === 'study-update' && !!c.signal) ||
+    (next.signalLinks?.length &&
+      (c.action === 'load' ||
+        (c.action === 'stream' && previous.bars.at(-1)?.timestamp !== next.bars.at(-1)?.timestamp)))
+  )
+}
+
 function linkSignal(next: StoredChart, command: Extract<ChartCommand, { action: 'study-update' }>) {
   const { id, signal } = command
   const links = next.signalLinks?.filter((link) => link.studyId !== id) ?? []

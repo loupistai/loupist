@@ -242,7 +242,7 @@ function handler(action: string): CommandHandler {
             'Specify --source to identify the origin of these bars. Mark test data with --synthetic.'
           )
         }
-        for await (const text of readStdin('json', 2 * 1024 * 1024)) {
+        for await (const text of readStdin('json', 32 * 1024 * 1024)) {
           const value = decode(text)
           const data = value && typeof value === 'object' && 'bars' in value ? value : undefined
           await send({

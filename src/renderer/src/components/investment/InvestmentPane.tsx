@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from 'react'
+import { InvestmentVisibility } from './investment-visibility'
+import { memo, useLayoutEffect, useRef } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 
 import { useInvestment, useInvestmentContext, type Context } from './investment-context'
@@ -16,19 +17,21 @@ import { KnowledgeHub } from './KnowledgeHub'
 import { PortfolioSurface } from './PortfolioSurface'
 import { Watchlist } from './Watchlist'
 
-export default function InvestmentPane({
+function InvestmentPane({
+  visible = true,
   tabId,
   workspaceId,
   entityId,
   isFocused
 }: {
   tabId: string
+  visible?: boolean
   workspaceId: string
   entityId: string
   isFocused: boolean
 }) {
   const t = useTranslate()
-  const scope = useInvestmentContext()
+  const scope = useInvestmentContext(true, workspaceId)
   const parsed = parseInvestmentEntityId(entityId)
   const matchesScope =
     !!scope &&
@@ -46,18 +49,22 @@ export default function InvestmentPane({
     )
   }
   return (
-    <Surface
-      key={JSON.stringify([
-        workspaceKey(scope),
-        isPortfolioDestination(parsed.ref) ? tabId : entityId
-      ])}
-      tabId={tabId}
-      scope={scope}
-      objectRef={parsed.ref}
-      isFocused={isFocused}
-    />
+    <InvestmentVisibility.Provider value={visible}>
+      <Surface
+        key={JSON.stringify([
+          workspaceKey(scope),
+          isPortfolioDestination(parsed.ref) ? tabId : entityId
+        ])}
+        tabId={tabId}
+        scope={scope}
+        objectRef={parsed.ref}
+        isFocused={isFocused}
+      />
+    </InvestmentVisibility.Provider>
   )
 }
+
+export default memo(InvestmentPane)
 
 function Surface({
   tabId,
