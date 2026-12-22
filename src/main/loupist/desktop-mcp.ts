@@ -14,8 +14,65 @@ import { blockedUpstream } from '../network/upstream-policy'
 import { requireThat } from './contract'
 import { admitWork, onRestartCheck } from './updates/drain'
 import type { Access } from './workspace-access'
+import type { RpcContext } from '../runtime/rpc/core'
+import type { Bot } from '../../shared/bot-types'
+import { isBotHome } from '../../shared/bots/bot-homes'
+import { savedSourceBinding } from './bot-source'
+import { marketReader } from './bot-market-read'
+import { privateAudience } from './private-audience'
 
 type ReviewAccess = Pick<Access, 'workspace' | 'cwd' | 'current'>
+export async function botMcpReviewAccess(
+  ctx: RpcContext,
+  bot: Bot,
+  workspace: string,
+  attached: () => boolean
+): Promise<ReviewAccess> {
+  const { runtime, orchestrationCaller: caller } = ctx
+  const source = bot.investmentSource
+  requireThat(
+    caller &&
+      caller.kind !== 'peer' &&
+      (workspace === caller.workspaceId || workspace === source?.workspace),
+    'denied'
+  )
+  const reader = await marketReader(
+    ctx,
+    source ? { action: 'source-update', selector: 'id:@source' } : { action: 'source-list' }
+  )
+  requireThat(reader && 'bot' in reader && reader.bot.id === bot.id && reader.direct, 'denied')
+  // The owner can review after the requesting turn ends. Keep the original audience and binding.
+  const current = () => attached() && privateAudience(runtime, bot, caller.sessionId)
+  if (source) {
+    const binding = await savedSourceBinding(runtime, bot)
+    requireThat(binding && reader.current() && current(), 'denied')
+    return {
+      workspace: binding.workspace,
+      cwd: binding.directory,
+      current: () => current() && binding.current()
+    }
+  }
+  const home = () => runtime.requireStore().getFolderWorkspace?.(bot.folderWorkspaceId)
+  const folder = home()
+  requireThat(folder && reader.current() && current(), 'denied')
+  return {
+    workspace: caller.workspaceId,
+    cwd: folder.folderPath,
+    current: () => {
+      const live = home()
+      return (
+        !!live &&
+        isBotHome(live, bot) &&
+        !live.isArchived &&
+        !live.connectionId &&
+        live.folderPath === folder.folderPath &&
+        live.createdAt === folder.createdAt &&
+        current()
+      )
+    }
+  }
+}
+
 const reviews = new BoundedMap<
   string,
   {

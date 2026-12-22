@@ -80,16 +80,12 @@ function refuseFromLookAround(callerSessionId: string | undefined, context: RpcC
   }
 }
 
-async function requireAutomationOwner(context: RpcContext, botId?: string) {
+async function requireAutomationOwner(context: RpcContext, botId: string) {
   if (!context.plugin && context.caller?.kind === 'desktop') {
     return
   }
-  const { marketReader } = await import('../../../../loupist/bot-market-read')
-  const reader = await marketReader(context, { action: 'source-list' })
-  if (
-    reader &&
-    (!reader.direct || !reader.current() || ('bot' in reader && reader.bot.id !== botId))
-  ) {
+  const { canEditBotAutomation } = await import('../../../../loupist/bot-market-read')
+  if (!(await canEditBotAutomation(context, botId))) {
     throw new InvalidArgumentError(
       'Change this schedule in Loupist or in a direct owner message to its bot.'
     )
@@ -154,7 +150,7 @@ export const AUTOMATION_METHODS = [
         if (!bot) {
           throw new InvalidArgumentError('Choose a bot for portfolio drafts.')
         }
-        await requireAutomationOwner(context, bot?.botId)
+        await requireAutomationOwner(context, bot.botId)
       }
       const input = { ...params, bot }
       const automation = plugin

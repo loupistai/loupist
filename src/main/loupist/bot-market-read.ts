@@ -173,6 +173,30 @@ export function privateSourceCurrent(
   )
 }
 
+export async function canEditBotAutomation(ctx: RpcContext, botId: string) {
+  const reader = await marketReader(ctx, { action: 'source-list' })
+  if (!reader) {
+    return true
+  }
+  if (!reader.direct || !reader.current()) {
+    return false
+  }
+  if ('bot' in reader) {
+    return reader.bot.id === botId
+  }
+  const bot = ctx.runtime
+    .requireStore()
+    .getBots?.()
+    .find((item) => item.id === botId)
+  if (!bot || bot.investmentSource?.workspace !== reader.workspaceId) {
+    return false
+  }
+  const binding = await savedSourceBinding(ctx.runtime, bot)
+  return (
+    !!binding && binding.workspace === reader.workspaceId && binding.current() && reader.current()
+  )
+}
+
 export async function marketReader(
   ctx: RpcContext,
   request: Request,

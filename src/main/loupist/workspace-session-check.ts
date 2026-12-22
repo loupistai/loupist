@@ -203,7 +203,7 @@ export async function workspaceSessionCheck(
     )
   }
   return Object.assign(current, {
-    direct: liveAtStart || !!initial,
+    direct: liveAtStart,
     coordinator:
       principal && coordinator
         ? { session: coordinator, workspace: folderWorkspaceKey(principal.folderWorkspaceId) }

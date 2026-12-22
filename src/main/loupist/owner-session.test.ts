@@ -31,8 +31,11 @@ import { testState, createStore, closeTestStores } from '../persistence/persiste
 import { linkedQuestion, questionCurrent } from './private-audience'
 import { makeTestBot } from '../bots/bot.test-fixture'
 import type { BotActingTurn } from '../bots/bot-request-asker'
-import { marketReader } from './bot-market-read'
+import { canEditBotAutomation, marketReader } from './bot-market-read'
 import { workspaceSessionCheck } from './workspace-session-check'
+import { botMcpReviewAccess } from './desktop-mcp'
+import { registerBotSources } from './bot-source'
+import { resolveWatchOwner } from './watchlist-owner'
 import { StorageClient } from './storage/client'
 import { localPrograms } from './programs'
 import { programResults } from './program-view'
@@ -103,6 +106,16 @@ it('retires the worker grant, then authenticates only a new host-typed turn in t
   const access = () => workspaceSessionCheck(runtime, workspaceId, sessionId, caller)
   const during = await access()
   expect(during()).toBe(true)
+  expect(during.direct).toBe(false)
+  const ctx: RpcContext = { runtime, caller: { kind: 'local-cli' }, orchestrationCaller: caller }
+  const reader = await marketReader(ctx, {
+    selector: `id:${workspaceId}`,
+    objectId: 'chart',
+    command: { action: 'rename', name: 'Owner chart' }
+  })
+  expect(reader?.current()).toBe(true)
+  expect(reader?.direct).toBe(false)
+  expect(await canEditBotAutomation(ctx, 'bot')).toBe(false)
   db.settleWorkerReport({
     taskId: task.id,
     dispatchId: dispatch.id,
@@ -110,43 +123,13 @@ it('retires the worker grant, then authenticates only a new host-typed turn in t
     result: 'ready'
   })
   expect(during()).toBe(false)
+  expect(reader?.current()).toBe(false)
   expect((await access())()).toBe(false)
   vi.setSystemTime(HOST_TEST_NOW)
-  const op = hostTestOperationId()
-  const body = { ...hostTestMessage('Check the connection'), typedBy: { by: 'host' as const } }
-  const envelope = rig.envelope({ body: agentSessionMessagePayload(body) }, 'agentSession.send', op)
-  await rig.host.send(QUEUED_RIG_CALLER, { envelope, body, userSend: true })
-  rig.proveOpen()
-  await rig.settleAccepted(op, 'owner')
-  const identity = {
-    provider: 'codex' as const,
-    threadId: HOST_TEST_THREAD,
-    turnId: 'owner',
-    ordinal: 0
-  }
-  rig.providerEvents().appendLifecycleBatch!(
-    'owner:running',
-    [
-      {
-        kind: 'item',
-        identity,
-        body: {
-          kind: 'turn',
-          turnId: 'owner',
-          userItemId: agentJournalSubmissionKey(op),
-          state: 'running',
-          startedAt: HOST_TEST_NOW
-        },
-        turnScope: AGENT_JOURNAL_THREAD_SCOPE
-      }
-    ],
-    { lifecycle: true }
-  )
-  await rig.host.flushStreamedEvents(sessionId)
+  await beginOwnerTurn(rig, sessionId)
   const fresh = await access()
   expect(fresh.direct).toBe(true)
   expect(fresh()).toBe(true)
-  const ctx: RpcContext = { runtime, caller: { kind: 'local-cli' }, orchestrationCaller: caller }
   const selector = `id:${workspaceId}`
   for (const request of [
     { action: 'list', selector },
@@ -275,4 +258,115 @@ it('binds an admitted consultation to the owner, both links, the return chat and
   bots.mockReturnValue([sender, target])
   db.recordBotAnswer(id)
   expect(current()).toBe(false)
+})
+
+async function beginOwnerTurn(
+  rig: Awaited<ReturnType<typeof createQueuedMessageTestRig>>,
+  sessionId: string
+) {
+  const op = hostTestOperationId()
+  const body = { ...hostTestMessage('Check the connection'), typedBy: { by: 'host' as const } }
+  const envelope = rig.envelope({ body: agentSessionMessagePayload(body) }, 'agentSession.send', op)
+  await rig.host.send(QUEUED_RIG_CALLER, { envelope, body, userSend: true })
+  rig.proveOpen()
+  await rig.settleAccepted(op, 'owner')
+  const identity = {
+    provider: 'codex' as const,
+    threadId: HOST_TEST_THREAD,
+    turnId: 'owner',
+    ordinal: 0
+  }
+  rig.providerEvents().appendLifecycleBatch!(
+    'owner:running',
+    [
+      {
+        kind: 'item',
+        identity,
+        body: {
+          kind: 'turn',
+          turnId: 'owner',
+          userItemId: agentJournalSubmissionKey(op),
+          state: 'running',
+          startedAt: HOST_TEST_NOW
+        },
+        turnScope: AGENT_JOURNAL_THREAD_SCOPE
+      }
+    ],
+    { lifecycle: true }
+  )
+  await rig.host.flushStreamedEvents(sessionId)
+}
+
+it('keeps an owner-requested MCP review bound to the private project after the bot exits', async () => {
+  const sessionId = createOrcaSessionId(() => 'f86bf815-7cc7-4667-80b0-2e5a6a4c405b')
+  const workspaceId = 'folder:w1'
+  const rig = await createQueuedMessageTestRig({
+    sessionId,
+    location: { ...HOST_TEST_LOCATION, workspaceId, workspaceKind: 'folder' }
+  })
+  testState.dir = rig.root
+  const store = createStore()
+  const h = createOrchestrationRpcHarness()
+  const { runtime } = h.setup(false, store)
+  const spawnToken = 'review-test'
+  const ctx: RpcContext = {
+    runtime,
+    caller: { kind: 'local-cli' },
+    orchestrationCaller: {
+      workspaceId,
+      sessionId,
+      orcaSessionId: sessionId,
+      address: `orca_session_id:${sessionId}`,
+      terminalHandle: null,
+      paneKey: null,
+      verifiedLaunch: { spawnToken, fence: 1 }
+    }
+  }
+  setStructuredAgentSessionHost(rig.host)
+  issueSessionCallerToken(sessionId, spawnToken)
+  onTestFinished(async () => {
+    revokeSessionCallerToken(sessionId, spawnToken)
+    setStructuredAgentSessionHost(null)
+    await closeTestStores()
+    await rig.dispose()
+    h.cleanup()
+    vi.restoreAllMocks()
+  })
+  const group = store.createProjectGroup({
+    name: 'Local',
+    parentPath: rig.root,
+    connectionId: null,
+    parentGroupId: null,
+    createdFrom: 'manual'
+  })
+  const folder = store.createFolderWorkspace({ projectGroupId: group.id, folderPath: rig.root })
+  const target = `folder:${folder.id}`
+  vi.spyOn(runtime, 'resolveTerminalWorkspaceLaunchScope').mockResolvedValue({
+    id: target,
+    folderWorkspace: folder,
+    connectionId: null,
+    repo: null,
+    path: rig.root
+  })
+  vi.spyOn(runtime, 'ensureStructuredAgentSessionHost').mockResolvedValue(undefined)
+  vi.spyOn(runtime, 'chatTabPersonOf').mockReturnValue('owner')
+  vi.spyOn(runtime, 'teammateChatTabSessionIds').mockReturnValue(new Set())
+  vi.spyOn(runtime.bots, 'enabled').mockReturnValue(true)
+  vi.spyOn(runtime.bots, 'list').mockImplementation(() => store.getBots())
+  const { fingerprint } = await resolveWatchOwner(runtime, store, `id:${target}`)
+  const bot = makeTestBot({
+    chatSessionId: sessionId,
+    investmentSource: { workspace: target, fingerprint, selectedAt: 1 }
+  })
+  store.saveBot(bot)
+  onTestFinished(registerBotSources(runtime, store, () => true))
+  await beginOwnerTurn(rig, sessionId)
+  await expect(botMcpReviewAccess(ctx, bot, 'folder:other', () => true)).rejects.toThrow('denied')
+  const review = await botMcpReviewAccess(ctx, bot, workspaceId, () => true)
+  expect(review.workspace).toBe(target)
+  revokeSessionCallerToken(sessionId, spawnToken)
+  expect(review.current()).toBe(true)
+  await expect(botMcpReviewAccess(ctx, bot, workspaceId, () => true)).rejects.toThrow()
+  store.saveBot({ ...bot, investmentSource: undefined })
+  expect(review.current()).toBe(false)
 })

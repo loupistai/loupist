@@ -39,14 +39,6 @@ export async function openChatObject(url: string, source: Source, reply?: Reply)
     return false
   }
   const origin = resolveSource(source, 'chat')
-  if (link.kind === 'mcp-review') {
-    return (
-      !!origin &&
-      origin.scope.kind === 'project' &&
-      origin.scope.host === 'local' &&
-      !!(await window.api.loupist?.reviewMcp?.(link.id, origin.scope.workspace).catch(() => false))
-    )
-  }
   const room = reply?.operation ? source.worktreeId : undefined
   const sender = () => {
     if (!room) {
@@ -66,6 +58,14 @@ export async function openChatObject(url: string, source: Source, reply?: Reply)
     return readBots().find((b) => b.hostId === 'local' && b.id === reply?.botId)
   }
   const bot = sender()
+  if (link.kind === 'mcp-review') {
+    if ((room && !bot) || (!room && origin?.scope.host !== 'local') || (bot && !privateBot(bot))) {
+      return false
+    }
+    const workspace = bot?.investmentSource?.workspace ?? origin?.scope.workspace
+    const review = window.api.loupist?.reviewMcp
+    return workspace && review ? review(link.id, workspace).catch(() => false) : false
+  }
   if (
     !bot ||
     (!room && !['chart', 'programs', 'watchlist', 'portfolio', 'world', 'lens'].includes(link.kind))
@@ -163,11 +163,10 @@ function openObject(url: string, source: Source, origin: 'editor' | 'terminal') 
     void window.api.loupist.reviewMcp(link.id, context.scope.workspace).catch(() => false)
     return true
   }
-  return (
-    !!link &&
-    !!context &&
-    routeObject(link, context.scope, source.runtimeEnvironmentId, context.tab.groupId)
-  )
+  if (!link || !context) {
+    return false
+  }
+  return routeObject(link, context.scope, source.runtimeEnvironmentId, context.tab.groupId)
 }
 
 function resolveSource(source: Source, origin: 'chat' | 'editor' | 'terminal') {

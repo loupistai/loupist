@@ -145,19 +145,16 @@ function bind(
       requireThat(!ctx.signal?.aborted, 'denied')
       const active = lifetime
       const attached = () => active === lifetime && current()
-      const reviewContext = { ...ctx, signal: undefined }
+      const { addWorkspaceMcpServer, botMcpReviewAccess } = await import('./desktop-mcp')
       const access = home
-        ? await workspaceRoomAccess(state, 'id:@source', attached, reviewContext, 'source-update')
-        : await workspaceAccess(state, `id:${req.workspaceId}`, attached, reviewContext, () => true)
-      requireThat(
-        !home ||
-          (caller &&
-            caller.kind !== 'peer' &&
-            access.direct &&
-            (req.workspaceId === caller.workspaceId || req.workspaceId === access.workspace)),
-        'denied'
-      )
-      const { addWorkspaceMcpServer } = await import('./desktop-mcp')
+        ? await botMcpReviewAccess(ctx, home, req.workspaceId, attached)
+        : await workspaceAccess(
+            state,
+            `id:${req.workspaceId}`,
+            attached,
+            { ...ctx, signal: undefined },
+            () => true
+          )
       return addWorkspaceMcpServer(
         { ...req, workspaceId: access.workspace },
         access,
