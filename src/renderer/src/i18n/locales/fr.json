@@ -36408,14 +36408,12 @@
     },
     "whatsNew": {
       "label": "Quoi de neuf dans Loupist",
-      "title": "Modifiez vos graphiques avec votre agent",
-      "editing": "Ouvrez un graphique et demandez à votre agent local de modifier un indicateur que vous avez ajouté. Il peut aussi modifier les modèles, scripts, dessins et signaux.",
-      "count": "Le compteur Agents inclut les indicateurs et les dessins.",
-      "control": "L’agent peut modifier les pages Lens et les brouillons de Mon code. Les sections privées ## My Notes restent intactes. Vous validez la configuration MCP.",
-      "windows": "Utilisez les graphiques, la liste de suivi, le portefeuille, World et Lens dans plusieurs fenêtres. Moins de lectures répétées accélèrent l’affichage.",
-      "restart": "Sur Mac, « Redémarrer et installer » fonctionne même avec des discussions inactives, des terminaux ouverts, des programmes en arrière-plan et plusieurs fenêtres.",
-      "diagnostics": "Vous pouvez à nouveau quitter complètement l’application et redémarrer depuis les réglages. En cas d’échec de la mise à jour, l’étape concernée s’affiche.",
-      "macUpgrade": "Si la mise à jour Mac se bloque en 0.3.7 ou 0.3.8, installez le DMG une fois. Le problème est corrigé dès la version 0.3.9."
+      "title": "Suivez vos graphiques en direct",
+      "liveCharts": "Ouvrez un graphique, passez à World ou Lens, puis revenez au graphique pour voir le dernier cours et les indicateurs.",
+      "history": "Affichez jusqu’à 100 000 barres par série et 64 indicateurs par graphique.",
+      "articles": "World extrait les relations à partir d’articles de 512 Kio maximum chacun.",
+      "preview": "Dans Lens, prévisualisez les pages liées pendant le traitement des articles.",
+      "navigation": "Même pendant le chargement, vous pouvez avancer et reculer dans votre historique."
     }
   },
   "investment": {

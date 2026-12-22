@@ -36408,14 +36408,12 @@
     },
     "whatsNew": {
       "label": "Novedades de Loupist",
-      "title": "Edita gráficos con tu agente",
-      "editing": "Abre un gráfico y pide a tu agente local que cambie un indicador que añadiste. También puede editar plantillas, scripts, dibujos y señales.",
-      "count": "El contador de Agentes incluye indicadores y dibujos.",
-      "control": "El agente puede editar páginas de Lens y borradores de Mi código. Las secciones privadas ## My Notes se conservan intactas. Tú revisas la configuración de MCP.",
-      "windows": "Usa Gráficos, Lista de seguimiento, Cartera, World y Lens en varias ventanas. Las vistas se cargan más rápido al evitar lecturas repetidas.",
-      "restart": "En Mac, «Reiniciar e instalar» funciona con chats inactivos, terminales abiertos, programas en segundo plano y varias ventanas.",
-      "diagnostics": "Ya puedes salir por completo y reiniciar desde Ajustes. Los errores de actualización indican qué paso falló.",
-      "macUpgrade": "Si la actualización de Mac se detiene en 0.3.7 o 0.3.8, instala el DMG una vez. El problema se corrige en 0.3.9."
+      "title": "Sigue los gráficos mientras trabaja World",
+      "liveCharts": "Abre un gráfico, cambia a World o Lens y vuelve al gráfico para consultar el último precio y los indicadores.",
+      "history": "Puedes ver hasta 100.000 barras por serie y 64 indicadores por gráfico.",
+      "articles": "World extrae relaciones de artículos de hasta 512 KiB cada uno.",
+      "preview": "Mientras se procesan los artículos, puedes ver una vista previa de las páginas enlazadas en Lens.",
+      "navigation": "Atrás y Adelante siguen el orden de tus visitas aunque la página aún se esté cargando."
     }
   },
   "investment": {

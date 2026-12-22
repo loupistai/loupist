@@ -35772,14 +35772,12 @@
     },
     "whatsNew": {
       "label": "Neues in Loupist",
-      "title": "Diagramme mit dem Agenten bearbeiten",
-      "editing": "Öffne ein Diagramm und bitte deinen lokalen Agenten, einen von dir hinzugefügten Indikator zu ändern. Er kann auch Vorlagen, Skripte, Zeichnungen und Signale bearbeiten.",
-      "count": "Die Zahl bei „Agenten“ zählt Indikatoren und Zeichnungen.",
-      "control": "Der Agent kann Lens-Seiten und Entwürfe in „Mein Code“ bearbeiten. Private Abschnitte unter ## My Notes bleiben erhalten. Die MCP-Einrichtung prüfst du selbst.",
-      "windows": "Nutze Diagramme, Watchlist, Portfolio, World und Lens in mehreren Fenstern. Weniger Lesevorgänge verkürzen die Ladezeit.",
-      "restart": "Auf dem Mac funktioniert „Neu starten und installieren“ auch mit inaktiven Chats, offenen Terminals, Hintergrundprogrammen und mehreren Fenstern.",
-      "diagnostics": "Vollständiges Beenden und Neustarts über die Einstellungen funktionieren wieder. Bei Updatefehlern siehst du, welcher Schritt fehlgeschlagen ist.",
-      "macUpgrade": "Stockt das Mac-Update in 0.3.7 oder 0.3.8, installiere einmal per DMG. Ab 0.3.9 ist das Problem behoben."
+      "title": "Live-Charts im Blick behalten",
+      "liveCharts": "Öffne einen Chart und wechsle zu World oder Lens. Kehre zum Chart zurück, um den aktuellen Kurs und die Indikatoren zu sehen.",
+      "history": "Bis zu 100.000 Balken pro Datenreihe und 64 Indikatoren pro Chart.",
+      "articles": "World extrahiert Beziehungen aus Artikeln mit bis zu 512 KiB Text pro Artikel.",
+      "preview": "Während der Verarbeitung kannst du verlinkte Seiten in Lens als Vorschau öffnen.",
+      "navigation": "Auch beim Laden einer Seite kannst du im Verlauf vor- und zurückgehen."
     }
   },
   "investment": {

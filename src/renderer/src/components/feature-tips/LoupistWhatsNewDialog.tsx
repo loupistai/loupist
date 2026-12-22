@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { Download, PanelsTopLeft, Power, RefreshCw } from 'lucide-react'
+import { ChartCandlestick, FileText, BookOpen, History } from 'lucide-react'
 import { useInvestmentContext } from '../investment/investment-context'
 import { openWorkspaceObject } from '../investment/workspace-object-opener'
 import { defaultChartRef } from '../investment/workspace-object-ref'
@@ -22,31 +22,28 @@ function WorkspaceUpdates() {
   const locale = useIntlLocale()
   const updates = [
     [
-      PanelsTopLeft,
+      ChartCandlestick,
       t(
-        'loupist.whatsNew.windows',
-        'Use Charts, Watchlist, Portfolio, World and Lens across windows. Views load faster with fewer repeated reads.'
+        'loupist.whatsNew.history',
+        'Charts support up to 100,000 bars per series and 64 indicators per chart.'
       )
     ],
     [
-      RefreshCw,
+      FileText,
       t(
-        'loupist.whatsNew.restart',
-        'On Mac, Restart and install works with idle chats, open terminals, background programs and multiple windows.'
+        'loupist.whatsNew.articles',
+        'World can extract relationships from articles up to 512 KiB each.'
       )
     ],
     [
-      Power,
-      t(
-        'loupist.whatsNew.diagnostics',
-        'Quit Completely and restarts from Settings work again. Update errors tell you which step failed.'
-      )
+      BookOpen,
+      t('loupist.whatsNew.preview', 'Preview linked Lens pages while articles are processing.')
     ],
     [
-      Download,
+      History,
       t(
-        'loupist.whatsNew.macUpgrade',
-        'If the Mac updater pauses in 0.3.7 or 0.3.8, install the DMG once. The fix is built into 0.3.9.'
+        'loupist.whatsNew.navigation',
+        'Back and Forward follow your page visits, even while a page loads.'
       )
     ]
   ] as const
@@ -99,16 +96,7 @@ export function LoupistWhatsNewDialog({
           {tip.title}
         </DialogTitle>
         <DialogDescription className="wrap-anywhere [&:lang(ko)]:break-keep">
-          <span className="block">{tip.description}</span>
-          <span className="mt-3 block">
-            {t('loupist.whatsNew.count', 'The Agents count includes indicators and drawings.')}
-          </span>
-          <span className="mt-3 block">
-            {t(
-              'loupist.whatsNew.control',
-              'Your agent can edit Lens pages and My code drafts. Private ## My Notes sections stay intact. You review MCP setup.'
-            )}
-          </span>
+          {tip.description}
         </DialogDescription>
       </DialogHeader>
       <div className="mt-3 md:hidden">

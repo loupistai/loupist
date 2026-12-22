@@ -37213,14 +37213,12 @@
     },
     "whatsNew": {
       "label": "What’s new in Loupist",
-      "title": "Edit charts with your agent",
-      "editing": "Open a chart and ask your local agent to change an indicator you added. It can also edit templates, scripts, drawings and signals.",
-      "count": "The Agents count includes indicators and drawings.",
-      "control": "Your agent can edit Lens pages and My code drafts. Private ## My Notes sections stay intact. You review MCP setup.",
-      "windows": "Use Charts, Watchlist, Portfolio, World and Lens across windows. Views load faster with fewer repeated reads.",
-      "restart": "On Mac, Restart and install works with idle chats, open terminals, background programs and multiple windows.",
-      "diagnostics": "Quit Completely and restarts from Settings work again. Update errors tell you which step failed.",
-      "macUpgrade": "If the Mac updater pauses in 0.3.7 or 0.3.8, install the DMG once. The fix is built into 0.3.9."
+      "title": "Follow live charts while World works",
+      "liveCharts": "Open a chart, switch to World or Lens, then return to check the latest price and indicators.",
+      "history": "Charts support up to 100,000 bars per series and 64 indicators per chart.",
+      "articles": "World can extract relationships from articles up to 512 KiB each.",
+      "preview": "Preview linked Lens pages while articles are processing.",
+      "navigation": "Back and Forward follow your page visits, even while a page loads."
     }
   },
   "rightSidebar": {

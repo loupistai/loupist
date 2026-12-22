@@ -14,11 +14,11 @@ const FEATURE_TIP_COPY: Record<
   }
 > = {
   [LOUPIST_WHATS_NEW_ID]: {
-    title: () => translate('loupist.whatsNew.title', 'Edit charts with your agent'),
+    title: () => translate('loupist.whatsNew.title', 'Follow live charts while World works'),
     description: () =>
       translate(
-        'loupist.whatsNew.editing',
-        'Open a chart and ask your local agent to change an indicator you added. It can also edit templates, scripts, drawings and signals.'
+        'loupist.whatsNew.liveCharts',
+        'Open a chart, switch to World or Lens, then return to check the latest price and indicators.'
       ),
     ctaLabel: () => translate('investment.tree.openChart', 'Open Chart')
   },

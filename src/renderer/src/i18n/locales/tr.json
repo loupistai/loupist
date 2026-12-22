@@ -35772,14 +35772,12 @@
     },
     "whatsNew": {
       "label": "Loupist’te neler yeni?",
-      "title": "Grafikleri ajanınızla düzenleyin",
-      "editing": "Bir grafik açın ve yerel ajanınızdan eklediğiniz bir göstergeyi değiştirmesini isteyin. Şablonları, betikleri, çizimleri ve sinyalleri de düzenleyebilir.",
-      "count": "Ajanlar sayacına göstergeler ve çizimler dahildir.",
-      "control": "Ajan, Lens sayfalarını ve Kodum taslaklarını düzenleyebilir. Özel ## My Notes bölümleri aynen korunur. MCP kurulumunu siz incelersiniz.",
-      "windows": "Grafikler, İzleme listesi, Portföy, World ve Lens’i birden çok pencerede kullanın. Daha az tekrarlanan okuma sayesinde görünümler daha hızlı yüklenir.",
-      "restart": "Mac’te “Yeniden başlat ve yükle” boşta sohbetler, açık terminaller, arka plan programları ve birden çok pencere varken de çalışır.",
-      "diagnostics": "Tamamen çıkış ve Ayarlar’dan yeniden başlatma yeniden çalışıyor. Güncelleme hataları hangi adımın başarısız olduğunu gösterir.",
-      "macUpgrade": "Mac’te 0.3.7 veya 0.3.8 güncellemesi durursa DMG ile bir kez yükleyin. Sorun 0.3.9’da giderildi."
+      "title": "Canlı grafikleri takip edin",
+      "liveCharts": "Bir grafik açın, World veya Lens’e geçin ve son fiyatı ve göstergeleri görmek için grafiğe dönün.",
+      "history": "Her seride 100.000 çubuğa ve her grafikte 64 göstergeye kadar görüntüleyebilirsiniz.",
+      "articles": "World, her biri 512 KiB’a kadar olan makalelerden ilişkileri çıkarabilir.",
+      "preview": "Makaleler işlenirken Lens’te bağlantılı sayfaları önizleyebilirsiniz.",
+      "navigation": "Sayfa yüklenirken bile Geri ve İleri düğmeleri ziyaret sıranızı izler."
     }
   },
   "investment": {
