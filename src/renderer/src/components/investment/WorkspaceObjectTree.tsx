@@ -1,3 +1,4 @@
+import { createDeadlineTimer } from '@/lib/send-retry-scheduling'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
@@ -78,7 +79,6 @@ export function WorkspaceObjectTree({
     const workspaceId = scope.workspace
     let mounted = true
     let ticket = 0
-    let timer: ReturnType<typeof setTimeout> | undefined
     let busy = false
     let dirty = false
     const refresh = () => {
@@ -128,25 +128,26 @@ export function WorkspaceObjectTree({
         }
       })
     }
+    const timer = createDeadlineTimer(refresh)
     refresh()
     const stop = loupistApi.subscribe((notice) => {
       if (notice.workspace !== workspaceId || notice.domain !== 'knowledge') {
         return
       }
       if (notice.revoked || ('withdrawn' in notice && notice.withdrawn)) {
-        ticket++
-        clearTimeout(timer)
+        ticket += 1
+        timer.cancel()
         setLensState(undefined)
         setKnowledgeEntityState(undefined)
         refresh()
       } else if (!notice.chatKnowledge) {
-        clearTimeout(timer)
-        timer = setTimeout(refresh, 250)
+        timer.cancel()
+        timer.scheduleBy(Date.now() + 250)
       }
     })
     return () => {
       mounted = false
-      clearTimeout(timer)
+      timer.cancel()
       stop()
     }
   }, [scope.host, scope.workspace])

@@ -1,3 +1,4 @@
+import { createDeadlineTimer } from '@/lib/send-retry-scheduling'
 import { useInvestmentVisible } from '../investment-visibility'
 import { knowledgeAccessFailure } from '../knowledge-access'
 import { useWorldQuery } from './use-world-query'
@@ -146,14 +147,14 @@ export function useWorldExplorerQueries(args: {
   }, [api, key, fail])
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
+    const timer = createDeadlineTimer(flush)
     flush()
     const stop = api?.subscribe((notice) => {
       if (notice.domain !== 'knowledge' || notice.workspace !== workspace) {
         return
       }
       if (notice.revoked || ('withdrawn' in notice && notice.withdrawn)) {
-        clearTimeout(timer)
+        timer.cancel()
         dirty.current = false
         setResult(null)
         setDetailResult(null)
@@ -162,21 +163,20 @@ export function useWorldExplorerQueries(args: {
       } else if (!notice.chatKnowledge) {
         dirty.current = true
         if (shown) {
-          clearTimeout(timer)
-          timer = setTimeout(flush, 250)
+          timer.cancel()
+          timer.scheduleBy(Date.now() + 250)
         }
       }
     })
     return () => {
-      clearTimeout(timer)
+      timer.cancel()
       stop?.()
     }
   }, [api, workspace, invalidate, shown])
 
   const displayPage = useMemo(() => {
-    return (
-      page && filterWorldPage(page.canvas ? { ...page, ...page.canvas } : page, state.contestedOnly)
-    )
+    const input = page?.canvas ? { ...page, ...page.canvas } : page
+    return input && filterWorldPage(input, state.contestedOnly)
   }, [page, state.contestedOnly])
 
   const selectionKey = state.selection
