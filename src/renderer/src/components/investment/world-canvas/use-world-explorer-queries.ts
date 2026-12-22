@@ -1,3 +1,4 @@
+import { useInvestmentVisible } from '../investment-visibility'
 import { knowledgeAccessFailure } from '../knowledge-access'
 import { useWorldQuery } from './use-world-query'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
@@ -39,6 +40,9 @@ export function useWorldExplorerQueries(args: {
   const [initialLoading, setInitialLoading] = useState(() => Boolean(api))
   const [showPendingIndicator, setShowPendingIndicator] = useState(false)
   const [pendingPage, setPendingPage] = useState<WorldPage | null>(null)
+  const shown = useInvestmentVisible()
+  const dirty = useRef(false)
+  const reading = useRef(false)
   const latest = useRef(0)
   const [refreshTick, setRefreshTick] = useState(0)
   const [detailResult, setDetailResult] = useState<{
@@ -64,6 +68,13 @@ export function useWorldExplorerQueries(args: {
   const refreshing = !!page && result?.key !== key
   const loadingMore = Boolean(page && pendingPage === page)
   const invalidate = useCallback(() => setRefreshTick(++latest.current), [])
+
+  const flush = useEffectEvent(() => {
+    if (dirty.current && shown && !reading.current) {
+      dirty.current = false
+      invalidate()
+    }
+  })
 
   const fail = useCallback(
     (error: unknown, expected?: WorldPage) => {
@@ -94,6 +105,7 @@ export function useWorldExplorerQueries(args: {
       return
     }
     let active = true
+    reading.current = true
     setPendingPage(null)
     const pendingTimer = setTimeout(() => setShowPendingIndicator(true), 200)
     const current = () => active && key.refreshTick === latest.current
@@ -123,6 +135,8 @@ export function useWorldExplorerQueries(args: {
         if (current()) {
           setInitialLoading(false)
           setShowPendingIndicator(false)
+          reading.current = false
+          flush()
         }
       })
     return () => {
@@ -132,29 +146,37 @@ export function useWorldExplorerQueries(args: {
   }, [api, key, fail])
 
   useEffect(() => {
-    if (!api) {
-      return
-    }
-    return api.subscribe((notice) => {
-      if (
-        notice.workspace === workspace &&
-        notice.domain === 'knowledge' &&
-        (!notice.chatKnowledge || notice.revoked)
-      ) {
-        if (notice.revoked || ('withdrawn' in notice && notice.withdrawn)) {
-          setResult(null)
-          setDetailResult(null)
-        }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    flush()
+    const stop = api?.subscribe((notice) => {
+      if (notice.domain !== 'knowledge' || notice.workspace !== workspace) {
+        return
+      }
+      if (notice.revoked || ('withdrawn' in notice && notice.withdrawn)) {
+        clearTimeout(timer)
+        dirty.current = false
+        setResult(null)
+        setDetailResult(null)
+        setPendingPage(null)
         invalidate()
+      } else if (!notice.chatKnowledge) {
+        dirty.current = true
+        if (shown) {
+          clearTimeout(timer)
+          timer = setTimeout(flush, 250)
+        }
       }
     })
-  }, [api, workspace, invalidate])
+    return () => {
+      clearTimeout(timer)
+      stop?.()
+    }
+  }, [api, workspace, invalidate, shown])
 
   const displayPage = useMemo(() => {
-    if (!page) {
-      return null
-    }
-    return filterWorldPage(page.canvas ? { ...page, ...page.canvas } : page, state.contestedOnly)
+    return (
+      page && filterWorldPage(page.canvas ? { ...page, ...page.canvas } : page, state.contestedOnly)
+    )
   }, [page, state.contestedOnly])
 
   const selectionKey = state.selection
@@ -255,10 +277,9 @@ export function useWorldExplorerQueries(args: {
         })
       })
       .catch((err: unknown) => {
-        if (key.refreshTick !== latest.current) {
-          return
+        if (key.refreshTick === latest.current) {
+          fail(err, page)
         }
-        fail(err, page)
       })
       .finally(() => setPendingPage((pending) => (pending === page ? null : pending)))
   }, [api, displayPage, key, refreshing, loadingMore, page, queryRequest, selector, fail])

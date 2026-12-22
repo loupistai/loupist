@@ -163,6 +163,16 @@ export function bindDesktopCharts(
     )
     requireThat(current(), 'Workspace unavailable')
     const { command } = request
+    if (
+      (command.action === 'open' || command.action === 'read-selection') &&
+      result.state?.signalLinks?.length
+    ) {
+      void worker.call({ op: 'chartSignalsWarm' }, current, signal).catch((error: unknown) => {
+        if (current()) {
+          console.warn('[Loupist] Could not warm chart signals', error)
+        }
+      })
+    }
     signals.publish(result, binding.workspace, request.objectId, current)
     if (result.state) {
       signals.reconcile(result.state.signalLinks)

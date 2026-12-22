@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { canWakeFromSignal } from '../../shared/automations/workspace-signal'
 import { ChartParams, type ChartCommand } from '../../shared/rpc-contract/chart-params'
+import { computeSignals } from './chart-signals'
 import { ChartStore } from './chart-store'
 
 it('commits one wake per new signal edge across retries, rollback, restart and replay', () => {
@@ -16,11 +17,12 @@ it('commits one wake per new signal edge across retries, rollback, restart and r
     if (!prepared.snapshot) {
       return prepared
     }
-    const compute = structuredClone(prepared.snapshot)
-    const { computed } = store.run('workspace', { ...request, signalWork: { compute } }, actor)
+    expect(prepared.snapshot).not.toHaveProperty('previous.bars')
+    expect(prepared.snapshot).not.toHaveProperty('command.bars')
+    const computed = computeSignals('workspace', structuredClone(prepared.snapshot))
     return store.run(
       'workspace',
-      { ...request, signalWork: { commit: structuredClone(computed!) } },
+      { ...request, signalWork: { commit: structuredClone(computed) } },
       actor,
       check
     )
@@ -61,7 +63,14 @@ it('commits one wake per new signal edge across retries, rollback, restart and r
       signal: { key: 'high', automationId }
     } satisfies ChartCommand
     run(link)
-    expect(run(tick(1, 2)).signals).toBeUndefined()
+    const covered = store.run(
+      'workspace',
+      { selector: 'id:workspace', objectId: 'one', command: tick(1, 2), signalWork: 'prepare' },
+      'agent'
+    )
+    expect(covered.snapshot).toBeUndefined()
+    expect(covered.signals).toBeUndefined()
+    expect(covered.state?.signalLinks?.[0].through).toBe(0)
     expect(() =>
       run(tick(2, 3), 'agent', () => {
         throw new Error('rollback')
@@ -100,6 +109,25 @@ it('commits one wake per new signal edge across retries, rollback, restart and r
       'user'
     )
     expect(revised.state?.signalLinks).toEqual([])
+    const live = run({ ...load, mode: 'live', bars: [{ timestamp: 0, close: 1 }] }).state!
+    run({ action: 'timeframe', tf: '5m' })
+    const layout = run({ action: 'read-selection' }).state!
+    run({ ...link, layoutRevision: layout.layoutRevision })
+    const close = (seq: number, price: number) => ({
+      ...tick(seq, price),
+      frames: [{ type: 'tick' as const, atMs: seq * 300000, price }]
+    })
+    expect(run(close(1, 3)).signals).toBeUndefined()
+    expect(() =>
+      run(close(2, 4), 'agent', () => {
+        throw new Error('rollback')
+      })
+    ).toThrow('rollback')
+    expect(run(close(2, 4))).toMatchObject({
+      signals: [{ automationId }],
+      state: { signalLinks: [{ tf: '5m', through: 300000 }] }
+    })
+    expect(run({ ...load, bars: live.bars }).signals).toBeUndefined()
   } finally {
     store.close()
     rmSync(root, { recursive: true, force: true })

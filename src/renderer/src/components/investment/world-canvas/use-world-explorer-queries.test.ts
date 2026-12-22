@@ -92,19 +92,19 @@ async function open() {
     { initialProps: 'A' }
   )
   await act(async () => requests[0].resolve(page(4, 1, 150)))
-  return { ...hook, requests, notifyChange, revoke: () => notifyChange(true) }
+  return { ...hook, requests, revoke: () => notifyChange(true) }
 }
 
-it('retains a visible generation during overlapping notices and rejects a late replacement', async () => {
-  const { result, notifyChange, requests } = await open()
+it('retains a visible generation during overlapping refreshes and rejects a late replacement', async () => {
+  const { result, requests } = await open()
   const previous = result.current.displayPage
-  act(() => notifyChange())
-  act(() => notifyChange())
+  act(result.current.refresh)
+  act(result.current.refresh)
   expect(result.current.displayPage).toBe(previous)
   await act(async () => requests[2].resolve(page(6)))
   await act(async () => requests[1].resolve(page(5)))
   expect(result.current.displayPage?.generation).toBe(6)
-  act(() => notifyChange())
+  act(result.current.refresh)
   await act(async () => requests[3].reject(new Error('denied')))
   expect(result.current.displayPage).toBeNull()
 })
@@ -144,10 +144,10 @@ it('retains the first record after a full 150-hit window', async () => {
 })
 
 it('refreshes assembled pages atomically without mixing generations', async () => {
-  const { result, requests, notifyChange } = await open()
+  const { result, requests } = await open()
   act(result.current.handleLoadMore)
   await act(async () => requests[1].resolve(page(4, 151)))
-  act(() => notifyChange())
+  act(result.current.refresh)
   await act(async () => requests[2].resolve(page(5, 1, 150)))
   expect(result.current.rawPage?.generation).toBe(4)
   await act(async () => requests[3].resolve(page(5, 151)))

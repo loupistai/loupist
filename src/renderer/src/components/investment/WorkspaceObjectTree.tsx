@@ -78,10 +78,17 @@ export function WorkspaceObjectTree({
     const workspaceId = scope.workspace
     let mounted = true
     let ticket = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let busy = false
+    let dirty = false
     const refresh = () => {
-      ticket += 1
+      if (busy) {
+        dirty = true
+        return
+      }
+      busy = true
       const sequence = ticket
-      void loupistApi
+      const lens = loupistApi
         .lens?.({ selector: `id:${workspaceId}`, lens: { action: 'status' } })
         .catch(() => undefined)
         .then((result) => {
@@ -96,7 +103,7 @@ export function WorkspaceObjectTree({
             )
           }
         })
-      void loupistApi
+      const world = loupistApi
         .worldQuery({
           selector: `id:${workspaceId}`,
           mode: 'neighborhood',
@@ -113,19 +120,33 @@ export function WorkspaceObjectTree({
             setKnowledgeEntityState(undefined)
           }
         })
+      void Promise.all([lens, world]).then(() => {
+        busy = false
+        if (mounted && dirty) {
+          dirty = false
+          refresh()
+        }
+      })
     }
     refresh()
     const stop = loupistApi.subscribe((notice) => {
-      if (
-        notice.workspace === workspaceId &&
-        notice.domain === 'knowledge' &&
-        !notice.chatKnowledge
-      ) {
+      if (notice.workspace !== workspaceId || notice.domain !== 'knowledge') {
+        return
+      }
+      if (notice.revoked || ('withdrawn' in notice && notice.withdrawn)) {
+        ticket++
+        clearTimeout(timer)
+        setLensState(undefined)
+        setKnowledgeEntityState(undefined)
         refresh()
+      } else if (!notice.chatKnowledge) {
+        clearTimeout(timer)
+        timer = setTimeout(refresh, 250)
       }
     })
     return () => {
       mounted = false
+      clearTimeout(timer)
       stop()
     }
   }, [scope.host, scope.workspace])

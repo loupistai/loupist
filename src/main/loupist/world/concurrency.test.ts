@@ -1,3 +1,4 @@
+import { binding } from '../processing/binding'
 import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
 import {
@@ -321,3 +322,53 @@ nativeTest('an empty or fully withdrawn World has no current content', async () 
     await close()
   }
 })
+
+nativeTest(
+  'runs a graph read and receipt closure ahead of queued extraction reads and reservations',
+  async () => {
+    const { prepare, start, scope, close } = fixture()
+    try {
+      await prepare()
+      const ctx = start()
+      await authorized(ctx, { purpose: 'editor', scope }, ctx.signal)
+      const { access: process } = binding(ctx, ctx.signal)
+      const initial = await process({ op: 'read' })
+      const stamp = 'a'.repeat(64)
+      const { revision } = await process({
+        op: 'configure',
+        mode: 'model',
+        revision: initial.revision,
+        preference: {
+          configuration: initial.configuration,
+          stamp,
+          route: { provider: 'local', model: 'mini' }
+        }
+      })
+      const reserve = (runId: string) =>
+        process({ op: 'reserve', revision, runId, requestId: randomUUID(), digest: stamp })
+      const runId = randomUUID()
+      await reserve(runId)
+      const order: string[] = []
+      await Promise.all([
+        process({ op: 'read' }).then(() => order.push('active')),
+        process({ op: 'read', runId }).then((result) => order.push(result.selected!.status)),
+        reserve(randomUUID()).then(() => order.push('reserved')),
+        process({ op: 'finish', revision, runId, status: 'failed' }).then(() =>
+          order.push('finish')
+        ),
+        authorized(
+          ctx,
+          {
+            scope,
+            purpose: 'graph',
+            retrieval: { desktop: true, request: { mode: 'neighborhood' } }
+          },
+          ctx.signal
+        ).then(() => order.push('graph'))
+      ])
+      expect(order).toEqual(['active', 'graph', 'finish', 'failed', 'reserved'])
+    } finally {
+      await close()
+    }
+  }
+)

@@ -154,7 +154,16 @@ class ProfileDatabase {
   run(
     request: Exclude<
       Request,
-      { op: 'close' | 'chartSignals' | 'lens' | 'assets' | 'knowledge' | 'releaseKnowledge' }
+      {
+        op:
+          | 'close'
+          | 'chartSignals'
+          | 'chartSignalsWarm'
+          | 'lens'
+          | 'assets'
+          | 'knowledge'
+          | 'releaseKnowledge'
+      }
     >,
     live?: () => void
   ): Reply {

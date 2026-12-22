@@ -1,5 +1,6 @@
+import { useInvestmentVisible } from './investment-visibility'
 import { knowledgeAccessFailure } from './knowledge-access'
-import { useCallback, useEffect, useEffectEvent, useReducer, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useReducer, useRef, useState } from 'react'
 import { z } from 'zod'
 import { forecastHistory } from '../../../../shared/loupist/forecast-history'
 import {
@@ -272,22 +273,29 @@ export function useLensVersion(workspace: string, cancel: () => void) {
   const cancelPending = useEffectEvent(cancel)
   const [version, refresh] = useReducer((n) => n + 1, 0)
   const [epoch, reset] = useReducer((n) => n + 1, 0)
-  useEffect(
-    () =>
-      window.api.loupist?.subscribe((notice) => {
-        if (notice.workspace !== workspace || notice.domain !== 'knowledge') {
-          return
+  const visible = useInvestmentVisible()
+  const dirty = useRef(false)
+  useEffect(() => {
+    if (visible && dirty.current) {
+      dirty.current = false
+      refresh()
+    }
+    return window.api.loupist?.subscribe((notice) => {
+      if (notice.workspace !== workspace || notice.domain !== 'knowledge') {
+        return
+      }
+      if (notice.revoked || ('withdrawn' in notice && notice.withdrawn)) {
+        dirty.current = false
+        cancelPending()
+        reset()
+      } else if (!notice.chatKnowledge) {
+        if (visible) {
+          refresh()
+        } else {
+          dirty.current = true
         }
-        if (notice.chatKnowledge && !notice.revoked) {
-          return
-        }
-        if (notice.revoked) {
-          cancelPending()
-          reset()
-        }
-        refresh()
-      }),
-    [workspace]
-  )
+      }
+    })
+  }, [workspace, visible])
   return { epoch, version, refresh }
 }

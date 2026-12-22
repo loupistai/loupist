@@ -50,6 +50,7 @@ export type Operation =
   | { op: 'knowledge'; provision: Provision; turn: Omit<Begin, 'revoked'> }
   | { op: 'releaseKnowledge' }
   | { op: 'lens'; work: LensWork }
+  | { op: 'chartSignalsWarm' }
   | { op: 'chartSignals'; scope: string; snapshot: SignalSnapshot }
   | { op: 'programWorkspaces'; backgroundOnly?: boolean }
   | { op: 'watchCharts'; scope: string; ids: string[] }

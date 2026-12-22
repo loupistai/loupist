@@ -221,7 +221,8 @@ export function saveChart(
   next: StoredChart,
   summary: ChartSummary,
   previous: StoredChart,
-  command: ChartCommand
+  command: ChartCommand,
+  previousRaw: string | undefined
 ) {
   const { id } = next.objectRef
   if (
@@ -235,12 +236,10 @@ export function saveChart(
   ) {
     const { cursor, revision, feed, updatedAt } = next
     histories.set(next, histories.get(previous)!)
-    db.prepare('INSERT OR REPLACE INTO tails VALUES (?,?,?)').run(
-      scope,
-      id,
-      JSON.stringify({ summary, cursor, revision, feed, updatedAt, last: next.bars.at(-1) })
-    )
-    return
+    const last = next.bars.at(-1)
+    const tailRaw = JSON.stringify({ summary, cursor, revision, feed, updatedAt, last })
+    db.prepare('INSERT OR REPLACE INTO tails VALUES (?,?,?)').run(scope, id, tailRaw)
+    return { chartRaw: previousRaw, tailRaw }
   }
   // Keep single-chunk histories readable by legacy chart importers.
   const inline =
@@ -248,26 +247,29 @@ export function saveChart(
     next.bars.length <= chunkSize &&
     !Object.keys(next.series ?? {}).length
   const metadata = inline ? {} : persistHistories(db, previous, next, command)
-  db.prepare('INSERT OR REPLACE INTO tails VALUES (?,?,?)').run(
-    scope,
-    id,
-    JSON.stringify({ summary })
-  )
-  db.prepare('INSERT OR REPLACE INTO charts VALUES (?,?,?)').run(
-    scope,
-    id,
-    JSON.stringify({ ...next, ...metadata, selection: undefined, selectionId: next.selection?.id })
-  )
+  const tailRaw = JSON.stringify({ summary })
+  const { selection, ...chart } = next
+  const chartRaw = JSON.stringify({ ...chart, ...metadata, selectionId: selection?.id })
+  db.prepare('INSERT OR REPLACE INTO tails VALUES (?,?,?)').run(scope, id, tailRaw)
+  db.prepare('INSERT OR REPLACE INTO charts VALUES (?,?,?)').run(scope, id, chartRaw)
+  return { chartRaw, tailRaw }
+}
+
+export function chartRows(db: Database, scope: string, id: string) {
+  const chart = db.prepare('SELECT data FROM charts WHERE scope=? AND id=?').get(scope, id)
+  const tail = db.prepare('SELECT data FROM tails WHERE scope=? AND id=?').get(scope, id)
+  return { chartRaw: chart && String(chart.data), tailRaw: tail && String(tail.data) }
 }
 
 export function readChart(
   db: Database,
   scope: string,
   id: string,
-  citation: (revision: string) => CitationSnapshot
+  citation: (revision: string) => CitationSnapshot,
+  { chartRaw, tailRaw }: ReturnType<typeof chartRows>
 ) {
-  const row = db.prepare('SELECT data FROM charts WHERE scope=? AND id=?').get(scope, id)
-  const record: SavedChart | DeletedChart | undefined = row && JSON.parse(String(row.data))
+  const record: SavedChart | DeletedChart | undefined =
+    chartRaw === undefined ? undefined : JSON.parse(chartRaw)
   const isNew = !record || 'deleted' in record
   const initial = (): SavedChart => ({ ...initialChart(id), mode: 'fixed', acceptFirstFeed: true })
   const raw: SavedChart =
@@ -303,9 +305,8 @@ export function readChart(
   if (selectionId) {
     stored.selection = citation(selectionId)
   }
-  const tail = db.prepare('SELECT data FROM tails WHERE scope=? AND id=?').get(scope, id)
-  if (tail && !isNew) {
-    restoreTail(stored, JSON.parse(String(tail.data)))
+  if (tailRaw !== undefined && !isNew) {
+    restoreTail(stored, JSON.parse(tailRaw))
   }
   return { stored, isNew }
 }

@@ -1,5 +1,5 @@
 import type { LensRequest } from '../../../shared/loupist/lens-request'
-import type { WorldBindingStatus } from '../../../shared/loupist/lens-wiki'
+import type { EntityRef, WorldBindingStatus } from '../../../shared/loupist/lens-wiki'
 import { runRequest } from './requests'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { join } from 'node:path'
@@ -26,6 +26,8 @@ export type LensWork = {
   direct?: boolean
   source?: LensSource
   bindingRefsOnly?: true
+  expectedGeneration?: number
+  expectedRefs?: EntityRef[]
   legacyHistory?: boolean
   worldBindingStatus?: WorldBindingStatus
   world?: ReturnType<WorldBindingAdapter['toSnapshot']>

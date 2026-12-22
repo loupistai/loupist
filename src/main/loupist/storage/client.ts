@@ -55,7 +55,7 @@ export class StorageClient {
   private readonly lifetime = new AbortController()
   private readonly profile: StorageWorker
   private readonly projects = new ProjectQueue(1024)
-  private readonly processingSlots = new PrioritySemaphore(64)
+  private readonly knowledgeGate = new PrioritySemaphore(1)
   private readonly knowledgeWorker: StorageWorker
   private readonly chartsWorker: StorageWorker
   private readonly pending = new Set<Promise<unknown>>()
@@ -91,15 +91,12 @@ export class StorageClient {
     signal: AbortSignal,
     check: () => boolean
   ) {
-    // Bulk receipt closure must leave room in the same worker for interactive reads and writes.
     const { value } = turn.operation
-    const release =
-      value.purpose === 'processing'
-        ? await this.processingSlots.acquire(
-            value.command.op === 'finish' ? 0 : 1,
-            AbortSignal.any([signal, this.lifetime.signal])
-          )
-        : undefined
+    const priority = value.purpose !== 'processing' ? 0 : value.command.op === 'finish' ? 1 : 2
+    const release = await this.knowledgeGate.acquire(
+      priority,
+      AbortSignal.any([signal, this.lifetime.signal])
+    )
     try {
       const { knowledge } = await this.knowledgeWorker.call(
         { op: 'knowledge', provision, turn },
@@ -111,7 +108,7 @@ export class StorageClient {
       }
       return knowledge
     } finally {
-      release?.()
+      release()
     }
   }
 

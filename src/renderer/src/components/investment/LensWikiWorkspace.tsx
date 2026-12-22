@@ -110,15 +110,15 @@ function Wiki({
       return
     }
     flushRef.current?.()
-    if (key === 'new' && next === previous.at(-1)) {
+    if (id === 'new' && next === previous.at(-1)) {
       setPrevious(previous.slice(0, -1))
-    } else if (next !== key && key && key !== 'new') {
-      setPrevious(direction === 'back' ? previous.slice(0, -1) : [...previous, key])
+    } else if (next !== id && id && id !== 'new') {
+      setPrevious(direction === 'back' ? previous.slice(0, -1) : [...previous, id])
       setNextPages(
         direction === 'forward'
           ? nextPages.slice(0, -1)
           : direction === 'back'
-            ? [...nextPages, key]
+            ? [...nextPages, id]
             : []
       )
     }
@@ -333,7 +333,7 @@ function Wiki({
                   flushRef,
                   change,
                   write,
-                  mode,
+                  mode: switching && mode === 'compare' ? 'document' : mode,
                   setMode,
                   revision,
                   setRevision,

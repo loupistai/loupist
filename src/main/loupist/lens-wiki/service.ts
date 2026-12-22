@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import { ProjectQueue } from '../project-queue'
 import { parseInput } from '../../../shared/loupist/input-issue'
 import { entityRef, lensCheck } from '../../../shared/loupist/lens-wiki'
 import {
@@ -36,6 +38,9 @@ function check(host: LensHost) {
   )
 }
 
+// Keep check removals behind pending upserts without blocking unrelated page reads.
+const checkEdits = new ProjectQueue(1024)
+
 async function dispatch(host: LensHost, request: LensWork['request']) {
   check(host)
   const { access, actor, scopeKey, passive } = host
@@ -57,64 +62,95 @@ async function dispatch(host: LensHost, request: LensWork['request']) {
   ) {
     return storage.lens(work, host.current, host.signal)
   }
-  return storage.lensTurn(
-    scopeKey,
-    host.current,
-    host.signal,
-    async (send, lifetime) => {
-      check(host)
-      if (
-        request.action === 'worldCommit' &&
-        !(await send({ ...work, request: { action: 'hasEnabledChecks' } }))
-      ) {
-        return false
-      }
+  if (request.action === 'worldCommit') {
+    const enabled = await storage.lens(
+      { ...work, request: { action: 'hasEnabledChecks' } },
+      host.current,
+      host.signal
+    )
+    check(host)
+    if (!enabled) {
+      return false
+    }
+  }
+  const reading = isLensLookup(request)
+  const configuration = configurationLifetime(owner)
+  for (let attempt = 0; ; attempt++) {
+    const { refs, generation, lifetime } = await storage.lensTurn(
+      scopeKey,
+      host.current,
+      host.signal,
+      async (send, lifetime) => {
+        check(host)
+        const result = await send({ ...work, bindingRefsOnly: true })
+        return {
+          ...z.object({ refs: entityRef.array(), generation: z.int() }).parse(result),
+          lifetime
+        }
+      },
+      true
+    )
+    check(host)
+    configuration.throwIfAborted()
+    const signal = reading
+      ? snapshotLifetime(lifetime, owner)
+      : worldReadLifetime(lifetime, projectId)
+    let dispatched = false
+    try {
       const { openWorldBinding } = await import('../knowledge/world-exchange')
-      const configuration = configurationLifetime(owner)
-      const refs = entityRef.array().parse(await send({ ...work, bindingRefsOnly: true }))
-      const reading = isLensLookup(request)
-      for (let attempt = 0; ; attempt++) {
-        const signal = reading
-          ? snapshotLifetime(lifetime, owner)
-          : worldReadLifetime(lifetime, projectId)
-        let dispatched = false
-        try {
-          const { world, worldBindingStatus } = await openWorldBinding(
-            access,
-            signal,
-            actor === 'user',
-            refs
-          )
-          if (worldBindingStatus.status !== 'ok') {
-            const { reason } = worldBindingStatus
-            const absent = ['missing-binary', 'setup-required', 'disabled'].includes(reason)
-            if (!absent) {
-              console.warn('[Loupist] World binding unavailable', reason)
-              if (request.action === 'worldCommit') {
-                throw new LoupistDomainError('world_binding_unavailable')
-              }
-            }
+      signal.throwIfAborted()
+      check(host)
+      const { world, worldBindingStatus } = await openWorldBinding(
+        access,
+        signal,
+        actor === 'user',
+        refs
+      )
+      signal.throwIfAborted()
+      check(host)
+      if (worldBindingStatus.status !== 'ok') {
+        const { reason } = worldBindingStatus
+        if (!['missing-binary', 'setup-required', 'disabled'].includes(reason)) {
+          console.warn('[Loupist] World binding unavailable', reason)
+          if (request.action === 'worldCommit') {
+            throw new LoupistDomainError('world_binding_unavailable')
           }
+        }
+      }
+      const result = await storage.lensTurn(
+        scopeKey,
+        host.current,
+        signal,
+        async (send) => {
           signal.throwIfAborted()
           check(host)
           dispatched = true
-          return await send({ ...work, world, worldBindingStatus }, signal)
-        } catch (error) {
-          if (
-            !signal.aborted ||
-            attempt >= 3 ||
-            lifetime.aborted ||
-            configuration.aborted ||
-            (dispatched && !reading)
-          ) {
-            throw error
-          }
-          check(host)
-        }
+          return send({
+            ...work,
+            world,
+            worldBindingStatus,
+            expectedGeneration: generation,
+            expectedRefs: refs
+          })
+        },
+        reading
+      )
+      signal.throwIfAborted()
+      check(host)
+      return result
+    } catch (error) {
+      const stale = error instanceof LoupistDomainError && error.code === 'lens_bindings_changed'
+      if (
+        attempt >= 3 ||
+        lifetime.aborted ||
+        configuration.aborted ||
+        (!stale && (!signal.aborted || (dispatched && !reading)))
+      ) {
+        throw error
       }
-    },
-    isLensLookup(request)
-  )
+      check(host)
+    }
+  }
 }
 
 export async function readLensRules(host: LensHost) {
@@ -188,6 +224,14 @@ export async function executeLens(host: LensHost, input: unknown): Promise<unkno
         return { ...result, lensAlert }
       }
     }
+  }
+  if (request.action === 'check.upsert' || request.action === 'check.remove') {
+    return checkEdits.run(
+      JSON.stringify([host.profileDir, host.scopeKey]),
+      signal,
+      () => dispatch(host, request),
+      undefined
+    )
   }
   return dispatch(host, request)
 }

@@ -1,64 +1,95 @@
 import { bucket, type ChartResult, type ChartSignalLink } from '../../shared/chart'
-import type { ChartCommand } from '../../shared/rpc-contract/chart-params'
+import type { ChartCommand, Timeframe } from '../../shared/rpc-contract/chart-params'
 import { view } from './chart-commands'
 import type { StoredChart } from './chart-drawings'
 import { checkedScriptRows } from './chart-script-run'
 import { key, requireThat } from './contract'
 
-export type SignalSnapshot = { previous: StoredChart; next: StoredChart; command: ChartCommand }
+type SignalView = Pick<StoredChart, 'bars' | 'source' | 'symbol' | 'synthetic' | 'resolution'> & {
+  priorSource: string
+  priorSymbol: StoredChart['symbol']
+}
+
+export type SignalSnapshot = Pick<
+  StoredChart,
+  'cursor' | 'symbol' | 'mode' | 'sample' | 'tf' | 'signalLinks' | 'studies'
+> & {
+  id: string
+  streaming: boolean
+  incoming: Timeframe
+  recoveredThrough?: number
+  link?: Pick<Extract<ChartCommand, { action: 'study-update' }>, 'id' | 'signal'>
+  views: Map<Timeframe, SignalView>
+}
 export type SignalResult = {
   cursor: number
   links?: ChartSignalLink[]
   signals: ChartResult['signals']
 }
 export type SignalRequest = {
-  signalWork?: 'prepare' | { compute: SignalSnapshot } | { commit: SignalResult }
+  signalWork?: 'prepare' | { commit: SignalResult }
 }
-export type SignalReply = ChartResult & { snapshot?: SignalSnapshot; computed?: SignalResult }
-
-export function computeSignals(
-  scope: string,
-  { previous, next, command }: SignalSnapshot
-): SignalResult {
-  const signals = advanceChartSignals(scope, previous, next, command)
-  return { cursor: previous.cursor, links: next.signalLinks, signals }
-}
+export type SignalReply = ChartResult & { snapshot?: SignalSnapshot }
 
 export function needsSnapshot(previous: StoredChart, next: StoredChart, c: ChartCommand) {
+  if (c.action === 'study-update') {
+    return !!c.signal
+  }
+  if (!next.signalLinks?.length || c.action !== 'stream') {
+    return c.action === 'load' && !!next.signalLinks?.length
+  }
+  if (previous.bars.at(-1)?.timestamp === next.bars.at(-1)?.timestamp) {
+    return false
+  }
+  const closed = next.bars.at(-2)?.timestamp
   return (
-    (c.action === 'study-update' && !!c.signal) ||
-    (next.signalLinks?.length &&
-      (c.action === 'load' ||
-        (c.action === 'stream' && previous.bars.at(-1)?.timestamp !== next.bars.at(-1)?.timestamp)))
+    c.recovery ||
+    next.feed?.recovering ||
+    previous.resolution !== next.resolution ||
+    previous.source !== next.source ||
+    previous.symbol !== next.symbol ||
+    closed === undefined ||
+    next.signalLinks.some((link) => link.tf !== next.resolution || link.through < closed)
   )
 }
 
-function linkSignal(next: StoredChart, command: Extract<ChartCommand, { action: 'study-update' }>) {
-  const { id, signal } = command
-  const links = next.signalLinks?.filter((link) => link.studyId !== id) ?? []
-  if (signal) {
-    const study = next.studies.find((s) => s.id === id)
-    const { bars, synthetic } = view(next, next.tf)
-    const through = bars.at(-1)?.timestamp
-    requireThat(
-      !next.sample &&
-        !synthetic &&
-        through !== undefined &&
-        study?.origin.kind === 'script' &&
-        study.origin.manifest.plots.some((p) => p.kind === 'signal' && p.key === signal.key),
-      'Invalid study signal'
-    )
-    links.push({
-      ...signal,
-      generation: next.cursor + 1,
-      studyId: id,
-      versionHash: study.origin.versionHash,
-      tf: next.tf,
-      active: !!checkedScriptRows(study, bars).at(-1)?.[signal.key],
-      through
-    })
+export function prepareSignalSnapshot(
+  previous: StoredChart,
+  next: StoredChart,
+  c: ChartCommand
+): SignalSnapshot {
+  const link = c.action === 'study-update' ? { id: c.id, signal: c.signal } : undefined
+  const { tf, mode, sample, signalLinks, symbol } = next
+  const views = new Map<Timeframe, SignalView>()
+  for (const frame of link ? [tf] : (signalLinks?.map((item) => item.tf) ?? [])) {
+    if (!views.has(frame)) {
+      const { source: priorSource, symbol: priorSymbol } = view(previous, frame)
+      const { bars, source, symbol, synthetic, resolution } = view(next, frame)
+      views.set(frame, { priorSource, priorSymbol, bars, source, symbol, synthetic, resolution })
+    }
   }
-  next.signalLinks = links.length ? links : undefined
+  return {
+    cursor: previous.cursor,
+    id: next.objectRef.id,
+    tf,
+    mode,
+    sample,
+    symbol,
+    signalLinks,
+    views,
+    link,
+    streaming: c.action === 'stream',
+    incoming: c.action === 'load' ? c.tf : next.resolution,
+    recoveredThrough: next.feed?.recoveredThrough,
+    studies: next.studies.filter((study) =>
+      link ? study.id === link.id : signalLinks?.some((item) => item.studyId === study.id)
+    )
+  }
+}
+
+export function computeSignals(scope: string, snapshot: SignalSnapshot): SignalResult {
+  const signals = evaluateSignals(scope, snapshot)
+  return { cursor: snapshot.cursor, links: snapshot.signalLinks, signals }
 }
 
 // Persist the watermark with the bars, before offering a wake to the desktop.
@@ -72,7 +103,7 @@ export function advanceChartSignals(
     return
   }
   if (command.action === 'study-update' && command.signal !== undefined) {
-    linkSignal(next, command)
+    next.signalLinks = computeSignals(scope, prepareSignalSnapshot(previous, next, command)).links
     return
   }
   if (!next.signalLinks?.length) {
@@ -95,14 +126,50 @@ export function advanceChartSignals(
   if (streaming && previous.bars.at(-1)?.timestamp === next.bars.at(-1)?.timestamp) {
     return
   }
-  const incoming = command.action === 'load' ? command.tf : next.resolution
+  const computed = computeSignals(scope, prepareSignalSnapshot(previous, next, command))
+  next.signalLinks = computed.links
+  return computed.signals
+}
+
+function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['signals'] {
+  if (next.link) {
+    const { id, signal } = next.link
+    const links = next.signalLinks?.filter((link) => link.studyId !== id) ?? []
+    if (signal) {
+      const study = next.studies.find((s) => s.id === id)
+      const { bars, synthetic } = next.views.get(next.tf)!
+      const through = bars.at(-1)?.timestamp
+      requireThat(
+        !next.sample &&
+          !synthetic &&
+          through !== undefined &&
+          study?.origin.kind === 'script' &&
+          study.origin.manifest.plots.some((p) => p.kind === 'signal' && p.key === signal.key),
+        'Invalid study signal'
+      )
+      links.push({
+        ...signal,
+        generation: next.cursor + 1,
+        studyId: id,
+        versionHash: study.origin.versionHash,
+        tf: next.tf,
+        active: !!checkedScriptRows(study, bars).at(-1)?.[signal.key],
+        through
+      })
+    }
+    next.signalLinks = links.length ? links : undefined
+    return
+  }
+  if (!next.signalLinks?.length || next.sample) {
+    return
+  }
+  const { streaming, incoming } = next
   const groups = new Map<string, ChartSignalLink[]>()
   next.signalLinks = next.signalLinks.map((link): ChartSignalLink => {
-    const display = view(next, link.tf)
-    const original = view(previous, link.tf)
+    const display = next.views.get(link.tf)!
     if (
-      display.source !== original.source ||
-      display.symbol !== original.symbol ||
+      display.source !== display.priorSource ||
+      display.symbol !== display.priorSymbol ||
       display.synthetic
     ) {
       return { ...link, blocked: true }
@@ -124,7 +191,7 @@ export function advanceChartSignals(
     if (study?.origin.kind === 'script' && study.origin.versionHash === link.versionHash) {
       try {
         const rows = checkedScriptRows(study, bars)
-        const restored = streaming ? next.feed?.recoveredThrough : undefined
+        const restored = streaming ? next.recoveredThrough : undefined
         const lastRecovered = Math.max(
           link.restoredThrough ?? -1,
           restored === undefined ? -1 : bucket(restored, link.tf)
@@ -175,17 +242,18 @@ export function advanceChartSignals(
   return Array.from(groups, ([automationId, links]) => {
     const members = links
       .map(({ generation, studyId, versionHash, key, tf, through }) =>
-        JSON.stringify([generation, studyId, versionHash, key, tf, through, view(next, tf).source])
+        JSON.stringify([
+          generation,
+          studyId,
+          versionHash,
+          key,
+          tf,
+          through,
+          next.views.get(tf)!.source
+        ])
       )
       .sort()
-    const signalId = key(
-      'chart-signal',
-      scope,
-      next.objectRef.id,
-      next.symbol,
-      automationId,
-      members
-    )
+    const signalId = key('chart-signal', scope, next.id, next.symbol, automationId, members)
     for (const link of links) {
       if (link.lastWake) {
         link.earlierWakes = [link.lastWake, ...(link.earlierWakes ?? [])].slice(0, 7)

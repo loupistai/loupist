@@ -99,6 +99,19 @@ export function createKnowledgeWorker(directory: string, provision: Provision) {
         native: opened
       })
       current()
+      const input = operation.value
+      if (
+        input.purpose === 'editor' &&
+        input.edit &&
+        input.chat &&
+        !input.desktop &&
+        value.receipt
+      ) {
+        return {
+          kind: 'author',
+          value: { revisions: [], receipt: value.receipt, replayed: value.replayed }
+        }
+      }
       return { kind: 'author', value }
     } catch (error) {
       if (

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createOrcaSessionId } from '../../../shared/agent-session/identity/orca-session-address'
 import { createDefaultLocalOrcaProfile } from '../../../shared/orca-profiles/orca-profiles'
@@ -13,7 +13,8 @@ import {
 } from '../../runtime/rpc/callers/active-call'
 import { profileStorage, retireStorage } from '../storage/client'
 import { buildWorker, workerDirectory } from '../worker-directory.test-fixture'
-import { executeLens, type LensHost } from './service'
+import * as exchange from '../knowledge/world-exchange'
+import { executeLens, onWorldCommit, type LensHost } from './service'
 import { encodeWorldBundle, importWorldBundle } from '../knowledge/world-exchange'
 import { savePage } from './authoring'
 import { readLensSnapshot, withLens } from './store'
@@ -24,6 +25,21 @@ const id = 'note/supply'
 const create: LensRequest = {
   action: 'page.create',
   input: { id, kind: 'note', title: 'Supply', body: '## Updates\nInitial' }
+}
+
+const addCheck: LensRequest = {
+  action: 'check.upsert',
+  id,
+  input: {
+    id: 'volume',
+    label: 'Supply',
+    target: {
+      kind: 'metric',
+      entity: { key: 'issuer', name: 'Issuer' },
+      dimension: { metric: 'Supply', unit: 'units', periodSelector: { mode: 'latest' } }
+    },
+    triggerWhen: { op: 'gt', decimal: '10' }
+  }
 }
 
 let directory: string
@@ -194,20 +210,7 @@ it('orders World-backed check creation before removal and withdraws a cancelled 
   const b = chat()
   await a(create)
   const stop = new AbortController()
-  const add = a({
-    action: 'check.upsert',
-    id,
-    input: {
-      id: 'volume',
-      label: 'Supply',
-      target: {
-        kind: 'metric',
-        entity: { key: 'issuer', name: 'Issuer' },
-        dimension: { metric: 'Supply', unit: 'units', periodSelector: { mode: 'latest' } }
-      },
-      triggerWhen: { op: 'gt', decimal: '10' }
-    }
-  })
+  const add = a(addCheck)
   const cancelled = b({ action: 'page.archive', id, expectedRevision: 1 }, stop.signal)
   const remove = b({ action: 'check.remove', id: 'volume' })
   stop.abort(new Error('cancelled'))
@@ -392,4 +395,65 @@ it('keeps imported World bindings available when the native store cannot be read
   await expect(owner({ action: 'page.show', id })).resolves.toMatchObject({
     bindings: [{ status: 'unbound' }]
   })
+})
+
+it('lets excerpts and edits pass a pending World lookup and rebinds the edited page', async () => {
+  const owner = chat()
+  await owner({
+    ...create,
+    input: { ...create.input, entities: [{ key: 'aster', name: 'Aster' }] }
+  })
+  const access = fixtureAccess(first, true)
+  const host: LensHost = {
+    access,
+    profileDir: directory,
+    scopeKey: first,
+    actor: 'user',
+    signal: new AbortController().signal,
+    current: access.current
+  }
+  await expect(onWorldCommit(host)).resolves.toBe(false)
+  await owner(addCheck)
+  const checking = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const binding = vi
+    .spyOn(exchange, 'openWorldBinding')
+    .mockImplementation(async (_access, signal, _desktop, refs) => {
+      signal.addEventListener('abort', () => resume.resolve(), { once: true })
+      if (refs.some((ref) => ref.key === 'aster')) {
+        started.resolve()
+      } else {
+        checking.resolve()
+      }
+      await resume.promise
+      return {
+        world: [refs.map((ref) => ({ ref, localWorldId: ref.key, observations: [] }))],
+        worldBindingStatus: { status: 'ok' }
+      }
+    })
+  try {
+    const page = executeLens(host, { action: 'page.show', id })
+    await Promise.race([started.promise, page])
+    const commit = onWorldCommit(host)
+    await Promise.race([checking.promise, page, commit])
+    await expect(
+      owner({ action: 'page.show', id, input: { excerptOnly: true } })
+    ).resolves.toMatchObject({ page: { revision: 1 } })
+    await executeLens(host, {
+      action: 'page.patch',
+      id,
+      expectedRevision: 1,
+      input: { entities: [{ key: 'cedar', name: 'Cedar' }] }
+    })
+    resume.resolve()
+    await expect(commit).resolves.toBe(false)
+    await expect(page).resolves.toMatchObject({
+      page: { revision: 2 },
+      bindings: [{ key: 'cedar', status: 'bound' }]
+    })
+  } finally {
+    resume.resolve()
+    binding.mockRestore()
+  }
 })

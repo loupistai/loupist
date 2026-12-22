@@ -53,6 +53,8 @@ port?.on('message', (request: Request) => {
           const { createKnowledgeWorker } = await import('../knowledge-worker')
           knowledge ??= createKnowledgeWorker(workerData.directory, request.provision)
           reply.knowledge = await knowledge.run({ ...request.turn, revoked: request.cancelled })
+        } else if (request.op === 'chartSignalsWarm') {
+          await import('../chart-signals')
         } else if (request.op === 'chartSignals') {
           const { computeSignals } = await import('../chart-signals')
           authorize()

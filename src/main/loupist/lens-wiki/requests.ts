@@ -41,7 +41,7 @@ export function runRequest(
   )
   const visible = new Set(pages.map((p) => p.id))
   const checks = lib.checks.filter((c) => visible.has(c.pageId))
-  if (work.bindingRefsOnly) {
+  if (work.bindingRefsOnly || work.expectedGeneration !== undefined) {
     const id = 'id' in request && request.id ? (redirects.get(request.id) ?? request.id) : undefined
     const head = pages.find((p) => p.id === id)
     const selected = id
@@ -61,7 +61,15 @@ export function runRequest(
         refs.set(JSON.stringify(ref), ref)
       }
     }
-    return [...refs.values()]
+    const current = [...refs.values()]
+    if (work.bindingRefsOnly) {
+      return { refs: current, generation: lib.generation }
+    }
+    // Manifest generation tracks format upgrades, so also fence edits to the binding inputs.
+    requireThat(
+      lib.generation === work.expectedGeneration && isDeepStrictEqual(current, work.expectedRefs),
+      'lens_bindings_changed'
+    )
   }
   if (request.action === 'worldCommit') {
     const active = new Set(pages.filter((p) => !p.archived).map((p) => p.id))

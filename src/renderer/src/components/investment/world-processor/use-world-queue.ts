@@ -19,37 +19,59 @@ function subscribe(workspace: string, listener: () => void) {
     existing.listeners.add(listener)
   } else {
     let latest = 0
+    let busy = false
+    let dirty = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const publish = (snapshot?: WorldProcessingQueue) => {
       entry.snapshot = snapshot
       entry.listeners.forEach((notify) => notify())
     }
     const refresh = async () => {
-      const ticket = ++latest
+      if (busy) {
+        dirty = true
+        return
+      }
+      busy = true
+      const ticket = latest
       const snapshot = await api.worldQueue({ selector: `id:${workspace}` }).catch(() => undefined)
+      busy = false
       if (ticket === latest) {
         publish(snapshot)
       }
+      if (dirty) {
+        dirty = false
+        void refresh()
+      }
+    }
+    const schedule = () => {
+      timer ??= setTimeout(() => {
+        timer = undefined
+        void refresh()
+      }, 250)
     }
     const stopQueue = api.onWorldQueueChanged((changed) => {
       if (changed === workspace) {
-        void refresh()
+        schedule()
       }
     })
     const stopAccess = api.subscribe((notice) => {
       if (notice.workspace !== workspace || notice.domain !== 'knowledge') {
         return
       }
-      if (notice.revoked) {
+      if (notice.revoked || ('withdrawn' in notice && notice.withdrawn)) {
+        latest++
         publish()
-      }
-      if (!entry.snapshot) {
         void refresh()
+      } else if (!entry.snapshot) {
+        schedule()
       }
     })
     const entry: QueueSubscription = {
       listeners: new Set([listener]),
       dispose() {
         latest++
+        dirty = false
+        clearTimeout(timer)
         stopQueue()
         stopAccess()
       }

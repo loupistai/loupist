@@ -24,7 +24,7 @@ import { chartStream } from './chart-receipt'
 import { chartTail } from './chart-feed'
 import {
   advanceChartSignals,
-  computeSignals,
+  prepareSignalSnapshot,
   needsSnapshot,
   type SignalRequest,
   type SignalReply
@@ -33,11 +33,20 @@ import { requireThat } from './contract'
 import { chartSummary } from './chart-summary'
 import { update, view } from './chart-commands'
 import type { StoredChart } from './chart-drawings'
-import { saveChart, deleteChart, listCharts, readChart, chartSummaries } from './chart-directory'
+import {
+  chartRows,
+  saveChart,
+  deleteChart,
+  listCharts,
+  readChart,
+  chartSummaries
+} from './chart-directory'
+
+type CachedChart = ReturnType<typeof chartRows> & { state: StoredChart; version: unknown }
 
 export class ChartStore {
   private db: Database
-  private hot = new BoundedMap<string, { state: StoredChart; version: unknown }>({ maxEntries: 32 })
+  private hot = new BoundedMap<string, CachedChart>({ maxEntries: 32 })
   constructor(path: string | Database) {
     this.db = typeof path === 'string' ? new Database(path) : path
     if (typeof path !== 'string') {
@@ -65,9 +74,6 @@ export class ChartStore {
     author: Actor,
     check?: () => void
   ): SignalReply {
-    if (signalWork && signalWork !== 'prepare' && 'compute' in signalWork) {
-      return { objects: [], computed: computeSignals(scope, signalWork.compute) }
-    }
     if (c.action === 'list') {
       return listCharts(this.db, scope, author === 'user')
     }
@@ -84,12 +90,17 @@ export class ChartStore {
       c.action === 'compare' ||
       (isScriptCommand(c) && !isScriptWrite(c)) ||
       c.action === 'open'
+    const cacheKey = JSON.stringify([scope, id])
+    let loaded: CachedChart | undefined
     this.db.exec(read ? 'BEGIN' : 'BEGIN IMMEDIATE')
     try {
       const version = this.db.pragma('data_version', { simple: true })
-      const cacheKey = JSON.stringify([scope, id])
       const cached = this.hot.get(cacheKey)
-      let state = cached && cached.version === version ? cached.state : undefined
+      let rows = cached && cached.version === version ? cached : chartRows(this.db, scope, id)
+      let state =
+        cached && rows.chartRaw === cached.chartRaw && rows.tailRaw === cached.tailRaw
+          ? cached.state
+          : undefined
       let isNew = false
       const citation = (revision: string) => {
         const row = this.db
@@ -111,7 +122,7 @@ export class ChartStore {
         }
       }
       if (!state) {
-        const chart = readChart(this.db, scope, id, citation)
+        const chart = readChart(this.db, scope, id, citation, rows)
         isNew = chart.isNew
         state = chart.stored
         const valid = state.studies.every(
@@ -123,12 +134,12 @@ export class ChartStore {
           return { objects: [], state: { ...selection, selection } }
         }
         requireThat(valid, 'Invalid script version')
-        if (!isNew) {
-          this.hot.set(cacheKey, { state, version })
-        }
         if (isNew && state.cursor && c.action === 'stream') {
           throw new LoupistDomainError('Load a new snapshot before streaming to a deleted chart')
         }
+      }
+      if (read && !isNew && cached?.version !== version) {
+        loaded = { ...rows, state, version }
       }
       if (selection) {
         const pinned = { ...selection, selection }
@@ -232,7 +243,7 @@ export class ChartStore {
       const next = changed === state && isNew ? { ...state } : changed
       let signals: ChartResult['signals']
       if (signalWork === 'prepare' && needsSnapshot(state, next, c)) {
-        return { objects: [], snapshot: { previous: state, next, command: c } }
+        return { objects: [], snapshot: prepareSignalSnapshot(state, next, c) }
       }
       if (signalWork && signalWork !== 'prepare') {
         requireThat(state.cursor === signalWork.commit.cursor, 'Chart changed before signal commit')
@@ -257,11 +268,11 @@ export class ChartStore {
       const result = view(next, next.tf, author)
       const summary = chartSummary(result)
       if (next !== state) {
-        saveChart(this.db, scope, next, summary, state, c)
+        rows = saveChart(this.db, scope, next, summary, state, c, rows.chartRaw)
         check?.()
       }
       this.db.exec('COMMIT')
-      this.hot.set(cacheKey, { state: next, version })
+      this.hot.set(cacheKey, { ...rows, state: next, version })
       if (c.action === 'stream') {
         const before = state.resolution === next.resolution ? view(state, result.tf) : undefined
         const coverage = chartCoverage(
@@ -279,7 +290,10 @@ export class ChartStore {
       }
       return { objects: [], state: { ...result, ...saved }, script, summary, signals }
     } finally {
-      if (this.db.isTransaction) {
+      if (loaded) {
+        this.db.exec('COMMIT')
+        this.hot.set(cacheKey, loaded)
+      } else if (this.db.isTransaction) {
         this.db.exec('ROLLBACK')
       }
     }
