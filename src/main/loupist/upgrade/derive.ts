@@ -22,6 +22,7 @@ export async function deriveProfile(
   const live = join(root, 'profiles', profile.id)
   const installation =
     profile.stores.investment !== undefined &&
+    profile.stores.investment !== 5 &&
     metadata(join(work.root, 'host-installation.json'))?.installationId
   if (typeof installation !== 'string' || !installation) {
     return derive(work, root, profile, deletions, [])

@@ -408,7 +408,7 @@ it('adopts a populated R1 store atomically and retains its stale history across 
   await cache.close()
   const stored = new Database(path)
   expect(stored.pragma('application_id', { simple: true })).toBe(0x41494546)
-  expect(stored.pragma('user_version', { simple: true })).toBe(1)
+  expect(stored.pragma('user_version', { simple: true })).toBe(2)
   stored.exec('DROP TABLE evicted_heads')
   stored.close()
   const damaged = await readFile(path)
@@ -418,7 +418,7 @@ it('adopts a populated R1 store atomically and retains its stale history across 
 })
 
 it.each([
-  'PRAGMA application_id=0x41494546; PRAGMA user_version=2',
+  'PRAGMA application_id=0x41494546; PRAGMA user_version=3',
   'PRAGMA application_id=0x41494552; PRAGMA user_version=1',
   'CREATE TABLE assets(name TEXT)',
   'CREATE TABLE observations(scope TEXT,revision INTEGER)',

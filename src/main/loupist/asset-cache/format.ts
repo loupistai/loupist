@@ -73,6 +73,7 @@ export function initializeCache(db: Database, maintenance = false) {
   initializeFormat(db, {
     version: formats.assetCache,
     maintenance,
+    maintenanceFrom: 1,
     application: 0x41494546, // Stable cache application ID
     schema,
     verify

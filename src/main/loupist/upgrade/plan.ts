@@ -108,7 +108,7 @@ export function resources(root: string, plan: Inventory) {
       }
     }
     const prior = profile.stores.investment
-    if (prior !== undefined && entry(join(root, 'host-installation.json'))) {
+    if (prior !== undefined && prior !== 5 && entry(join(root, 'host-installation.json'))) {
       files.add('host-installation.json')
       add('profile-state.db')
       add('loupist/knowledge-v1.sqlite')

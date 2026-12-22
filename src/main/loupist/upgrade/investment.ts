@@ -53,7 +53,11 @@ export function verifyInvestmentSource(db: Database) {
   const version = db.pragma('user_version', { simple: true })
   if (
     id === investmentId &&
-    (version === formats.investment || version === 4 || version === 3 || version === 2)
+    (version === formats.investment ||
+      version === 5 ||
+      version === 4 ||
+      version === 3 ||
+      version === 2)
   ) {
     const tables = verifyCatalog(db, investmentSchema, false)
     verifyInvestmentFormat(db, version)
@@ -226,7 +230,7 @@ export function upgradeInvestment(path: string, sources: Sources = {}) {
             db.exec(sql)
           }
         }
-        if (prior === 2 || prior === 3 || prior === 4) {
+        if (prior === 2 || prior === 3 || prior === 4 || prior === 5) {
           db.exec("DELETE FROM imports WHERE family='investment' AND scope='*'")
         } else {
           if (sources.charts) {
@@ -259,7 +263,7 @@ export function upgradeInvestment(path: string, sources: Sources = {}) {
           convertProcessing(db, sources.journals ?? [])
           convertCharts(db)
         }
-        if (prior !== 3 && prior !== 4) {
+        if (prior === 0 || prior === 1 || prior === 2) {
           convertPrograms(db)
         }
         if (prior === 4) {
@@ -278,7 +282,9 @@ export function upgradeInvestment(path: string, sources: Sources = {}) {
           db.exec(`UPDATE records SET body=CAST(json_remove(CAST(body AS TEXT),'$.legacyChart') AS BLOB),version=version+1
              WHERE family='project_data' AND json_type(CAST(body AS TEXT),'$.legacyChart') IS NOT NULL`)
         }
-        db.exec("DELETE FROM changes WHERE family IS NOT 'portfolio'")
+        if (prior !== 5) {
+          db.exec("DELETE FROM changes WHERE family IS NOT 'portfolio'")
+        }
         recordInvestmentFormat(db)
         db.exec(`PRAGMA application_id=${investmentId}; PRAGMA user_version=${formats.investment}`)
         verifyInvestmentSource(db)

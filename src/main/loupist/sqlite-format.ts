@@ -6,6 +6,7 @@ type Format = {
   application: number
   version: number
   maintenance?: boolean
+  maintenanceFrom?: number
   create?: (db: Database) => void
   schema: Record<string, string>
   verify: (db: Database, present: ReadonlySet<string>) => void
@@ -134,7 +135,11 @@ export function initializeFormat(db: Database, format: Format) {
     const family = pragma('application_id')
     const current = pragma('user_version')
     const creating = family === 0 && current === 0
-    checkFormat(creating || (family === application && current === version))
+    const upgrading =
+      format.maintenance &&
+      format.maintenanceFrom !== undefined &&
+      current === format.maintenanceFrom
+    checkFormat(creating || (family === application && (current === version || upgrading)))
     const present = verifyCatalog(db, schema, creating)
     checkFormat(!creating || !present.size || format.maintenance)
     verify(db, present)
@@ -146,6 +151,8 @@ export function initializeFormat(db: Database, format: Format) {
       }
       db.exec(`PRAGMA application_id=${application}`)
       format.create?.(db)
+    }
+    if (creating || upgrading) {
       db.exec(`PRAGMA user_version=${version}`)
       checkFormat(pragma('application_id') === application && pragma('user_version') === version)
     }
