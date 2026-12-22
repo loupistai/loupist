@@ -51,18 +51,19 @@ export async function accessWatchlist(
   current: () => boolean,
   requestId: string,
   update?: (rows: SavedAsset[]) => void,
-  expectedRevision?: number
+  expectedRevision?: number,
+  signal = new AbortController().signal
 ) {
   if (!current() || !isAbsolute(directory) || !/^[a-f0-9]{64}$/.test(scope)) {
     throw new Error('Denied')
   }
   return updates.run(
     JSON.stringify([directory, scope]),
-    new AbortController().signal,
+    signal,
     async () => {
       const storage = profileStorage(directory)
       const record = { family: 'watch' as const, scope }
-      const { body: bytes, version } = await storage.read(record, current)
+      const { body: bytes, version } = await storage.read(record, current, signal)
       const book = watchlist.parse(
         bytes === null
           ? { formatVersion: 1, scope, revision: 0, rows: [] }
@@ -83,7 +84,7 @@ export async function accessWatchlist(
           throw new Error('Watchlist unavailable')
         }
         try {
-          await storage.write(record, version, Buffer.from(contents), current)
+          await storage.write(record, version, Buffer.from(contents), current, { signal })
         } catch (error) {
           if (error instanceof Error && error.message === 'conflict') {
             throw new StaleRevision()

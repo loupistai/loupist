@@ -1,4 +1,4 @@
-import { macLocalQa } from '../../startup/mac-local-build'
+import { hasIsolatedMacHome } from '../../startup/mac-local-build'
 // Keep Electron imports out: both desktop and orcad bundle these account services.
 import { setAntigravityAccountSwitchingEnabled } from '../../antigravity/native-account-host'
 import { getClaudeAgentViewService } from '../../claude/agent-view/agent-view-service'
@@ -50,14 +50,14 @@ export function createProviderAccountServices(
   }
 ): ProviderAccountServices {
   const agentView = getClaudeAgentViewService()
-  if (!macLocalQa) {
+  if (!hasIsolatedMacHome()) {
     void agentView.reconcile(store.getSettings())
   }
   const rateLimits = new RateLimitService()
   if (options.readingsFilePath) {
     rateLimits.setReadingsStore(new UsageReadingsStore(options.readingsFilePath))
   }
-  const accountSwitchingEnabled = () => !macLocalQa
+  const accountSwitchingEnabled = () => !hasIsolatedMacHome()
   rateLimits.setLiveUsageAccountResolver(providerLiveUsageAccounts(() => store.getSettings()))
   rateLimits.setAccountUsageDeltasEnabled(accountSwitchingEnabled)
   // Read without the being-saved guard: the change event fires once the new method is committed.
@@ -77,7 +77,7 @@ export function createProviderAccountServices(
   )
   const claudeRuntimeAuth = new ClaudeRuntimeAuthService(store)
   const claudeAccounts = new ClaudeAccountService(store, rateLimits, claudeRuntimeAuth)
-  if (macLocalQa) {
+  if (hasIsolatedMacHome()) {
     rateLimits.setProviderUsagePolicyResolver(() => 'disabled')
     return { rateLimits, codexRuntimeHome, codexAccounts, claudeRuntimeAuth, claudeAccounts }
   }

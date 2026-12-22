@@ -366,9 +366,9 @@ function Sidebar({
                         <SidebarNav projectScoped={false} />
                       )}
                       {sections}
-                      {workspaceTree}
                     </>
                   )}
+                  {workspaceTree}
                 </SidebarContentViewport>
                 <SidebarSectionDragOverlay sidebarStyle={leftSidebarStyle} />
               </DndContext>

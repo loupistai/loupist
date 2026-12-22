@@ -21,10 +21,19 @@ export function availableAccounts(env: Record<string, string>) {
   return new Map([...accounts].filter(([, name]) => env[name]?.trim()))
 }
 
+export function piExtractionEnvironment(env: Record<string, string>, provider: string) {
+  const key = availableAccounts(env).get(provider)
+  requireThat(key, 'unavailable')
+  const names =
+    provider === 'openai' ? ['OPENAI_BASE_URL', 'OPENAI_API_BASE'] : ['ANTHROPIC_BASE_URL']
+  return Object.fromEntries(
+    [key, ...names].filter((name) => env[name]).map((name) => [name, env[name]])
+  )
+}
+
 export async function executePi(command: string, env: Record<string, string>, input: Execution) {
   const { route, signal } = input
-  const account = availableAccounts(env).get(route.provider)
-  requireThat(account, 'unavailable')
+  const account = piExtractionEnvironment(env, route.provider)
   signal.throwIfAborted()
   const cwd = await mkdtemp(join(tmpdir(), 'world-'))
   try {
@@ -32,7 +41,7 @@ export async function executePi(command: string, env: Record<string, string>, in
     const release = await checkPiRpcVersion({ command, cwd, env: base, operation: { signal } })
     const tools = piSessionlessToolLimit(release, [])
     requireThat(tools === 'none', 'unavailable')
-    const isolated = piRpcSessionlessEnvironment({ ...base, [account]: env[account] })
+    const isolated = piRpcSessionlessEnvironment({ ...base, ...account })
     const launch = buildPiRpcLaunch({
       command,
       cwd,

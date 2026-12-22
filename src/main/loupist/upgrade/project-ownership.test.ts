@@ -251,9 +251,11 @@ for (const upgrade of [false, true]) {
         save({ repos: [], projects: [], projectHostSetups: [], worktreeMeta: {} })
         save(fresh.catalog)
         if (upgrade) {
+          await openStorage(directory)
           const blank = context(fresh.projectId, fresh)
           await authorized(blank, { scope: blank.scope, purpose: 'editor' }, blank.signal)
           await closeProfileReceipts(directory)
+          await retireStorage(directory)
           predecessor(directory)
           const addon = {
             addonPath,

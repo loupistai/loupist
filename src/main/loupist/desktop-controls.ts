@@ -6,7 +6,7 @@ import { dialog } from 'electron'
 import type { WebContents } from 'electron'
 import type { Notice } from '../../shared/loupist/bridge'
 import { z } from 'zod'
-import { mainWindowWebContents } from '../window/app-window-registry'
+import { sendToAllFullWindows } from '../window/app-window-routing'
 import { requireReviewWindow } from './review-window'
 
 export const control = lazyZodSchema(() =>
@@ -55,17 +55,10 @@ export const chatKnowledgeControl = lazyZodSchema(() => {
 })
 
 export const notify = (notice: Notice | { domain: 'worldQueue'; workspace: string }) => {
-  const sender = mainWindowWebContents()
-  if (sender && !sender.isDestroyed()) {
-    try {
-      if (notice.domain === 'worldQueue') {
-        sender.send('loupist:worldQueueChanged', notice.workspace)
-      } else {
-        sender.send('loupist:changed', notice)
-      }
-    } catch {
-      /* The frame detached after commit. */
-    }
+  if (notice.domain === 'worldQueue') {
+    sendToAllFullWindows('loupist:worldQueueChanged', notice.workspace)
+  } else {
+    sendToAllFullWindows('loupist:changed', notice)
   }
 }
 

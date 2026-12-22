@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { macLocalQa } from '../../startup/mac-local-build'
+import { hasIsolatedMacHome } from '../../startup/mac-local-build'
 import { normalizeSshConfigAlias } from '../../../shared/remote-runtime/ssh/ssh-config-alias'
 import { expandSshConfigIncludes } from './ssh-config-include-expander'
 import { parseSshConfigAliasClaims, type SshConfigAliasClaims } from './ssh-config-parser'
@@ -44,7 +44,7 @@ let cachedClaims: { key: string; readAt: number; claims: SshConfigAliasClaims } 
 
 /** Null means unreadable/absent, not proof of an empty config. */
 function loadUserSshConfigAliasClaims(): SshConfigAliasClaims | null {
-  if (macLocalQa) {
+  if (hasIsolatedMacHome()) {
     return null
   }
   const configPath = join(homedir(), '.ssh', 'config')

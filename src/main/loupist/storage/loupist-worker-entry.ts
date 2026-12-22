@@ -2,41 +2,72 @@ import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { installWorkerSendLedger } from '../../worker-threads/worker-send-ledger'
 import { parentPort, workerData } from 'node:worker_threads'
 import type { Request, Reply } from './protocol'
-import { connect } from './database'
+import { profileConnection, closeProfileConnection } from './database'
+import { KnowledgeFailure } from '../knowledge-boundary'
+import type { assetDatabase } from '../asset-cache/database'
+import type { createKnowledgeWorker } from '../knowledge-worker'
 
 installWorkerSendLedger('loupist-storage')
 const port = parentPort
-let db: Awaited<ReturnType<typeof connect>> | undefined
+let assets: ReturnType<typeof assetDatabase> | undefined
+let knowledge: ReturnType<typeof createKnowledgeWorker> | undefined
+async function close() {
+  try {
+    knowledge?.close()
+    knowledge = undefined
+  } finally {
+    try {
+      assets?.close()
+    } finally {
+      await closeProfileConnection()
+    }
+  }
+}
 let pending = Promise.resolve()
 port?.on('message', (request: Request) => {
   pending = pending.then(async () => {
     let reply: Reply = { id: request.id }
     try {
       if (request.op === 'close') {
-        db?.close()
-        db = undefined
+        await close()
+      } else if (request.op === 'releaseKnowledge') {
+        knowledge?.close()
+        knowledge = undefined
       } else {
         const authorize = () => {
           if (request.cancelled && Atomics.load(request.cancelled, 0)) {
             throw new LoupistDomainError('denied')
           }
-          const verdict = new Int32Array(new SharedArrayBuffer(4))
-          port.postMessage({ id: request.id, verdict })
-          Atomics.wait(verdict, 0, 0, 2000)
-          if (Atomics.load(verdict, 0) !== 1) {
-            throw new LoupistDomainError('denied')
-          }
         }
-        if (request.op === 'lens') {
+        authorize()
+        if (request.op === 'assets') {
+          const { assetDatabase } = await import('../asset-cache/database')
+          assets ??= assetDatabase(workerData.directory)
+          reply.assets = await assets.run(request.input, request.cancelled)
+        } else if (request.op === 'knowledge') {
+          if (!request.cancelled) {
+            throw new KnowledgeFailure('denied')
+          }
+          const { createKnowledgeWorker } = await import('../knowledge-worker')
+          knowledge ??= createKnowledgeWorker(workerData.directory, request.provision)
+          reply.knowledge = await knowledge.run({ ...request.turn, revoked: request.cancelled })
+        } else if (request.op === 'lens') {
           const { runLens } = await import('../lens-wiki/worker')
           reply.lens = runLens(workerData.directory, request.work, authorize)
         } else {
-          db ??= await connect(workerData.directory)
+          const db = await profileConnection(workerData.directory)
           reply = db.run(request, authorize)
         }
       }
     } catch (error) {
-      if (error instanceof LoupistDomainError) {
+      if (request.op === 'knowledge') {
+        const message =
+          error instanceof KnowledgeFailure ||
+          (error instanceof Error && ['denied', 'conflict', 'stale'].includes(error.message))
+            ? error.message
+            : 'unavailable'
+        reply.error = new LoupistDomainError(message).serialize()
+      } else if (error instanceof LoupistDomainError) {
         reply.error = error.serialize()
       } else {
         console.error(
@@ -51,5 +82,5 @@ port?.on('message', (request: Request) => {
   })
 })
 port?.once('close', () => {
-  void pending.then(() => db?.close())
+  void pending.then(close)
 })

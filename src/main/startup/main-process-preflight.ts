@@ -1,6 +1,5 @@
 import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { runLoupistUpgradePreflight } from './profile-startup/loupist-upgrade-preflight'
-import { macLocalQa } from './mac-local-build'
 import { installElectronNativeServices } from '../host/electron-native-services'
 import { captureBackendBootstrap } from '../backend-desktop/backend-supervisor'
 import { app } from 'electron'
@@ -109,9 +108,7 @@ export function runMainProcessPreflight(options: MainProcessPreflightOptions): b
       !serveUpdateHandoff.exitIfAppImagePostInstall() && initializeMainProcessPreflight(options)
     )
   } catch (error) {
-    if (!macLocalQa) {
-      console.error('[startup] Preflight failed:', error)
-    }
+    console.error('[startup] Preflight failed:', error)
     handleMainProcessPreflightFailure(error)
     return false
   }

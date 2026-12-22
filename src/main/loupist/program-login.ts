@@ -7,8 +7,9 @@ import { PROGRAM_LOGIN_FLAG } from '../../shared/app-lifecycle/launch/background
 import { DEFAULT_LOCAL_ORCA_PROFILE_ID } from '../../shared/orca-profiles/orca-profiles'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { mainProcessState as state } from '../startup/main-process-state'
-import { isBackgroundLaunch } from '../window/activation/foreground-activation-policy'
+import { isOrcadSidecarLaunch } from '../window/activation/foreground-activation-policy'
 import { admitOperation } from './write-barrier'
+import { macLocalBuild } from '../startup/mac-local-build'
 import { programMode } from './program-mode'
 import {
   createLoginEnrollment,
@@ -22,7 +23,8 @@ function supported() {
     product.nativeLaunchEnabled &&
     app.isPackaged &&
     !state.isServeMode &&
-    !isBackgroundLaunch() &&
+    !macLocalBuild &&
+    !isOrcadSidecarLaunch() &&
     !process.windowsStore &&
     !process.env.ELECTRON_RENDERER_URL &&
     !Object.keys(process.env).some((key) => /^(?:LOUPIST|ORCA)_(?:E2E|QA)(?:_|$)/i.test(key)) &&
@@ -74,7 +76,8 @@ export function isLoginLaunch(): boolean {
   return (
     product.nativeLaunchEnabled &&
     app.isPackaged &&
-    !isBackgroundLaunch() &&
+    !macLocalBuild &&
+    !isOrcadSidecarLaunch() &&
     (process.platform === 'darwin'
       ? app.getLoginItemSettings().wasOpenedAtLogin
       : process.argv.includes(PROGRAM_LOGIN_FLAG))

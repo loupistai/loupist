@@ -1,17 +1,15 @@
-import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual as same } from 'node:util'
 import { key, requireThat } from './contract'
 import { graphScope } from './graph/desktop'
 import { identity } from './knowledge-boundary'
-import type { DispatchKnowledge, KnowledgeSession, Permission } from './knowledge-operations'
+import type { DispatchKnowledge, KnowledgeSession } from './knowledge-operations'
 import type { AuthorCommand } from './world/operation'
 
 export function bindAuthor(
   profileId: string,
   resolve: () => KnowledgeSession | undefined,
   lifetime: AbortSignal,
-  dispatch: DispatchKnowledge,
-  workerSignal: () => AbortSignal | undefined
+  dispatch: DispatchKnowledge
 ) {
   return async function author(input: AuthorCommand) {
     const value = structuredClone(input)
@@ -34,12 +32,7 @@ export function bindAuthor(
           (value.purpose === 'processing' && value.edit === undefined)),
       'denied'
     )
-    const revoke = new AbortController()
-    const active = AbortSignal.any([lifetime, initial.signal, revoke.signal])
-    const revoked = new Int32Array(new SharedArrayBuffer(4))
-    const stop = () => Atomics.store(revoked, 0, 1)
-    const retire = () => revoke.abort()
-    let worker: AbortSignal | undefined
+    const active = AbortSignal.any([lifetime, initial.signal])
     function live() {
       const current = resolve()
       requireThat(
@@ -58,46 +51,19 @@ export function bindAuthor(
             (value.purpose !== 'processing' || value.command.op === 'read')) ||
             current.permissions.canWrite(structuredClone(actor)) === true) &&
           current.author?.(structuredClone(value)) === true &&
-          (!worker || workerSignal() === worker) &&
           !active.aborted,
         'denied'
       )
     }
-    function check(permission: Permission) {
-      if (permission.kind === 'author') {
-        const signal = workerSignal()
-        requireThat(signal && !signal.aborted && (!worker || worker === signal), 'denied')
-        if (!worker) {
-          worker = signal
-          worker.addEventListener('abort', retire, { once: true })
-        }
-      } else if (permission.kind !== 'read') {
-        return false
+    const result = await dispatch(
+      { kind: 'begin', identity: actor, operation: { kind: 'author', value } },
+      active,
+      () => {
+        live()
+        return true
       }
-      live()
-      return true
-    }
-    active.addEventListener('abort', stop, { once: true })
-    try {
-      live()
-      const result = await dispatch(
-        randomUUID(),
-        {
-          kind: 'begin',
-          identity: actor,
-          revoked,
-          operation: { kind: 'author', value }
-        },
-        active,
-        check
-      )
-      requireThat(worker && !worker.aborted && result.kind === 'author', 'denied')
-      live()
-      return result.value
-    } finally {
-      stop()
-      active.removeEventListener('abort', stop)
-      worker?.removeEventListener('abort', retire)
-    }
+    )
+    live()
+    return result.value
   }
 }

@@ -1,6 +1,6 @@
+import { bookFor } from './investment-books'
 import { useAppStoreFields } from '@/store/use-app-store-keys'
 import { workspaceOwnerKeys } from '@/lib/workspace/ownership/worktree-runtime-owner-state'
-import { isMainWindow } from '@/lib/workspace/ownership/window-ownership-identity'
 import { useShallow } from '@/store/shallow'
 import { useStore } from 'zustand'
 import { useAppStore } from '@/store'
@@ -35,26 +35,12 @@ import {
 } from './workspace-object-opener'
 import type { WorkspaceObjectRef } from './workspace-object-ref'
 import {
-  createInvestmentState,
   emptyWorkspace,
-  ownerKey,
   workspaceKey,
   workspaceActions,
-  type InvestmentScope,
   type InvestmentView,
   type Session
 } from './investment-state'
-
-const books = new Map<string, ReturnType<typeof createInvestmentState>>()
-function bookFor(scope: InvestmentScope) {
-  const key = ownerKey(scope)
-  let book = books.get(key)
-  if (!book) {
-    book = createInvestmentState()
-    books.set(key, book)
-  }
-  return book
-}
 
 export type Context = SessionScope & {
   agent?: Bot
@@ -145,7 +131,6 @@ function resolveContext(
     !id ||
     !host ||
     !profile ||
-    !isMainWindow() ||
     (state.activeView !== 'terminal' &&
       !(includeAutomations && state.activeView === 'automations')) ||
     state.orcaProfileSwitching ||
@@ -189,11 +174,7 @@ function resolveContext(
     }
   }
   const worktree = findIndexedWorktreeOwnerForHost(selectWorktreesByRepo(state), id, host)
-  if (
-    (!folder && !worktree) ||
-    folder?.botOwner ||
-    (reference && (folder?.isArchived || worktree?.isArchived))
-  ) {
+  if ((!folder && !worktree) || folder?.botOwner || folder?.isArchived || worktree?.isArchived) {
     return null
   }
   const repo = worktree && findIndexedRepoOwnerForHost(state.repos, worktree.repoId, host)

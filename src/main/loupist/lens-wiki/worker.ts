@@ -22,7 +22,8 @@ import { addEvolution, readForecasts, visibleEvolution } from './forecasts'
 import { citationForPage, citationRefs } from './guards'
 import { pageHistory, suggestionPreviews } from './agent-review'
 import { lensRoot } from './files'
-import { listPages, rebuildIndex } from './index'
+import { listPages } from './index'
+import { passiveIndex } from './passive-index'
 import { authorizedPages } from './access'
 import type { LensSource } from './source'
 import { isReservedLensId } from '../../../shared/loupist/lens-id'
@@ -277,17 +278,11 @@ export function runLens(directory: string, work: LensWork, live: () => void): Le
     const lookup = work.actor === 'agent' && isLensLookup(work.request)
     requireThat(!work.passive || lookup, 'denied')
     if (lookup && (work.passive || !lensRoot(root, false))) {
-      const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
-      const db = new DatabaseSync(':memory:')
-      try {
-        const library = readLensSnapshot(root)
-        if (action === 'search' || action === 'backlinks') {
-          rebuildIndex(db, library)
-        }
-        return run(library, db)
-      } finally {
-        db.close()
-      }
+      const library = readLensSnapshot(root)
+      return run(
+        library,
+        passiveIndex(root, library, action === 'search' || action === 'backlinks')
+      )
     }
     return withLens(root, run, live)
   } catch (error) {

@@ -13,10 +13,7 @@ import { getManagedDataAccountService } from '../../managed-data-accounts/servic
 import { environmentForStructuredOpenCodeAccountHome } from '../../opencode/accounts/opencode-structured-account-home'
 import { scrubOpenCodeAcpEnvironment } from '../../opencode/acp/opencode-acp-environment'
 import { parsePiModelOptionId } from '../../pi/rpc/options/rpc-model-options'
-import {
-  resolveProviderChildEnv,
-  type ProviderProcessLaunch
-} from '../../provider-process/provider-process-launch'
+import type { ProviderProcessLaunch } from '../../provider-process/provider-process-launch'
 import { runGenerationRequest } from '../../text-generation/agent-generation-request'
 import { spawnSourceControlAgent } from '../../text-generation/execution/source-control-agent-launch'
 import { cancelLocalGeneration } from '../../text-generation/execution/source-control-generation-lanes'
@@ -91,71 +88,6 @@ const AGENT_DEFAULT_PROVIDERS: Readonly<Record<string, string>> = {
   omp: 'omp'
 }
 
-const AGENT_ENDPOINT_ENV_KEYS: Readonly<Record<string, readonly string[]>> = {
-  claude: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS'],
-  pi: ['OPENAI_BASE_URL', 'OPENAI_API_BASE', 'ANTHROPIC_BASE_URL'],
-  codex: ['OPENAI_BASE_URL', 'OPENAI_API_BASE', 'CODEX_API_BASE'],
-  grok: ['XAI_BASE_URL', 'XAI_API_BASE', 'GROK_BASE_URL', 'GROK_API_BASE'],
-  kimi: ['KIMI_BASE_URL', 'MOONSHOT_BASE_URL', 'OPENAI_BASE_URL', 'OPENAI_API_BASE'],
-  dsh: ['DEEPSEEK_BASE_URL', 'OPENAI_BASE_URL', 'OPENAI_API_BASE'],
-  cursor: ['CURSOR_BASE_URL', 'CURSOR_API_BASE_URL', 'OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL'],
-  antigravity: [
-    'ANTIGRAVITY_BASE_URL',
-    'GOOGLE_GEMINI_BASE_URL',
-    'GEMINI_API_BASE_URL',
-    'AGY_LLM_GATEWAY_URL',
-    'AGY_LLM_GATEWAY_BASE_URL'
-  ],
-  opencode: ['OPENAI_BASE_URL', 'OPENAI_API_BASE', 'ANTHROPIC_BASE_URL'],
-  opencode2: ['OPENAI_BASE_URL', 'OPENAI_API_BASE', 'ANTHROPIC_BASE_URL'],
-  jcode: ['OPENAI_BASE_URL', 'OPENAI_API_BASE', 'ANTHROPIC_BASE_URL'],
-  omp: ['OPENAI_BASE_URL', 'OPENAI_API_BASE', 'ANTHROPIC_BASE_URL']
-}
-
-const CLAUDE_CLOUD_REDIRECT_FLAGS = [
-  'CLAUDE_CODE_USE_BEDROCK',
-  'CLAUDE_CODE_USE_VERTEX',
-  'CLAUDE_CODE_USE_FOUNDRY'
-] as const
-
-function mergedWorldEnv(
-  env: Readonly<Record<string, string | undefined>>,
-  extraEnv: Readonly<Record<string, string | undefined>> | undefined,
-  platform: NodeJS.Platform
-): Record<string, string> {
-  const merged: Record<string, string> = {}
-  for (const source of [env, extraEnv]) {
-    for (const [k, v] of Object.entries(source ?? {})) {
-      if (v === undefined) {
-        continue
-      }
-      merged[platform === 'win32' ? k.toUpperCase() : k] = v
-    }
-  }
-  return merged
-}
-
-/** True when env overrides the provider endpoint or redirects Claude to a cloud backend. */
-export function hasUnsupportedWorldEndpoint(
-  agent: TuiAgent,
-  env: Readonly<Record<string, string | undefined>>,
-  extraEnv?: Readonly<Record<string, string | undefined>>,
-  platform: NodeJS.Platform = process.platform
-): boolean {
-  const effective = mergedWorldEnv(env, extraEnv, platform)
-  const keys = AGENT_ENDPOINT_ENV_KEYS[agent] ?? []
-  if (keys.some((key) => Boolean(effective[key]?.trim()))) {
-    return true
-  }
-  if (agent === 'claude') {
-    return CLAUDE_CLOUD_REDIRECT_FLAGS.some((flag) => {
-      const value = effective[flag]?.trim().toLowerCase() ?? ''
-      return value !== '' && value !== '0' && value !== 'false'
-    })
-  }
-  return false
-}
-
 export function isolationForWorldAgent(agent: string): WorldProcessingIsolation {
   return TOOL_FREE_AGENTS.has(agent) ? 'tool-free' : 'read-only-sandbox'
 }
@@ -191,13 +123,12 @@ export async function executeOrcaCliExtraction(
   agentCommandOverride?: string
 ): Promise<string> {
   requireThat(
-    agentId !== 'claude' && isWorldProcessingAgent(agentId) && !isNamingOnlyTextAgent(agentId),
+    !['claude', 'pi', 'grok'].includes(agentId) &&
+      isWorldProcessingAgent(agentId) &&
+      !isNamingOnlyTextAgent(agentId),
     'unavailable'
   )
-  requireThat(
-    isExplicitWorldModel(input.route.model) && !hasUnsupportedWorldEndpoint(agentId, env),
-    'unavailable'
-  )
+  requireThat(isExplicitWorldModel(input.route.model), 'unavailable')
   if (agentCommandOverride !== undefined) {
     const backslash = process.platform === 'win32' ? 'literal' : 'escape'
     const parsed = parseAgentCommand(agentId, agentCommandOverride, backslash)
@@ -239,10 +170,6 @@ export async function executeGrokExtraction(
 ): Promise<string> {
   requireThat(
     launch.prefixArgs.length === 0 && isExplicitWorldModel(input.route.model),
-    'unavailable'
-  )
-  requireThat(
-    !hasUnsupportedWorldEndpoint('grok', resolveProviderChildEnv(launch, process.env)),
     'unavailable'
   )
   input.signal.throwIfAborted()

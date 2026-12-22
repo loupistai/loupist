@@ -1,9 +1,8 @@
-import { access, constants } from 'node:fs/promises'
+import { mapWithConcurrency } from '../../../shared/concurrency/map-with-concurrency'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { isTuiAgentEnabled } from '../../../shared/agent-launch/catalog/tui-agent-selection'
-import { unlistedModelLabel } from '../../../shared/agent-session/options/model-catalog/model-id-label'
 import {
   overlayEnvironmentVariables,
   readEnvironmentVariable
@@ -15,43 +14,43 @@ import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
 import type { WorldProcessingRoute } from '../../../shared/world-processing'
 import { GROK_TEXT_TASK_ENV } from '../../grok/grok-text-task'
 import { hasChoice } from './selection'
-import { executeClaude } from './claude'
+import { claudeExtractionEnvironment, executeClaude } from './claude'
 import { agentModelCatalogInputStamp } from '../../native-chat/agent-model-catalog/agent-model-catalog-input-stamp'
 import { agentModelCatalogStore } from '../../native-chat/agent-model-catalog/agent-model-catalog-store'
-import { parsePiModelOptionId } from '../../pi/rpc/options/rpc-model-options'
-import { resolveProviderExecPath } from '../../provider-process/provider-exec-path'
 import { key, requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
 import { resolveWorldCatalogSources } from './desktop-catalog-owner'
-import { route, stripRouteCatalog } from './contract'
+import { stripRouteCatalog } from './contract'
 import {
-  buildAgentRouteChoices,
+  extractionChoices,
   resolveAgentBinary,
   unavailable,
   validateWorldLaunchTarget
 } from './desktop-agent-catalog'
-import { sanitizeWorldModelEfforts } from './world-model-efforts'
 import {
   executeGrokExtraction,
   executeOrcaCliExtraction,
   isExplicitWorldModel,
-  isolationForWorldAgent,
   openCodeExtractionAccount,
   stripSingleMarkdownJsonFence,
   WORLD_PROCESSING_AGENTS
 } from './orca-agent'
-import { availableAccounts, executePi } from './pi'
+import { availableAccounts, executePi, piExtractionEnvironment } from './pi'
 import type { Capability, Execution } from './processor'
 
 async function resolveAgent(
   context: Pick<WorldContext, 'check'>,
+  owner: Awaited<ReturnType<typeof resolveWorldCatalogSources>>,
   agent: (typeof WORLD_PROCESSING_AGENTS)[number],
   refresh: boolean,
   preference?: WorldProcessingRoute
 ): Promise<Capability> {
   try {
     context.check()
-    const { catalog, sources, stillCurrent } = await resolveWorldCatalogSources(agent)
+    const { catalog, sources, stillCurrent } = owner
+    if (agent === 'pi' && !owner.supportsPi()) {
+      return unavailable('host')
+    }
     const { environment, deps } = sources
     const settings = deps.resolveAgentCommandSettings?.()
     const { disabledTuiAgents } = z
@@ -69,6 +68,17 @@ async function resolveAgent(
       requireThat(!signal.aborted && operation.current() && stillCurrent(), 'stale')
     }
     check()
+    const recheckModel =
+      preference?.agent === agent ? (preference.option ?? preference.model) : undefined
+    const fresh = { ...query, operation, requireFreshListing: true, recheckModel }
+    if (!refresh && !recheckModel) {
+      await catalog.prepareSaved(fresh)
+      check()
+      const saved = catalog.snapshot(fresh)
+      if (saved.origin === 'unknown' || saved.unavailable || !saved.models.length) {
+        return unavailable(saved.unavailable?.reason === 'notSignedIn' ? 'account' : 'model')
+      }
+    }
     const env = await environment.resolveAgentEnvironment(agent, !refresh)
     check()
     const path = env.PATH ?? env.Path
@@ -80,11 +90,12 @@ async function resolveAgent(
       return unavailable('host')
     }
 
-    const launchTarget = validateWorldLaunchTarget(
-      agent,
-      binary,
-      settings?.agentDefaultEnv?.[agent]
+    binary.env = overlayEnvironmentVariables(
+      binary.env,
+      settings?.agentDefaultEnv?.[agent],
+      process.platform
     )
+    const launchTarget = validateWorldLaunchTarget(agent, binary)
     if (!launchTarget.ok) {
       return unavailable(launchTarget.reason)
     }
@@ -129,9 +140,6 @@ async function resolveAgent(
       return unavailable('account')
     }
     check()
-    const recheckModel =
-      preference?.agent === agent ? (preference.option ?? preference.model) : undefined
-    const fresh = { ...query, operation, requireFreshListing: true, recheckModel }
     if (refresh) {
       await catalog.read({
         agent,
@@ -147,8 +155,6 @@ async function resolveAgent(
       if (checked.listingInProgress) {
         return unavailable('model')
       }
-    } else {
-      await catalog.prepareSaved(fresh)
     }
     check()
     const listing = catalog.snapshot(fresh)
@@ -160,33 +166,7 @@ async function resolveAgent(
     const models = listing.models.filter(
       (row) => isExplicitWorldModel(row.id) && (!row.resolvedModel || row.resolvedModel === row.id)
     )
-    let choices: WorldProcessingRoute[]
-    if (agent === 'pi') {
-      await access(resolveProviderExecPath(), constants.X_OK)
-      choices = models.flatMap((row) => {
-        try {
-          const { provider, modelId } = parsePiModelOptionId(row.id)
-          if (!accounts.has(provider)) {
-            return []
-          }
-          return [
-            route.parse({
-              agent,
-              provider,
-              model: modelId,
-              option: row.id,
-              label: row.label || unlistedModelLabel(agent, modelId),
-              isolation: isolationForWorldAgent(agent),
-              ...sanitizeWorldModelEfforts(agent, modelId, row)
-            })
-          ]
-        } catch {
-          return []
-        }
-      })
-    } else {
-      choices = buildAgentRouteChoices(agent, models)
-    }
+    const choices = await extractionChoices(agent, models, accounts)
     if (!choices.length) {
       return unavailable('model')
     }
@@ -201,9 +181,13 @@ async function resolveAgent(
             : 'orca-cli'
     const legacyEnv =
       agent === 'claude'
-        ? { ANTHROPIC_API_KEY: binary.env.ANTHROPIC_API_KEY }
+        ? (claudeExtractionEnvironment(binary.env) ?? {})
         : agent === 'pi'
-          ? Object.fromEntries([...accounts.values()].map((name) => [name, binary.env[name]]))
+          ? Object.fromEntries(
+              [...accounts.keys()].flatMap((provider) =>
+                Object.entries(piExtractionEnvironment(binary.env, provider))
+              )
+            )
           : {}
     const identity = [executionMode, binary.command, binary.prefixArgs, binary.env.PATH]
     const program = { command: binary.command, cwd: process.cwd() }
@@ -241,7 +225,6 @@ async function resolveAgent(
         )
       }
       if (agent === 'claude') {
-        requireThat(availableAccounts(binary.env).has('anthropic'), 'unavailable')
         return executeClaude(binary.command, binary.env, input)
       }
       return executeOrcaCliExtraction(agent, binary.env, input, launchTarget.executableOverride)
@@ -271,8 +254,17 @@ export async function processingCapabilities(
   const agents = selectedOnly
     ? WORLD_PROCESSING_AGENTS.filter((agent) => agent === preference?.agent)
     : WORLD_PROCESSING_AGENTS
-  const routes = await Promise.all(
-    agents.map((agent) => resolveAgent(context, agent, refresh, preference))
+  context.check()
+  if (!agents.length) {
+    return unavailable('model')
+  }
+  const owner = await resolveWorldCatalogSources().catch(() => null)
+  context.check()
+  if (!owner) {
+    return unavailable('host')
+  }
+  const routes = await mapWithConcurrency(agents, 2, (agent) =>
+    resolveAgent(context, owner, agent, refresh, preference)
   )
   context.check()
   const eligible = routes.filter((row) => !row.reason)

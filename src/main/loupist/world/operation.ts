@@ -112,7 +112,6 @@ export type AuthorTurn = {
   native: { author(command: AuthorNativeCommand, revoked: Int32Array): unknown }
   value: AuthorCommand
   revoked: Int32Array
-  allowed(): boolean
 }
 
 export function runAuthor(turn: AuthorTurn): Promise<AuthorResult> {

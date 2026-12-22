@@ -1,0 +1,26 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { ensureIndex } from './index'
+import type { LensLibrary } from './store'
+
+// Passive lookups must never create files or index private notes.
+const passiveIndexes = new Map<string, DatabaseSync>()
+export function passiveIndex(root: string, library: LensLibrary, search: boolean) {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+  const db = passiveIndexes.get(root) ?? new DatabaseSync(':memory:')
+  passiveIndexes.delete(root)
+  try {
+    if (search) {
+      ensureIndex(db, library, false)
+    }
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  if (passiveIndexes.size >= 2) {
+    const oldest = passiveIndexes.keys().next().value!
+    passiveIndexes.get(oldest)?.close()
+    passiveIndexes.delete(oldest)
+  }
+  passiveIndexes.set(root, db)
+  return db
+}

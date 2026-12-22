@@ -1,3 +1,7 @@
+import {
+  getConnectionExecutionHostId,
+  isOwnedSshTargetId
+} from '../../shared/execution-host/execution-host'
 import type { MarketReader } from './bot-market-read'
 import { botOwnerOf } from '../bots/bot-workspace-place'
 import { isBotsProjectGroup } from '../bots/bot-home'
@@ -10,7 +14,8 @@ export async function resolveWatchOwner(
   runtime: NonNullable<Core['runtime']>,
   store: NonNullable<typeof mainProcessState.store>,
   selector: string,
-  reader?: MarketReader
+  reader?: MarketReader,
+  watchHost = 'local'
 ) {
   const target =
     selector === 'id:@source' && reader?.source ? `id:${reader.source.workspace}` : selector
@@ -18,7 +23,75 @@ export async function resolveWatchOwner(
     readOnly: true
   })
   const { repo, folderWorkspace: folder } = workspace
-  requireThat(!workspace.connectionId && (folder || repo), 'unsupported_host')
+  const host = getConnectionExecutionHostId(workspace.connectionId)
+  requireThat(host === watchHost && (folder || repo), 'unsupported_host')
+  // SSH watchlists are desktop profile records. Never resolve remote paths through local filesystem APIs.
+  if (host !== 'local') {
+    const connection = workspace.connectionId
+    requireThat(
+      connection && !reader && !isOwnedSshTargetId(connection) && target === `id:${workspace.id}`,
+      'unsupported_host'
+    )
+    const owner = {
+      id: JSON.stringify(['ssh', host, folder ? 'folder' : 'repo', folder?.id ?? repo?.id]),
+      createdAt: folder?.createdAt ?? repo!.addedAt
+    }
+    const instance = repo
+      ? store.peekWorktreeMetaForHost(workspace.id, host)?.instanceId
+      : undefined
+    const current = () => {
+      const record = folder
+        ? store.getFolderWorkspace(folder.id)
+        : store.getRepoForHost(repo!.id, host)
+      if (
+        !record ||
+        botOwnerOf(store, {
+          workspaceId: workspace.id,
+          executionHostId: host,
+          instanceId: instance
+        }) ||
+        record.connectionId !== connection ||
+        (record.executionHostId ?? host) !== host
+      ) {
+        return false
+      }
+      if ('folderPath' in record) {
+        const group = store.getProjectGroups().find((row) => row.id === record.projectGroupId)
+        return (
+          !!folder &&
+          !record.botOwner &&
+          !record.isArchived &&
+          !(
+            group &&
+            (isBotsProjectGroup(group) || (group.connectionId && group.connectionId !== connection))
+          ) &&
+          record.folderPath === folder.folderPath &&
+          record.createdAt === owner.createdAt
+        )
+      }
+      const meta = store.peekWorktreeMetaForHost(workspace.id, host)
+      return (
+        !!repo &&
+        !record.orcadRetained &&
+        record.path === repo.path &&
+        record.addedAt === owner.createdAt &&
+        !meta?.isArchived &&
+        meta?.instanceId === instance
+      )
+    }
+    requireThat(current(), 'denied')
+    return {
+      owner,
+      isolated: { owner, workspace: workspace.id, instance },
+      root: workspace.path,
+      directory: workspace.path,
+      workspace: workspace.id,
+      instance,
+      current,
+      fingerprint: key('investment.ssh', owner, workspace.id, instance),
+      projectName: repo?.displayName
+    }
+  }
   const resolve = () => {
     let projectId: string | undefined
     if (folder) {

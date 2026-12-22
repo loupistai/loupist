@@ -2,7 +2,7 @@ import type { GitHubRepositoryIdentity as GitHubOwnerRepo } from '../../../share
 import { commandExecFileAsync } from '../../git/command-runner/process-capture/command-exec-file'
 import { parseWslPath } from '../../wsl/filesystem/unc-path-access'
 import { resolveWithSshG } from '../../ssh/config/ssh-g-config-resolution'
-import { macLocalQa } from '../../startup/mac-local-build'
+import { hasIsolatedMacHome } from '../../startup/mac-local-build'
 import {
   gitHubSshConfigHostAlias,
   parseGitHubOwnerRepo,
@@ -78,7 +78,7 @@ async function resolveSshHostnameInRuntime(
   host: string,
   context: SshConfigResolutionContext
 ): Promise<string | null> {
-  if (macLocalQa || context.connectionId) {
+  if (hasIsolatedMacHome() || context.connectionId) {
     return null
   }
 

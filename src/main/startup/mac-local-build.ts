@@ -1,3 +1,5 @@
+import { homedir, userInfo } from 'node:os'
+
 // Only the archive admission policy depends on the Finder bundle.
 declare const LOUPIST_MAC_LOCAL_BUILD: boolean
 export const macLocalBuild =
@@ -8,3 +10,8 @@ export const macLocalQa =
 
 export const macLocalId = 'ai.loupist.desktop.local'
 export const macLocalName = 'Loupist Local'
+
+// OpenSSH and provider helpers may use the login account even when HOME is redirected.
+export function hasIsolatedMacHome() {
+  return process.platform === 'darwin' && homedir() !== userInfo().homedir
+}

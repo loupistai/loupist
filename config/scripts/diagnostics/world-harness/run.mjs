@@ -46,7 +46,7 @@ function grade(name, id, pass) {
   }
 }
 
-// Bundle the same two workers that the desktop profile loads, beside the caller.
+// Run the desktop profile worker alongside the harness.
 async function bundle() {
   const base = resolve('src/main/loupist')
   const alias = {
@@ -71,10 +71,7 @@ async function bundle() {
         export { parseProposal } from './world/proposal'
       `
     },
-    entryPoints: [
-      join(base, 'loupist-receipts-worker-entry.ts'),
-      join(base, 'storage/loupist-worker-entry.ts')
-    ],
+    entryPoints: [join(base, 'storage/loupist-worker-entry.ts')],
     outdir: dir,
     entryNames: '[name]',
     bundle: true,
@@ -178,7 +175,7 @@ async function profile(api, name, run) {
         {
           scopeKey: api.key('eval', name),
           actor: 'agent',
-          legacy: { scope: '', viewer: '', destination: '' },
+          direct: true,
           request,
           world: [subjects]
         },

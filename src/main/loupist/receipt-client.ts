@@ -1,21 +1,16 @@
 import { admitWork } from './write-barrier'
 import { isAbsolute, resolve } from 'node:path'
-import { knowledgeReceiptWorker, spawnReceiptWorker } from './receipt-client-worker'
+import { spawnReceiptWorker } from './receipt-client-worker'
 import { captureActiveRpcCall } from '../runtime/rpc/callers/active-call'
 import { WorkerThreadRequestQueue } from '../worker-threads/worker-thread-request-queue'
 import type { WorkerThreadFactory } from '../worker-threads/worker-thread-transport'
 import type { ReceiptReply, ReceiptRequest, OwnerRequest } from './receipt-operations'
 import { createProfileKnowledge } from './knowledge-client'
-import type {
-  DispatchKnowledge,
-  Permission,
-  PolicyRequest,
-  ProfileKnowledgeOptions
-} from './knowledge-operations'
+import type { ProfileKnowledgeOptions } from './knowledge-operations'
+import { profileStorage, releaseKnowledge } from './storage/client'
 import { requireThat } from './contract'
 
 export class ReceiptClient {
-  private readonly policies = new Map<number, (permission: Permission) => boolean>()
   private calls = 0
   private readonly queue: WorkerThreadRequestQueue<OwnerRequest, ReceiptReply>
   private readonly lifetime = new AbortController()
@@ -30,21 +25,6 @@ export class ReceiptClient {
       idleTeardownMs: 60_000,
       maxConsecutiveDeaths: 2,
       queueCap: { maxQueuedCalls: 258, describeFull: () => 'unavailable' },
-      isProgress: (message) => {
-        if (!isPolicyRequest(message)) {
-          return false
-        }
-        const { id, permission, verdict } = message
-        let allowed = false
-        try {
-          allowed = this.policies.get(id)?.(permission) === true
-        } catch {
-          // Missing or failed authority always denies the operation.
-        }
-        Atomics.store(verdict, 0, allowed ? 1 : -1)
-        Atomics.notify(verdict, 0)
-        return true
-      },
       awaitRetirement: true,
       onUnavailable: () => {},
       createUnavailableError: () => new Error('unavailable'),
@@ -94,43 +74,6 @@ export class ReceiptClient {
     }
   }
 
-  private readonly dispatchKnowledge: DispatchKnowledge = async (
-    ticket,
-    knowledge,
-    signal,
-    check
-  ) => {
-    this.check()
-    const withCaller = captureActiveRpcCall()
-    const allowed = (permission: Permission) => withCaller(() => check(permission))
-    let requestId: number | undefined
-    const dispatch = () =>
-      this.queue.dispatch(
-        (id) => {
-          requestId = id
-          this.policies.set(id, allowed)
-          return { id, ticket, knowledge }
-        },
-        30_000,
-        signal,
-        undefined,
-        true,
-        false,
-        () => requireThat(allowed({ kind: 'read' }), 'denied')
-      )
-    try {
-      const reply = await this.admit(dispatch)
-      if (!('knowledge' in reply)) {
-        throw new Error('error' in reply ? reply.error : 'unavailable')
-      }
-      return reply.knowledge
-    } finally {
-      if (requestId !== undefined) {
-        this.policies.delete(requestId)
-      }
-    }
-  }
-
   static registerKnowledge<Context>(directory: string, options: ProfileKnowledgeOptions<Context>) {
     checkAdmission()
     const { profileId, addonPath, addonSha256, desktopSetup } = options
@@ -146,20 +89,11 @@ export class ReceiptClient {
         typeof options.invalidate === 'function',
       'unavailable'
     )
-    const worker = knowledgeReceiptWorker(directory, {
-      profileId,
-      addonPath,
-      addonSha256,
-      desktopSetup: desktopSetup === true
-    })
-    const owner = new ReceiptClient(directory, worker.factory)
-    const client = createProfileKnowledge(
-      options,
-      owner.lifetime.signal,
-      owner.dispatchKnowledge,
-      worker.lifetime
+    const provision = { profileId, addonPath, addonSha256, desktopSetup: desktopSetup === true }
+    const owner = new ReceiptClient(directory)
+    const client = createProfileKnowledge(options, owner.lifetime.signal, (turn, signal, check) =>
+      profileStorage(directory).knowledge(provision, turn, signal, check)
     )
-
     profiles.set(directory, owner)
     return { bind: client.bind }
   }
@@ -190,10 +124,6 @@ export class ReceiptClient {
   }
 }
 
-function isPolicyRequest(message: { id: number }): message is PolicyRequest {
-  return 'permission' in message && 'verdict' in message && message.verdict instanceof Int32Array
-}
-
 export const registerProfileKnowledge = ReceiptClient.registerKnowledge
 const profiles = new Map<string, ReceiptClient>()
 let shuttingDown = false
@@ -220,7 +150,7 @@ export function profileReceipts(directory: string) {
 export async function closeProfileReceipts(directory: string) {
   const owner = profiles.get(directory)
   if (owner) {
-    await owner.close()
+    await Promise.all([owner.close(), releaseKnowledge(directory)])
     if (profiles.get(directory) === owner) {
       profiles.delete(directory)
     }

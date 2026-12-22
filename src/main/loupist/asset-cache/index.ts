@@ -1,5 +1,5 @@
 import type { WorkerThreadFactory } from '../../worker-threads/worker-thread-transport'
-import { AssetStore } from './store'
+import { AssetStore, type AssetStorage } from './store'
 import { OpenFigiRefresh, type Item, type Check } from './refresh'
 import {
   normalizeAssetQuery,
@@ -26,8 +26,7 @@ export type AssetGrant = Readonly<{ scope: string; signal: AbortSignal }>
 export type LookupMode = 'local' | 'public' | 'refresh'
 export type MappingMode = LookupMode | 'refresh-snapshot'
 export type AssetCacheOptions = {
-  /** Spawn asset-cache-worker-entry with workerData.directory set to the private profile root. */
-  worker: WorkerThreadFactory
+  worker: WorkerThreadFactory | AssetStorage
   /** Resolve the live host grant by identity. Approve exact public fields for each outbound mode. */
   authorize: (
     grant: AssetGrant,
@@ -53,7 +52,7 @@ function isLookupMode(mode: unknown): mode is LookupMode {
 }
 
 export class AssetCache {
-  private readonly store: AssetStore
+  private readonly store: AssetStorage
   private readonly now: () => number
   private readonly lifetime = new AbortController()
   private readonly active = new Set<Batch>()
@@ -61,7 +60,8 @@ export class AssetCache {
   private closing?: Promise<void>
 
   constructor(private readonly options: AssetCacheOptions) {
-    this.store = new AssetStore(options.worker)
+    this.store =
+      typeof options.worker === 'function' ? new AssetStore(options.worker) : options.worker
     const now = options.now ?? Date.now
     this.now = () => {
       const at = now()

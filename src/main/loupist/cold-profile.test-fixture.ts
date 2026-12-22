@@ -8,7 +8,7 @@ import { key } from './contract'
 import { registerProfileKnowledge, closeProfileReceipts } from './receipt-client'
 import type { KnowledgeSession } from './knowledge-operations'
 import type { WorldContext } from './graph/context'
-import { profileStorage } from './storage/client'
+import { profileStorage, retireStorage } from './storage/client'
 
 let workerPath: string
 vi.mock(import('../worker-threads/worker-thread-entry-path'), async (original) => ({
@@ -70,10 +70,11 @@ export function fixture(directory = workerDirectory('loupist-world-'), profileId
   }
   async function prepare() {
     workerPath = join(directory, 'worker.cjs')
-    await buildWorker('loupist-receipts-worker-entry.ts', workerPath)
+    await buildWorker('storage/loupist-worker-entry.ts', workerPath)
   }
   async function close() {
     await closeProfileReceipts(directory)
+    await retireStorage(directory)
     rmSync(directory, { recursive: true, force: true })
   }
   return { directory, scope, start, prepare, close }

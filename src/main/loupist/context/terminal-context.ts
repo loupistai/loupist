@@ -1,3 +1,7 @@
+import {
+  overlayEnvironmentVariables,
+  readEnvironmentVariable
+} from '../../../shared/shell/launch/environment-overlay'
 import type { TuiAgent } from '../../../shared/agent-launch/catalog/tui-agent'
 import type { AgentStartupShell } from '../../../shared/agent-launch/startup/tui-agent-startup-shell'
 import { SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV } from '../../../shared/agent-launch/startup/setup-agent-sequencing'
@@ -42,6 +46,7 @@ async function terminalKnowledgePolicy(workspaceId: string) {
   return current() ? { ...policy, bot: workspace.bot, current } : null
 }
 
+// Providers without a verified instruction channel launch unchanged.
 const routes = {
   claude: 'claude',
   'claude-agent-teams': 'claude',
@@ -64,8 +69,9 @@ const routes = {
 
 type Route = (typeof routes)[keyof typeof routes]
 
-function hasRoute(agent: TuiAgent): agent is keyof typeof routes {
-  return Object.hasOwn(routes, agent)
+export function terminalContextRoute(agent: TuiAgent): Route | undefined {
+  const supported: Partial<Record<TuiAgent, Route>> = routes
+  return Object.hasOwn(supported, agent) ? supported[agent] : undefined
 }
 
 type Launch = {
@@ -210,19 +216,20 @@ export async function withTerminalContext(
   options: { userData?: string; supports?: Supports } = {}
 ): Promise<{ command: string; env: Record<string, string>; envToDelete?: string[] } | null> {
   const { workspaceId, agent, shell, env, recorded } = launch
+  const route = terminalContextRoute(agent)
   if (
-    !hasRoute(agent) ||
+    !route ||
     !workspaceId ||
     workspaceId === FLOATING_TERMINAL_WORKTREE_ID ||
     isPersonWorkspaceKey(workspaceId) ||
     !recorded ||
     !launch.pane ||
-    env.ORCA_STRUCTURED_SESSION ||
-    env.ORCA_AGENT_SESSION_ID
+    readEnvironmentVariable(env, 'ORCA_STRUCTURED_SESSION') ||
+    readEnvironmentVariable(env, 'ORCA_AGENT_SESSION_ID')
   ) {
     return null
   }
-  const sequenced = env[SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV]
+  const sequenced = readEnvironmentVariable(env, SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV)
   const command = sequenced ?? launch.command
   const invocation = terminalInvocation(agent, command, shell, recorded, launch.cwd)
   if (!invocation) {
@@ -240,7 +247,7 @@ export async function withTerminalContext(
   let keep = false
   try {
     const result = await prepare(
-      routes[agent],
+      route,
       { ...launch, command },
       invocation,
       policy,
@@ -248,12 +255,17 @@ export async function withTerminalContext(
       options.supports ?? supported
     )
     const overlay = result?.env?.ORCA_OPENCODE_CONFIG_DIR === files.directory
+    const canonical = (key: string) => (process.platform === 'win32' ? key.toUpperCase() : key)
     const envToDelete = launch.envToDelete?.filter(
-      (key) => !overlay || (key !== 'OPENCODE_CONFIG_DIR' && key !== 'ORCA_OPENCODE_CONFIG_DIR')
+      (key) =>
+        !overlay ||
+        (canonical(key) !== 'OPENCODE_CONFIG_DIR' && canonical(key) !== 'ORCA_OPENCODE_CONFIG_DIR')
     )
     if (
       !result ||
-      Object.keys(result.env ?? {}).some((key) => envToDelete?.includes(key)) ||
+      Object.keys(result.env ?? {}).some((key) =>
+        envToDelete?.some((removed) => canonical(removed) === canonical(key))
+      ) ||
       (await readSessionKnowledgePolicy(workspaceId, undefined, false)).enabled !==
         policy.enabled ||
       !policy.current()
@@ -264,13 +276,16 @@ export async function withTerminalContext(
     return {
       command: sequenced === undefined ? result.command : launch.command,
       ...(overlay && envToDelete ? { envToDelete } : {}),
-      env: {
-        ...env,
-        ...result.env,
-        ...(sequenced === undefined
-          ? {}
-          : { [SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV]: result.command })
-      }
+      env: overlayEnvironmentVariables(
+        env,
+        {
+          ...result.env,
+          ...(sequenced === undefined
+            ? {}
+            : { [SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV]: result.command })
+        },
+        process.platform
+      )
     }
   } finally {
     if (!keep) {

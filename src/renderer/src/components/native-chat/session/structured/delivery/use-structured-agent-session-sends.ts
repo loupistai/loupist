@@ -96,7 +96,7 @@ export function useStructuredAgentSessionSends(args: {
     settleStructuredAgentSessionSendsFromJournal(sessionId, submissions, queuedMessageIds, cursor)
   }, [cursor, pending, queuedMessageIds, sessionId, submissions])
 
-  const recoverLegacy = historyLoaded && fence !== null
+  const outboxReady = historyLoaded && fence !== null
   // Why an event: once per open, from the first loaded history; later batches add nothing it needs.
   const recoverLegacyOutbox = useEffectEvent(() => {
     void recoverLegacyStructuredAgentSessionOutbox({
@@ -107,10 +107,10 @@ export function useStructuredAgentSessionSends(args: {
     })
   })
   useEffect(() => {
-    if (recoverLegacy) {
+    if (outboxReady) {
       recoverLegacyOutbox()
     }
-  }, [recoverLegacy, sessionId, target])
+  }, [outboxReady, sessionId, target])
 
   /** Whether the message was taken; 'queued' when it waits as a queued card, not a bubble. */
   const send = useCallback(

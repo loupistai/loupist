@@ -146,10 +146,10 @@ export function createMainChunkGrouping(): MainChunkGrouping {
         normalizeModulePath(id).endsWith('/src/main/backend/usage-service.ts')
       )
 
-      // Keep on-demand chart computations and Lens out of unrelated workers.
+      // Keep lazy chart, Knowledge and Lens code out of other workers’ static imports.
       const deferredStorageIds = reachableFor(['loupist-worker-entry'])
       for (const id of collectReachableModules(
-        idsFor(ZOD_LIGHT_WORKER_ENTRY_NAMES),
+        idsFor([...ZOD_LIGHT_WORKER_ENTRY_NAMES, ...PACKED_WORKER_ENTRY_NAMES]),
         getModuleInfo,
         false
       )) {

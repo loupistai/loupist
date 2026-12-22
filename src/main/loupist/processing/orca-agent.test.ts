@@ -11,7 +11,6 @@ import {
 import {
   executeGrokExtraction,
   executeOrcaCliExtraction,
-  hasUnsupportedWorldEndpoint,
   isolationForWorldAgent,
   isWorldProcessingAgent,
   providerForWorldAgent,
@@ -99,33 +98,7 @@ describe('orca-agent world processing', () => {
     ).resolves.toBeNull()
   })
 
-  it('rejects unsupported custom endpoints and CLI prefix-argument overrides before execution', async () => {
-    expect(
-      hasUnsupportedWorldEndpoint('claude', {
-        ANTHROPIC_BASE_URL: 'https://gateway.example.invalid'
-      })
-    ).toBe(true)
-    expect(
-      validateWorldLaunchTarget('claude', {
-        command: '/usr/local/bin/claude',
-        prefixArgs: [],
-        env: { ANTHROPIC_BASE_URL: 'https://gateway.example.invalid' }
-      })
-    ).toEqual({ ok: false, reason: 'host' })
-    expect(
-      validateWorldLaunchTarget(
-        'claude',
-        { command: '/usr/local/bin/claude', prefixArgs: [], env: {} },
-        { ANTHROPIC_BASE_URL: 'https://gateway.example.invalid' }
-      )
-    ).toEqual({ ok: false, reason: 'host' })
-    expect(
-      validateWorldLaunchTarget('pi', {
-        command: '/usr/local/bin/pi',
-        prefixArgs: [],
-        env: { OPENAI_BASE_URL: 'https://proxy.example.invalid' }
-      })
-    ).toEqual({ ok: false, reason: 'host' })
+  it('rejects CLI prefix-argument overrides before execution', async () => {
     expect(
       validateWorldLaunchTarget('claude', {
         command: '/usr/local/bin/claude',
@@ -133,16 +106,6 @@ describe('orca-agent world processing', () => {
         env: {}
       })
     ).toEqual({ ok: false, reason: 'host' })
-
-    const claudeEndpointExec = uninvokedExecution('claude')
-    await expect(
-      executeOrcaCliExtraction(
-        'claude',
-        { ANTHROPIC_BASE_URL: 'https://gateway.example.invalid' },
-        claudeEndpointExec.input
-      )
-    ).rejects.toThrow('unavailable')
-    expect(claudeEndpointExec.beforeSend).not.toHaveBeenCalled()
 
     const claudePrefixExec = uninvokedExecution('claude')
     await expect(
@@ -169,16 +132,6 @@ describe('orca-agent world processing', () => {
     ).rejects.toThrow('unavailable')
     expect(grokPrefixExec.beforeSend).not.toHaveBeenCalled()
 
-    vi.stubEnv('XAI_BASE_URL', 'https://xai-proxy.example.invalid')
-    const grokEndpointExec = uninvokedExecution('grok')
-    await expect(
-      executeGrokExtraction(
-        { command: '/usr/local/bin/grok', args: [], prefixArgs: [], env: {} },
-        grokEndpointExec.input
-      )
-    ).rejects.toThrow('unavailable')
-    expect(grokEndpointExec.beforeSend).not.toHaveBeenCalled()
-
     expect(formatExactExecutableOverride('/Applications/My Tools/claude', 'darwin')).toBe(
       '"/Applications/My Tools/claude"'
     )
@@ -193,7 +146,6 @@ describe('orca-agent world processing', () => {
           prefixArgs: [],
           env: { ANTHROPIC_API_KEY: 'sk-ant-test' }
         },
-        undefined,
         'darwin'
       )
     ).toEqual({ ok: true, executableOverride: '"/Applications/My Tools/claude"' })
@@ -201,7 +153,6 @@ describe('orca-agent world processing', () => {
       validateWorldLaunchTarget(
         'codex',
         { command: '/Applications/My Tools/codex', prefixArgs: [], env: {} },
-        undefined,
         'darwin'
       )
     ).toEqual({ ok: true, executableOverride: '"/Applications/My Tools/codex"' })
@@ -226,17 +177,6 @@ describe('orca-agent world processing', () => {
         env: { ANTHROPIC_API_KEY: 'sk-ant-test' }
       })
     ).toEqual({ ok: true, executableOverride: '/usr/local/bin/claude' })
-
-    expect(
-      validateWorldLaunchTarget('claude', {
-        command: '/usr/local/bin/claude',
-        prefixArgs: [],
-        env: {
-          ANTHROPIC_API_KEY: 'sk-ant-test',
-          ANTHROPIC_BASE_URL: 'https://gateway.example.invalid'
-        }
-      })
-    ).toEqual({ ok: false, reason: 'host' })
 
     const cliTokenExec = uninvokedExecution('claude')
     await expect(

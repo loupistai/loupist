@@ -11,7 +11,7 @@ export type WatchChange = {
   revision: number
   requestId: string
 }
-export type WatchTarget = { workspace: string }
+export type WatchTarget = { workspace: string; host?: string }
 
 export type AssetFields = { name: string; ticker?: string; market: string; currency: string }
 export type AssetMatch = { candidate: CatalogAsset; token: string; stale: boolean }

@@ -27,7 +27,11 @@ export function currentListingLabel(scope: InvestmentScope, id: string) {
 }
 
 export function useProjectWatch(scope: InvestmentScope) {
-  const api = scope.host === 'local' ? window.api?.assets : undefined
+  const host = scope.host
+  const api =
+    host === 'local' || (scope.kind === 'project' && host.startsWith('ssh:'))
+      ? window.api?.assets
+      : undefined
   const key = workspaceKey(scope)
   const workspace = scope.workspace
   const subscribe = useCallback(
@@ -40,7 +44,7 @@ export function useProjectWatch(scope: InvestmentScope) {
         const entry: Subscription = { state: 'opening', listeners: new Set(), close: () => {} }
         entry.close = openWatchSession(
           api,
-          { workspace },
+          { workspace, host },
           () => true,
           () => () => {},
           (state) => {
@@ -60,7 +64,7 @@ export function useProjectWatch(scope: InvestmentScope) {
         }
       }
     },
-    [api, key, workspace]
+    [api, key, workspace, host]
   )
   return useSyncExternalStore(subscribe, () =>
     api ? (subscriptions.get(key)?.state ?? 'opening') : null

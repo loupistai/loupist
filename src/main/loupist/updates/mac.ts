@@ -55,13 +55,7 @@ export async function downloadMacUpdate(
   version: string,
   assets: MacAssets
 ): Promise<DownloadedUpdate> {
-  if (
-    downloading ||
-    process.platform !== 'darwin' ||
-    process.arch !== 'arm64' ||
-    !app.isPackaged ||
-    process.env.ORCA_BACKGROUND_LAUNCH === '1'
-  ) {
+  if (downloading || process.platform !== 'darwin' || process.arch !== 'arm64' || !app.isPackaged) {
     throw new Error('Loupist update unavailable')
   }
   downloading = true

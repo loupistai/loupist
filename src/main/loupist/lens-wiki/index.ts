@@ -46,7 +46,8 @@ function starterAliases(terms: (string | undefined)[]): string[] {
 
 export function ensureIndex(
   db: DatabaseSync,
-  { pages, citations }: Pick<LensLibrary, 'pages' | 'citations'>
+  { pages, citations }: Pick<LensLibrary, 'pages' | 'citations'>,
+  includePrivate = true
 ) {
   db.exec('CREATE TABLE IF NOT EXISTS wiki_index (id TEXT PRIMARY KEY, fingerprint TEXT)')
   const indexed = pages
@@ -59,7 +60,7 @@ export function ensureIndex(
   ) {
     return false
   }
-  rebuildIndex(db, { pages, citations }, true)
+  rebuildIndex(db, { pages, citations }, includePrivate)
   db.prepare("INSERT OR REPLACE INTO wiki_index VALUES ('v1',?)").run(fingerprint)
   return true
 }

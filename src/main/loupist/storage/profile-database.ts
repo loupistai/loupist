@@ -41,7 +41,8 @@ async function enableWal(db: Database) {
 
 export async function openProfileDatabase(
   directory: string,
-  purpose: { ChartStore: typeof ChartStore } | 'journal'
+  purpose: { ChartStore: typeof ChartStore } | 'journal',
+  pin: boolean
 ) {
   checkFormat(
     isSqliteAvailable() && isAbsolute(directory) && (await realpath(directory)) === directory
@@ -72,7 +73,7 @@ export async function openProfileDatabase(
     }
   }
   await sides()
-  const lease = purpose === 'journal' ? pinKnowledgeFile(path) : undefined
+  const lease = pin ? pinKnowledgeFile(path) : undefined
   let db: Database | undefined
   try {
     db = new Database(path, { fileMustExist: true, timeout: 5000 })
@@ -150,7 +151,13 @@ class ProfileDatabase {
         ?.version ?? 0
     )
   }
-  run(request: Exclude<Request, { op: 'close' | 'lens' }>, live?: () => void): Reply {
+  run(
+    request: Exclude<
+      Request,
+      { op: 'close' | 'lens' | 'assets' | 'knowledge' | 'releaseKnowledge' }
+    >,
+    live?: () => void
+  ): Reply {
     const { id } = request
     const check = () => {
       this.check()

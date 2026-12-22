@@ -4,7 +4,7 @@ import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { key, requireThat } from '../contract'
 import type { Identity } from '../knowledge-boundary'
 import { processingOwner, processingSubject } from './contract'
-import { journalConnection } from '../world/storage'
+import { profileConnection } from '../storage/database'
 import type { receipt } from './store'
 import {
   readSettings,
@@ -69,7 +69,7 @@ export async function processingTurn(
   const caller = key('processing.caller', actor)
   const subject = processingSubject(actor)
   const configuration = key('processing.configuration', config)
-  const connection = await journalConnection(directory)
+  const connection = await profileConnection(directory)
   return connection.processingTransaction(action.op !== 'read', (db) => {
     verify()
     const state = readSettings(db, owner)

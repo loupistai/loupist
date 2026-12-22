@@ -4,11 +4,7 @@ import type { AssetReply, WatchTarget } from '../../shared/desktop-assets'
 import { isFullTrustWindowSender } from '../window/app-window-registry'
 import { isFullTrustUIRendererMainFrame } from '../ipc/ui'
 import type { mainProcessState } from '../startup/main-process-state'
-import {
-  currentWorkerEntryLayout,
-  resolveWorkerThreadEntryPath
-} from '../worker-threads/worker-thread-entry-path'
-import { spawnWorkerThread } from '../worker-threads/worker-thread-spawn'
+import { profileStorage } from './storage/client'
 import { createAssetProfile } from './asset-session'
 import { LiveQuotes } from './live-quotes'
 import { bindWorkspaceAssets } from './watchlist-workspace'
@@ -52,14 +48,10 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
   }
   const assets = createAssetProfile(
     directory,
-    () =>
-      spawnWorkerThread(
-        resolveWorkerThreadEntryPath(
-          currentWorkerEntryLayout(__dirname),
-          'asset-cache-worker-entry.js'
-        ),
-        { name: 'orca-asset-cache', workerData: { directory } }
-      ),
+    {
+      request: (input, signal) => profileStorage(directory).assets(input, signal),
+      async close() {} // Retired with profile storage.
+    },
     (change) =>
       eachSession((session, frame) => {
         if (session.scope === change.objectRef.id) {
@@ -81,7 +73,10 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
   const { profileCurrent, workspaceSession, unregister } = controls
   const openCommand = z.strictObject({
     action: z.literal('open'),
-    target: z.strictObject({ workspace: z.string().min(1).max(4096) })
+    target: z.strictObject({
+      workspace: z.string().min(1).max(4096),
+      host: z.string().min(1).max(4096).optional()
+    })
   })
   const open = async (event: IpcMainInvokeEvent, target: WatchTarget, openingId: string) => {
     const { sender, senderFrame } = event
@@ -138,7 +133,9 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
         attached,
         controller,
         close,
-        true
+        true,
+        undefined,
+        target.host
       )
       if (!session) {
         return null

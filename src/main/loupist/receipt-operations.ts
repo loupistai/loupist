@@ -1,6 +1,5 @@
 import type { ExecutionRequest } from '../../shared/rpc-contract/loupist-execution-params'
 import type { Run } from './receipts'
-import type { KnowledgeReply, KnowledgeRequest } from './knowledge-operations'
 import type { Evidence } from './turns'
 
 export type Operation =
@@ -28,9 +27,8 @@ export type ReceiptRequest = {
 }
 
 export type Decision = { run: Run; reserved?: true; result?: Run['result'] }
-export type OwnerRequest = ReceiptRequest | KnowledgeRequest | { id: number; close: true }
+export type OwnerRequest = ReceiptRequest | { id: number; close: true }
 export type ReceiptReply =
-  | KnowledgeReply
   | { id: number; value: Decision }
   | { id: number; error: string }
   | { id: number; closed: true }

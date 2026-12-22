@@ -8,12 +8,56 @@ import { claudeEffortLevel } from '../../claude/structured/launch/claude-structu
 import { requireThat } from '../contract'
 import type { Execution } from './processor'
 
+// Keep account routing while excluding configuration, plugins and unrelated provider credentials.
+export function claudeExtractionEnvironment(env: Record<string, string>) {
+  const cloud = ['BEDROCK', 'VERTEX', 'FOUNDRY'].find((backend) =>
+    /^(?:1|true)$/i.test(env[`CLAUDE_CODE_USE_${backend}`] ?? '')
+  )
+  const common = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS']
+  const keys =
+    cloud === 'BEDROCK'
+      ? [
+          'AWS_ACCESS_KEY_ID',
+          'AWS_SECRET_ACCESS_KEY',
+          'AWS_SESSION_TOKEN',
+          'AWS_REGION',
+          'AWS_DEFAULT_REGION',
+          'AWS_BEARER_TOKEN_BEDROCK',
+          'ANTHROPIC_BEDROCK_BASE_URL'
+        ]
+      : cloud === 'VERTEX'
+        ? [
+            'ANTHROPIC_VERTEX_PROJECT_ID',
+            'CLOUD_ML_REGION',
+            'GOOGLE_APPLICATION_CREDENTIALS',
+            'ANTHROPIC_VERTEX_BASE_URL'
+          ]
+        : cloud === 'FOUNDRY'
+          ? [
+              'ANTHROPIC_FOUNDRY_RESOURCE',
+              'ANTHROPIC_FOUNDRY_API_KEY',
+              'ANTHROPIC_FOUNDRY_BASE_URL'
+            ]
+          : ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']
+  if (!cloud && !keys.some((name) => env[name]?.trim())) {
+    return undefined
+  }
+  if (cloud) {
+    keys.push(`CLAUDE_CODE_USE_${cloud}`)
+  }
+  return Object.fromEntries(
+    [...common, ...keys].filter((name) => env[name]).map((name) => [name, env[name]])
+  )
+}
+
 export async function executeClaude(
   command: string,
   env: Record<string, string>,
   input: Execution
 ) {
   const { route, signal, prompt } = input
+  const account = claudeExtractionEnvironment(env)
+  requireThat(account, 'unavailable')
   const effort = route.effort ? claudeEffortLevel(route.effort) : undefined
   requireThat(!route.effort || effort !== undefined, 'unavailable')
   const { query } = await loadClaudeAgentSdk()
@@ -33,7 +77,7 @@ export async function executeClaude(
       CLAUDE_CONFIG_DIR: cwd,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       PATH: env.PATH,
-      ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY
+      ...account
     }
     const turn = query({
       prompt,

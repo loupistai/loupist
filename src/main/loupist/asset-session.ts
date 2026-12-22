@@ -10,9 +10,8 @@ import type {
   QuoteSnapshot
 } from '../../shared/desktop-assets'
 import { assetCommand } from './asset-command'
-import type { WorkerThreadFactory } from '../worker-threads/worker-thread-transport'
 import { choiceMatches, choiceForReuse, watchEntries, type Choice } from './asset-selection'
-import { AssetCache, type AssetGrant } from './asset-cache'
+import { AssetCache, type AssetCacheOptions, type AssetGrant } from './asset-cache'
 import { accessWatchlist, StaleRevision, type SavedAsset } from './asset-watchlist'
 
 export type AssetRoute = {
@@ -28,7 +27,7 @@ class WithdrawnReference extends Error {}
 
 export function createAssetProfile(
   directory: string,
-  worker: WorkerThreadFactory,
+  worker: AssetCacheOptions['worker'],
   publish?: (change: WatchChange) => void,
   transport: OpenFigiTransport = openFigiPost
 ) {
@@ -199,7 +198,8 @@ export function createAssetProfile(
           current,
           requestId,
           change,
-          'expectedRevision' in request ? request.expectedRevision : undefined
+          'expectedRevision' in request ? request.expectedRevision : undefined,
+          grant.signal
         )
       } catch (error) {
         if (error instanceof WithdrawnReference || error instanceof StaleRevision) {

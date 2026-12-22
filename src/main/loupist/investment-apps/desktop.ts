@@ -6,7 +6,7 @@ import type { Review } from './orders'
 let pending = false
 
 export async function confirm(review: Review, signal: AbortSignal) {
-  if (process.env.ORCA_BACKGROUND_LAUNCH === '1' || pending) {
+  if (pending) {
     return false
   }
   const window = reviewWindow()

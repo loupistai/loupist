@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
+import { DEFAULT_LOCAL_ORCA_PROFILE_ID } from '../../../../shared/orca-profiles/orca-profiles'
 
 const VIEW_PREFS_EVENT = 'loupist:investment-view-prefs'
 
@@ -77,31 +79,67 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function validPreference(key: string, value: unknown): boolean {
+  switch (key) {
+    case 'density':
+      return value === 'compact' || value === 'comfortable'
+    case 'sortBy':
+      return value === 'added' || value === 'name' || value === 'symbol'
+    case 'viewMode':
+      return value === 'graph' || value === 'cards'
+    case 'worldViewMode':
+      return value === 'graph' || value === 'list'
+    case 'favorites':
+      return (
+        Array.isArray(value) &&
+        value.length <= 512 &&
+        value.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256)
+      )
+    default:
+      return typeof value === 'boolean'
+  }
+}
+
 function mergeWithDefaults<T extends Record<string, unknown>>(defaults: T, parsed: unknown): T {
   if (!isPlainRecord(parsed)) {
     return defaults
   }
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: result starts as defaults (T) and only overwrites keys that exist in defaults with runtime-validated matching types.
-  const merged = { ...defaults } as Record<string, unknown>
+  const merged: Record<string, unknown> = { ...defaults }
   for (const key of Object.keys(defaults)) {
-    if (Object.hasOwn(parsed, key) && parsed[key] !== undefined) {
+    if (!Object.hasOwn(parsed, key)) {
+      continue
+    }
+    if (key === 'treeHeight') {
+      merged[key] = normalizeWorkspaceTreeHeight(parsed[key])
+    } else if (validPreference(key, parsed[key])) {
       merged[key] = parsed[key]
     }
   }
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: every key matches defaults shape of T above.
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: only validated fields of the supplied defaults are replaced.
   return merged as T
 }
 
-function readStoredObject<T extends Record<string, unknown>>(storageKey: string, defaults: T): T {
+function snapshot(storageKey: string | null) {
   try {
-    const raw = window.localStorage.getItem(storageKey)
-    if (!raw) {
-      return defaults
-    }
-    const parsed: unknown = JSON.parse(raw)
-    return mergeWithDefaults(defaults, parsed)
+    return storageKey ? window.localStorage.getItem(storageKey) : null
+  } catch {
+    return null
+  }
+}
+function decode<T extends Record<string, unknown>>(raw: string | null, defaults: T): T {
+  try {
+    return raw ? mergeWithDefaults(defaults, JSON.parse(raw)) : defaults
   } catch {
     return defaults
+  }
+}
+
+function subscribe(notify: () => void) {
+  window.addEventListener(VIEW_PREFS_EVENT, notify)
+  window.addEventListener('storage', notify)
+  return () => {
+    window.removeEventListener(VIEW_PREFS_EVENT, notify)
+    window.removeEventListener('storage', notify)
   }
 }
 
@@ -114,64 +152,32 @@ function writeStoredValue(storageKey: string, next: unknown): void {
   }
 }
 
-function isDifferentStorageEvent(event: Event, storageKey: string): boolean {
-  if (!(event instanceof CustomEvent) || !isPlainRecord(event.detail)) {
-    return false
-  }
-  return typeof event.detail.storageKey === 'string' && event.detail.storageKey !== storageKey
-}
-
-/** Persistent view preferences synchronized across split panes via localStorage events. */
 export function useInvestmentViewPrefs<T extends Record<string, unknown>>(
-  storageKey: string,
+  key: string,
   defaults: T
 ): readonly [T, (patch: Partial<T>) => void] {
-  const [value, setValue] = useState<T>(() => readStoredObject(storageKey, defaults))
-
-  useEffect(() => {
-    const sync = (event: Event): void => {
-      if (isDifferentStorageEvent(event, storageKey)) {
-        return
-      }
-      setValue(readStoredObject(storageKey, defaults))
-    }
-    window.addEventListener(VIEW_PREFS_EVENT, sync)
-    window.addEventListener('storage', sync)
-    return () => {
-      window.removeEventListener(VIEW_PREFS_EVENT, sync)
-      window.removeEventListener('storage', sync)
-    }
-  }, [defaults, storageKey])
-
+  const profile = useAppStoreKey('activeOrcaProfileId')
+  // The original keys belong only to the default local profile.
+  const storageKey = !profile
+    ? null
+    : profile === DEFAULT_LOCAL_ORCA_PROFILE_ID
+      ? key
+      : `${key}:${profile}`
+  const raw = useSyncExternalStore(subscribe, () => snapshot(storageKey))
+  const value = useMemo(() => decode(raw, defaults), [raw, defaults])
   const update = useCallback(
     (patch: Partial<T>) => {
-      const current = readStoredObject(storageKey, defaults)
-      const next = mergeWithDefaults(current, patch)
-      setValue(next)
-      writeStoredValue(storageKey, next)
+      if (!storageKey) {
+        return
+      }
+      const current = decode(snapshot(storageKey), defaults)
+      writeStoredValue(storageKey, mergeWithDefaults(current, patch))
     },
     [defaults, storageKey]
   )
-
   return [value, update] as const
 }
 
-export function useSidebarTreePrefs(): readonly [
-  SidebarTreePrefs,
-  (patch: Partial<SidebarTreePrefs>) => void
-] {
-  const [raw, setRaw] = useInvestmentViewPrefs(SIDEBAR_TREE_PREFS_KEY, DEFAULT_SIDEBAR_TREE_PREFS)
-  const treeHeight = normalizeWorkspaceTreeHeight(raw.treeHeight)
-  const value: SidebarTreePrefs = treeHeight === raw.treeHeight ? raw : { ...raw, treeHeight }
-  const update = useCallback(
-    (patch: Partial<SidebarTreePrefs>) => {
-      setRaw(
-        Object.hasOwn(patch, 'treeHeight')
-          ? { ...patch, treeHeight: normalizeWorkspaceTreeHeight(patch.treeHeight) }
-          : patch
-      )
-    },
-    [setRaw]
-  )
-  return [value, update] as const
+export function useSidebarTreePrefs() {
+  return useInvestmentViewPrefs(SIDEBAR_TREE_PREFS_KEY, DEFAULT_SIDEBAR_TREE_PREFS)
 }

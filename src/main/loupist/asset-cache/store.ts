@@ -20,6 +20,7 @@ export type Request = { id: number; cancelled?: Int32Array } & (Operation | { op
 export type CacheRead = { rows: Stored[]; evicted?: number }
 export type Reply = { id: number; rows?: Stored[]; batch?: CacheRead[] }
 
+export type AssetStorage = Pick<AssetStore, 'request' | 'close'>
 export class AssetStore {
   private readonly queue: WorkerThreadRequestQueue<Request, Reply>
 

@@ -1,4 +1,4 @@
-import { macLocalQa } from '../startup/mac-local-build'
+import { hasIsolatedMacHome } from '../startup/mac-local-build'
 import { join } from 'node:path'
 import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { toWindowsWslPath } from '../../shared/file-access/wsl-paths'
@@ -40,7 +40,7 @@ export class ClaudeRuntimeAuthService {
     )
     this.wslRouter = process.platform === 'win32' ? new ClaudeWslProfileRouter(args) : undefined
     installClaudeWslProfileRouter(this.wslRouter)
-    if (macLocalQa) {
+    if (hasIsolatedMacHome()) {
       return
     }
     void this.publishAll().catch((error: unknown) => {

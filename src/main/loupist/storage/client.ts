@@ -1,9 +1,8 @@
-import { LoupistDomainError } from '../../../shared/loupist/domain-error'
-import { admitWork } from '../write-barrier'
+import { StorageWorker } from './storage-worker-client'
 import { ProjectQueue } from '../project-queue'
+import type { Operation as AssetOperation } from '../asset-cache/store'
+import type { Begin, Provision } from '../knowledge-operations'
 import type { LensWork } from '../lens-wiki/worker'
-import { captureActiveRpcCall } from '../../runtime/rpc/callers/active-call'
-import { WorkerThreadRequestQueue } from '../../worker-threads/worker-thread-request-queue'
 import {
   currentWorkerEntryLayout,
   resolveWorkerThreadEntryPath
@@ -11,7 +10,7 @@ import {
 import { spawnWorkerThread } from '../../worker-threads/worker-thread-spawn'
 import type { WorkerThreadFactory } from '../../worker-threads/worker-thread-transport'
 import type { ChartRequest } from '../../../shared/rpc-contract/chart-params'
-import type { Request, Reply, Operation, Row, BooksOperation } from './protocol'
+import type { Row, BooksOperation } from './protocol'
 
 const stores = new Map<string, StorageClient>()
 export function profileStorage(directory: string, factory?: WorkerThreadFactory) {
@@ -43,133 +42,62 @@ export async function retireStorage(directory: string) {
     }
   }
 }
-class StorageWorker {
-  private policies = new Map<number, () => boolean>()
-  private queue: WorkerThreadRequestQueue<Request, Reply>
-  constructor(
-    factory: WorkerThreadFactory,
-    private readonly lifetime: AbortSignal
-  ) {
-    this.queue = new WorkerThreadRequestQueue({
-      isProgress: (message) => {
-        if (!('verdict' in message) || !(message.verdict instanceof Int32Array)) {
-          return false
-        }
-        const { id, verdict } = message
-        let answer = -1
-        try {
-          if (this.policies.get(id)?.()) {
-            answer = 1
-          }
-        } catch {
-          answer = -1
-        }
-        Atomics.store(verdict, 0, answer)
-        Atomics.notify(verdict, 0)
-        return true
-      },
-      factory,
-      idleTeardownMs: 60000,
-      maxConsecutiveDeaths: 2,
-      queueCap: { maxQueuedCalls: 128, describeFull: () => 'Storage busy' },
-      awaitRetirement: true,
-      onUnavailable: () => {},
-      createUnavailableError: () => new Error('Storage unavailable'),
-      describeTimeout: () => 'Storage timeout',
-      describeExit: () => 'Storage worker exited',
-      describeCrashLoop: () => 'Storage unavailable'
-    })
-  }
-  async call(operation: Operation, authorize: () => boolean, signal?: AbortSignal) {
-    return admitWork(() => this.dispatch(operation, authorize, signal))
-  }
-  private async dispatch(operation: Operation, authorize: () => boolean, signal?: AbortSignal) {
-    // Worker callbacks may run in the RPC context that first started the shared worker.
-    const withCaller = captureActiveRpcCall()
-    const current = () => withCaller(authorize)
-    const stop = signal ? AbortSignal.any([signal, this.lifetime]) : this.lifetime
-    stop.throwIfAborted()
-    if (this.queue.isRetiring) {
-      await this.queue.retired()
-      stop.throwIfAborted()
-    }
-    const cancelled = new Int32Array(new SharedArrayBuffer(4))
-    let ticket: number | undefined
-    const cancel = () => Atomics.store(cancelled, 0, 1)
-    stop.addEventListener('abort', cancel, { once: true })
-    try {
-      const result = await this.queue.dispatch(
-        (id) => {
-          if (!current() || stop.aborted) {
-            throw new Error('denied')
-          }
-          ticket = id
-          this.policies.set(id, () => !stop.aborted && current())
-          return { ...operation, id, cancelled }
-        },
-        30000,
-        stop,
-        undefined,
-        true
-      )
-      if (!current() || stop.aborted) {
-        throw new Error('denied')
-      }
-      if (result.error) {
-        throw new LoupistDomainError(result.error.message, result.error.code)
-      }
-      return result
-    } finally {
-      if (ticket !== undefined) {
-        this.policies.delete(ticket)
-      }
-      cancel()
-      stop.removeEventListener('abort', cancel)
-      if (this.queue.isRetiring) {
-        await this.queue.retired()
-      }
-    }
-  }
-  async dispose() {
-    this.queue.dispose()
-    await this.queue.retired()
-  }
-  async close() {
-    try {
-      await this.queue.dispatch(
-        (id) => ({ id, op: 'close' }),
-        30000,
-        undefined,
-        undefined,
-        false,
-        true
-      )
-    } catch (error) {
-      // An idle worker can retire before the final close request.
-      if (!(error instanceof Error) || error.message !== 'Worker is not running') {
-        throw error
-      }
-    } finally {
-      await this.dispose()
-    }
-  }
+export async function releaseKnowledge(directory: string) {
+  await stores.get(directory)?.releaseKnowledge()
 }
 
-const maxLensWorkers = 32
-const maxIdleLensWorkers = 2
+const maxLensWorkers = 4
 type LensSend = (work: Omit<LensWork, 'scopeKey'>, signal?: AbortSignal) => Promise<unknown>
 
 export class StorageClient {
   private readonly lifetime = new AbortController()
   private readonly profile: StorageWorker
   private readonly projects = new ProjectQueue(128)
-  private running = 0
   private readonly pending = new Set<Promise<unknown>>()
-  private readonly idle: StorageWorker[] = []
+  private readonly lensWorkers: StorageWorker[]
   private closing?: Promise<void>
 
-  constructor(private readonly factory: WorkerThreadFactory) {
+  constructor(factory: WorkerThreadFactory) {
+    this.lensWorkers = Array.from(
+      { length: maxLensWorkers },
+      () => new StorageWorker(factory, this.lifetime.signal)
+    )
     this.profile = new StorageWorker(factory, this.lifetime.signal)
+  }
+
+  async assets(input: AssetOperation, signal: AbortSignal) {
+    const { assets } = await this.profile.call(
+      { op: 'assets', input },
+      () => !signal.aborted,
+      signal
+    )
+    if (!assets) {
+      throw new Error('Asset cache unavailable')
+    }
+    return assets
+  }
+
+  async knowledge(
+    provision: Provision,
+    turn: Omit<Begin, 'revoked'>,
+    signal: AbortSignal,
+    check: () => boolean
+  ) {
+    const { knowledge } = await this.profile.call(
+      { op: 'knowledge', provision, turn },
+      check,
+      signal
+    )
+    if (!knowledge) {
+      throw new Error('unavailable')
+    }
+    return knowledge
+  }
+
+  async releaseKnowledge() {
+    if (!this.lifetime.signal.aborted) {
+      await this.profile.release('releaseKnowledge')
+    }
   }
 
   lens(work: LensWork, current: () => boolean, signal: AbortSignal) {
@@ -187,29 +115,14 @@ export class StorageClient {
       if (!current()) {
         throw new Error('denied')
       }
-      if (this.running >= maxLensWorkers) {
-        throw new Error('Storage busy')
+      const worker = this.lensWorkers[Number.parseInt(scopeKey.slice(0, 8), 16) % maxLensWorkers]
+      if (!worker) {
+        throw new Error('denied')
       }
-      // Only Lens uses this pool. Each call closes its root's index before returning.
-      const worker = this.idle.pop() ?? new StorageWorker(this.factory, this.lifetime.signal)
-      this.running++
-      try {
-        return await run(async (work, live = stop) => {
-          const reply = await worker.call(
-            { op: 'lens', work: { ...work, scopeKey } },
-            current,
-            live
-          )
-          return reply.lens
-        }, stop)
-      } finally {
-        this.running--
-        if (this.idle.length < maxIdleLensWorkers) {
-          this.idle.push(worker)
-        } else {
-          await worker.dispose()
-        }
-      }
+      return await run(async (work, live = stop) => {
+        const reply = await worker.call({ op: 'lens', work: { ...work, scopeKey } }, current, live)
+        return reply.lens
+      }, stop)
     })
     this.pending.add(result)
     try {
@@ -257,16 +170,21 @@ export class StorageClient {
     scope: string,
     request: ChartRequest,
     author: 'user' | 'agent',
-    current: () => boolean
+    current: () => boolean,
+    signal?: AbortSignal
   ) {
-    const { chart } = await this.profile.call({ op: 'chart', scope, request, author }, current)
+    const { chart } = await this.profile.call(
+      { op: 'chart', scope, request, author },
+      current,
+      signal
+    )
     if (!chart) {
       throw new Error('Chart unavailable')
     }
     return chart
   }
-  async read(row: Row, current: () => boolean) {
-    const result = await this.profile.call({ ...row, op: 'read' }, current)
+  async read(row: Row, current: () => boolean, signal?: AbortSignal) {
+    const result = await this.profile.call({ ...row, op: 'read' }, current, signal)
     if (!result.row) {
       throw new Error('Storage unavailable')
     }
@@ -299,8 +217,8 @@ export class StorageClient {
     this.lifetime.abort()
     await Promise.allSettled(this.pending)
     await Promise.all([
-      this.profile.close(),
-      ...this.idle.splice(0).map((worker) => worker.dispose())
+      this.profile.release('close').finally(() => this.profile.dispose()),
+      ...this.lensWorkers.map((worker) => worker.dispose())
     ])
   }
 }

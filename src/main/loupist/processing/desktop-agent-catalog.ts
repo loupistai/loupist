@@ -1,3 +1,5 @@
+import { parsePiModelOptionId } from '../../pi/rpc/options/rpc-model-options'
+import { resolveProviderExecPath } from '../../provider-process/provider-exec-path'
 import { access, constants } from 'node:fs/promises'
 import { isAbsolute, posix, win32 } from 'node:path'
 import type { TuiAgent } from '../../../shared/agent-launch/catalog/tui-agent'
@@ -13,13 +15,8 @@ import {
 import { structuredAgentRuntimeMetadata } from '../../runtime/agent-session/installation/structured-agent-runtime-metadata'
 import { key } from '../contract'
 import { route } from './contract'
-import {
-  hasUnsupportedWorldEndpoint,
-  isolationForWorldAgent,
-  isWorldProcessingAgent,
-  providerForWorldAgent
-} from './orca-agent'
-import { availableAccounts } from './pi'
+import { isolationForWorldAgent, isWorldProcessingAgent, providerForWorldAgent } from './orca-agent'
+import { claudeExtractionEnvironment } from './claude'
 import type { Capability } from './processor'
 
 export type ResolvedCommand = {
@@ -76,7 +73,6 @@ export function formatExactExecutableOverride(
 export function validateWorldLaunchTarget(
   agent: TuiAgent,
   binary: ResolvedCommand,
-  extraEnv?: Readonly<Record<string, string>>,
   platform: NodeJS.Platform = process.platform
 ): { ok: true; executableOverride: string } | { ok: false; reason: 'host' | 'account' } {
   if (!isWorldProcessingAgent(agent)) {
@@ -85,14 +81,11 @@ export function validateWorldLaunchTarget(
   if (binary.prefixArgs.length > 0) {
     return { ok: false, reason: 'host' }
   }
-  if (hasUnsupportedWorldEndpoint(agent, binary.env, extraEnv, platform)) {
-    return { ok: false, reason: 'host' }
-  }
   const executableOverride = formatExactExecutableOverride(binary.command, platform)
   if (!executableOverride) {
     return { ok: false, reason: 'host' }
   }
-  if (agent === 'claude' && !availableAccounts(binary.env).has('anthropic')) {
+  if (agent === 'claude' && !claudeExtractionEnvironment(binary.env)) {
     return { ok: false, reason: 'account' }
   }
   return { ok: true, executableOverride }
@@ -170,6 +163,41 @@ export function buildAgentRouteChoices(
     } catch {
       /* Skip model IDs that do not satisfy route schema constraints. */
     }
+  }
+  return choices
+}
+
+export async function extractionChoices(
+  agent: TuiAgent,
+  models: readonly RawWorldModelChoice[],
+  accounts: ReadonlyMap<string, string>
+) {
+  let choices: WorldProcessingRoute[]
+  if (agent === 'pi') {
+    await access(resolveProviderExecPath(), constants.X_OK)
+    choices = models.flatMap((row) => {
+      try {
+        const { provider, modelId } = parsePiModelOptionId(row.id)
+        if (!accounts.has(provider)) {
+          return []
+        }
+        return [
+          route.parse({
+            agent,
+            provider,
+            model: modelId,
+            option: row.id,
+            label: row.label || unlistedModelLabel(agent, modelId),
+            isolation: isolationForWorldAgent(agent),
+            ...sanitizeWorldModelEfforts(agent, modelId, row)
+          })
+        ]
+      } catch {
+        return []
+      }
+    })
+  } else {
+    choices = buildAgentRouteChoices(agent, models)
   }
   return choices
 }

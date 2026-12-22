@@ -77,7 +77,7 @@ nativeTest('keeps ownership and revision checks through overlapping chat saves',
       )
     const attempts = await Promise.allSettled([save('One', 0), save('Two', 0), save('Three')])
     expect(attempts.map((a) => a.status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
-    expect(attempts[1]).toMatchObject({ reason: new Error('stale') })
+    expect(attempts[1]).toMatchObject({ reason: { message: 'stale' } })
     expect((await authorized(ctx, editor, ctx.signal)).revisions.map((r) => r.from)).toEqual([
       'Three',
       'One'

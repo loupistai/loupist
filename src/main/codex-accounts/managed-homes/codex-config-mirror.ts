@@ -1,4 +1,4 @@
-import { macLocalQa } from '../../startup/mac-local-build'
+import { hasIsolatedMacHome } from '../../startup/mac-local-build'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -66,7 +66,7 @@ export class CodexConfigMirror {
   ) {}
 
   async safeSyncToManagedHomes(): Promise<void> {
-    if (macLocalQa) {
+    if (hasIsolatedMacHome()) {
       return
     }
     try {

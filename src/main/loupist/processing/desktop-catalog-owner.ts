@@ -3,9 +3,8 @@ import { attachedCatalogLaunch } from '../../runtime/agent-session/model-catalog
 import { structuredAgentRuntimeMetadata } from '../../runtime/agent-session/installation/structured-agent-runtime-metadata'
 import { requireThat } from '../contract'
 import { workspaceModelCatalogOwner } from '../desktop-knowledge-graph'
-import type { WORLD_PROCESSING_AGENTS } from './orca-agent'
 
-export async function resolveWorldCatalogSources(agent: (typeof WORLD_PROCESSING_AGENTS)[number]) {
+export async function resolveWorldCatalogSources() {
   const host = getStructuredAgentSessionHost()
   let catalog = host?.deps.modelCatalog
   let sources = host ? await attachedCatalogLaunch(host) : null
@@ -20,11 +19,9 @@ export async function resolveWorldCatalogSources(agent: (typeof WORLD_PROCESSING
     }
   }
   requireThat(catalog && sources, 'unavailable')
-  if (agent === 'pi') {
-    requireThat(
-      host ? host.deps.agents.definition(agent) : structuredAgentRuntimeMetadata(agent)?.definition,
-      'unavailable'
+  const supportsPi = () =>
+    Boolean(
+      host ? host.deps.agents.definition('pi') : structuredAgentRuntimeMetadata('pi')?.definition
     )
-  }
-  return { catalog, sources, stillCurrent }
+  return { catalog, sources, stillCurrent, supportsPi }
 }

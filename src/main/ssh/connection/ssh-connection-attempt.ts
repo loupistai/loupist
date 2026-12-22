@@ -1,4 +1,4 @@
-import { macLocalQa } from '../../startup/mac-local-build'
+import { hasIsolatedMacHome } from '../../startup/mac-local-build'
 import type { ConnectConfig, Prompt } from 'ssh2'
 import { isOpenSshConfigBackedTarget } from '../system-transport/system-ssh-args'
 import { buildConnectConfig } from './ssh-connect-config'
@@ -107,7 +107,7 @@ export abstract class SshConnectionAttempt extends SshConnectionSystemTransport 
 
   protected async attemptConnect(connectGeneration = ++this.connectGeneration): Promise<void> {
     // Even an unresolved alias can let the system transport read account configuration.
-    if (macLocalQa) {
+    if (hasIsolatedMacHome()) {
       throw createCancelledConnectAttemptError()
     }
     this.credentialAbortController.abort()

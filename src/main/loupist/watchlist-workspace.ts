@@ -52,10 +52,13 @@ export function bindWorkspaceAssets(
     controller: AbortController,
     close: () => void,
     notify: boolean | 'owner-cli' = false,
-    reader?: MarketReader
+    reader?: MarketReader,
+    watchHost = 'local'
   ) => {
     requireThat(attached(), 'Profile unavailable')
-    const binding = selector ? await resolveWatchOwner(runtime, store, selector, reader) : undefined
+    const binding = selector
+      ? await resolveWatchOwner(runtime, store, selector, reader, watchHost)
+      : undefined
     const installation = await readStoreInstallationId(
       runtime.getRuntimeId(),
       getCanonicalUserDataPath()
@@ -75,7 +78,7 @@ export function bindWorkspaceAssets(
     const session = assets.connect({
       scope: data?.watch ?? scope,
       onAdded:
-        notify && binding
+        notify && binding && watchHost === 'local'
           ? investmentEvents(
               binding.workspace,
               () => profileCurrent() && binding.current(),
@@ -83,7 +86,8 @@ export function bindWorkspaceAssets(
               notify === 'owner-cli'
             ).watchlist
           : undefined,
-      quotes: chart ? (entries) => quotes.snapshot(chart, entries) : undefined,
+      quotes:
+        chart && watchHost === 'local' ? (entries) => quotes.snapshot(chart, entries) : undefined,
       signal: controller.signal,
       current: () => attached() && (binding ? binding.current() : !reader || reader.current()),
       close

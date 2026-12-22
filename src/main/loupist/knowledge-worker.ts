@@ -1,3 +1,6 @@
+import { lstat, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
+import { ensureProfileFolder } from './profile-folders'
 import { isMainThread } from 'node:worker_threads'
 import { id as nativeId } from '../../shared/rpc-contract/loupist-execution-params'
 import { requireThat } from './contract'
@@ -5,57 +8,47 @@ import { identity, KnowledgeFailure } from './knowledge-boundary'
 import { openKnowledgeNative } from './knowledge-native'
 import { explainDeniedScope, prepareScope, checkedStorePath } from './knowledge-scope-worker'
 import { runAuthor } from './world/operation'
-import type {
-  KnowledgeRequest,
-  KnowledgeResult,
-  Begin,
-  Permission,
-  PolicyRequest,
-  Provision
-} from './knowledge-operations'
+import type { KnowledgeResult, Begin, Provision } from './knowledge-operations'
 
-export function createKnowledgeWorker(
-  directory: string,
-  provision: Provision,
-  storePath: () => Promise<string>,
-  send: (request: PolicyRequest) => void
-) {
+async function knowledgePath(directory: string) {
+  const path = join(directory, 'loupist', 'knowledge-v1.sqlite')
+  const file = await lstat(path).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      throw new KnowledgeFailure('setup-required')
+    }
+    throw error
+  })
+  requireThat(
+    file.isFile() && file.nlink === 1 && file.size > 0 && (await realpath(path)) === path,
+    'unavailable'
+  )
+  return path
+}
+
+export function createKnowledgeWorker(directory: string, provision: Provision) {
   requireThat(!isMainThread && provision.profileId, 'unavailable')
   const { profileId, addonPath, addonSha256 } = provision
   let closed = false
   let owner: Awaited<ReturnType<typeof openKnowledgeNative>> | undefined
-  let active: { id: number; begin: Begin } | undefined
+  let active: Begin | undefined
 
   function current() {
-    if (closed || !active || Atomics.load(active.begin.revoked, 0) !== 0) {
+    if (closed || !active || Atomics.load(active.revoked, 0) !== 0) {
       throw new KnowledgeFailure('denied')
     }
-    return active.begin.identity
-  }
-
-  // Only the storage worker waits, outside SQL transactions. No callbacks cross the port.
-  function allowed(permission: Permission) {
-    current()
-    if (!active) {
-      return false
-    }
-    const verdict = new Int32Array(new SharedArrayBuffer(4))
-    send({ id: active.id, permission, verdict })
-    if (Atomics.wait(verdict, 0, 0, 2000) === 'timed-out') {
-      throw new KnowledgeFailure('unavailable')
-    }
-    current()
-    return Atomics.load(verdict, 0) === 1
+    return active.identity
   }
 
   async function prepare(begin: Begin) {
-    requireThat(allowed({ kind: 'read' }), 'denied')
+    current()
+    if (!owner) {
+      await ensureProfileFolder(directory)
+    }
     await prepareScope(
       directory,
       provision,
       begin,
-      allowed,
-      () => !closed && active?.begin === begin && Atomics.load(begin.revoked, 0) === 0,
+      () => !closed && active === begin && Atomics.load(begin.revoked, 0) === 0,
       () => {
         owner?.close()
         owner = undefined
@@ -67,7 +60,7 @@ export function createKnowledgeWorker(
       owner = undefined
     }
     if (!owner) {
-      const path = await checkedStorePath(storePath, provision)
+      const path = await checkedStorePath(() => knowledgePath(directory), provision)
       current()
       const candidate = await openKnowledgeNative({
         addonPath,
@@ -76,7 +69,7 @@ export function createKnowledgeWorker(
         current
       })
       try {
-        requireThat(allowed({ kind: 'read' }), 'denied')
+        current()
         owner = candidate
       } catch (error) {
         candidate.close()
@@ -103,26 +96,25 @@ export function createKnowledgeWorker(
         identity: actor,
         value: operation.value,
         revoked: begin.revoked,
-        allowed: () => allowed({ kind: 'author' }),
         native: opened
       })
-      requireThat(allowed({ kind: 'author' }), 'denied')
+      current()
       return { kind: 'author', value }
     } catch (error) {
       if (
         error instanceof KnowledgeFailure &&
         error.message === 'denied' &&
-        allowed({ kind: 'author' })
+        Atomics.load(begin.revoked, 0) === 0
       ) {
         explainDeniedScope(directory, actor)
       }
       throw error
     }
   }
-  async function run({ id, ticket, knowledge }: KnowledgeRequest): Promise<KnowledgeResult> {
-    requireThat(!closed && !active && ticket, 'unavailable')
+  async function run(knowledge: Begin): Promise<KnowledgeResult> {
+    requireThat(!closed && !active, 'unavailable')
     try {
-      active = { id, begin: knowledge }
+      active = knowledge
       return await start(knowledge)
     } finally {
       active = undefined

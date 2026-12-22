@@ -67,7 +67,7 @@ export function checkedHistory(
   }
   extend(head)
   function retain() {
-    if (cache.size >= 2) {
+    if (cache.size >= 16) {
       cache.delete(cache.keys().next().value!)
     }
     cache.set(id, state)

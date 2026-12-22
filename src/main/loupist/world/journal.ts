@@ -32,11 +32,6 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   const author = actor.principal.viewerId
   const base = { op: 'author' as const, version: 1 as const, identity: actor }
   const live = () => requireThat(Atomics.load(revoked, 0) === 0, 'denied')
-  function authorize() {
-    live()
-    requireThat(turn.allowed() === true, 'denied')
-    live()
-  }
   requireThat(
     !isMainThread &&
       typeof profileId === 'string' &&
@@ -64,11 +59,11 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
       actor.storeWorkspaceId === key('knowledge.workspace', scope.workspace, scope.instance),
     'denied'
   )
-  authorize()
+  live()
   const config = header.parse(native.author({ ...base, action: 'inspect' }, revoked))
   if (value.purpose === 'processing') {
     const verify = () => {
-      authorize()
+      live()
       requireThat(
         same(header.parse(native.author({ ...base, action: 'inspect' }, revoked)), config),
         'stale'
@@ -87,7 +82,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   }
   const destination = worldDestination(actor.principal.hostId, profileId, author, scope)
   const journal = (operation: JournalOperation) => {
-    authorize()
+    live()
     const result = native.author(
       {
         ...base,
@@ -110,7 +105,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   if (purpose === 'graph' || value.retrieval) {
     requireThat(purpose === 'graph' && value.retrieval && !value.structured, 'denied')
     const page = worldPage.parse(journal({ kind: 'query', ...value.retrieval }))
-    authorize()
+    live()
     return { revisions: [], page }
   }
   const head = manifest ?? completedImport.parse(journal({ kind: 'manifest' }))
@@ -162,7 +157,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
         reviewHead,
         edit.requestId,
         approvalInput ? undefined : intent,
-        authorize,
+        live,
         retain
       )
       if (durable) {
@@ -192,7 +187,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
           destination,
           head,
           edit,
-          authorize,
+          live,
           retain
         )
         if (duplicate) {
@@ -265,7 +260,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
     requireThat(saved, 'unavailable')
     receipt = { requestId: edit.requestId, revisionId: saved.revisionId }
   }
-  authorize()
+  live()
   retain()
   return {
     origins,

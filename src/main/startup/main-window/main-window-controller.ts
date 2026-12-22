@@ -133,7 +133,7 @@ export async function openMainWindow(options: MainWindowOpenOptions = {}): Promi
         webContentsId
       )
       // launch-failed hides cause; errno can prove process exhaustion such as EAGAIN.
-      if (!macLocalQa && details.reason === 'launch-failed' && !state.isQuitting) {
+      if (details.reason === 'launch-failed' && !state.isQuitting) {
         void recordRendererLaunchFailureProbe(details)
       }
       // Only unplanned deaths: clean exits and expected reload teardown are not bundle mismatches.

@@ -6,7 +6,7 @@ import type { App } from 'electron'
 import type { LoupistUpdateState } from '../../../shared/loupist/updates'
 import { desktopProfileCandidate } from '../../../shared/app-lifecycle/identity/loupist-profile'
 import { macLocalBuild } from '../../startup/mac-local-build'
-import { isBackgroundLaunch } from '../../window/activation/foreground-activation-policy'
+import { isOrcadSidecarLaunch } from '../../window/activation/foreground-activation-policy'
 import { resolveOrcaInstallIdentity } from '../../uninstall/orca-install-identity'
 
 declare const LOUPIST_RELEASE_TAG: string | null
@@ -37,7 +37,7 @@ export async function resolveUpdateChannel(host: Host): Promise<Channel> {
     !host.packaged ||
     !host.standardDesktop ||
     host.serve ||
-    isBackgroundLaunch(host.env) ||
+    isOrcadSidecarLaunch(host.env) ||
     host.env.ELECTRON_RENDERER_URL ||
     host.env.ORCA_DEV_CLI_INVOCATION ||
     Object.keys(host.env).some((key) => /^(?:LOUPIST|ORCA)_(?:E2E|QA)(?:_|$)/i.test(key)) ||

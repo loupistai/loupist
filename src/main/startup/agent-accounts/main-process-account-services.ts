@@ -1,5 +1,5 @@
 import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
-import { macLocalQa } from '../mac-local-build'
+import { hasIsolatedMacHome } from '../mac-local-build'
 import { join } from 'node:path'
 import { getCanonicalUserDataPath } from '../../persistence/loading-store/user-data-path'
 import { installProviderAccountCatalogWarmup } from '../../providers/accounts/provider-account-catalog-warmup'
@@ -89,7 +89,7 @@ export async function initializeMainProcessAccountServices(
       save: saveOpenCodeGoApiKey
     })
   }
-  if (!macLocalQa) {
+  if (!hasIsolatedMacHome()) {
     setBotToolSignInBrowser(openExternal)
     installProviderAccountCatalogWarmup(store)
   }

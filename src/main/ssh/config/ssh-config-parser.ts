@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { macLocalQa } from '../../startup/mac-local-build'
+import { hasIsolatedMacHome } from '../../startup/mac-local-build'
 import type { SshTarget } from '../../../shared/remote-runtime/ssh/ssh-types'
 import { expandSshConfigIncludes } from './ssh-config-include-expander'
 import { resolveSshConfigHomePath } from './ssh-config-path-expansion'
@@ -209,7 +209,7 @@ export function loadUserSshConfig(): SshConfigHost[] {
 
 /** The parsed hosts plus the Include-expanded text, which fingerprints the config for `ssh -G` caching. */
 export function loadUserSshConfigWithText(): { hosts: SshConfigHost[]; text: string } {
-  if (macLocalQa) {
+  if (hasIsolatedMacHome()) {
     return { hosts: [], text: '' }
   }
   const configPath = join(homedir(), '.ssh', 'config')

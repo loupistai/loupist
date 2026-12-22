@@ -4,7 +4,7 @@ import { requireThat } from './contract'
 import { KnowledgeFailure, type Identity } from './knowledge-boundary'
 import { pinKnowledgeFile } from './knowledge-files'
 import { loadKnowledgeAddon } from './knowledge-addon'
-import type { Begin, Permission, Provision } from './knowledge-operations'
+import type { Begin, Provision } from './knowledge-operations'
 import { provisionKnowledgeScope, knowledgeVersion, requireLayout } from './knowledge-provision'
 
 export async function checkedStorePath(storePath: () => Promise<string>, provision: Provision) {
@@ -22,12 +22,10 @@ export async function prepareScope(
   directory: string,
   provision: Provision,
   begin: Begin,
-  allowed: (permission: Permission) => boolean,
   live: () => boolean,
   close: () => void
 ) {
   const { operation, identity: actor } = begin
-  let approved: () => boolean
   if (
     operation.kind === 'author' &&
     operation.value.purpose === 'editor' &&
@@ -48,14 +46,13 @@ export async function prepareScope(
         scope.viewer === JSON.stringify([provision.profileId, null, null, null]),
       'denied'
     )
-    approved = () => live() && allowed({ kind: 'author' })
   } else {
     return
   }
-  requireThat(provision.desktopSetup === true && approved(), 'denied')
+  requireThat(provision.desktopSetup === true && live(), 'denied')
   close()
-  await provisionKnowledgeScope(directory, actor, approved, provision, live)
-  requireThat(approved(), 'denied')
+  await provisionKnowledgeScope(directory, actor, live, provision, live)
+  requireThat(live(), 'denied')
 }
 export function explainDeniedScope(directory: string, actor: Identity) {
   const path = join(directory, 'loupist', 'knowledge-v1.sqlite')

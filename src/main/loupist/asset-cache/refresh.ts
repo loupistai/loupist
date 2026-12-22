@@ -6,7 +6,7 @@ import {
   type NormalizedQuery
 } from './openfigi'
 import { freshMs, missMs, fromProvider, type AssetLookup } from './evidence'
-import type { AssetStore, CacheKey, Update } from './store'
+import type { AssetStorage, CacheKey, Update } from './store'
 
 export type Item = { query: NormalizedQuery; key: CacheKey; expected: number; local: AssetLookup }
 export type Check = { signal: AbortSignal; verify: () => void }
@@ -15,7 +15,7 @@ export class OpenFigiRefresh {
   private readonly cooldown = new Map<string, number>()
 
   constructor(
-    private readonly store: AssetStore,
+    private readonly store: AssetStorage,
     private readonly transport: OpenFigiTransport | undefined,
     private readonly now: () => number
   ) {}

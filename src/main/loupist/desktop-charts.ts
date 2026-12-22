@@ -1,4 +1,5 @@
 import type { MarketReader } from './bot-market-read'
+import { abortWhenRendererGone } from '../ipc/renderer-requests/renderer-lifetime-abort'
 import { admitOperation } from './write-barrier'
 import { randomUUID } from 'node:crypto'
 import { workspaceObjectPlacement, type ChartPlacement } from '../../shared/chart-placement'
@@ -14,11 +15,11 @@ import { requireThat } from './contract'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { projectData } from './project-data'
 import { chartScope, watchlistScope } from './investment-storage'
-import { mainWindowWebContents } from '../window/app-window-registry'
+import { workspaceIdentityFor } from '../runtime/window-ownership/workspace-identity-resolution'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
 import type { mainProcessState } from '../startup/main-process-state'
-import { sendToAllFullWindows } from '../window/app-window-routing'
+import { ownerWindow, sendToAllFullWindows } from '../window/app-window-routing'
 
 export function publishChart(notice: ChartNotice) {
   sendToAllFullWindows('assets:chartChanged', notice)
@@ -36,11 +37,14 @@ export function bindDesktopCharts(
   const { profile, profileDirectory: directory } = active
   const charts = profileStorage(directory)
   const signals = createChartSignals(state)
-  const pending = new Map<string, (result: ChartPlacement) => void>()
+  const pending = new Map<
+    string,
+    { frame: Electron.WebFrameMain; finish(result: ChartPlacement): void }
+  >()
   ipcMain.handle('assets:chartPlacement', (event, id: unknown, input: unknown) => {
     if (
       typeof id !== 'string' ||
-      event.sender !== mainWindowWebContents() ||
+      event.senderFrame !== pending.get(id)?.frame ||
       !trusted(event) ||
       !pending.has(id)
     ) {
@@ -48,13 +52,14 @@ export function bindDesktopCharts(
     }
     const parsed = workspaceObjectPlacement.safeParse(input)
     if (parsed.success) {
-      pending.get(id)?.(parsed.data)
+      pending.get(id)?.finish(parsed.data)
     }
   })
 
   function reveal(notice: ChartNotice, sessionId?: string, revision?: string) {
     return new Promise<ChartPlacement>((resolve) => {
-      const sender = mainWindowWebContents()
+      const owner = ownerWindow(workspaceIdentityFor(notice.workspace, 'local'))
+      const sender = owner?.trust === 'full' ? owner.window.webContents : undefined
       if (!sender || sender.isDestroyed()) {
         resolve({ status: 'unavailable', reason: 'no-renderer' })
         return
@@ -70,9 +75,10 @@ export function bindDesktopCharts(
         () => finish({ status: 'unavailable', reason: 'no-response' }),
         1500
       )
-      pending.set(requestId, finish)
       try {
-        sender.send('assets:chartChanged', {
+        const frame = sender.mainFrame
+        pending.set(requestId, { frame, finish })
+        frame.send('assets:chartChanged', {
           ...notice,
           reveal: { reply: { requestId, expiresAt }, sessionId, revision }
         })
@@ -85,7 +91,8 @@ export function bindDesktopCharts(
     request: ChartRequest,
     author: 'user' | 'agent',
     attached: () => boolean,
-    reader?: MarketReader
+    reader?: MarketReader,
+    signal?: AbortSignal
   ) => {
     requireThat(profileCurrent() && attached(), 'Profile unavailable')
     const binding = await resolveWatchOwner(runtime, store, request.selector, reader)
@@ -103,7 +110,7 @@ export function bindDesktopCharts(
     const current = () => profileCurrent() && attached() && binding.current()
     const data = await projectData(directory, installation, profile, { ...binding, current })
     signals.check(request, binding.workspace, scope)
-    const result = await charts.chart(data.chart, request, author, current)
+    const result = await charts.chart(data.chart, request, author, current, signal)
     requireThat(current(), 'Workspace unavailable')
     const { command } = request
     signals.publish(result, binding.workspace, request.objectId, current)
@@ -183,11 +190,10 @@ export function bindDesktopCharts(
             ? result.state?.templateVersion
             : undefined
       }
+      publishChart(notice)
       if (command.action === 'open' && author === 'agent') {
         result.placement = await reveal(notice, command.sessionId, command.revision)
         requireThat(current(), 'Workspace unavailable')
-      } else {
-        publishChart(notice)
       }
     }
     return { ...result, scopeKey: scope }
@@ -195,16 +201,23 @@ export function bindDesktopCharts(
   const removeCharts = registerChartControl((request, attached, reader) =>
     admitOperation(() => chart(request, 'agent', attached, reader))
   )
-  ipcMain.handle('assets:chart', (event, input: unknown) => {
+  ipcMain.handle('assets:chart', async (event, input: unknown) => {
     requireThat(trusted(event), 'Untrusted renderer')
-    return admitOperation(() => chart(ChartParams.parse(input), 'user', () => trusted(event)))
+    const lifetime = abortWhenRendererGone(event.sender)
+    try {
+      return await admitOperation(() =>
+        chart(ChartParams.parse(input), 'user', () => trusted(event), undefined, lifetime.signal)
+      )
+    } finally {
+      lifetime.dispose()
+    }
   })
 
   return () => {
     removeCharts()
     ipcMain.removeHandler('assets:chart')
     ipcMain.removeHandler('assets:chartPlacement')
-    for (const finish of pending.values()) {
+    for (const { finish } of pending.values()) {
       finish({ status: 'unavailable', reason: 'no-renderer' })
     }
   }

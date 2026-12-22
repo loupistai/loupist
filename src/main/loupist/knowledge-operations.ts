@@ -32,15 +32,8 @@ export type Begin = {
   operation: { kind: 'author'; value: AuthorCommand }
 }
 export type KnowledgeResult = { kind: 'author'; value: AuthorResult }
-export type Permission = { kind: 'read' | 'author' }
-export type PolicyRequest = { id: number; permission: Permission; verdict: Int32Array }
-
-export type KnowledgeRequest = { id: number; ticket: string; knowledge: Begin }
-export type KnowledgeReply = { id: number; knowledge: KnowledgeResult } | PolicyRequest
-
 export type DispatchKnowledge = (
-  ticket: string,
-  turn: Begin,
+  turn: Omit<Begin, 'revoked'>,
   signal: AbortSignal,
-  check: (permission: Permission) => boolean
+  check: () => boolean
 ) => Promise<KnowledgeResult>
