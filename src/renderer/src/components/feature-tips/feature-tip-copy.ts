@@ -14,11 +14,11 @@ const FEATURE_TIP_COPY: Record<
   }
 > = {
   [LOUPIST_WHATS_NEW_ID]: {
-    title: () => translate('loupist.whatsNew.title', '75 built-in chart indicators'),
+    title: () => translate('loupist.whatsNew.title', 'Edit charts with your agent'),
     description: () =>
       translate(
-        'loupist.whatsNew.indicators',
-        'Open Indicators to search or browse by category. Add several, then click a legend to preview changes to inputs and styles.'
+        'loupist.whatsNew.editing',
+        'Open a chart and ask your local agent to change an indicator you added. It can also edit templates, scripts, drawings and signals.'
       ),
     ctaLabel: () => translate('investment.tree.openChart', 'Open Chart')
   },

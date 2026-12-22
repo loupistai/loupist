@@ -36408,15 +36408,14 @@
     },
     "whatsNew": {
       "label": "Quoi de neuf dans Loupist",
-      "title": "75 indicateurs intégrés",
-      "indicators": "Ouvrez « Indicateurs » pour chercher par nom ou parcourir les catégories. Ajoutez-en plusieurs, puis cliquez sur une légende pour prévisualiser les changements de paramètres et de style.",
-      "terminal": "Les 17 agents compatibles reçoivent automatiquement le contexte de l’espace de travail au démarrage dans le terminal local de Loupist.",
-      "recovery": "Après avoir retiré un projet, rouvrez le même dossier local pour retrouver World, Lens, Mes règles, Liste de suivi, Graphiques et Mon code.",
-      "world": "World relie les noms en plusieurs langues aux symboles boursiers et précise les libellés des sources et des données économiques.",
-      "lens": "Modifiez les pages Lens locales sans demande de confirmation du système.",
-      "schedules": "Dans Automatisations, la portée figure à côté des onglets et les horaires s’affichent dans votre langue.",
-      "bots": "Liez un bot privé à un projet, même à partir d’un modèle vierge. « Déplacer vers le projet » annule le transfert.",
-      "desktop": "Les discussions ne figurent qu’une fois dans la barre latérale. Sous macOS, les utilitaires de Loupist ont leurs propres autorisations."
+      "title": "Modifiez vos graphiques avec votre agent",
+      "editing": "Ouvrez un graphique et demandez à votre agent local de modifier un indicateur que vous avez ajouté. Il peut aussi modifier les modèles, scripts, dessins et signaux.",
+      "count": "Le compteur Agents inclut les indicateurs et les dessins.",
+      "control": "L’agent peut modifier les pages Lens et les brouillons de Mon code. Les sections privées ## My Notes restent intactes. Vous validez la configuration MCP.",
+      "windows": "Utilisez les graphiques, la liste de suivi, le portefeuille, World et Lens dans plusieurs fenêtres. Moins de lectures répétées accélèrent l’affichage.",
+      "restart": "Sur Mac, « Redémarrer et installer » fonctionne même avec des discussions inactives, des terminaux ouverts, des programmes en arrière-plan et plusieurs fenêtres.",
+      "diagnostics": "Vous pouvez à nouveau quitter complètement l’application et redémarrer depuis les réglages. En cas d’échec de la mise à jour, l’étape concernée s’affiche.",
+      "macUpgrade": "Si la mise à jour Mac se bloque en 0.3.7 ou 0.3.8, installez le DMG une fois. Le problème est corrigé dès la version 0.3.9."
     }
   },
   "investment": {

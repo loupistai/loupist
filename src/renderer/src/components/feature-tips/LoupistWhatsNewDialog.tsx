@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { Bot, CalendarClock, Globe, NotebookPen, PanelsTopLeft } from 'lucide-react'
+import { Download, PanelsTopLeft, Power, RefreshCw } from 'lucide-react'
 import { useInvestmentContext } from '../investment/investment-context'
 import { openWorkspaceObject } from '../investment/workspace-object-opener'
 import { defaultChartRef } from '../investment/workspace-object-ref'
@@ -22,35 +22,31 @@ function WorkspaceUpdates() {
   const locale = useIntlLocale()
   const updates = [
     [
-      Globe,
-      t(
-        'loupist.whatsNew.world',
-        'World links multilingual names and tickers, with clearer labels for sources and economic data.'
-      )
-    ],
-    [
-      NotebookPen,
-      t('loupist.whatsNew.lens', 'Edit local Lens pages without a system confirmation prompt.')
-    ],
-    [
-      CalendarClock,
-      t(
-        'loupist.whatsNew.schedules',
-        'Automations shows schedules in your language and puts scope beside the tabs.'
-      )
-    ],
-    [
-      Bot,
-      t(
-        'loupist.whatsNew.bots',
-        'Link a private bot to a project, even from a blank template. Use Move to Project to undo a handoff.'
-      )
-    ],
-    [
       PanelsTopLeft,
       t(
-        'loupist.whatsNew.desktop',
-        'Chat sessions appear once in the sidebar. On macOS, Loupist helpers have separate permissions.'
+        'loupist.whatsNew.windows',
+        'Use Charts, Watchlist, Portfolio, World and Lens across windows. Views load faster with fewer repeated reads.'
+      )
+    ],
+    [
+      RefreshCw,
+      t(
+        'loupist.whatsNew.restart',
+        'On Mac, Restart and install works with idle chats, open terminals, background programs and multiple windows.'
+      )
+    ],
+    [
+      Power,
+      t(
+        'loupist.whatsNew.diagnostics',
+        'Quit Completely and restarts from Settings work again. Update errors tell you which step failed.'
+      )
+    ],
+    [
+      Download,
+      t(
+        'loupist.whatsNew.macUpgrade',
+        'If the Mac updater pauses in 0.3.7 or 0.3.8, install the DMG once. The fix is built into 0.3.9.'
       )
     ]
   ] as const
@@ -79,7 +75,8 @@ export function LoupistWhatsNewDialog({
 }) {
   const t = useTranslate()
   const locale = useIntlLocale()
-  const scope = useInvestmentContext()
+  const context = useInvestmentContext()
+  const scope = context?.kind === 'project' && context.host === 'local' ? context : null
   const primary = useRef<HTMLButtonElement>(null)
   return (
     <FeatureTipDialogFrame
@@ -104,15 +101,12 @@ export function LoupistWhatsNewDialog({
         <DialogDescription className="wrap-anywhere [&:lang(ko)]:break-keep">
           <span className="block">{tip.description}</span>
           <span className="mt-3 block">
-            {t(
-              'loupist.whatsNew.terminal',
-              'Loupist automatically shares workspace context with 17 supported agents you launch from the local terminal.'
-            )}
+            {t('loupist.whatsNew.count', 'The Agents count includes indicators and drawings.')}
           </span>
           <span className="mt-3 block">
             {t(
-              'loupist.whatsNew.recovery',
-              'Reopen the same local folder after removing a project to recover World, Lens, My Rules, Watchlist, Charts and My code.'
+              'loupist.whatsNew.control',
+              'Your agent can edit Lens pages and My code drafts. Private ## My Notes sections stay intact. You review MCP setup.'
             )}
           </span>
         </DialogDescription>

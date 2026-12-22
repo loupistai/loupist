@@ -36413,15 +36413,14 @@
     },
     "whatsNew": {
       "label": "Novidades do Loupist",
-      "title": "75 indicadores integrados",
-      "indicators": "Abra Indicadores para pesquisar por nome ou explorar por categoria. Adicione vários e clique em uma legenda para visualizar as mudanças de parâmetros e estilo.",
-      "terminal": "Os 17 agentes compatíveis recebem automaticamente o contexto do espaço de trabalho ao iniciar no terminal local do Loupist.",
-      "recovery": "Após remover um projeto, reabra a mesma pasta local para recuperar World, Lens, Minhas regras, Lista de acompanhamento, Gráficos e Meu código.",
-      "world": "O World associa nomes em vários idiomas aos códigos de negociação e identifica melhor as fontes e os dados econômicos.",
-      "lens": "Edite páginas locais do Lens sem pedidos de confirmação do sistema.",
-      "schedules": "Em Automações, o escopo fica ao lado das abas e os horários aparecem no seu idioma.",
-      "bots": "Vincule um bot privado a um projeto mesmo com um modelo em branco. Use “Mover para o projeto” para desfazer uma transferência.",
-      "desktop": "Cada conversa aparece uma vez na barra lateral. No macOS, os utilitários do Loupist têm permissões próprias."
+      "title": "Edite gráficos com seu agente",
+      "editing": "Abra um gráfico e peça ao agente local para alterar um indicador que você adicionou. Ele também pode editar modelos, scripts, desenhos e sinais.",
+      "count": "O contador de Agentes inclui indicadores e desenhos.",
+      "control": "O agente pode editar páginas do Lens e rascunhos em Meu código. As seções privadas ## My Notes permanecem intactas. Você revisa a configuração do MCP.",
+      "windows": "Use Gráficos, Lista de acompanhamento, Carteira, World e Lens em várias janelas. Com menos leituras repetidas, as telas carregam mais rápido.",
+      "restart": "No Mac, “Reiniciar e instalar” funciona com conversas ociosas, terminais abertos, programas em segundo plano e várias janelas.",
+      "diagnostics": "Agora é possível sair completamente e reiniciar pelos Ajustes. Os erros de atualização indicam qual etapa falhou.",
+      "macUpgrade": "Se a atualização no Mac parar na versão 0.3.7 ou 0.3.8, instale o DMG uma vez. A correção está incluída na versão 0.3.9."
     }
   },
   "investment": {

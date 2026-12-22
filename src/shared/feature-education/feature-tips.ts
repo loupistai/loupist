@@ -6,7 +6,7 @@ import type { FeatureInteractionId } from './interactions/feature-interaction-ca
 import type { TelemetrySettings } from '../telemetry/telemetry-settings-types'
 
 // Change this id with the guide, so maintenance releases keep the same seen mark.
-export const LOUPIST_WHATS_NEW_ID = 'loupist-chart-indicators'
+export const LOUPIST_WHATS_NEW_ID = 'loupist-chart-editing'
 
 export type FeatureTipId =
   | typeof LOUPIST_WHATS_NEW_ID
@@ -102,9 +102,9 @@ export const FEATURE_TIPS = [
   {
     id: LOUPIST_WHATS_NEW_ID,
     priority: 'new',
-    title: '75 built-in chart indicators',
+    title: 'Edit charts with your agent',
     description:
-      'Open Indicators to search or browse by category. Add several, then click a legend to preview changes to inputs and styles.',
+      'Open a chart and ask your local agent to change an indicator you added. It can also edit templates, scripts, drawings and signals.',
     action: 'open-chart',
     ctaLabel: 'Open Chart',
     completedByFeatureInteractions: []

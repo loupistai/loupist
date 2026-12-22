@@ -35772,15 +35772,14 @@
     },
     "whatsNew": {
       "label": "Neues in Loupist",
-      "title": "75 integrierte Chartindikatoren",
-      "indicators": "Öffne „Indikatoren“ und suche nach Namen oder stöbere nach Kategorie. Füge mehrere hinzu und klicke auf eine Legende, um Änderungen an Parametern und Stil direkt zu sehen.",
-      "terminal": "Beim Start im lokalen Terminal von Loupist erhalten 17 unterstützte Agenten automatisch den Kontext des Arbeitsbereichs.",
-      "recovery": "Öffne nach dem Entfernen eines Projekts denselben lokalen Ordner erneut, um World, Lens, Meine Regeln, Watchlist, Charts und Mein Code wiederherzustellen.",
-      "world": "World verknüpft mehrsprachige Namen mit Börsenkürzeln und kennzeichnet Quellen und Wirtschaftsdaten klarer.",
-      "lens": "Bearbeite lokale Lens-Seiten ohne Rückfrage des Betriebssystems.",
-      "schedules": "Unter „Automatisierungen“ steht der Bereich neben den Tabs. Zeitpläne erscheinen in deiner Sprache.",
-      "bots": "Auch private Bots aus einer leeren Vorlage lassen sich mit Projekten verknüpfen. „Ins Projekt verschieben“ macht eine Übergabe rückgängig.",
-      "desktop": "Die Seitenleiste zeigt Chats nur einmal. Unter macOS haben die Hilfsprogramme von Loupist eigene Berechtigungen."
+      "title": "Diagramme mit dem Agenten bearbeiten",
+      "editing": "Öffne ein Diagramm und bitte deinen lokalen Agenten, einen von dir hinzugefügten Indikator zu ändern. Er kann auch Vorlagen, Skripte, Zeichnungen und Signale bearbeiten.",
+      "count": "Die Zahl bei „Agenten“ zählt Indikatoren und Zeichnungen.",
+      "control": "Der Agent kann Lens-Seiten und Entwürfe in „Mein Code“ bearbeiten. Private Abschnitte unter ## My Notes bleiben erhalten. Die MCP-Einrichtung prüfst du selbst.",
+      "windows": "Nutze Diagramme, Watchlist, Portfolio, World und Lens in mehreren Fenstern. Weniger Lesevorgänge verkürzen die Ladezeit.",
+      "restart": "Auf dem Mac funktioniert „Neu starten und installieren“ auch mit inaktiven Chats, offenen Terminals, Hintergrundprogrammen und mehreren Fenstern.",
+      "diagnostics": "Vollständiges Beenden und Neustarts über die Einstellungen funktionieren wieder. Bei Updatefehlern siehst du, welcher Schritt fehlgeschlagen ist.",
+      "macUpgrade": "Stockt das Mac-Update in 0.3.7 oder 0.3.8, installiere einmal per DMG. Ab 0.3.9 ist das Problem behoben."
     }
   },
   "investment": {

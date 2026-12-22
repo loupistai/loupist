@@ -37207,15 +37207,14 @@
     },
     "whatsNew": {
       "label": "What’s new in Loupist",
-      "title": "75 built-in chart indicators",
-      "indicators": "Open Indicators to search or browse by category. Add several, then click a legend to preview changes to inputs and styles.",
-      "terminal": "Loupist automatically shares workspace context with 17 supported agents you launch from the local terminal.",
-      "recovery": "Reopen the same local folder after removing a project to recover World, Lens, My Rules, Watchlist, Charts and My code.",
-      "world": "World links multilingual names and tickers, with clearer labels for sources and economic data.",
-      "lens": "Edit local Lens pages without a system confirmation prompt.",
-      "schedules": "Automations shows schedules in your language and puts scope beside the tabs.",
-      "bots": "Link a private bot to a project, even from a blank template. Use Move to Project to undo a handoff.",
-      "desktop": "Chat sessions appear once in the sidebar. On macOS, Loupist helpers have separate permissions."
+      "title": "Edit charts with your agent",
+      "editing": "Open a chart and ask your local agent to change an indicator you added. It can also edit templates, scripts, drawings and signals.",
+      "count": "The Agents count includes indicators and drawings.",
+      "control": "Your agent can edit Lens pages and My code drafts. Private ## My Notes sections stay intact. You review MCP setup.",
+      "windows": "Use Charts, Watchlist, Portfolio, World and Lens across windows. Views load faster with fewer repeated reads.",
+      "restart": "On Mac, Restart and install works with idle chats, open terminals, background programs and multiple windows.",
+      "diagnostics": "Quit Completely and restarts from Settings work again. Update errors tell you which step failed.",
+      "macUpgrade": "If the Mac updater pauses in 0.3.7 or 0.3.8, install the DMG once. The fix is built into 0.3.9."
     }
   },
   "rightSidebar": {

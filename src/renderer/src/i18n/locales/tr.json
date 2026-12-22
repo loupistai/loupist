@@ -35772,15 +35772,14 @@
     },
     "whatsNew": {
       "label": "Loupist’te neler yeni?",
-      "title": "75 yerleşik grafik göstergesi",
-      "indicators": "Göstergeler’i açıp ada göre arayın veya kategorilere göz atın. Birkaç gösterge ekleyip parametre ve stil değişikliklerini önizlemek için grafik açıklamasına tıklayın.",
-      "terminal": "Loupist’in yerel terminalinde başlattığınız 17 desteklenen aracıya çalışma alanı bağlamı otomatik olarak iletilir.",
-      "recovery": "Bir projeyi kaldırdıktan sonra aynı yerel klasörü yeniden açarak World, Lens, Kurallarım, İzleme listesi, Grafikler ve Kodum verilerini geri yükleyin.",
-      "world": "World, farklı dillerdeki adları hisse kodlarıyla eşleştirir. Kaynak ve ekonomik veri etiketleri artık daha açık.",
-      "lens": "Yerel Lens sayfalarını sistem onayı gerekmeden düzenleyin.",
-      "schedules": "Otomasyonlar’da kapsam seçimi sekmelerin yanında, zamanlamalar ise kendi dilinizde.",
-      "bots": "Boş şablonla oluşturduğunuz özel botları da projelere bağlayın. Devri geri almak için “Projeye taşı”yı seçin.",
-      "desktop": "Sohbetler kenar çubuğunda yalnızca bir kez görünür. macOS’te Loupist yardımcılarının ayrı izinleri vardır."
+      "title": "Grafikleri ajanınızla düzenleyin",
+      "editing": "Bir grafik açın ve yerel ajanınızdan eklediğiniz bir göstergeyi değiştirmesini isteyin. Şablonları, betikleri, çizimleri ve sinyalleri de düzenleyebilir.",
+      "count": "Ajanlar sayacına göstergeler ve çizimler dahildir.",
+      "control": "Ajan, Lens sayfalarını ve Kodum taslaklarını düzenleyebilir. Özel ## My Notes bölümleri aynen korunur. MCP kurulumunu siz incelersiniz.",
+      "windows": "Grafikler, İzleme listesi, Portföy, World ve Lens’i birden çok pencerede kullanın. Daha az tekrarlanan okuma sayesinde görünümler daha hızlı yüklenir.",
+      "restart": "Mac’te “Yeniden başlat ve yükle” boşta sohbetler, açık terminaller, arka plan programları ve birden çok pencere varken de çalışır.",
+      "diagnostics": "Tamamen çıkış ve Ayarlar’dan yeniden başlatma yeniden çalışıyor. Güncelleme hataları hangi adımın başarısız olduğunu gösterir.",
+      "macUpgrade": "Mac’te 0.3.7 veya 0.3.8 güncellemesi durursa DMG ile bir kez yükleyin. Sorun 0.3.9’da giderildi."
     }
   },
   "investment": {
