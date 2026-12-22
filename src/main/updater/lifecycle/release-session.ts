@@ -1,58 +1,45 @@
-import { restartBlocked, waitForIdle } from './drain'
-import type { LoupistUpdateState } from '../../../shared/loupist/updates'
-import { checkLatestRelease, type MacAssets, type Release, type ReleaseSnapshot } from './release'
-import type { MacRestart } from './mac-restart'
-import type { Snooze, updatePreferences } from './preferences'
-
+import { randomUUID } from 'node:crypto'
+import { LifecycleError } from '../../core-desktop/lifecycle-coordinator'
+import type { DownloadedUpdate } from '../mac-install/consent-staging'
+import type {
+  InterruptItem,
+  LifecycleFailure,
+  LoupistUpdateState
+} from '../../../shared/loupist/updates'
+import type { Release, ReleaseSnapshot } from '../../loupist/updates/release'
+import type { Snooze } from '../../loupist/updates/preferences'
+import type { ReleaseSessionOptions } from './release-source'
 const hour = 60 * 60_000
-
-type Options = {
-  channel: LoupistUpdateState['channel']
-  current: string
-  preferences?: Awaited<ReturnType<typeof updatePreferences>>
-  publish: (state: LoupistUpdateState) => void
-  open: (url: string) => Promise<void>
-  install?: {
-    download: (version: string, assets: MacAssets) => Promise<MacRestart>
-    restart: (update: MacRestart) => Promise<void>
-    captureApproval?: () => () => boolean
-  }
-}
-
-export class LoupistUpdates {
+export class ReleaseSession {
   private state: LoupistUpdateState
   private pending: Release | null = null
   private latest?: ReleaseSnapshot
   private snooze?: Snooze
   private reminder?: NodeJS.Timeout
-  private cancelWait?: () => void
-  private deferredVersion?: string
-  private downloaded: MacRestart | null = null
+  private answer?: (approved: boolean) => void
+  private downloaded: DownloadedUpdate | null = null
   private checking: Promise<LoupistUpdateState> | null = null
   private nextCheck = 0
   private timer?: NodeJS.Timeout
   private request?: AbortController
   private manual = false
-  private readonly options: Options
-
-  constructor(options: Options) {
-    this.options = options
+  constructor(private readonly options: ReleaseSessionOptions) {
     this.state = {
       channel: options.channel,
       status: 'idle',
-      canInstall: options.channel === 'mac' && !!options.install
+      canInstall: options.channel === 'mac' && !!options.source.download && !!options.restart,
+      failure: options.failure
     }
     if (options.preferences && (options.channel === 'mac' || options.channel === 'nsis')) {
       this.nextCheck = options.preferences.retryAt
       this.snooze = options.preferences.snooze
-      this.deferredVersion = options.preferences.deferred?.version
       this.state.automatic = options.preferences.automatic
       this.schedule()
     }
   }
 
   stop(): void {
-    this.cancelWait?.()
+    this.answer?.(false)
     clearTimeout(this.timer)
     clearTimeout(this.reminder)
     this.request?.abort()
@@ -111,46 +98,39 @@ export class LoupistUpdates {
     this.reminder.unref()
   }
 
-  private clearDeferral() {
-    this.cancelWait?.()
-    this.cancelWait = undefined
-    if (this.deferredVersion) {
-      this.deferredVersion = undefined
-      void this.options.preferences?.save({ deferred: undefined }).catch(() => {})
+  private async review(items: InterruptItem[]) {
+    const answer = Promise.withResolvers<boolean>()
+    this.answer = answer.resolve
+    this.state = {
+      ...this.state,
+      review: { items: items.map((item) => ({ ...item, id: randomUUID() })), token: randomUUID() }
+    }
+    this.options.publish(this.state)
+    const timer = setTimeout(() => answer.resolve(false), 5 * 60_000)
+    let approved = false
+    try {
+      approved = await answer.promise
+      return approved
+    } finally {
+      clearTimeout(timer)
+      this.answer = undefined
+      this.state = { ...this.state, review: undefined }
+      if (approved) {
+        this.options.publish(this.state)
+      } else {
+        this.set('ready')
+      }
     }
   }
 
-  private async deferRestart(version: string) {
-    this.clearDeferral()
-    this.deferredVersion = version
-    const approved = this.options.install?.captureApproval?.()
-    if (approved) {
-      this.cancelWait = waitForIdle(approved, (valid) => {
-        this.cancelWait = undefined
-        if (valid && this.state.restartDeferred === 'waiting') {
-          void this.command('restart', version)
-        } else {
-          this.set(this.state.status, this.state.dismissed)
-        }
-      })
-    }
-    this.set('ready')
-    await this.options.preferences
-      ?.save({ deferred: { version, reason: 'active-work' } })
-      .catch(() => {})
-    return this.state
-  }
-
-  private set(status: LoupistUpdateState['status'], dismissed = false): LoupistUpdateState {
+  private set(
+    status: LoupistUpdateState['status'],
+    dismissed = false,
+    failure?: LifecycleFailure
+  ): LoupistUpdateState {
     const version = this.pending?.version
-    // A persisted deferral explains the pause. Only the original desktop may resume an approved restart.
-    const restartDeferred =
-      version && this.deferredVersion === version && this.options.install
-        ? this.cancelWait
-          ? 'waiting'
-          : 'review'
-        : undefined
-    this.state = { ...this.state, status, version, dismissed, restartDeferred }
+    this.options.trace(failure ?? status)
+    this.state = { ...this.state, status, version, dismissed, failure }
     this.options.publish(this.state)
     return this.state
   }
@@ -163,12 +143,14 @@ export class LoupistUpdates {
     }
     this.nextCheck = Date.now() + 60_000
     try {
-      this.latest = await checkLatestRelease(
+      this.latest = await this.options.source.check(
         this.options.current,
         channel,
         async (time) => {
           this.nextCheck = time
-          await this.options.preferences?.save({ retryAt: time }).catch(() => {})
+          await this.options.preferences
+            ?.save({ retryAt: time })
+            .catch(() => this.options.trace('preferences'))
         },
         this.request.signal,
         this.latest
@@ -183,9 +165,7 @@ export class LoupistUpdates {
       ) {
         return this.state
       }
-      if (release?.version !== this.deferredVersion) {
-        this.clearDeferral()
-      }
+
       this.pending = release
       const dismissed =
         !this.manual &&
@@ -197,11 +177,12 @@ export class LoupistUpdates {
       }
       return this.set(this.pending ? 'available' : 'current', dismissed)
     } catch {
+      this.options.trace('check')
       if (this.manual && this.pending) {
         this.set('available')
-        return { ...this.state, status: 'error' }
+        return { ...this.state, status: 'error', failure: 'check' }
       }
-      return this.manual ? this.set('error') : this.state
+      return this.manual ? this.set('error', false, 'check') : this.state
     } finally {
       this.checking = null
       this.request = undefined
@@ -209,7 +190,21 @@ export class LoupistUpdates {
   }
 
   async command(...args: unknown[]): Promise<LoupistUpdateState> {
+    try {
+      return await this.execute(args)
+    } catch (error) {
+      this.options.trace('preferences')
+      throw new LifecycleError('preferences', error)
+    }
+  }
+  private async execute(args: unknown[]): Promise<LoupistUpdateState> {
     const [action, version] = args
+    if (action === 'confirm' || action === 'cancel') {
+      if (args.length === 2 && this.state.review && version === this.state.review.token) {
+        this.answer?.(action === 'confirm')
+      }
+      return this.state
+    }
     const { channel, status } = this.state
     if (channel !== 'mac' && channel !== 'nsis') {
       return this.state
@@ -243,7 +238,7 @@ export class LoupistUpdates {
         return this.state
       }
       if (Date.now() < this.nextCheck) {
-        return status === 'idle' ? this.set('error') : this.state
+        return status === 'idle' ? this.set('error', false, 'check') : this.state
       }
       this.checking = this.check(channel, true)
       return this.checking
@@ -257,11 +252,8 @@ export class LoupistUpdates {
       return this.state
     }
     if (action === 'dismiss') {
-      this.clearDeferral()
       const snooze = { version, until: Date.now() + 24 * hour }
-      if (this.state.restartDeferred) {
-        this.set(status)
-      }
+
       await this.options.preferences?.save({ snooze })
       if (this.pending?.version !== version || this.state.status !== status) {
         return this.state
@@ -275,40 +267,38 @@ export class LoupistUpdates {
     }
     try {
       if (action === 'view' && status === 'available' && !this.state.canInstall) {
-        await this.options.open(
-          `https://github.com/loupistai/loupist/releases/tag/v${this.pending.version}`
-        )
-      } else if (channel === 'mac' && this.pending.mac && this.options.install) {
-        const install = this.options.install
+        await this.options.source.open(this.pending.version)
+      } else if (
+        channel === 'mac' &&
+        this.pending.mac &&
+        this.options.source.download &&
+        this.options.restart
+      ) {
         if (action === 'download' && status === 'available') {
           this.set('downloading')
-          this.downloaded = await install.download(version, this.pending.mac)
+          this.downloaded = await this.options.source.download(version, this.pending.mac)
           return this.set('ready')
         }
         if (action === 'restart' && status === 'ready' && this.downloaded) {
-          if (restartBlocked('update')) {
-            return await this.deferRestart(version)
-          }
-          this.clearDeferral()
           this.set('restarting')
-          await install.restart(this.downloaded)
+          await this.options.restart(this.downloaded, (items) => this.review(items))
         }
       }
     } catch (error) {
+      const code =
+        error instanceof LifecycleError
+          ? error.code
+          : action === 'download'
+            ? 'download'
+            : 'unexpected'
       if (action === 'restart') {
-        if (
-          error instanceof Error &&
-          ['stage_uncertain', 'stage_invalid'].includes(error.message)
-        ) {
+        if (code === 'uncertain' || code === 'artifact') {
           this.downloaded = null
-          return this.set(error.message === 'stage_uncertain' ? 'uncertain' : 'available')
+          return this.set(code === 'uncertain' ? 'uncertain' : 'available', false, code)
         }
-        this.deferredVersion = version
-        return this.set('ready')
+        return this.set('ready', false, code)
       }
-      this.pending = null
-      this.downloaded = null
-      return this.set('error')
+      return this.set('available', false, code)
     }
     return this.state
   }

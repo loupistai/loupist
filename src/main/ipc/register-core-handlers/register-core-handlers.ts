@@ -104,12 +104,18 @@ export async function registerCoreHandlers(
       // Restart/profile switching closes these through will-quit; this callback covers relaunch exit.
       onBeforeRelaunchExit: async () => {
         // Settle both first: a failed dismissal close must not cut the cookie save short.
-        const [dismissals] = await Promise.allSettled([
+        const [dismissals, retirement] = await Promise.allSettled([
           closeNotificationDismissalsBeforeRelaunch(runtime),
+          import('../../core-desktop/desktop-lifecycle').then(({ quiesceDesktop }) =>
+            quiesceDesktop('relaunch')
+          ),
           import('../../browser/cookies/session-restore/browser-session-cookie-save-now').then(
             ({ flushBrowserSessionCookiesBeforeExit }) => flushBrowserSessionCookiesBeforeExit()
           )
         ])
+        if (retirement.status === 'rejected') {
+          throw retirement.reason
+        }
         if (dismissals.status === 'rejected') {
           throw dismissals.reason
         }

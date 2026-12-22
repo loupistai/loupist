@@ -14,6 +14,10 @@ import {
 } from '../lifecycle/serve-supervisor-install-park'
 import { UpdaterPackageRecovery } from '../linux-package/updater-package-recovery'
 
+export async function remainingMacInstances() {
+  return recoverMacBrowserSidecars(process.execPath, await getMacUpdateRunningInstances())
+}
+
 export abstract class UpdaterMacInstallPreflight extends UpdaterPackageRecovery {
   protected async preflightMacInstall(pendingVersion: string): Promise<boolean> {
     if (process.platform !== 'darwin') {
@@ -22,8 +26,7 @@ export abstract class UpdaterMacInstallPreflight extends UpdaterPackageRecovery 
     setMacInstallPreflightInProgress(true)
     let blockers: number[]
     try {
-      blockers = await getMacUpdateRunningInstances()
-      blockers = await recoverMacBrowserSidecars(process.execPath, blockers)
+      blockers = await remainingMacInstances()
     } catch {
       this.resetQuitForUpdateState()
       this.sendToMainWindow('updater:quitAndInstallAborted')

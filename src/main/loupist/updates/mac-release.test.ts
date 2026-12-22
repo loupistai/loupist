@@ -12,7 +12,7 @@ import {
   verifyMacUpdateConfig,
   verifyMacZip
 } from './mac-release'
-import { macRestart } from './mac-restart'
+import { consentStaging } from '../../updater/mac-install/consent-staging'
 
 const files = macReleaseFiles('0.3.3', '0.3.2')
 const sha512 =
@@ -75,7 +75,18 @@ it('pins the requested path on GitHub and limits redirects to credential-free HT
   expect(allowMacAssetRequest(redirect, files.zip)).toBe(true)
   expect(allowMacAssetRequest(redirect, null)).toBe(false)
   for (const url of [
+    'https://orca.dev',
+    'https://onorca.com',
+    files.zip.replace('loupistai/loupist', 'stablyai/orca')
+  ]) {
+    expect(allowMacAssetRequest(url, url)).toBe(false)
+    expect(allowMacAssetRequest(redirect, url)).toBe(false)
+  }
+  for (const url of [
     files.zip,
+    'https://orca.dev/update',
+    'https://github.com/stablyai/orca/releases/download/v0.3.3/latest-mac.yml',
+    'https://onorca.com/',
     files.manifest.replace('v0.3.3', 'v0.3.2'),
     files.manifest.replace('loupistai', 'another'),
     redirect.replace('https:', 'http:'),
@@ -129,7 +140,7 @@ it('requires a fresh native staging result and consumes restart consent once', a
   const install = (): void => {
     installed++
   }
-  const failed = macRestart(native, async () => {}, install)
+  const failed = consentStaging(native, async () => {}, install)
   await expect(failed.stage()).rejects.toThrow('Invalid signature')
   await expect(failed.stage()).rejects.toThrow('cannot be staged')
   native.emit('update-downloaded')
@@ -137,7 +148,7 @@ it('requires a fresh native staging result and consumes restart consent once', a
   native.checkForUpdates = () => {
     native.emit('update-downloaded')
   }
-  const ready = macRestart(native, async () => {}, install)
+  const ready = consentStaging(native, async () => {}, install)
   expect(() => ready.quitAndInstall()).toThrow()
   await expect(
     ready.stage(async () => {

@@ -19,7 +19,7 @@ import { chartScope } from './investment-storage'
 import { programTarget } from './program-process'
 import { boundRule, matchesSignalOrigin, sourceBindings } from './bot-events'
 import { createBotDelivery } from './bot-delivery'
-import { admitWork } from './updates/drain'
+import { admitOperation } from './write-barrier'
 import type { desktopPrograms } from './desktop-programs'
 import type { bindChatKnowledge } from './desktop-chat-knowledge'
 
@@ -60,7 +60,7 @@ export function registerBotRules(
   }
   const dispose = createBotDelivery(state, access, botKnowledge, privateBot, fingerprint)
   ipcMain.handle(channel, (sender, input) =>
-    admitWork(async (): Promise<BotRuleView> => {
+    admitOperation(async (): Promise<BotRuleView> => {
       requireThat(trusted(sender) && current(), 'denied')
       const req = botRuleRequest.parse(input)
       const bots = () =>

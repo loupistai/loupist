@@ -42,7 +42,12 @@ export const shipItStagingOwnersDir = (coordinationDir: string): string =>
 const isPidName = (name: string): boolean => /^[1-9]\d*$/.test(name)
 
 async function leftoverNames(cacheDir: string): Promise<string[]> {
-  const names = await readdir(cacheDir).catch(() => [])
+  const names = await readdir(cacheDir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') {
+      return []
+    }
+    throw error
+  })
   return names.filter((name) => name === SHIPIT_STATE_FILE || STAGED_UPDATE_PATTERN.test(name))
 }
 
@@ -70,13 +75,13 @@ async function acquireInstallLock(deps: ShipItStagingDeps): Promise<(() => Promi
     try {
       holder = JSON.parse(await readFile(path, 'utf8'))
     } catch {
-      // Unreadable or half-written: its pid cannot be proven alive, so it is stale.
+      return null
     }
     const holderPid =
       typeof holder === 'object' && holder !== null && 'pid' in holder
         ? Number(holder.pid)
         : Number.NaN
-    if (Number.isSafeInteger(holderPid) && holderPid > 0 && deps.isProcessAlive(holderPid)) {
+    if (!Number.isSafeInteger(holderPid) || holderPid <= 0 || deps.isProcessAlive(holderPid)) {
       return null
     }
     await unlink(path).catch(() => undefined)
@@ -94,7 +99,12 @@ async function registerOwner(deps: ShipItStagingDeps): Promise<void> {
 async function otherLiveOwners(deps: ShipItStagingDeps): Promise<number[]> {
   const dir = shipItStagingOwnersDir(deps.coordinationDir)
   const live: number[] = []
-  for (const name of await readdir(dir).catch(() => [])) {
+  for (const name of await readdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') {
+      return []
+    }
+    throw error
+  })) {
     const pid = Number(name)
     if (!isPidName(name) || pid === deps.pid) {
       continue
@@ -152,7 +162,7 @@ async function recoverUnderLock(deps: ShipItStagingDeps): Promise<ShipItStagingR
 }
 
 /** Packaged macOS only. Recovery failure leaves staging unchanged and never escapes to the caller. */
-export function prepareThisProcessShipItStaging(): Promise<void> | null {
+export function prepareThisProcessShipItStaging(strict = false): Promise<void> | null {
   if (process.platform !== 'darwin' || !process.execPath.includes('.app/Contents/MacOS/')) {
     return null
   }
@@ -167,6 +177,9 @@ export function prepareThisProcessShipItStaging(): Promise<void> | null {
     listProcesses: listProcessCommands
   }).then(
     (result) => {
+      if (strict && result.kind === 'skipped') {
+        throw new Error(result.reason)
+      }
       if (result.kind !== 'clean') {
         recordUpdaterLifecycle('macos_shipit_leftovers', {
           outcome: result.kind,
@@ -175,6 +188,9 @@ export function prepareThisProcessShipItStaging(): Promise<void> | null {
       }
     },
     (error: unknown) => {
+      if (strict) {
+        throw error
+      }
       recordUpdaterLifecycle(
         'macos_shipit_leftovers',
         { outcome: 'failed', detail: error instanceof Error ? error.name : typeof error },

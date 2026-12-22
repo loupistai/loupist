@@ -20,7 +20,12 @@ export function macReleaseFiles(version: string, current: string) {
 }
 
 export function allowMacAssetRequest(raw: string, asset: string | null): boolean {
-  if (!asset) {
+  if (
+    !asset ||
+    !/^https:\/\/github\.com\/loupistai\/loupist\/releases\/download\/v(\d+\.\d+\.\d+)\/(?:latest-mac\.yml|Loupist-\1-macOS-arm64\.zip)$/.test(
+      asset
+    )
+  ) {
     return false
   }
   if (raw === asset) {

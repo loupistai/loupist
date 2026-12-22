@@ -3,6 +3,13 @@ import { CLI_GLOBAL_FLAGS as GLOBAL_FLAGS } from '../../shared/cli/cli-argument-
 
 export const DIAGNOSTICS_COMMAND_SPECS: CommandSpec[] = [
   {
+    path: ['diagnostics', 'updates'],
+    summary: 'Show recent Loupist update and shutdown events',
+    usage: 'loupist diagnostics updates [--json]',
+    allowedFlags: [...GLOBAL_FLAGS],
+    examples: ['loupist diagnostics updates']
+  },
+  {
     path: ['diagnostics', 'memory'],
     summary: 'Collect a memory snapshot for Orca and managed terminals',
     usage: 'orca diagnostics memory [--json]',

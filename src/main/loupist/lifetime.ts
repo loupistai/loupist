@@ -1,4 +1,5 @@
-import { admitWork } from './updates/drain'
+import { lifecycle } from '../core-desktop/lifecycle-coordinator'
+import { admitOperation } from './write-barrier'
 import { shutdownProfileReceipts } from './receipt-client'
 
 const lifetime = new AbortController()
@@ -11,7 +12,7 @@ export async function runDesktopKnowledge<T>(owner: string, start: () => Promise
   if (turns.size >= 32) {
     throw new Error('unavailable')
   }
-  const work = admitWork(() => Promise.resolve().then(start))
+  const work = admitOperation(() => Promise.resolve().then(start))
   turns.add(work)
   pending.set(owner, turns)
   try {
@@ -38,9 +39,15 @@ export function ownDesktopAssets(close: () => Promise<void>) {
 async function retire() {
   lifetime.abort()
   const work = Array.from(pending.values(), (turns) => Promise.allSettled(turns))
-  await Promise.all([assets?.(), shutdownProfileReceipts(), ...work])
+  const results = await Promise.allSettled([assets?.(), shutdownProfileReceipts(), ...work])
+  const failure = results.find((r) => r.status === 'rejected')
+  if (failure) {
+    throw failure.reason
+  }
   assets = undefined
 }
 export function shutdownLoupist() {
   return (closing ??= retire())
 }
+
+lifecycle.register({ quiesce: shutdownLoupist })

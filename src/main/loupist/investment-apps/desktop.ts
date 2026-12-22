@@ -1,11 +1,9 @@
 import { dialog } from 'electron'
 import { reviewWindow } from '../review-window'
 import { translateMain } from '../../i18n/main-i18n'
-import { onRestartCheck } from '../updates/drain'
 import type { Review } from './orders'
 
 let pending = false
-onRestartCheck(() => pending)
 
 export async function confirm(review: Review, signal: AbortSignal) {
   if (process.env.ORCA_BACKGROUND_LAUNCH === '1' || pending) {

@@ -22,7 +22,7 @@ export const updaterApi = {
   showLinuxPackage: () => ipcRenderer.invoke('updater:showLinuxPackage'),
   listBuilds: (channel, options) => ipcRenderer.invoke('updater:listBuilds', channel, options),
   quitAndInstall: (): Promise<QuitAndInstallAdmission> =>
-    product.updatesEnabled
+    product.orcaReleaseServicesEnabled
       ? prepareAndInvokeUpdaterInstall(
           window,
           updaterQuitAbortRelay,
@@ -31,7 +31,7 @@ export const updaterApi = {
         )
       : Promise.resolve({ accepted: false, reason: 'unsupported-install' }),
   getInstallReadiness: (expectedVersion) =>
-    product.updatesEnabled
+    product.orcaReleaseServicesEnabled
       ? ipcRenderer.invoke('updater:getInstallReadiness', expectedVersion)
       : Promise.resolve({ ok: false, reason: 'unsupported-install' }),
 

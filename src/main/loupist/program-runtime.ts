@@ -1,5 +1,6 @@
+import { programImpacts } from './program-impacts'
 import { programRestore, recordExit } from './program-recovery'
-import { draining } from './updates/drain'
+import { draining } from './write-barrier'
 import { requireThat } from './contract'
 import { nextTime, programClock } from './program-schedule'
 import {
@@ -247,8 +248,13 @@ export function programRuntime(
     }
   }
   async function stopAll(entries: Active[], foregroundOnly = false) {
+    const targets = foregroundOnly ? entries.filter((entry) => !entry.item.background) : entries
+    for (const entry of targets) {
+      entry.stopping = true
+      void entry.child?.stop()
+    }
     const stopped = await Promise.allSettled(
-      entries.map((entry) =>
+      targets.map((entry) =>
         enqueue(entry.owner, async () => {
           const { owner, item } = entry
           if (get(owner, item.id) !== entry || (foregroundOnly && item.background)) {
@@ -264,13 +270,7 @@ export function programRuntime(
     }
   }
   return {
-    busy: (intent: 'automatic' | 'update') =>
-      ticking ||
-      Array.from(active.values()).some(({ item, child }) =>
-        intent === 'update' ? item.kind === 'scheduled' && !!child : !!child || !!item.background
-      ),
-    daemons: () =>
-      [...active.values()].filter(({ item, child }) => item.kind === 'daemon' && child),
+    ...programImpacts(active),
     stopAll,
     hasBackground: () =>
       Array.from(active.values()).some((entry) => entry.item.background && entry.owner.current()),

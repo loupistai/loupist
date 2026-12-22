@@ -1,3 +1,5 @@
+import { admitWindowAction } from '../../core-desktop/window-lifecycle'
+import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { app } from 'electron'
 import type { CrashReportBreadcrumbData } from '../../../shared/crash-reporting/crash-reporting'
 import { recordDurableCrashBreadcrumb } from '../../crash-reporting/breadcrumbs/durable-crash-breadcrumb'
@@ -50,6 +52,8 @@ export function relaunchApp(
   data?: CrashReportBreadcrumbData,
   options?: Electron.RelaunchOptions
 ): void {
+  const intent = reason === 'installed-bundle-replaced' ? 'bundle-replaced-recovery' : 'relaunch'
+  admitWindowAction(intent)
   // Persist the cause before relaunch can exit this process.
   recordDurableCrashBreadcrumb(
     'app_relaunch_requested',
@@ -62,6 +66,7 @@ export function relaunchApp(
     if (!runWithLaunchPath(() => relaunchWithoutNoNewPrivs(options ?? defaultRelaunchOptions()))) {
       throw new Error('Loupist could not register the relaunch')
     }
+    lifecycle.reserve(intent)
   } catch (error) {
     const cause = error instanceof Error ? error.name : typeof error
     recordDurableCrashBreadcrumb('app_relaunch_failed', { reason }, cause, undefined, 'sync')

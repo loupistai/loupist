@@ -1,4 +1,4 @@
-import { admitWork } from '../updates/drain'
+import { admitWork } from '../write-barrier'
 import { ProjectQueue } from '../project-queue'
 import type { LensWork } from '../lens-wiki/worker'
 import { captureActiveRpcCall } from '../../runtime/rpc/callers/active-call'

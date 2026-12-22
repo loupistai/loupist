@@ -153,6 +153,20 @@ function installRuntimeRpc(
   return runtimeRpc
 }
 
+function restoreSecondaryWindows(win: BrowserWindow) {
+  // Restore filters and secondary openers were registered before launch; drop claims for any window that did not open.
+  void appWindowList
+    .restoreSecondaryWindowsAfterPrimary(win, {
+      onComplete: async () => {
+        await state.core.runtime?.windowOwnership.finishRestore()
+      }
+    })
+    .catch((error) => {
+      console.warn('[window-list] Secondary window restore failed:', error)
+      void state.core.runtime?.windowOwnership.finishRestore()
+    })
+}
+
 async function launchDesktopMode(
   runtimeRpc: OrcaRuntimeRpcServer,
   shellPathReady: Promise<void>,
@@ -179,17 +193,7 @@ async function launchDesktopMode(
       )
   ])
   scheduleAgentLaunchRecordWarmup(win)
-  // Restore filters and secondary openers were registered before launch; drop claims for any window that did not open.
-  void appWindowList
-    .restoreSecondaryWindowsAfterPrimary(win, {
-      onComplete: async () => {
-        await state.core.runtime?.windowOwnership.finishRestore()
-      }
-    })
-    .catch((error) => {
-      console.warn('[window-list] Secondary window restore failed:', error)
-      void state.core.runtime?.windowOwnership.finishRestore()
-    })
+  restoreSecondaryWindows(win)
   chatJournalHostServing()
   if (!runtimeRpcStartResult.ok) {
     // Await i18n only for the failure dialog; parallel launch must not show English fallback to non-English users.
@@ -247,8 +251,21 @@ export async function initializeMainProcessRuntimeLaunch(
     }
   }
   state.serveOptions = serveOptions
+  if (!serveOptions && state.activeOrcaProfile) {
+    installDesktopWindowOwnershipAdapter({
+      runtime,
+      nativeSettings: state.nativeSettings,
+      isQuitting: () => state.isQuitting,
+      onQuitAborted: abortMainProcessQuit,
+      getKeybindings: () => state.core.keybindings?.getOverrides()
+    })
+    // Subscribe synchronously and start the async read off the primary window's critical path.
+    const windowListReady = appWindowList.initialize(state.activeOrcaProfile.profileDirectory)
+    void runtime.windowOwnership.beginRestore(windowListReady)
+  }
+
   if (isolatedDesktop) {
-    return launchIsolatedDesktop(runtime, options)
+    return launchIsolatedDesktop(runtime, options, restoreSecondaryWindows)
   }
   installCloudSessionShutdownFlush()
   const runtimeRpc = installRuntimeRpc(runtime, serveOptions)
@@ -268,18 +285,6 @@ export async function initializeMainProcessRuntimeLaunch(
     if (aclGate !== 'not-marked' && aclGate !== 'skipped') {
       logStartupMilestone('install-dir-acl-repair-blocking-done', { mode: aclGate })
     }
-  }
-  if (!serveOptions && state.activeOrcaProfile) {
-    installDesktopWindowOwnershipAdapter({
-      runtime,
-      nativeSettings: state.nativeSettings,
-      isQuitting: () => state.isQuitting,
-      onQuitAborted: abortMainProcessQuit,
-      getKeybindings: () => state.core.keybindings?.getOverrides()
-    })
-    // Subscribe synchronously and start the async read off the primary window's critical path.
-    const windowListReady = appWindowList.initialize(state.activeOrcaProfile.profileDirectory)
-    void runtime.windowOwnership.beginRestore(windowListReady)
   }
   let desktopWindow: BrowserWindow | null = null
   if (process.platform === 'win32' && app.isPackaged && !serveOptions) {

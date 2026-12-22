@@ -12,7 +12,7 @@ import type { Access } from './workspace-access'
 import { runChartRequest } from './chart-control'
 import { chartScope } from './investment-storage'
 import { requireThat } from './contract'
-import { admitWork } from './updates/drain'
+import { admitWork } from './write-barrier'
 
 export type AccountStream = (
   scope: string,

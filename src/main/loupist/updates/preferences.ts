@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { renameFileWithWindowsRetryAsync } from '../../../shared/file-write/windows-retry-file-operations'
 import { stableVersion } from './policy'
 
-export type DeferredUpdate = { version: string; reason: 'active-work' }
 export type Snooze = { version: string; until: number }
 
 export async function updatePreferences(profile: string) {
@@ -12,7 +11,6 @@ export async function updatePreferences(profile: string) {
   let automatic = false
   let retryAt = 0
   let snooze: Snooze | undefined
-  let deferred: DeferredUpdate | undefined
   try {
     const stat = await lstat(file)
     if (stat.isFile() && stat.size <= 1024) {
@@ -20,14 +18,6 @@ export async function updatePreferences(profile: string) {
       automatic = settings.automatic === true
       if (Number.isSafeInteger(settings.retryAt)) {
         retryAt = settings.retryAt
-      }
-      const pending = settings.deferred
-      if (
-        pending?.reason === 'active-work' &&
-        typeof pending.version === 'string' &&
-        stableVersion.test(pending.version)
-      ) {
-        deferred = { version: pending.version, reason: 'active-work' }
       }
       const reminder = settings.snooze
       if (
@@ -43,7 +33,7 @@ export async function updatePreferences(profile: string) {
     // Only an absent preference defaults to on. Corrupt or unreadable data cannot grant consent.
     automatic = error instanceof Error && 'code' in error && error.code === 'ENOENT'
   }
-  let persisted = { automatic, retryAt, snooze, deferred }
+  let persisted = { automatic, retryAt, snooze }
   let writing = Promise.resolve()
   return {
     ...persisted,

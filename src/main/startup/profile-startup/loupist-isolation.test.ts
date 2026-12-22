@@ -21,7 +21,7 @@ import {
   createRuntimeTransportMetadata,
   RUNTIME_SOCKET_NAME_REGEX
 } from '../../runtime/rpc/server/runtime-rpc-socket-metadata'
-import { loadUpdaterService, getLoadedUpdateStatus } from '../../updater/updater-service-slot'
+import { loadUpdaterService } from '../../updater/updater-service-slot'
 import {
   checkRemoteServerUpdater,
   getRemoteServerUpdaterSnapshot
@@ -145,9 +145,8 @@ it('pins a distinct pre-ready Keychain name across branch identities', () => {
   expect(getDevInstanceIdentity(false).appName).toBe('Loupist')
 })
 
-it('blocks release access even with inherited development overrides', async () => {
+it('blocks upstream release access even with inherited development overrides', async () => {
   vi.stubEnv('ORCA_PLUGIN_AUTO_UPDATE', '1')
-  expect(getLoadedUpdateStatus()).toMatchObject({ state: 'error', retryable: false })
   await expect(loadUpdaterService()).rejects.toThrow(/unavailable/)
   await expect(getRemoteServerUpdaterSnapshot('host')).resolves.toMatchObject({
     support: { automatic: false, reason: 'updater-unavailable' }

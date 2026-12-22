@@ -1,4 +1,6 @@
+import { armUpdateInstallExitWatchdog } from '../update-install-exit-watchdog'
 import { app } from 'electron'
+import { SourceInstallExecution } from './source-install-execution'
 import * as installerSessionRelease from './updater-installer-session-release'
 import { withUpdaterSpan } from '../../observability/instrumentation'
 import { runWithLaunchPath } from '../../startup/shell-environment/hydrate-shell-path'
@@ -9,17 +11,24 @@ import {
 } from '../mac-install/updater-mac-install'
 import { getMacUpdateRunningInstances } from '../mac-install/macos-update-running-instances'
 import { commitServeSupervisorPark } from './serve-supervisor-install-park'
-import { armUpdateInstallExitWatchdog } from '../update-install-exit-watchdog'
 import { getLinuxPackageType } from '../linux-package/linux-update-package-type'
 import { updaterCodedMessage } from '../../../shared/updater/updater-failure-copy'
 import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
 import { requestServeUpdateHandoff, failServeUpdateHandoff } from '../serve-update-handoff'
-import { UpdaterMacInstallPreflight } from '../mac-install/updater-mac-install-preflight'
 import { prepareThisProcessShipItStaging } from '../mac-install/shipit-leftover-recovery'
 import { MAC_DEFERRED_STAGING_TIMEOUT_MS, type UpdateInstallTrigger } from './updater-state'
 import { requiresTeamRelease } from '../releases/updater-release-policy'
 
-export abstract class UpdaterInstallExecution extends UpdaterMacInstallPreflight {
+export abstract class UpdaterInstallExecution extends SourceInstallExecution {
+  protected commitInFlightInstall(): void {
+    if (!this.quitAndInstallInProgress || this.updateInstallCommitted) {
+      return
+    }
+    this.updateInstallCommitted = true
+    // After commit, wedged shutdown strands the installer waiting for this process (#4438); arm an exit watchdog.
+    armUpdateInstallExitWatchdog()
+  }
+
   protected isRequiredTeamUpdate(version: string): boolean {
     return (
       requiresTeamRelease(this.getTeamUpdatePolicy?.(), app.getVersion(), version) &&
@@ -279,31 +288,11 @@ export abstract class UpdaterInstallExecution extends UpdaterMacInstallPreflight
     }
   }
 
-  private recordPostCommitCleanupFailure(error: unknown): void {
-    recordUpdaterLifecycle(
-      'post_commit_cleanup_failed',
-      { errorType: error instanceof Error ? error.name : typeof error },
-      {
-        level: 'warn',
-        message: 'Update install cleanup failed after commit; install already applied'
-      }
-    )
-  }
-
   // Only Squirrel errors end staging; unrelated background-check errors must leave it active.
   protected failMacStaging(error: unknown): void {
     if (this.isAwaitingMacStaging()) {
       this.handleQuitAndInstallFailure(error)
     }
-  }
-
-  protected commitInFlightInstall(): void {
-    if (!this.quitAndInstallInProgress || this.updateInstallCommitted) {
-      return
-    }
-    this.updateInstallCommitted = true
-    // After commit, wedged shutdown strands the installer waiting for this process (#4438); arm an exit watchdog.
-    armUpdateInstallExitWatchdog()
   }
 
   // Recover only between native invoke and commit; clearing quittingForUpdate afterward could reopen the old bundle mid-install.

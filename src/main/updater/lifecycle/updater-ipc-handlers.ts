@@ -28,7 +28,7 @@ const UPDATER_IPC_CHANNELS = [
 ] as const
 
 function enabledUpdater() {
-  return product.updatesEnabled ? loadUpdaterService() : null
+  return product.orcaReleaseServicesEnabled ? loadUpdaterService() : null
 }
 
 export function registerUpdaterHandlers(): void {
@@ -37,11 +37,11 @@ export function registerUpdaterHandlers(): void {
   }
 
   ipcMain.handle('updater:getStatus', () =>
-    product.updatesEnabled ? getLoadedUpdateStatus() : { state: 'idle' }
+    product.updateEngineEnabled ? getLoadedUpdateStatus() : { state: 'idle' }
   )
   ipcMain.handle('updater:getVersion', () => app.getVersion())
   ipcMain.handle('updater:check', async (_event, options?: UpdateCheckOptions) => {
-    if (!product.updatesEnabled) {
+    if (!product.orcaReleaseServicesEnabled) {
       return
     }
     await ensureAutoUpdaterConfigured()
@@ -81,7 +81,7 @@ export function registerUpdaterHandlers(): void {
       if (!RELEASE_CHANNELS.includes(channel)) {
         return { ok: false, channel, ...updaterCodedMessage('unknownReleaseChannel', { channel }) }
       }
-      if (!product.updatesEnabled) {
+      if (!product.orcaReleaseServicesEnabled) {
         return { ok: true, channel, builds: [] }
       }
       try {

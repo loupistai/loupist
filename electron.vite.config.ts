@@ -42,10 +42,8 @@ import { releaseTag } from './config/scripts/desktop-distribution/loupist-distri
 // Official CI alone injects ORCA_BUILD_IDENTITY (stable|rc) and ORCA_POSTHOG_WRITE_KEY secrets; other builds substitute literal null.
 // Compile-time substitution gates telemetry at module load without runtime env fallback; declarations live in src/types/build-constants.d.ts.
 const orcaBuildIdentity = process.env.ORCA_BUILD_IDENTITY
-const ORCA_BUILD_IDENTITY_LITERAL =
-  orcaBuildIdentity === 'stable' || orcaBuildIdentity === 'rc'
-    ? JSON.stringify(orcaBuildIdentity)
-    : 'null'
+const official = orcaBuildIdentity === 'stable' || orcaBuildIdentity === 'rc'
+const ORCA_BUILD_IDENTITY_LITERAL = official ? JSON.stringify(orcaBuildIdentity) : 'null'
 const orcaPostHogWriteKey = process.env.ORCA_POSTHOG_WRITE_KEY
 const ORCA_POSTHOG_WRITE_KEY_LITERAL =
   typeof orcaPostHogWriteKey === 'string' && orcaPostHogWriteKey.length > 0
@@ -202,13 +200,7 @@ export const electronViteConfig: UserConfig = {
       // Use Rolldown’s in-process oxc minifier; esbuild mode depends on an undeclared hoisted package.
       minify: MAIN_MINIFY,
       // Hidden maps omit sourceMappingURL because packaging strips them; release CI uploads maps for crash decoding.
-      sourcemap: 'hidden',
-      // Local builds and PR fixtures skip hidden maps unless opted in; official releases always retain them.
-      ...(orcaBuildIdentity !== 'stable' &&
-      orcaBuildIdentity !== 'rc' &&
-      process.env.ORCA_MAIN_SOURCEMAPS !== '1'
-        ? { sourcemap: false }
-        : {}),
+      sourcemap: official || process.env.ORCA_MAIN_SOURCEMAPS === '1' ? 'hidden' : false,
       // Forked daemon-entry.js must be unpacked; its Node resolver cannot reach app.asar, and startup-critical JS must survive partial Windows resource copies.
       externalizeDeps: {
         exclude: [...BUNDLED_MAIN_DEPENDENCIES]
@@ -232,6 +224,7 @@ export const electronViteConfig: UserConfig = {
       }
     },
     define: {
+      LOUPIST_UPDATE_REHEARSAL: JSON.stringify(process.env.LOUPIST_UPDATE_REHEARSAL === '1'),
       LOUPIST_DESKTOP_TARGET: JSON.stringify('standard'),
       LOUPIST_RELEASE_TAG: JSON.stringify(releaseTag()),
       ORCA_BUILD_IDENTITY: ORCA_BUILD_IDENTITY_LITERAL,

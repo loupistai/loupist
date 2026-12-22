@@ -187,6 +187,9 @@ export abstract class UpdaterStatus extends BaseUpdaterState {
   }
 
   protected canInstallOnNormalQuit(version: string): boolean {
+    if (this.consentOnly) {
+      return false
+    }
     return (
       process.platform === 'darwin' &&
       this.updateInstallMode === 'interactive' &&

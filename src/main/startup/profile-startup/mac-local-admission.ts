@@ -19,7 +19,7 @@ function checkMacLocalIdentity(app: App) {
       product.globalCliEnabled === true &&
       product.mobileCompanionEnabled === false &&
       product.hostedServicesEnabled === false &&
-      product.updatesEnabled === false &&
+      product.orcaReleaseServicesEnabled === false &&
       app.getName() === macLocalName &&
       basename(dirname(contents)) === 'Loupist.app' &&
       basename(contents) === 'Contents' &&

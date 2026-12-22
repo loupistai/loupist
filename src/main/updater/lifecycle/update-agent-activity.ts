@@ -10,3 +10,15 @@ export function hasWorkingUpdateAgents(rows: readonly AgentStatusIpcPayload[]): 
       row.state !== 'done'
   )
 }
+
+export function activeLocalTurns(rows: readonly AgentStatusIpcPayload[]) {
+  return rows.filter(
+    (row) =>
+      (row.connectionId == null || isLocalHookConnectionId(row.connectionId)) &&
+      !row.providerSessionOnly &&
+      !row.restoredUnconfirmed &&
+      // Native chats are reviewed from their live turn and approval state.
+      !row.structuredHost &&
+      row.state === 'working'
+  )
+}

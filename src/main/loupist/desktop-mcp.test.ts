@@ -1,3 +1,4 @@
+import { lifecycle } from '../core-desktop/lifecycle-coordinator'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +10,7 @@ import { InvalidArgumentError, type RpcContext } from '../runtime/rpc/core'
 import { MCP_SERVER_METHODS } from '../runtime/rpc/methods/mcp-servers'
 import { addWorkspaceMcpServer, resumeWorkspaceMcpReview } from './desktop-mcp'
 import { runWorkspaceRequest } from './rpc'
-import { drainForRestart, restartBlocked } from './updates/drain'
+import { sealWrites } from './write-barrier'
 
 const desktop = vi.hoisted(() => ({
   visible: true,
@@ -142,7 +143,7 @@ test('MCP approval and restart exclude each other until the server has been save
       new AbortController().signal,
       folder
     )
-  const resume = await drainForRestart()
+  const resume = await sealWrites()
   try {
     await expect(add()).rejects.toThrow(/restart/)
     expect((await readHostEntries(folder)).entries).toEqual([])
@@ -150,13 +151,13 @@ test('MCP approval and restart exclude each other until the server has been save
     resume()
   }
   desktop.answer = async () => {
-    expect(restartBlocked()).toBe(true)
-    await expect(drainForRestart()).rejects.toThrow()
+    expect(lifecycle.inspect('unattended-auto').length).toBeGreaterThan(0)
+    expect(() => lifecycle.reserve('manual-update')).toThrow()
     return { response: 1 }
   }
   await add()
   expect((await readHostEntries(folder)).entries).toHaveLength(1)
-  expect(restartBlocked()).toBe(false)
+  expect(lifecycle.inspect('manual-update')).toEqual([])
 })
 
 test('URL discovery waits for approval and a workspace revoked during discovery cannot save a server', async () => {

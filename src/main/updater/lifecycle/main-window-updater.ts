@@ -189,7 +189,7 @@ export function setupHeadlessServeAutoUpdater(
   runtime: Pick<OrcaRuntimeService, 'getAgentStatusSnapshotFn'>,
   options: UpdaterSetupHooks
 ): void {
-  if (!product.updatesEnabled) {
+  if (!product.orcaReleaseServicesEnabled) {
     return
   }
   setImmediate(() => {
@@ -215,7 +215,7 @@ export function scheduleMainWindowAutoUpdaterSetup(
   nativeSettings: NativeSettingsProjection,
   options?: UpdaterSetupHooks
 ): void {
-  if (!product.updatesEnabled) {
+  if (!product.orcaReleaseServicesEnabled) {
     return
   }
   // Cold Windows/Defender makes electron-updater require slow (#7225); defer past paint, with a timer for crash-looping renderers.

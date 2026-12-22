@@ -122,7 +122,7 @@ function buildAndApplyMenu(options: RegisterAppMenuOptions): void {
     label: options.appMenuLabel ?? product.name,
     submenu: [
       labeledAppMenuRole('about', 'menu.about', 'About Loupist'),
-      ...(product.updatesEnabled ? [checkForUpdatesItem] : []),
+      ...(product.orcaReleaseServicesEnabled ? [checkForUpdatesItem] : []),
       settingsItem,
       { type: 'separator' },
       labeledAppMenuRole('services', 'menu.services', 'Services'),
@@ -287,7 +287,7 @@ function buildAndApplyMenu(options: RegisterAppMenuOptions): void {
         : ([
             { type: 'separator' },
             labeledAppMenuRole('about', 'menu.about', 'About Loupist'),
-            ...(product.updatesEnabled ? [checkForUpdatesItem] : [])
+            ...(product.orcaReleaseServicesEnabled ? [checkForUpdatesItem] : [])
           ] satisfies Electron.MenuItemConstructorOptions[]))
     ]
   }

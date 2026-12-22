@@ -1,4 +1,5 @@
-import { admitWork, onRestartCheck, workInFlight } from './updates/drain'
+import { lifecycle } from '../core-desktop/lifecycle-coordinator'
+import { workInFlight } from './write-barrier'
 
 type Owner = {
   hasBackground(): boolean
@@ -15,19 +16,24 @@ export function createProgramMode() {
   let started = false
   let background = false
   let change = 0
+  let pending = 0
   let transitions = Promise.resolve()
 
   function enqueue(work: (current: Owner) => Promise<void> | undefined) {
+    pending++
     const current = owner
     const previous = transitions
-    const release = onRestartCheck(() => true)
-    const next = admitWork(async () => {
+    const next = (async () => {
       await previous
       return current && current === owner ? work(current) : undefined
-    }).finally(release)
-    transitions = next.catch(() => {
-      console.warn('[Loupist] Could not change My code execution mode.')
-    })
+    })()
+    transitions = next
+      .finally(() => {
+        pending--
+      })
+      .catch(() => {
+        console.warn('[Loupist] Could not change My code execution mode.')
+      })
     return next
   }
 
@@ -49,16 +55,16 @@ export function createProgramMode() {
 
   return {
     start,
-    prepareUpdate: () => owner?.prepareUpdate?.(),
+    settled: () => transitions,
     registerAutomations(scheduled: () => boolean, running: (backgroundOnly: boolean) => boolean) {
       if (automations) {
         throw new Error('Loupist already manages automations for this profile.')
       }
       const hasActive = () => scheduled() || running(true)
       automations = hasActive
-      const release = onRestartCheck((intent) =>
-        intent === 'update' ? running(false) : hasActive()
-      )
+      const release = lifecycle.register({
+        inspect: () => (hasActive() ? [{ severity: 'auto-only', code: 'schedule' }] : [])
+      })
       return () => {
         if (automations === hasActive) {
           release()
@@ -71,7 +77,11 @@ export function createProgramMode() {
         throw new Error('Loupist already manages programs for this profile.')
       }
       owner = next
-      const release = onRestartCheck((intent) => intent === 'automatic' && next.hasBackground())
+      const release = lifecycle.register({
+        inspect: () =>
+          next.hasBackground() ? [{ severity: 'auto-only', code: 'background' }] : [],
+        prepare: () => next.prepareUpdate?.()
+      })
       if (started) {
         void enqueue((current) => current.start?.())
       }
@@ -85,7 +95,7 @@ export function createProgramMode() {
     isBackground: () => background,
     hasBackground,
     hasBackgroundAutomations,
-    canRetire: () => started && background && !workInFlight() && !hasBackground(),
+    canRetire: () => started && background && !pending && !workInFlight() && !hasBackground(),
     setBackground(value: boolean) {
       if (value === background) {
         return transitions

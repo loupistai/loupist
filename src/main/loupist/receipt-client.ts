@@ -1,6 +1,5 @@
-import { admitWork } from './updates/drain'
+import { admitWork } from './write-barrier'
 import { isAbsolute, resolve } from 'node:path'
-import { getAppEnvironment, hasAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { knowledgeReceiptWorker, spawnReceiptWorker } from './receipt-client-worker'
 import { captureActiveRpcCall } from '../runtime/rpc/callers/active-call'
 import { WorkerThreadRequestQueue } from '../worker-threads/worker-thread-request-queue'
@@ -197,17 +196,10 @@ function isPolicyRequest(message: { id: number }): message is PolicyRequest {
 
 export const registerProfileKnowledge = ReceiptClient.registerKnowledge
 const profiles = new Map<string, ReceiptClient>()
-let installed = false
 let shuttingDown = false
 
 function checkAdmission() {
   requireThat(!shuttingDown, 'unavailable')
-  if (!installed && hasAppEnvironment()) {
-    getAppEnvironment().onWillQuit(() => {
-      void shutdownProfileReceipts().catch(() => {})
-    })
-    installed = true
-  }
 }
 
 export async function shutdownProfileReceipts() {

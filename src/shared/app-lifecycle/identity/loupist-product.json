@@ -8,7 +8,8 @@
   "nativeLaunchEnabled": true,
   "globalCliEnabled": true,
   "mobileCompanionEnabled": false,
-  "updatesEnabled": false,
+  "updateEngineEnabled": true,
+  "orcaReleaseServicesEnabled": false,
   "desktopServeEnabled": false,
   "hostedServicesEnabled": false
 }

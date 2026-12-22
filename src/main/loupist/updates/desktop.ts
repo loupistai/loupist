@@ -1,62 +1,82 @@
-import { app, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { app, ipcMain, clipboard, type IpcMainInvokeEvent } from 'electron'
 import type { LoupistUpdateState } from '../../../shared/loupist/updates'
 import { isFullTrustUIRendererMainFrame } from '../../ipc/ui'
 import { mainWindow } from '../../window/app-window-registry'
 import { sendToMainWindow } from '../../window/app-window-routing'
 import { desktopUpdateChannel } from './policy'
 import { updatePreferences } from './preferences'
-import { LoupistUpdates } from './service'
+import { ReleaseSession } from '../../updater/lifecycle/release-session'
+import type { ReleaseSessionOptions } from '../../updater/lifecycle/release-source'
+import { traceLifecycle, flushLifecycleTrace } from '../../updater/lifecycle/update-trace'
+import { LoupistReleaseFeedAdapter } from './release-source'
+import { reconcileUpdate, updateHandoff } from './handoff'
+import { updateDetails } from '../../../shared/loupist/update-details'
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
+import type { AgentStatusIpcPayload } from '../../../shared/agent-status/contracts/agent-status-ipc-payload'
+import { sealWrites } from '../write-barrier'
+import { programMode } from '../program-mode'
+import { rehearsalEnabled } from './rehearsal-policy'
 
 type Hooks = {
   serve: boolean
-  hasWorkingAgents: () => boolean
+  agents: () => readonly AgentStatusIpcPayload[]
   preserveState: () => Promise<void>
 }
 
-// ShipIt replaced the signed 0.3.3 bundle with the published 0.3.4 arm64 ZIP.
-const signedUpgradeRehearsed = true
 const unavailable: LoupistUpdateState = { channel: 'disabled', status: 'idle' }
-let service: Promise<LoupistUpdates> | undefined
+let service: Promise<ReleaseSession | undefined> | undefined
+
+async function connect(hooks: Hooks) {
+  if (!product.updateEngineEnabled || product.orcaReleaseServicesEnabled) {
+    return
+  }
+  const qa = await rehearsalEnabled()
+  let refused: 'writable' | 'signature' | undefined
+  const channel = qa
+    ? 'mac'
+    : await desktopUpdateChannel(app, hooks.serve, (code) => {
+        refused = code
+        traceLifecycle(code)
+      })
+  const profile = app.getPath('userData')
+  const current = app.getVersion()
+  const eligible = channel === 'mac' || channel === 'nsis'
+  const recovery = channel === 'mac' ? await reconcileUpdate(profile, current) : undefined
+  if (recovery) {
+    traceLifecycle(recovery)
+  }
+  const source = qa
+    ? (await import('./rehearsal')).rehearsalSource()
+    : new LoupistReleaseFeedAdapter(channel === 'mac')
+  const engine = eligible
+    ? (await import('../../updater/updater-service')).sourceUpdater
+    : undefined
+  const options: ReleaseSessionOptions = {
+    channel,
+    current,
+    source,
+    trace: traceLifecycle,
+    failure: refused ?? (recovery === 'installed' ? undefined : recovery),
+    preferences: eligible ? await updatePreferences(profile) : undefined,
+    publish: (state) => sendToMainWindow('loupist-updates:changed', state)
+  }
+  return engine
+    ? engine.useReleaseSource(options, {
+        ...hooks,
+        settled: programMode.settled,
+        sealWrites,
+        verifyHost: () => source.verifyHost(),
+        handoff: (version) => updateHandoff(profile, current, version)
+      })
+    : new ReleaseSession(options)
+}
 
 export function attachLoupistUpdates(hooks: Hooks): void {
-  service ??= desktopUpdateChannel(app, hooks.serve).then(async (channel) => {
-    const eligible = channel === 'mac' || channel === 'nsis'
-    const updates = new LoupistUpdates({
-      channel,
-      current: app.getVersion(),
-      preferences: eligible ? await updatePreferences(app.getPath('userData')) : undefined,
-      publish: (state) => {
-        sendToMainWindow('loupist-updates:changed', state)
-      },
-      open: (url) => shell.openExternal(url),
-      install:
-        channel === 'mac' && signedUpgradeRehearsed
-          ? {
-              captureApproval: () => {
-                const contents = mainWindow()?.webContents
-                const frame = contents?.mainFrame
-                return () =>
-                  !!contents &&
-                  !contents.isDestroyed() &&
-                  !contents.isCrashed() &&
-                  contents.mainFrame === frame &&
-                  mainWindow()?.webContents === contents
-              },
-              download: async (version, assets) => {
-                const { downloadMacUpdate } = await import('./mac')
-                return downloadMacUpdate(version, assets)
-              },
-              restart: async (update) => {
-                const { restartForMacUpdate } = await import('./restart')
-                await restartForMacUpdate(update, hooks)
-              }
-            }
-          : undefined
-    })
-    if (eligible) {
-      app.once('will-quit', () => updates.stop())
-    }
-    return updates
+  service ??= connect(hooks).catch(() => {
+    traceLifecycle('unexpected')
+    service = undefined
+    sendToMainWindow('loupist-updates:changed', { ...unavailable, failure: 'unexpected' })
+    return undefined
   })
 }
 
@@ -76,6 +96,17 @@ export function registerLoupistUpdateHandlers(): void {
       return unavailable
     }
     const updates = await service
-    return updates && trusted(event) ? updates.command(...args) : unavailable
+    if (!updates || !trusted(event)) {
+      return unavailable
+    }
+    if (args.length === 1 && args[0] === 'copy') {
+      await flushLifecycleTrace()
+      const events = await updateDetails(app.getPath('userData'))
+      if (trusted(event)) {
+        clipboard.writeText(events.join('\n'))
+      }
+      return updates.snapshot()
+    }
+    return updates.command(...args)
   })
 }

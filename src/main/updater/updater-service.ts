@@ -20,6 +20,7 @@ import { setDesktopReportUpdateStatus } from '../orca-profiles/cloud-auth/deskto
 import { registerUpdaterService } from './updater-service-slot'
 
 const updater = new UpdaterSetup()
+export const sourceUpdater = updater
 setDesktopReportUpdateStatus(() => updater.getUpdateStatus())
 registerUpdaterService({
   getUpdateStatus: () => updater.getUpdateStatus(),

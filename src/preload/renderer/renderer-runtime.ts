@@ -96,47 +96,64 @@ function releaseUpdateInput(requestId: string): void {
 }
 
 // Main asks before menu, shortcut, DevTools and in-app reloads; prepare exactly like the renderer's own restart.
-ipcRenderer.on('app:prepare-native-unload', (_event, requestId: unknown, purpose: unknown) => {
-  if (typeof requestId !== 'string') {
-    return
+function updateDrafts() {
+  const drafts: string[] = []
+  if (!window.dispatchEvent(new Event(ORCA_AUTOMATIC_UPDATE_PREPARE_EVENT, { cancelable: true }))) {
+    drafts.push('settings')
   }
-  // Acknowledge before preparing so main can tell a frozen renderer from a slow save.
-  ipcRenderer.send('app:native-unload-received', requestId)
-  if (purpose === 'update') {
-    if (
-      !window.dispatchEvent(new Event(ORCA_AUTOMATIC_UPDATE_PREPARE_EVENT, { cancelable: true }))
-    ) {
-      ipcRenderer.send('app:native-unload-prepared', { requestId, ok: false })
-      return
-    }
-    // Keep local input from creating state after the final checkpoint.
-    holdUpdateInput(requestId)
+  if (!window.dispatchEvent(new Event('loupist:inspect-chart-draft', { cancelable: true }))) {
+    drafts.push('chart')
   }
-  nativeUnloadRequests.add(requestId)
-  void prepareAndInvokeAppRestart(
-    window,
-    async () => {
-      if (nativeUnloadRequests.delete(requestId)) {
-        preparedNativeUnload = requestId
-        ipcRenderer.send('app:native-unload-prepared', { requestId, ok: true })
-      }
-    },
-    awaitBeforeUnloadCheckpoint,
-    undefined,
-    () => !nativeUnloadRequests.has(requestId)
-  ).catch((error: unknown) => {
-    releaseUpdateInput(requestId)
-    if (!nativeUnloadRequests.delete(requestId)) {
-      return
-    }
-    // Preparation consumed the staging reason; republish so the toast names why the reload stopped.
-    if (purpose !== 'update') {
-      publishShutdownCheckpointFailureReason(formatShutdownCheckpointFailureReason(error))
-      window.dispatchEvent(new Event(ORCA_NATIVE_UNLOAD_FAILED_EVENT))
-    }
-    ipcRenderer.send('app:native-unload-prepared', { requestId, ok: false })
-  })
+  return drafts
+}
+ipcRenderer.on('app:inspect-update-drafts', (_event, id: unknown) => {
+  if (typeof id === 'string') {
+    ipcRenderer.send('app:update-drafts', id, updateDrafts())
+  }
 })
+
+ipcRenderer.on(
+  'app:prepare-native-unload',
+  (_event, requestId: unknown, purpose: unknown, approved: unknown) => {
+    if (typeof requestId !== 'string') {
+      return
+    }
+    // Acknowledge before preparing so main can tell a frozen renderer from a slow save.
+    ipcRenderer.send('app:native-unload-received', requestId)
+    if (purpose === 'update') {
+      if (updateDrafts().some((draft) => !Array.isArray(approved) || !approved.includes(draft))) {
+        ipcRenderer.send('app:native-unload-prepared', { requestId, ok: false })
+        return
+      }
+      // Keep local input from creating state after the final checkpoint.
+      holdUpdateInput(requestId)
+    }
+    nativeUnloadRequests.add(requestId)
+    void prepareAndInvokeAppRestart(
+      window,
+      async () => {
+        if (nativeUnloadRequests.delete(requestId)) {
+          preparedNativeUnload = requestId
+          ipcRenderer.send('app:native-unload-prepared', { requestId, ok: true })
+        }
+      },
+      awaitBeforeUnloadCheckpoint,
+      undefined,
+      () => !nativeUnloadRequests.has(requestId)
+    ).catch((error: unknown) => {
+      releaseUpdateInput(requestId)
+      if (!nativeUnloadRequests.delete(requestId)) {
+        return
+      }
+      // Preparation consumed the staging reason; republish so the toast names why the reload stopped.
+      if (purpose !== 'update') {
+        publishShutdownCheckpointFailureReason(formatShutdownCheckpointFailureReason(error))
+        window.dispatchEvent(new Event(ORCA_NATIVE_UNLOAD_FAILED_EVENT))
+      }
+      ipcRenderer.send('app:native-unload-prepared', { requestId, ok: false })
+    })
+  }
+)
 
 // Main gave up waiting or replaced the reload with a close; restore the ordinary unload guards.
 ipcRenderer.on('app:native-unload-canceled', (_event, requestId: unknown) => {

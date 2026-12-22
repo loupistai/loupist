@@ -6,8 +6,9 @@ import type { Approve } from './program-controls'
 
 export const approveProgram =
   (sender: Electron.WebContents): Approve =>
-  async (p, autoStart) => {
+  async (p, autoStart, signal) => {
     const result = await dialog.showMessageBox(requireReviewWindow(sender), {
+      signal,
       type: 'warning',
       message: p.background
         ? translateMain(

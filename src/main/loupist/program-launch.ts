@@ -7,7 +7,7 @@ import { launch, programTarget } from './program-process'
 import type { LoadPrograms } from './program-approval'
 import { managedServer, type ProgramSession } from './program-connection'
 import { programEvents } from './program-events'
-import { draining } from './updates/drain'
+import { draining } from './write-barrier'
 
 export type Active = {
   owner: Owner

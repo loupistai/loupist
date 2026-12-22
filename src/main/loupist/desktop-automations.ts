@@ -9,7 +9,7 @@ import {
 } from '../persistence/loading-store/automation-state/automation-local-controls'
 import { requireThat } from './contract'
 import { canProgramLogin, registerAutomationLifetime, setProgramLogin } from './program-lifetime'
-import { admitWork } from './updates/drain'
+import { admitOperation } from './write-barrier'
 
 const channel = 'loupist:automationBackground'
 
@@ -56,7 +56,7 @@ export function registerBackgroundAutomations(
     }
   })
   ipcMain.handle(channel, (event, input) =>
-    admitWork(async () => {
+    admitOperation(async () => {
       const { id, updatedAt, enabled, retryUnavailable, reviewedRunId } = z
         .strictObject({
           id: z.string().min(1).max(256),

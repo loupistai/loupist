@@ -81,24 +81,4 @@ describe('scheduleMainWindowAutoUpdaterSetup', () => {
     expect(load).not.toHaveBeenCalled()
     expect(setupAutoUpdater).not.toHaveBeenCalled()
   })
-
-  it('ignores an injected service and refuses repeated direct loads without caching a failed setup', async () => {
-    const slot = await import('../updater-service-slot')
-    slot.registerUpdaterService({
-      getUpdateStatus: () => ({ state: 'idle' }),
-      isQuittingForUpdate: () => true,
-      isNativeUpdateInstallUnderWay: () => true,
-      applyTeamPolicyBeforeQuit: () => {},
-      applyAutomaticUpdatesSetting: () => {}
-    })
-    expect(slot.isQuittingForUpdate()).toBe(false)
-    expect(slot.isNativeUpdateInstallUnderWay()).toBe(false)
-    const message = 'Updates are unavailable in this local Loupist build.'
-    expect(slot.getLoadedUpdateStatus()).toEqual({ state: 'error', message, retryable: false })
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await expect(slot.loadUpdaterService()).rejects.toThrow(message)
-      expect(slot.loadUpdaterService.peek()).toBeNull()
-    }
-    expect(setupAutoUpdater).not.toHaveBeenCalled()
-  })
 })

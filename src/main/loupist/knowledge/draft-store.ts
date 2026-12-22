@@ -1,12 +1,15 @@
 import { key, requireThat } from '../contract'
 import { ProjectQueue } from '../project-queue'
 import type { StorageClient } from '../storage/client'
-import { admitWork, onRestartCheck } from '../updates/drain'
+import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
+import { admitOperation } from '../write-barrier'
 import type { Draft } from './builtin-processing'
 
 const mutations = new ProjectQueue(128)
 const approving = new Set<string>()
-onRestartCheck(() => approving.size > 0)
+lifecycle.register({
+  inspect: () => (approving.size ? [{ severity: 'hard-safety', code: 'draft-commit' }] : [])
+})
 
 export function draftStore(
   storage: StorageClient,
@@ -73,7 +76,7 @@ export function draftStore(
   }
 
   function approve<T>(id: string, run: () => Promise<T>) {
-    return admitWork(async () => {
+    return admitOperation(async () => {
       const token = claim(id)
       requireThat(!approving.has(token), 'busy')
       approving.add(token)

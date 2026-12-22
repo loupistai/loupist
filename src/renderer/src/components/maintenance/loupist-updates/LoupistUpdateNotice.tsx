@@ -2,9 +2,18 @@
 import { Download, ExternalLink, RotateCw } from 'lucide-react'
 import {
   getLoupistUpdateLabel,
+  interruptLabel,
   runLoupistUpdate,
   useLoupistUpdateState
 } from '@/app-shell/updates/loupist-updates'
+import {
+  Dialog,
+  DialogTitle,
+  DialogDescription,
+  DialogHeader,
+  DialogContent,
+  DialogFooter
+} from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
@@ -15,14 +24,70 @@ export function LoupistUpdateNotice(): React.JSX.Element | null {
   const t = useTranslate()
   const state = useLoupistUpdateState()
   const { channel, status, version, canInstall, dismissed } = state
-  if (dismissed || (channel !== 'nsis' && channel !== 'mac')) {
+  const { review, failure } = state
+  if (dismissed || (!failure && channel !== 'nsis' && channel !== 'mac')) {
     return null
   }
   const install = channel === 'mac' && canInstall === true
-  if (status === 'uncertain') {
+  const details = (
+    <Button variant="ghost" size="sm" onClick={() => void runLoupistUpdate('copy')}>
+      {t('loupist.updates.copyDetails', 'Copy update details')}
+    </Button>
+  )
+  if (review) {
+    const cancel = () => void runLoupistUpdate('cancel', review.token)
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) {
+            cancel()
+          }
+        }}
+      >
+        <DialogContent surface="security">
+          <DialogHeader>
+            <DialogTitle>
+              {t('loupist.updates.reviewTitle', 'Restart and interrupt this work?')}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                'loupist.updates.reviewBody',
+                'Restarting stops these tasks, declines pending requests and discards unsaved edits. Only programs set to start automatically will resume.'
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="scrollbar-sleek max-h-[40vh] list-disc space-y-1 overflow-y-auto pl-5 text-sm">
+            {review.items.map(({ id, code, label }) => (
+              <li key={id} className="break-words">
+                {interruptLabel(code, t)} <bdi>{label}</bdi>
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button variant="ghost" onClick={cancel}>
+              {t('loupist.updates.cancelRestart', 'Cancel')}
+            </Button>
+            <Button onClick={() => void runLoupistUpdate('confirm', review.token)}>
+              {t('loupist.updates.restartNow', 'Restart now')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    )
+  }
+  if (status === 'uncertain' || (failure && status !== 'ready' && status !== 'available')) {
     return (
       <Card size="notice" role="alert">
-        <p className="break-keep p-4 text-sm">{getLoupistUpdateLabel(state, t)}</p>
+        <div className="space-y-2 p-4 text-sm">
+          <p className="break-keep">{getLoupistUpdateLabel(state, t)}</p>
+          {details}
+          {channel !== 'disabled' && status !== 'uncertain' && (
+            <Button size="sm" onClick={() => void runLoupistUpdate('check')}>
+              {t('loupist.updates.show', 'Show update')}
+            </Button>
+          )}
+        </div>
       </Card>
     )
   }
@@ -41,32 +106,22 @@ export function LoupistUpdateNotice(): React.JSX.Element | null {
     return null
   }
   const description =
-    state.restartDeferred === 'waiting'
+    channel === 'nsis'
       ? t(
-          'loupist.updates.waitingDetail',
-          'Check running automations and open prompts. Choose Later to cancel. After five minutes, you’ll need to confirm the restart again.'
+          'loupist.updates.unsigned',
+          'The Windows installer is unsigned. Before running it, compare its SHA-256 checksum with SHA256SUMS on GitHub. A match checks the file, but can’t confirm who published it.'
         )
-      : state.restartDeferred === 'review' && ready
+      : ready
         ? t(
-            'loupist.updates.deferred',
-            'Restart paused. Save your work, finish active tasks and close other Loupist windows before trying again.'
+            'loupist.updates.save',
+            'Save your work before restarting. Loupist will close all windows to install the update.'
           )
-        : channel === 'nsis'
-          ? t(
-              'loupist.updates.unsigned',
-              'The Windows installer is unsigned. Before running it, compare its SHA-256 checksum with SHA256SUMS on GitHub. A match checks the file, but can’t confirm who published it.'
+        : install
+          ? t('loupist.updates.consent', 'Download now and choose when to restart and install.')
+          : t(
+              'loupist.updates.manual',
+              'Download the disk image from GitHub to update Loupist manually.'
             )
-          : ready
-            ? t(
-                'loupist.updates.save',
-                'Save your work before restarting. Loupist will close all windows to install the update.'
-              )
-            : install
-              ? t('loupist.updates.consent', 'Download now and choose when to restart and install.')
-              : t(
-                  'loupist.updates.manual',
-                  'Download the disk image from GitHub to update Loupist manually.'
-                )
   return (
     <SecuritySurface>
       <Card size="notice">
@@ -74,7 +129,12 @@ export function LoupistUpdateNotice(): React.JSX.Element | null {
           <div role="status" className="space-y-1">
             <h3 className="text-sm font-semibold">{getLoupistUpdateLabel(state, t)}</h3>
             <p className="break-keep text-xs leading-relaxed text-(--notice-description)">
-              {description}
+              {description}{' '}
+              {channel === 'nsis' &&
+                t(
+                  'loupist.updates.quitBefore',
+                  'Use Quit Completely before running the installer.'
+                )}
             </p>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
@@ -85,7 +145,8 @@ export function LoupistUpdateNotice(): React.JSX.Element | null {
             >
               {t('updates.installBlock.later', 'Later')}
             </Button>
-            {state.restartDeferred === 'waiting' ? null : ready ? (
+            {failure && details}
+            {ready ? (
               <Button
                 key="restart"
                 size="sm"

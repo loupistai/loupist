@@ -39,7 +39,7 @@ export function buildTrayMenu(opts: SystemTrayOptions, devLabel: string | null):
             label: translateMain('menu.settings', 'Settings'),
             click: safeMenuAction(() => opts.onOpenSettings())
           },
-          ...(product.updatesEnabled
+          ...(product.orcaReleaseServicesEnabled
             ? ([
                 {
                   id: 'updates',

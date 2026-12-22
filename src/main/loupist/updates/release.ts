@@ -117,3 +117,7 @@ export async function checkLatestRelease(
     etag: /^(?:W\/)?"[a-zA-Z0-9._-]{1,200}"$/.test(etag) ? etag : undefined
   }
 }
+
+export function releasePage(version: string) {
+  return `https://github.com/loupistai/loupist/releases/tag/v${version}`
+}

@@ -99,7 +99,7 @@ export async function requireWritableMacBundle(exe: string): Promise<string> {
   return bundle
 }
 
-async function verifyMacHost(exe: string): Promise<boolean> {
+export async function verifyMacHost(exe: string): Promise<boolean> {
   const bundle = await requireWritableMacBundle(exe)
   const { runProcess } = await import('@orca/process-host')
   const requirement =
@@ -135,7 +135,11 @@ async function verifyWindowsInstaller(exe: string): Promise<boolean> {
   return identity.installKind === 'windows-installer'
 }
 
-export function desktopUpdateChannel(app: App, serve: boolean): Promise<Channel> {
+export function desktopUpdateChannel(
+  app: App,
+  serve: boolean,
+  refused?: (code: 'writable' | 'signature') => void
+): Promise<Channel> {
   return resolveUpdateChannel({
     platform: process.platform,
     arch: process.arch,
@@ -162,6 +166,19 @@ export function desktopUpdateChannel(app: App, serve: boolean): Promise<Channel>
       return 'addon' in probe && probe.addon.hasNoPackageIdentity?.() === true
     },
     verifiedInstaller: () => verifyWindowsInstaller(app.getPath('exe')),
-    verifiedMac: () => verifyMacHost(app.getPath('exe'))
+    verifiedMac: async () => {
+      const exe = app.getPath('exe')
+      try {
+        await requireWritableMacBundle(exe)
+      } catch {
+        refused?.('writable')
+        return false
+      }
+      const signed = await verifyMacHost(exe).catch(() => false)
+      if (!signed) {
+        refused?.('signature')
+      }
+      return signed
+    }
   })
 }

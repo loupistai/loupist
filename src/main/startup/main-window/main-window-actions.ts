@@ -196,19 +196,9 @@ export function quitAndStopAllSessionsFromUserCommand(): void {
   if (mainWindow()) {
     showMainWindowFromTray()
   }
-  // Why before asking: without a daemon provider (starting or failed) or with a newer version's daemon held,
-  // Kill all can't list every session, so it would close every tab and then refuse.
   void (async () => {
-    const [daemon, hold, prompt] = await Promise.all([
-      import('../../daemon/providers/lifecycle/daemon-provider-state'),
-      import('../../daemon/providers/routing/daemon-newer-protocol-hold'),
-      import('../quit/quit-and-stop-all-sessions-prompt')
-    ])
-    const ask =
-      daemon.getDaemonProvider() && !hold.isHoldingForNewerProtocolDaemon()
-        ? prompt.confirmQuitAndStopAllSessions
-        : prompt.explainStopAllSessionsUnavailable
-    if (!(await ask(showMessageBoxOnMainWindow))) {
+    const { requestCompleteQuit } = await import('../quit/quit-and-stop-all-sessions-prompt')
+    if (!(await requestCompleteQuit(showMessageBoxOnMainWindow))) {
       return
     }
     const ready = await ensureMainWindowForUserAction()

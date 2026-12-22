@@ -8,7 +8,7 @@ import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data
 import { mainProcessState as state } from '../startup/main-process-state'
 import { isolatedDesktop } from '../startup/mac-local-build'
 import { isBackgroundLaunch } from '../window/activation/foreground-activation-policy'
-import { admitWork } from './updates/drain'
+import { admitOperation } from './write-barrier'
 import { programMode } from './program-mode'
 import {
   createLoginEnrollment,
@@ -169,7 +169,7 @@ export async function setProgramLogin(
   if (!canProgramLogin()) {
     throw new Error('Login restoration is unavailable for this profile.')
   }
-  return admitWork(() =>
+  return admitOperation(() =>
     enroll({
       source,
       enabled,

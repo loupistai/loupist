@@ -1,3 +1,4 @@
+import { LifecycleError } from '../../core-desktop/lifecycle-coordinator'
 import { once } from 'node:events'
 
 type NativeUpdater = NodeJS.EventEmitter & {
@@ -5,22 +6,22 @@ type NativeUpdater = NodeJS.EventEmitter & {
   getFeedURL(): string
 }
 
-export type MacRestart = {
+export type DownloadedUpdate = {
   version?: string
   stage(beforeSubmit?: () => Promise<void>, onSubmit?: () => void): Promise<void>
   quitAndInstall(): void
 }
 
 // Calling MacUpdater.quitAndInstall before Squirrel is ready arms an uncancellable late quit.
-export function macRestart(
+export function consentStaging(
   native: NativeUpdater,
   verify: () => Promise<void>,
   install: () => void
-): MacRestart {
+): DownloadedUpdate {
   const feed = native.getFeedURL()
   const assertFeed = () => {
     if (!/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(feed) || native.getFeedURL() !== feed) {
-      throw new Error('stage_invalid')
+      throw new LifecycleError('artifact')
     }
   }
   let phase: 'downloaded' | 'checking' | 'staging' | 'ready' | 'finished' = 'downloaded'
@@ -37,7 +38,7 @@ export function macRestart(
         try {
           await verify()
         } catch (cause) {
-          throw new Error('stage_invalid', { cause })
+          throw new LifecycleError('artifact', cause)
         }
         assertFeed()
         await beforeSubmit?.()

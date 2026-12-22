@@ -1,3 +1,4 @@
+import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { BoundedMap } from '../../../shared/collections/bounded-map'
 import type {
   WorldProcessingQueue,
@@ -82,6 +83,8 @@ export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
       }
     }
     const beginCommit = () => {
+      lifecycle.assertOpen()
+      turn.stop.signal.throwIfAborted()
       job.committing = true
       changed()
     }
@@ -90,6 +93,24 @@ export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
     const { background, runId } = turn
     let status: WorldProcessingOutcome['status'] = 'failed'
     let admitted = false
+    const release = lifecycle.register({
+      inspect: () =>
+        job.committing
+          ? [{ severity: 'hard-safety', code: 'draft-commit' }]
+          : [
+              {
+                severity: 'confirm-interrupt',
+                code: 'extraction',
+                label: job.runId.slice(0, 8),
+                id: job.runId
+              }
+            ],
+      interrupt: () => {
+        if (!job.committing) {
+          job.stop.abort()
+        }
+      }
+    })
     try {
       const result = queue.run(owner, lifetime, () => extract(beginCommit), job)
       admitted = queue.entries(owner).some((entry) => entry.meta === job)
@@ -117,6 +138,7 @@ export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
       }
       throw error
     } finally {
+      release()
       if (admitted && background && !signal.aborted) {
         const recent = history.get(caller) ?? []
         history.set(caller, [

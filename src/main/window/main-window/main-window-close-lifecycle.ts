@@ -1,3 +1,4 @@
+import { admitWindowAction } from '../../core-desktop/window-lifecycle'
 import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import { ipcMain, Notification, type BrowserWindow } from 'electron'
 import { QUIT_RENDERER_ACK_TIMEOUT_MS } from '../../../shared/app-lifecycle/shutdown/quit-teardown-deadline'
@@ -32,9 +33,6 @@ export function installMainWindowCloseLifecycle(args: {
   const { focus, mainWindow, opts, rendererWebContentsId, state, nativeSettings } = args
   // Renderer confirms save/process guards through window:confirm-close.
   let windowCloseConfirmed = false
-  const confirmCloseChannel = 'window:confirm-close'
-  const closeRequestReceivedChannel = 'window:close-request-received'
-  const closeCancelledChannel = 'window:close-cancelled'
   let closeRequestSequence = 0
   let pendingQuitAttemptId: number | null = null
   const rendererWebContents = mainWindow.webContents
@@ -83,7 +81,7 @@ export function installMainWindowCloseLifecycle(args: {
       return
     }
     void preparation.then(() => {
-      if (disposed || mainWindow.isDestroyed()) {
+      if (disposed || mainWindow.isDestroyed() || !admitWindowAction('window-close')) {
         return
       }
       if (quitAttemptId !== null && !quitAttemptCoordinator.isAttemptActive(quitAttemptId)) {
@@ -154,6 +152,15 @@ export function installMainWindowCloseLifecycle(args: {
 
   mainWindow.on('close', (e) => {
     const userQuitClose = consumeUserQuitWindowClose(mainWindow)
+    if (!admitWindowAction('window-close')) {
+      e.preventDefault()
+      cancelPendingTrayClose(mainWindow)
+      if (windowCloseConfirmed && !rendererWebContents.isDestroyed()) {
+        rendererWebContents.send('window:unload-prevented')
+      }
+      windowCloseConfirmed = false
+      return
+    }
     if (userQuitClose || windowCloseConfirmed || opts?.getIsQuitting?.()) {
       cancelPendingTrayClose(mainWindow)
     }
@@ -288,11 +295,7 @@ export function installMainWindowCloseLifecycle(args: {
   const unregisterMainRequestClose = registerMainWindowRequestCloseHandler(
     rendererWebContentsId,
     () => {
-      if (mainWindow.isDestroyed()) {
-        return
-      }
-      // Custom X bypasses native close; apply the tray guard here too.
-      if (hideToTrayIfEnabled()) {
+      if (mainWindow.isDestroyed() || !admitWindowAction('window-close') || hideToTrayIfEnabled()) {
         return
       }
       sendCloseRequestAfterPreparation(() => {
@@ -303,9 +306,9 @@ export function installMainWindowCloseLifecycle(args: {
     }
   )
 
-  ipcMain.on(confirmCloseChannel, onConfirmClose)
-  ipcMain.on(closeRequestReceivedChannel, onCloseRequestReceived)
-  ipcMain.on(closeCancelledChannel, onCloseCancelled)
+  ipcMain.on('window:confirm-close', onConfirmClose)
+  ipcMain.on('window:close-request-received', onCloseRequestReceived)
+  ipcMain.on('window:close-cancelled', onCloseCancelled)
 
   const dispose = (): void => {
     disposed = true
@@ -315,9 +318,9 @@ export function installMainWindowCloseLifecycle(args: {
     mainWindow.removeListener('focus', onReactivate)
     quitAckWatchdog.clear()
     unregisterMainRequestClose()
-    ipcMain.removeListener(confirmCloseChannel, onConfirmClose)
-    ipcMain.removeListener(closeRequestReceivedChannel, onCloseRequestReceived)
-    ipcMain.removeListener(closeCancelledChannel, onCloseCancelled)
+    ipcMain.removeListener('window:confirm-close', onConfirmClose)
+    ipcMain.removeListener('window:close-request-received', onCloseRequestReceived)
+    ipcMain.removeListener('window:close-cancelled', onCloseCancelled)
   }
   return { dispose }
 }

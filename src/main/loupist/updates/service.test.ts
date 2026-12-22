@@ -1,3 +1,6 @@
+import { verifiedDownload } from './verified-download'
+import { createHash } from 'node:crypto'
+import { reconcileUpdate, updateHandoff } from './handoff'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -5,11 +8,11 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setMainHttpClient } from '../../network/http-client'
 import { verifyMacZip } from './mac-release'
-import { macRestart } from './mac-restart'
+import { consentStaging } from '../../updater/mac-install/consent-staging'
 import { updatePreferences } from './preferences'
-import { parseRelease } from './release'
-import { LoupistUpdates } from './service'
-import { createProgramMode } from '../program-mode'
+import { ReleaseSession } from '../../updater/lifecycle/release-session'
+import type { ReleaseSource } from '../../updater/lifecycle/release-source'
+import { releasePage, checkLatestRelease, parseRelease } from './release'
 
 const assets = [
   'SHA256SUMS',
@@ -40,7 +43,7 @@ const requests: {
   headers: Headers
 }[] = []
 const opened: string[] = []
-const services: LoupistUpdates[] = []
+const services: ReleaseSession[] = []
 let home: string
 let respond: () => Response
 const current = '0.3.2'
@@ -77,16 +80,24 @@ afterEach(async () => {
 
 async function create(
   channel: 'disabled' | 'store' | 'mac' | 'nsis',
-  install?: ConstructorParameters<typeof LoupistUpdates>[0]['install']
+  install?: {
+    download: NonNullable<ReleaseSource['download']>
+    restart: NonNullable<ConstructorParameters<typeof ReleaseSession>[0]['restart']>
+  }
 ) {
-  const updates = new LoupistUpdates({
+  const updates = new ReleaseSession({
     current,
     channel,
-    install,
+    trace: () => {},
+    restart: install?.restart,
     preferences: await updatePreferences(home),
     publish: () => {},
-    open: async (url) => {
-      opened.push(url)
+    source: {
+      check: checkLatestRelease,
+      download: install?.download,
+      open: async (url) => {
+        opened.push(releasePage(url))
+      }
     }
   })
   services.push(updates)
@@ -217,7 +228,7 @@ it('retries a failed handoff but requires a fresh download if the ZIP then fails
   const updates = await create('mac', {
     download: async (_version, artifact) => {
       await writeFile(path, 'Loupist')
-      return macRestart(
+      return consentStaging(
         native,
         () =>
           verifyMacZip(
@@ -324,86 +335,140 @@ it('keeps a verified offer offline and lets a manual refresh supersede it while 
   })
 })
 
-it('defers before staging and never carries restart consent across a process restart', async () => {
-  const mode = createProgramMode()
-  const unregister = mode.registerAutomations(
-    () => true,
-    () => true
-  )
-  let installed = 0
-  const installation = {
-    download: async () => ({
-      stage: async () => {},
-      quitAndInstall: () => {
-        installed++
+it('rejects upstream feed changes before native submission and permits only loopback during install', async () => {
+  for (const url of [
+    'https://orca.dev/',
+    'https://github.com/stablyai/orca',
+    'https://onorca.com/',
+    'http://127.0.0.1:1234@orca.dev/'
+  ]) {
+    const native = Object.assign(new EventEmitter(), {
+      getFeedURL: () => url,
+      checkForUpdates: () => {
+        throw new Error('unexpected request')
       }
-    }),
-    captureApproval: () => () => true,
-    restart: async (update: { quitAndInstall(): void }) => update.quitAndInstall()
-  }
-  try {
-    const session = await create('mac', installation)
-    await session.command('check')
-    await session.command('download', '0.3.3')
-    await session.command('restart', '0.3.3')
-    expect(session.snapshot().restartDeferred).toBe('waiting')
-    expect((await updatePreferences(home)).deferred).toEqual({
-      version: '0.3.3',
-      reason: 'active-work'
     })
-    session.stop()
-    unregister()
-    const reopened = await create('mac', installation)
-    await reopened.command('check')
-    expect(reopened.snapshot().restartDeferred).toBe('review')
-    expect(installed).toBe(0)
-    await reopened.command('download', '0.3.3')
-    await reopened.command('restart', '0.3.3')
-    expect(installed).toBe(1)
-  } finally {
-    unregister()
+    const update = consentStaging(
+      native,
+      async () => {},
+      () => {
+        throw new Error('unexpected install')
+      }
+    )
+    await expect(update.stage()).rejects.toMatchObject({ code: 'artifact' })
+    expect(() => update.quitAndInstall()).toThrow()
   }
+  const destinations: string[] = []
+  const native = Object.assign(new EventEmitter(), {
+    getFeedURL: () => 'http://127.0.0.1:1234/',
+    checkForUpdates: () => {
+      destinations.push(native.getFeedURL())
+      native.emit('update-downloaded')
+    }
+  })
+  const file = 'Loupist-0.3.3-macOS-arm64.zip'
+  const data = Buffer.from('Loupist')
+  const sha512 = createHash('sha512').update(data).digest('base64')
+  const manifest = Buffer.from(
+    JSON.stringify({
+      version: '0.3.3',
+      releaseDate: '2026-12-17T12:00:00.000Z',
+      minimumSystemVersion: '22.5.0',
+      vendor: { daemonProtocolVersion: 1000 },
+      files: [{ url: file, sha512, size: data.length }],
+      path: file,
+      sha512
+    })
+  )
+  const tagged = assets.map((a) => {
+    const bytes = a.name === file ? data : a.name === 'latest-mac.yml' ? manifest : null
+    return bytes
+      ? {
+          ...a,
+          size: bytes.length,
+          digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`
+        }
+      : a
+  })
+  respond = () => Response.json({ ...release, assets: tagged })
+  await writeFile(
+    join(home, 'app-update.yml'),
+    JSON.stringify({
+      provider: 'generic',
+      updaterCacheDirName: 'loupist-updater',
+      url: 'https://github.com/loupistai/loupist/releases/latest/download/',
+      useMultipleRangeRequest: false
+    })
+  )
+  let allows: (url: string) => boolean = () => false
+  const session = await create('mac', {
+    download: (version, metadata) =>
+      verifiedDownload(version, metadata, {
+        current,
+        resources: home,
+        cache: home,
+        darwin: '23.0.0',
+        native,
+        session: (policy) => {
+          allows = policy.allow
+          return {
+            fetch: async (url) => {
+              if (!allows(String(url))) {
+                throw new Error('Forbidden manifest')
+              }
+              destinations.push(String(url))
+              return new Response(manifest)
+            }
+          }
+        },
+        async zip(_, url) {
+          if (!allows(url)) {
+            throw new Error('Forbidden ZIP')
+          }
+          destinations.push(url)
+          const path = join(home, 'pending', file)
+          await mkdir(join(home, 'pending'))
+          await writeFile(path, data)
+          return { path, install: () => destinations.push(native.getFeedURL()) }
+        }
+      }),
+    restart: async (update) => {
+      await update.stage()
+      update.quitAndInstall()
+    }
+  })
+  await session.command('check')
+  expect((await session.command('download', '0.3.3')).status).toBe('ready')
+  expect(destinations).toHaveLength(2)
+  await session.command('restart', '0.3.3')
+  expect([...requests.map((r) => r.url), ...destinations]).toEqual([
+    'https://api.github.com/repos/loupistai/loupist/releases/latest',
+    'https://github.com/loupistai/loupist/releases/download/v0.3.3/latest-mac.yml',
+    'https://github.com/loupistai/loupist/releases/download/v0.3.3/Loupist-0.3.3-macOS-arm64.zip',
+    'http://127.0.0.1:1234/',
+    'http://127.0.0.1:1234/'
+  ])
+  expect(allows(destinations[1])).toBe(false)
 })
 
-it.each(['finish', 'dismiss', 'expired', 'write failure'])(
-  'only a still-approved restart resumes when a run finishes on an enabled schedule (%s)',
-  async (outcome) => {
-    vi.useFakeTimers()
-    let running = true
-    const mode = createProgramMode()
-    const release = mode.registerAutomations(
-      () => true,
-      () => running
-    )
-    try {
-      const updates = await create('mac', {
-        captureApproval: () => () => true,
-        download: async () => ({ stage: async () => {}, quitAndInstall() {} }),
-        restart: async () => {}
-      })
-      await updates.command('check')
-      await updates.command('download', '0.3.3')
-      await updates.command('restart', '0.3.3')
-      expect(updates.snapshot().restartDeferred).toBe('waiting')
-      if (outcome === 'dismiss') {
-        await updates.command('dismiss', '0.3.3')
-        expect((await updatePreferences(home)).deferred).toBeUndefined()
-      } else if (outcome === 'write failure') {
-        await rm(home, { recursive: true })
-        await expect(updates.command('dismiss', '0.3.3')).rejects.toThrow()
-      } else if (outcome === 'expired') {
-        await vi.advanceTimersByTimeAsync(6 * 60_000)
-      }
-      running = false
-      await vi.advanceTimersByTimeAsync(2000)
-      expect(mode.hasBackground()).toBe(true)
-      expect(updates.snapshot()).toMatchObject({
-        status: outcome === 'finish' ? 'restarting' : 'ready',
-        restartDeferred: outcome === 'expired' ? 'review' : undefined,
-        dismissed: outcome === 'dismiss'
-      })
-    } finally {
-      release()
-    }
+it.skipIf(process.platform === 'win32')(
+  'consumes a failed hop once and recognizes a newer manual installation',
+  async () => {
+    const mark = updateHandoff(home, '0.3.2', '0.3.3')
+    await mark('requested')
+    await mark('rollback')
+    expect(await reconcileUpdate(home, '0.3.2')).toBeUndefined()
+    await mark('uncertain')
+    expect(await reconcileUpdate(home, '0.3.2')).toBe('interrupted')
+    expect(await reconcileUpdate(home, '0.3.2')).toBeUndefined()
+    await mark('ready')
+    expect(await reconcileUpdate(home, '0.3.3')).toBe('installed')
+    await mark('uncertain')
+    await updateHandoff(home, '0.3.2', '0.3.3')('rollback')
+    expect(await reconcileUpdate(home, '0.3.4')).toBe('installed')
+    await mark('requested')
+    await writeFile(join(home, '.loupist-upgrades', 'handoff.json'), '{')
+    expect(await reconcileUpdate(home, '0.3.2')).toBe('handoff')
+    expect(await reconcileUpdate(home, '0.3.2')).toBeUndefined()
   }
 )

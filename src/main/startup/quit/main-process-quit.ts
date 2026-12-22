@@ -1,3 +1,4 @@
+import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { app, type Event } from 'electron'
 import type { browserManager as BrowserManagerInstance } from '../../browser/guest-lifecycle/manager/browser-manager'
 import { ORCA_DESKTOP_CORE_OWNER_IS_BACKEND } from '../../../shared/backend/desktop-core-owner-switch'
@@ -36,6 +37,7 @@ import { installedBundleRestart } from './installed-bundle-restart'
 let daemonDisconnectDone = false
 
 export function abortMainProcessQuit(): void {
+  lifecycle.release()
   state.isQuitting = false
   quitAttemptCoordinator.abortAttempt()
   clearExpectedRendererReload()

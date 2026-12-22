@@ -70,8 +70,8 @@ export function PluginSettingsMenu({
           )}
         </DropdownMenuCheckboxItem>
         <DropdownMenuCheckboxItem
-          checked={product.updatesEnabled && autoUpdateEnabled}
-          disabled={!product.updatesEnabled || !featureEnabled}
+          checked={product.orcaReleaseServicesEnabled && autoUpdateEnabled}
+          disabled={!product.orcaReleaseServicesEnabled || !featureEnabled}
           onCheckedChange={onToggleAutoUpdate}
           onSelect={(event) => event.preventDefault()}
           className="items-start"
@@ -84,7 +84,7 @@ export function PluginSettingsMenu({
               )}
             </span>
             <span className="block text-muted-foreground">
-              {product.updatesEnabled
+              {product.orcaReleaseServicesEnabled
                 ? t(
                     'auto.components.settings.PluginSettingsMenu.autoUpdateHint',
                     'Asks again only for new access'

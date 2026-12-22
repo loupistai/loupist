@@ -29,7 +29,7 @@ export async function fetchChangelog(
   incomingVersion: string,
   localVersion: string
 ): Promise<ChangelogData | null> {
-  if (!product.updatesEnabled) {
+  if (!product.orcaReleaseServicesEnabled) {
     throw new Error('Updates are disabled in Loupist')
   }
   const res = await mainSessionFetch('https://orca.dev/whats-new/changelog.json', {

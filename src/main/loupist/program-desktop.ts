@@ -11,8 +11,10 @@ import { isNativeUpdateInstallUnderWay, isQuittingForUpdate } from '../updater/u
 import { applyBackgroundActivationPolicy } from '../window/activation/foreground-activation-policy'
 import { appWindows, mainWindow, onAppWindowsChanged } from '../window/app-window-registry'
 import { markUserQuitWindowClose } from '../window/main-window/user-quit-window-close'
+import { lifecycle, LifecycleError } from '../core-desktop/lifecycle-coordinator'
+import { traceLifecycle } from '../updater/lifecycle/update-trace'
 import { programMode } from './program-mode'
-import { monitorIdle } from './updates/drain'
+import { monitorIdle } from './write-barrier'
 
 export function installProgramDesktopLifetime(): void {
   let detaching = false
@@ -40,8 +42,37 @@ export function installProgramDesktopLifetime(): void {
     powerMonitor.on('shutdown', markProcessQuitRequested)
   }
   function closeDesktop(event: Event) {
-    if (state.stopBackgroundOnQuit) {
-      state.stopBackgroundOnQuit = false
+    const complete = state.stopBackgroundOnQuit
+    state.stopBackgroundOnQuit = false
+    if (event.defaultPrevented || state.isQuitting || isNativeUpdateInstallUnderWay()) {
+      return
+    }
+    if (isSystemSessionEnding()) {
+      return
+    }
+    if (lifecycle.installing) {
+      event.preventDefault()
+      traceLifecycle('busy')
+      mainWindow()?.webContents.send('loupist-updates:refused', 'busy')
+      return
+    }
+    if (!lifecycle.sealed) {
+      try {
+        const intent = complete ? 'user-quit-completely' : 'user-quit'
+        if (complete || isProcessQuitRequested() || !programMode.hasBackground()) {
+          lifecycle.reserve(intent)
+        } else {
+          lifecycle.assertSafe(intent)
+        }
+      } catch (error) {
+        event.preventDefault()
+        const code = error instanceof LifecycleError ? error.code : 'unexpected'
+        traceLifecycle(code)
+        mainWindow()?.webContents.send('loupist-updates:refused', code)
+        return
+      }
+    }
+    if (complete || lifecycle.sealed) {
       return
     }
     if (
@@ -56,6 +87,7 @@ export function installProgramDesktopLifetime(): void {
       return
     }
     event.preventDefault()
+    traceLifecycle('background')
     detaching = true
     const main = mainWindow()
     for (const { window } of appWindows()) {

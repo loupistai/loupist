@@ -14,7 +14,7 @@ import {
   type BotEvent,
   type Delivery
 } from './bot-events'
-import { admitWork, draining } from './updates/drain'
+import { admitOperation, draining } from './write-barrier'
 import { isProgramBackground } from './program-mode'
 import type { Access } from './workspace-access'
 
@@ -228,7 +228,7 @@ export function createBotDelivery<Room extends SignalRoom>(
         )
       }),
     async deliver(input) {
-      return admitWork(() => deliver(input))
+      return admitOperation(() => deliver(input))
     }
   })
   return () => {

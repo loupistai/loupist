@@ -1,5 +1,5 @@
 import { linkedProgramAllowed, programResults, type ProgramBinding } from './program-view'
-import { onRestartCheck } from './updates/drain'
+import { lifecycle } from '../core-desktop/lifecycle-coordinator'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import {
@@ -62,7 +62,7 @@ export function desktopPrograms(
     })
   let programs = createPrograms()
   const retiring = new Set<Promise<void>>()
-  const releaseCheck = onRestartCheck((intent) => programs.busy(intent) || retiring.size > 0)
+  const releaseCheck = lifecycle.register({ inspect: () => programs.impacts() })
   async function programOwner(selector: string, event?: IpcMainInvokeEvent, ctx?: RpcContext) {
     const active = programs
     await Promise.allSettled(retiring)
@@ -233,7 +233,9 @@ export function desktopPrograms(
         console.warn('[Loupist] Could not finish closing My code.')
       }
     )
-    programs = createPrograms()
+    if (!desktopKnowledgeSignal.aborted) {
+      programs = createPrograms()
+    }
   }
   desktopKnowledgeSignal.addEventListener('abort', reset, { once: true })
   return {
