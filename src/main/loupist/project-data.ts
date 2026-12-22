@@ -47,8 +47,7 @@ export const locations = lazyZodSchema(() => {
     projectId: z.string().min(1).optional(),
     lens: digest,
     imports: digest,
-    chart: digest,
-    legacyChart: digest
+    chart: digest
   })
 })
 export type Locations = z.infer<typeof locations>
@@ -75,8 +74,7 @@ export async function projectData(
       watch: project,
       chatDefaults: workspace,
       programs: key('workspace', project, workspace, instance, binding.directory),
-      chart: chartScope(project, workspace, instance, binding.directory),
-      legacyChart: undefined
+      chart: chartScope(project, workspace, instance, binding.directory)
     }
   }
   const root = await localDirectory(binding.root)
@@ -100,7 +98,6 @@ export async function projectData(
     watch: project,
     chatDefaults: workspace,
     programs: workspace,
-    chart: checkout.chart ?? key('local.chart', workspace),
-    legacyChart: checkout.legacyChart
+    chart: checkout.chart ?? key('local.chart', workspace)
   }
 }

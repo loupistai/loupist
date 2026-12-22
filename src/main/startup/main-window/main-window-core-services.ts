@@ -1,4 +1,4 @@
-import { isolatedDesktop } from '../mac-local-build'
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import type { BrowserWindow } from 'electron'
 import { registerCoreHandlers } from '../../ipc/register-core-handlers/register-core-handlers'
 import { attachMainWindowServices } from '../../window/attach-main-window-services'
@@ -113,14 +113,12 @@ async function installMainWindowCoreServices(
         fenceMainProcessCloudOnQuit()
       },
       onBeforeRelaunch: async () => {
-        if (isolatedDesktop) {
-          return
-        }
         const { preserveAgentAuthBeforeRestart } =
           await import('../../providers/accounts/agent-auth-restart-preservation')
         await Promise.all([
           preserveAgentAuthBeforeRestart({ codexRuntimeHome, store }),
-          state.core.runtime?.bots.slackIcons.shownRecords.finalSave()
+          product.hostedServicesEnabled &&
+            state.core.runtime?.bots.slackIcons.shownRecords.finalSave()
         ])
       },
       onQuit: quitFromUserCommand,
@@ -203,7 +201,7 @@ async function installMainWindowCoreServices(
     throw new Error('Main window closed while preparing services')
   }
   // Attach durable diagnostic pulls now, defer process launch past first paint.
-  if (!isolatedDesktop) {
+  if (product.providerHomeIntegrationEnabled) {
     initTccPromptNotice(window, { deferWatchUntilReadyToShow: true })
   }
   rateLimits.attach(window, (rateLimitState) => {

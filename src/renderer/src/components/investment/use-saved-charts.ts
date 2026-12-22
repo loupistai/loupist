@@ -10,7 +10,6 @@ import { resolveWatchDisplay, watchListingLabel } from './watch-display'
 type Directory = {
   scopeKey: string
   charts: ChartSummary[]
-  recover?: () => void
 }
 
 type Snapshot = { directory?: Directory; failed?: boolean }
@@ -20,16 +19,11 @@ function directoryKey(scope: Context) {
   return JSON.stringify([workspaceKey(scope), scope.chartDirectory])
 }
 
-function listCharts(
-  api: DesktopAssets,
-  workspace: string,
-  recoverLegacy?: true,
-  expectedScope?: string
-) {
+function listCharts(api: DesktopAssets, workspace: string, expectedScope?: string) {
   return api.chart({
     selector: `id:${workspace}`,
     objectId: 'list',
-    command: { action: 'list', recoverLegacy },
+    command: { action: 'list' },
     expectedScope
   })
 }
@@ -37,7 +31,7 @@ function listCharts(
 // A CLI reveal needs main's workspace identity even when no chart list is mounted.
 export async function matchesChartScope(api: DesktopAssets, scope: Context, expectedScope: string) {
   const directory = await (subscriptions.get(directoryKey(scope))?.current() ??
-    listCharts(api, scope.workspace, undefined, expectedScope))
+    listCharts(api, scope.workspace, expectedScope))
   return directory.scopeKey === expectedScope
 }
 
@@ -72,20 +66,19 @@ function connect(api: DesktopAssets, workspace: string) {
       }
     }
   }
-  async function load(recoverLegacy?: true) {
+  async function load() {
     if (pending) {
       return
     }
     const previous = snapshot.directory
-    publish({ directory: previous && { ...previous, recover: undefined } })
+    publish({ directory: previous })
     try {
-      pending = listCharts(api, workspace, recoverLegacy)
+      pending = listCharts(api, workspace)
       const result = await pending
       publish({
         directory: {
           scopeKey: result.scopeKey,
-          charts: result.summaries ?? [],
-          recover: result.legacyAvailable ? () => void load(true) : undefined
+          charts: result.summaries ?? []
         }
       })
     } catch {

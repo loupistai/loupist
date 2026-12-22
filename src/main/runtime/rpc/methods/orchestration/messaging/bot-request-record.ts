@@ -1,5 +1,5 @@
 // The record this host wrote beside a bot request when it admitted it.
-import type { linkedQuestion } from '../../../../../loupist/private-audience'
+import type { linkedQuestion } from '../../../callers/local-owner-audience'
 import type { OrchestrationDb } from '../../../../orchestration/db/orchestration-db'
 import type { BotRequestRecord } from '../../../../../bots/bot-request-view'
 import type { Bot } from '../../../../../../shared/bot-types'

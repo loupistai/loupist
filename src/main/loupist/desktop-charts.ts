@@ -2,34 +2,26 @@ import type { MarketReader } from './bot-market-read'
 import { admitOperation } from './write-barrier'
 import { randomUUID } from 'node:crypto'
 import { workspaceObjectPlacement, type ChartPlacement } from '../../shared/chart-placement'
-import { translateMain } from '../i18n/main-i18n'
 import { ChartParams, type ChartRequest } from '../../shared/rpc-contract/chart-params'
-import { linksToProgram, type Program } from '../../shared/rpc-contract/program-params'
+import type { Program } from '../../shared/rpc-contract/program-params'
 import { createChartSignals } from './desktop-chart-signals'
 import type { ChartNotice } from '../../shared/chart'
 import type { LiveQuotes } from './live-quotes'
 import { registerChartControl } from './chart-control'
 import { profileStorage } from './storage/client'
 import { resolveWatchOwner } from './watchlist-owner'
-import { requireThat, key } from './contract'
-import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { requireThat } from './contract'
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { projectData } from './project-data'
 import { chartScope, watchlistScope } from './investment-storage'
-import { reviewWindow } from './review-window'
 import { mainWindowWebContents } from '../window/app-window-registry'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
 import type { mainProcessState } from '../startup/main-process-state'
+import { sendToAllFullWindows } from '../window/app-window-routing'
 
 export function publishChart(notice: ChartNotice) {
-  const sender = mainWindowWebContents()
-  if (sender && !sender.isDestroyed()) {
-    try {
-      sender.send('assets:chartChanged', notice)
-    } catch {
-      /* Renderer detached after commit. */
-    }
-  }
+  sendToAllFullWindows('assets:chartChanged', notice)
 }
 export function bindDesktopCharts(
   state: typeof mainProcessState,
@@ -46,7 +38,12 @@ export function bindDesktopCharts(
   const signals = createChartSignals(state)
   const pending = new Map<string, (result: ChartPlacement) => void>()
   ipcMain.handle('assets:chartPlacement', (event, id: unknown, input: unknown) => {
-    if (typeof id !== 'string' || !trusted(event) || !pending.has(id)) {
+    if (
+      typeof id !== 'string' ||
+      event.sender !== mainWindowWebContents() ||
+      !trusted(event) ||
+      !pending.has(id)
+    ) {
       return
     }
     const parsed = workspaceObjectPlacement.safeParse(input)
@@ -88,8 +85,7 @@ export function bindDesktopCharts(
     request: ChartRequest,
     author: 'user' | 'agent',
     attached: () => boolean,
-    reader?: MarketReader,
-    sender?: Electron.WebContents
+    reader?: MarketReader
   ) => {
     requireThat(profileCurrent() && attached(), 'Profile unavailable')
     const binding = await resolveWatchOwner(runtime, store, request.selector, reader)
@@ -106,48 +102,8 @@ export function bindDesktopCharts(
     requireThat(!request.expectedScope || request.expectedScope === scope, 'Workspace unavailable')
     const current = () => profileCurrent() && attached() && binding.current()
     const data = await projectData(directory, installation, profile, { ...binding, current })
-    const legacy =
-      author === 'user' && request.command.action === 'list'
-        ? (data.legacyChart ?? key('chart', project, binding.workspace))
-        : undefined
-    if (request.command.action === 'list' && request.command.recoverLegacy) {
-      const window = sender && reviewWindow(sender)
-      requireThat(legacy && window, 'denied')
-      const result = await dialog.showMessageBox(window, {
-        type: 'warning',
-        buttons: [
-          translateMain('common.cancel', 'Cancel'),
-          translateMain('investment.data.restoreChartAction', 'Restore charts')
-        ],
-        defaultId: 0,
-        cancelId: 0,
-        message: translateMain(
-          'investment.data.restoreChartTitle',
-          'Restore charts from this path?'
-        ),
-        detail: [
-          JSON.stringify(binding.directory),
-          translateMain(
-            'investment.data.restoreChartDetail',
-            'These charts may belong to an earlier workspace at this path. Loupist will move charts and citations into this workspace, skipping names already in use. Local agents with chart access can read the restored data.'
-          )
-        ].join('\n')
-      })
-      requireThat(current(), 'denied')
-      if (!result.response) {
-        const result = await charts.chart(
-          data.chart,
-          { ...request, command: { action: 'list' } },
-          author,
-          current,
-          legacy
-        )
-        requireThat(current(), 'Workspace unavailable')
-        return { ...result, scopeKey: scope }
-      }
-    }
     signals.check(request, binding.workspace, scope)
-    const result = await charts.chart(data.chart, request, author, current, legacy)
+    const result = await charts.chart(data.chart, request, author, current)
     requireThat(current(), 'Workspace unavailable')
     const { command } = request
     signals.publish(result, binding.workspace, request.objectId, current)
@@ -178,10 +134,28 @@ export function bindDesktopCharts(
     ) {
       const programs = await listPrograms(binding.workspace, scope).catch(() => [])
       requireThat(current(), 'Workspace unavailable')
+      const targets = new Map<string, Program>()
+      const active = (p: Program) => p.status === 'running' || p.status === 'waiting'
+      for (const program of programs) {
+        const add = (id: string) => {
+          const existing = targets.get(id)
+          if (!existing || (!active(existing) && active(program))) {
+            targets.set(id, program)
+          }
+        }
+        for (const target of program.targets ?? []) {
+          if (target.kind === 'chart') {
+            add(target.id)
+          }
+        }
+        for (const route of Object.values(program.connection?.writes ?? {})) {
+          if ('chart' in route) {
+            add(route.chart)
+          }
+        }
+      }
       const link = (id: string) => {
-        const matches = programs.filter((p) => linksToProgram(p, 'chart', id))
-        const p =
-          matches.find((p) => p.status === 'running' || p.status === 'waiting') ?? matches[0]
+        const p = targets.get(id)
         return p ? { programId: p.id, programStatus: p.status } : {}
       }
       for (const row of result.summaries ?? []) {
@@ -223,9 +197,7 @@ export function bindDesktopCharts(
   )
   ipcMain.handle('assets:chart', (event, input: unknown) => {
     requireThat(trusted(event), 'Untrusted renderer')
-    return admitOperation(() =>
-      chart(ChartParams.parse(input), 'user', () => trusted(event), undefined, event.sender)
-    )
+    return admitOperation(() => chart(ChartParams.parse(input), 'user', () => trusted(event)))
   })
 
   return () => {

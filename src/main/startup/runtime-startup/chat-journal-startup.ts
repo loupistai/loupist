@@ -1,4 +1,4 @@
-import { isolatedDesktop } from '../mac-local-build'
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import { app } from 'electron'
 import type { OrcaRuntimeService } from '../../runtime/orca-runtime'
 import { agentSessionRecordStoreHostServing } from '../../runtime/agent-session/records/agent-session-record-store-serving'
@@ -68,7 +68,7 @@ export function chatJournalHostServing(): void {
         return
       }
       reclaimManagedRuntimeReleasesAtLaunch(runtime)
-      if (!isolatedDesktop) {
+      if (product.orcaReleaseServicesEnabled) {
         startManagedRuntimeAutoUpdates()
       }
     })

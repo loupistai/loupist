@@ -487,3 +487,63 @@ it('revokes a removed folder grant while its replacement inherits only the local
     rmSync(root, { recursive: true, force: true })
   }
 }, 60000)
+
+it('moves only approved, nonconflicting v4 charts with their citation views after a sealed restart', async () => {
+  const { root, directory, cwd, binding, save } = profileRoot()
+  const active = registration(cwd, 10)
+  const legacy = key('chart', active.project, active.workspace)
+  try {
+    save(active.catalog)
+    await openStorage(directory)
+    const data = await projectData(directory, installation, profile, binding)
+    await retireStorage(directory)
+    const path = join(directory, 'loupist.sqlite')
+    const db = new Database(path)
+    try {
+      db.exec(
+        "PRAGMA user_version=4; UPDATE imports SET digest='investment-v4' WHERE family='investment'"
+      )
+      db.prepare("INSERT INTO records VALUES('project_data',?,1,?)").run(
+        data.programs,
+        Buffer.from(JSON.stringify({ chart: active.chart, legacyChart: legacy }))
+      )
+      db.prepare(
+        "INSERT INTO charts VALUES(?,'keep','current'),(?,'keep','old'),(?,'move','saved')"
+      ).run(active.chart, legacy, legacy)
+      db.prepare("INSERT INTO citations VALUES(?,'move','1','citation')").run(legacy)
+      db.prepare("INSERT INTO citation_views VALUES(?,'move','1','view')").run(legacy)
+    } finally {
+      db.close()
+    }
+    await expect(
+      maintainRoot(root, {
+        progress(phase) {
+          if (phase === 'sealed') {
+            throw new Error('interrupted')
+          }
+        }
+      })
+    ).rejects.toMatchObject({ code: 'recovery_required' })
+    expect(await maintainRoot(root, { approveCharts: (_, path) => path === cwd })).toMatchObject({
+      snapshots: 0
+    })
+    const after = new Database(path, { readonly: true })
+    try {
+      expect(
+        after.prepare('SELECT data FROM charts WHERE scope=? ORDER BY id').all(active.chart)
+      ).toEqual([{ data: 'current' }, { data: 'saved' }])
+      expect(after.prepare('SELECT data FROM charts WHERE scope=?').all(legacy)).toEqual([
+        { data: 'old' }
+      ])
+      expect(after.prepare('SELECT scope FROM citation_views').get()?.scope).toBe(active.chart)
+      expect(after.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally {
+      after.close()
+    }
+    await openStorage(directory)
+    expect((await projectData(directory, installation, profile, binding)).chart).toBe(active.chart)
+  } finally {
+    await retireStorage(directory)
+    rmSync(root, { recursive: true, force: true })
+  }
+})

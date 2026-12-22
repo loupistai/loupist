@@ -172,7 +172,6 @@ export type ChartResult = {
     values: { timestamp: number; plots: PlotRow }[]
     previousTo?: number
   }
-  legacyAvailable?: boolean
 }
 
 export function feedStatus(feed: Feed | undefined, now: number) {

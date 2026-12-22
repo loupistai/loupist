@@ -31,6 +31,18 @@ async function loadProfileIndexStore() {
   return import('./profile-index-store')
 }
 
+function useNonStrictProfiles() {
+  vi.doMock(
+    import('../../shared/app-lifecycle/identity/loupist-product.json'),
+    async (original) => ({
+      default: { ...(await original()).default, strictLocalProfiles: false }
+    })
+  )
+  onTestFinished(() => {
+    vi.doUnmock('../../shared/app-lifecycle/identity/loupist-product.json')
+  })
+}
+
 function readJson(path: string): unknown {
   return JSON.parse(readFileSync(path, 'utf-8'))
 }
@@ -59,6 +71,7 @@ describe('profile index store', () => {
     )
     const index: OrcaProfileIndex = {
       schemaVersion: ORCA_PROFILE_INDEX_SCHEMA_VERSION,
+      generation: 1,
       activeProfileId: profileId,
       profiles: [
         {
@@ -151,6 +164,7 @@ describe('profile index store', () => {
     const profile = createDefaultLocalOrcaProfile(1)
     const index: OrcaProfileIndex = {
       schemaVersion: ORCA_PROFILE_INDEX_SCHEMA_VERSION,
+      generation: 1,
       activeProfileId: profile.id,
       profiles: [profile]
     }
@@ -183,6 +197,7 @@ describe('profile index store', () => {
     const indexPath = (await import('./profile-storage-paths')).getOrcaProfileIndexPath()
     const index: OrcaProfileIndex = {
       schemaVersion: ORCA_PROFILE_INDEX_SCHEMA_VERSION,
+      generation: 1,
       activeProfileId: '../../escape',
       profiles: [
         {
@@ -209,6 +224,7 @@ describe('profile index store', () => {
     const first = createDefaultLocalOrcaProfile(1)
     const firstIndex: OrcaProfileIndex = {
       schemaVersion: ORCA_PROFILE_INDEX_SCHEMA_VERSION,
+      generation: 1,
       activeProfileId: first.id,
       profiles: [first]
     }
@@ -227,7 +243,8 @@ describe('profile index store', () => {
     expect(readJson(indexPath)).toEqual(secondIndex)
   })
 
-  it('serves reads from memory and writes through when owned, while unowned callers still read disk', async () => {
+  it('caches only owned reads under non-strict profile policy', async () => {
+    useNonStrictProfiles()
     const store = await loadProfileIndexStore()
     const indexPath = (await import('./profile-storage-paths')).getOrcaProfileIndexPath()
 
@@ -270,6 +287,7 @@ describe('profile index store', () => {
     const externalProfile = createDefaultLocalOrcaProfile(2)
     const externalIndex: OrcaProfileIndex = {
       schemaVersion: ORCA_PROFILE_INDEX_SCHEMA_VERSION,
+      generation: 1,
       activeProfileId: externalProfile.id,
       profiles: [{ ...externalProfile, name: 'External' }]
     }
@@ -308,7 +326,8 @@ describe('profile index store', () => {
     ).toContain('From orcad')
   })
 
-  it('reads external profile writes from disk after the desktop lock is taken over', async () => {
+  it('returns to disk reads after losing a non-strict desktop lock', async () => {
+    useNonStrictProfiles()
     const desktopStore = await loadProfileIndexStore()
     const { acquireDesktopProfileInstanceLock } =
       await import('../startup/profile-startup/desktop-profile-instance-lock')
@@ -347,6 +366,7 @@ describe('profile index store', () => {
     const profile = createDefaultLocalOrcaProfile(1)
     const validIndex: OrcaProfileIndex = {
       schemaVersion: ORCA_PROFILE_INDEX_SCHEMA_VERSION,
+      generation: 1,
       activeProfileId: profile.id,
       profiles: [profile]
     }
@@ -374,7 +394,9 @@ describe('profile index store', () => {
 
     // If the primary becomes corrupt mid-session, a later write must not copy corrupt bytes into .bak.
     writeFileSync(indexPath, '{corrupt-mid-session', 'utf-8')
-    store.createLocalOrcaProfile({ name: 'After Corruption' }, testState.dir)
+    expect(() => store.createLocalOrcaProfile({ name: 'After Corruption' }, testState.dir)).toThrow(
+      'The profile index changed'
+    )
     expect(readJson(`${indexPath}.bak`)).toEqual(validBackupAfterSwitch)
   })
 })

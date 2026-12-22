@@ -1,6 +1,15 @@
-import { isolatedDesktop } from '../mac-local-build'
-import { app, type BrowserWindow } from 'electron'
-import { launchIsolatedDesktop } from './launch-isolated-desktop'
+import { isMainWindowOpening } from '../main-window/lazy-open-main-window'
+import { programMode } from '../../loupist/program-mode'
+import { installProgramDesktopLifetime } from '../../loupist/program-desktop'
+import { quitProcess } from '../quit/process-quit-request'
+import { publishHeadlessRuntimeGraph } from '../../runtime/session-graph/headless-runtime-graph'
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
+import { app, ipcMain, type BrowserWindow } from 'electron'
+import {
+  NO_SHARED_HOSTS,
+  setSharedHosts
+} from '../../../shared/remote-runtime/pairing/shared-host-keys'
+import { PR_REFRESH_BACKEND_INCARNATION } from '../../../shared/github/pull-requests/refresh/pull-request-refresh-types'
 import { findBundledWebClientRoot } from '../../../shared/web-client/bundled-web-client-root'
 import {
   getCanonicalUserDataPath,
@@ -10,9 +19,6 @@ import { OrcaRuntimeRpcServer } from '../../runtime/rpc/server/runtime-rpc'
 import { resolveServePinnedBindHost } from '../serve-launch/serve-pinned-bind-host'
 import { isOrcadSidecarLaunch } from '../../window/activation/foreground-activation-policy'
 import type { MainWindowOpenOptions } from '../../window/main-window/main-window-contracts'
-import { registerLazyMobileHandlers } from '../../ipc/register-lazy-mobile-handlers'
-import { createRuntimeEnvironmentMobileRelayHosts } from '../../ipc/runtime-environments/mobile-relay/runtime-environment-mobile-relay-hosts'
-import { getDesktopRelayStatus } from '../cloud-startup/main-process-relay-status'
 import { startMainProcessRelayService } from '../cloud-startup/main-process-relay-startup'
 import type { ServeOptions } from '../serve-launch/serve-options'
 import {
@@ -28,26 +34,39 @@ import {
 } from '../cloud-startup/main-process-connector-startup'
 import { mainProcessState as state } from '../main-process-state'
 import { abortMainProcessQuit } from '../quit/main-process-quit'
-import { mainWindowWebContents } from '../../window/app-window-registry'
-import { sendToAllFullWindows, sendToMainWindow } from '../../window/app-window-routing'
 import { appWindowList } from '../../window/window-list/app-window-list-coordinator'
 import { installDesktopWindowOwnershipAdapter } from '../../window/ownership/desktop-window-ownership-adapter'
 import { logStartupMilestone } from '../diagnostics/startup-diagnostics'
 import { scheduleAgentLaunchRecordWarmup } from '../agent-accounts/agent-launch-record-warmup'
 import { beginChatJournalStartup, chatJournalHostServing } from './chat-journal-startup'
-
-type RuntimeService = NonNullable<typeof state.core.runtime>
+import { installMobileRpcHandlers } from './install-mobile-rpc-handlers'
 
 export type MainProcessRuntimeLaunchOptions = {
   openMainWindow: (options?: MainWindowOpenOptions) => BrowserWindow | Promise<BrowserWindow>
   handleMacAppActivation: () => void
 }
 
+type RuntimeService = NonNullable<typeof state.core.runtime>
 /** Construct the runtime RPC server with serve-specific bind and port exposure settings. */
 function installRuntimeRpc(
   runtime: RuntimeService,
   serveOptions: ServeOptions | null
 ): OrcaRuntimeRpcServer {
+  if (!product.hostedServicesEnabled) {
+    setSharedHosts(NO_SHARED_HOSTS)
+    ipcMain.handle('sharedBotHosts:list', () => ({ hosts: [], sharing: false }))
+    ipcMain.handle(PR_REFRESH_BACKEND_INCARNATION, () => null)
+    ipcMain.handle('star-nag:onboardingCompleted', () => undefined)
+  }
+  if (!product.mobileCompanionEnabled && !serveOptions) {
+    ipcMain.handle('mobile:consumePendingUnpairedDeviceAuthFailure', () => false)
+    ipcMain.handle('mobile:consumePendingPairingNotifications', () => [])
+    return new OrcaRuntimeRpcServer({
+      runtime,
+      userDataPath: getCanonicalUserDataPath(),
+      enableWebSocket: false
+    })
+  }
   // Migrate pairing credentials from late-resolved userData before switching to the canonical path.
   migrateMobilePairingDataToCanonicalUserDataPath(app.getPath('userData'))
   // Use OS-assigned ports for concurrent E2E Electron instances to avoid EADDRINUSE.
@@ -98,58 +117,8 @@ function installRuntimeRpc(
       : {}),
     webClientRoot: findBundledWebClientRoot(app.getAppPath())
   })
-  state.core.runtimeRpc = runtimeRpc
   runtime.setAgentSenderPeerKey(() => runtimeRpc.getE2EEPublicKey())
-  runtimeRpc.setMobileDesktopRelayHosts(
-    createRuntimeEnvironmentMobileRelayHosts(() => state.nativeSettings ?? state.store)
-  )
-  registerLazyMobileHandlers(runtimeRpc, {
-    getRelayStatus: getDesktopRelayStatus,
-    consumePendingUnpairedDeviceAuthFailure: (webContentsId) => {
-      if (
-        mainWindowWebContents()?.id !== webContentsId ||
-        !state.core.pendingUnpairedDeviceAuthFailure
-      ) {
-        return false
-      }
-      state.core.pendingUnpairedDeviceAuthFailure = false
-      return true
-    },
-    consumePendingPairingNotifications: (webContentsId) => {
-      if (
-        mainWindowWebContents()?.id !== webContentsId ||
-        state.core.pendingDesktopPairingNotifications.length === 0
-      ) {
-        return []
-      }
-      return state.core.pendingDesktopPairingNotifications.splice(0)
-    }
-  })
-  // Pairing and revocation complete in main with no renderer call, so push them to open lists.
-  runtimeRpc.setOnPairedDevicesChanged(() => {
-    sendToAllFullWindows('mobile:devicesChanged')
-  })
-  // Surface CLI-minted pairing offers and first-time device connections on desktop.
-  if (!serveOptions) {
-    runtimeRpc.setOnDesktopPairingNotification((notification) => {
-      const queue = state.core.pendingDesktopPairingNotifications
-      const existingIndex = queue.findIndex((item) => item.deviceId === notification.deviceId)
-      if (existingIndex !== -1) {
-        queue.splice(existingIndex, 1)
-      }
-      queue.push(notification)
-      if (queue.length > 8) {
-        queue.splice(0, queue.length - 8)
-      }
-      sendToMainWindow('mobile:pairingNotification')
-    })
-  }
-  // Repeated direct-auth failures need a re-pairing explanation rather than silent nonconnection.
-  runtimeRpc.setOnUnpairedDeviceAuthFailure(() => {
-    // Retain the one-shot across the runtime-start/renderer-mount race.
-    state.core.pendingUnpairedDeviceAuthFailure = true
-    sendToMainWindow('mobile:unpairedDeviceAuthFailure')
-  })
+  installMobileRpcHandlers(runtimeRpc, serveOptions !== null)
   return runtimeRpc
 }
 
@@ -203,6 +172,9 @@ async function launchDesktopMode(
       showRuntimeRpcStartupFailureDialog(win, runtimeRpcStartResult.error)
     })
   }
+  if (!product.hostedServicesEnabled) {
+    return
+  }
   // Register before proxy await so concurrent token mints wait rather than fail provider_missing; installer requests are already guarded.
   startMainProcessRelayService(runtimeRpc)
   connectMainProcessConnectorCloud()
@@ -238,8 +210,8 @@ export async function initializeMainProcessRuntimeLaunch(
   }
   let serveOptions: ServeOptions | null = null
   if (state.isServeMode) {
-    if (isolatedDesktop) {
-      throw new Error('The isolated desktop cannot serve remote clients')
+    if (!product.desktopServeEnabled) {
+      throw new Error('Loupist cannot serve remote clients')
     }
     try {
       const { getServeOptions } = await import('../serve-launch/serve-options')
@@ -264,12 +236,12 @@ export async function initializeMainProcessRuntimeLaunch(
     void runtime.windowOwnership.beginRestore(windowListReady)
   }
 
-  if (isolatedDesktop) {
-    return launchIsolatedDesktop(runtime, options, restoreSecondaryWindows)
-  }
-  installCloudSessionShutdownFlush()
   const runtimeRpc = installRuntimeRpc(runtime, serveOptions)
-  installMainProcessConnectorCloud(serveOptions !== null)
+  state.core.runtimeRpc = runtimeRpc
+  if (product.hostedServicesEnabled) {
+    installCloudSessionShutdownFlush()
+    installMainProcessConnectorCloud(serveOptions !== null)
+  }
   const shellPathReady = shellPathHydration ? shellPathHydration.whenReady() : Promise.resolve()
   // Publish the same shell-PATH generation to renderer Git and terminal startup barriers.
   state.shellPathReady = shellPathReady
@@ -287,7 +259,12 @@ export async function initializeMainProcessRuntimeLaunch(
     }
   }
   let desktopWindow: BrowserWindow | null = null
-  if (process.platform === 'win32' && app.isPackaged && !serveOptions) {
+  if (
+    product.persistentTerminalDaemonEnabled &&
+    process.platform === 'win32' &&
+    app.isPackaged &&
+    !serveOptions
+  ) {
     const { startWindowsDesktopBeforeShellPathReady } =
       await import('../shell-environment/windows-desktop-shell-path-startup')
     const desktopStartup = startWindowsDesktopBeforeShellPathReady({
@@ -310,7 +287,9 @@ export async function initializeMainProcessRuntimeLaunch(
       )
     }
     await shellPathReady
-    bindTerminalRuntimeStartupServices(Promise.resolve(startTerminalRuntimeStartupServices()))
+    if (product.persistentTerminalDaemonEnabled) {
+      bindTerminalRuntimeStartupServices(Promise.resolve(startTerminalRuntimeStartupServices()))
+    }
   }
   beginChatJournalStartup(runtime, serveOptions !== null)
   app.on('activate', options.handleMacAppActivation)
@@ -319,5 +298,28 @@ export async function initializeMainProcessRuntimeLaunch(
     await launchServeMode(runtime, runtimeRpc, serveOptions)
     return
   }
+  installProgramDesktopLifetime()
+  if (programMode.isBackground()) {
+    const restoreSchedules = programMode.hasBackgroundAutomations()
+    if (restoreSchedules) {
+      const { prepareHeadlessPty } = await import('./prepare-headless-pty')
+      await state.managedWslCliStartupBarrierReady
+      await prepareHeadlessPty(runtime)
+      await publishHeadlessRuntimeGraph(runtime)
+    }
+    await runtimeRpc.start()
+    await programMode.start()
+    state.desktopActivationGate?.markReady()
+    if (programMode.canRetire() && !isMainWindowOpening()) {
+      quitProcess()
+      return
+    }
+    if (restoreSchedules) {
+      state.core.automations?.start()
+    }
+    chatJournalHostServing()
+    return
+  }
+  void programMode.start()
   await launchDesktopMode(runtimeRpc, shellPathReady, desktopWindow, options.openMainWindow)
 }

@@ -76,13 +76,18 @@ function execute(
     SELECT revision,'evicted',at,at,NULL FROM evicted_heads WHERE scope=? AND digest=?
     ORDER BY revision DESC LIMIT 2
   `)
-  if (input.op === 'read') {
-    const rows = latest.all(scope, input.query, scope, digest(input.query))
-    if (rows[0]?.kind === 'evicted') {
-      reply.evicted = Number(rows[0].revision)
-      rows.shift()
+  if (input.op === 'readBatch') {
+    db.exec('BEGIN')
+    try {
+      reply.batch = input.queries.map((query) => {
+        const rows = latest.all(scope, query, scope, digest(query))
+        const evicted = rows[0]?.kind === 'evicted' ? Number(rows.shift()!.revision) : undefined
+        return { rows: rows.map(decode), evicted }
+      })
+      return []
+    } finally {
+      db.exec('ROLLBACK')
     }
-    return rows.map(decode)
   }
   db.exec('BEGIN IMMEDIATE')
   try {

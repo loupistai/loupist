@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../shared/loupist/domain-error'
 import type { ChartBar, ChartCommand } from '../../shared/rpc-contract/chart-params'
 import type { ChartView } from '../../shared/chart'
 import type { PlotRow, StudyInstance, StudyValue } from '../../shared/chart-compute/model'
@@ -19,7 +20,7 @@ export function checkedScriptRows(study: StudyInstance, bars: ChartBar[]) {
     return createScriptKernel(source, study.params).reset(bars)
   } catch (error) {
     const { code, line, col, message } = scriptDiagnostic(error)
-    throw new Error(`Invalid study: ${code} at ${line}:${col} · ${message}`)
+    throw new LoupistDomainError(`Invalid study: ${code} at ${line}:${col} · ${message}`)
   }
 }
 

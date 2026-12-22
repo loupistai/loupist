@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../loupist/domain-error'
 import { z } from 'zod'
 import { ScriptOriginSchema } from '../chart-script/schema'
 import type { ScriptOrigin } from '../chart-script/contracts'
@@ -18,7 +19,7 @@ import {
 
 function requireStudy(ok: unknown, message: string): asserts ok {
   if (!ok) {
-    throw new Error(`Invalid study: ${message}`)
+    throw new LoupistDomainError(`Invalid study: ${message}`)
   }
 }
 

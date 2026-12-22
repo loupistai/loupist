@@ -1,4 +1,4 @@
-import { isolatedDesktop } from '../startup/mac-local-build'
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { ipcMain, nativeTheme, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 
 // oxlint-disable-next-line no-restricted-imports -- application handlers installed here move with the IPC registry, not the native window
@@ -142,7 +142,7 @@ export async function attachMainWindowServices(
       }
     })
   })
-  if (!isolatedDesktop && !openCodeConfigDirGcScheduled) {
+  if (product.providerHomeIntegrationEnabled && !openCodeConfigDirGcScheduled) {
     openCodeConfigDirGcScheduled = true
     // Defer loading opencode hook service until the 3-minute overlay GC delay actually elapses.
     const openCodeGcTimer = setTimeout(() => {

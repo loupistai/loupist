@@ -90,3 +90,18 @@ export function previousBook(
 function restore({ delta, ...head }: BookInfo & { delta: InverseDelta }, current?: Book): Book {
   return { ...head, positions: restorePositions(current, delta) }
 }
+
+export function addsPosition(prior: Book, book: Book) {
+  if (
+    prior.stale ||
+    !prior.stream ||
+    prior.stream !== book.stream ||
+    prior.seq + 1 !== book.seq ||
+    book.mode !== 'live'
+  ) {
+    return false
+  }
+  const held = (row: Book['positions'][number]) => !row.isCash && /[1-9]/.test(row.quantity.value)
+  const existing = new Set(prior.positions.filter(held).map((row) => row.positionId))
+  return book.positions.some((row) => held(row) && !existing.has(row.positionId))
+}

@@ -16,7 +16,7 @@ import { structuredAgentSessionSendTurn } from '../../shared/structured-agent-se
 import { mintAgentSessionOperationId } from '../runtime/orchestration/mailbox/structured-pointer/structured-pointer-operation-id'
 import type { Call } from '../../shared/rpc-contract/loupist-execution-params'
 import type { AgentSessionCancelOutcome } from '../native-chat/agent-session-wire/providers/structured-agent-session-adapter-stop'
-import { key, legacyResultType, parseResult, requireThat } from './contract'
+import { key, parseResult, requireThat } from './contract'
 import type { Run } from './receipts'
 
 export function prepareTurn(
@@ -203,18 +203,7 @@ export async function verifyTurn(run: Run, observed: TurnObservation): Promise<E
     last.body.blocks.length === 1
       ? last.body.blocks[0]
       : undefined
-  // Only a fingerprint-matched pre-rename prompt can authorize its old result tag.
-  const prompt = journal.items.find((item) => item.itemId === turn.userItemId)?.body
-  const legacy =
-    prompt?.kind === 'message' &&
-    prompt.role === 'user' &&
-    prompt.blocks[0]?.type === 'text' &&
-    prompt.blocks[0].text.split('\n').at(-3) ===
-      `Set type to "${legacyResultType}", version to 1 and runId to "${run.runId}".` &&
-    agentSessionSendBodyFingerprint(sessionId, prompt) === fingerprint
   const result =
-    block?.type === 'text'
-      ? parseResult(run.contract.schema, run.runId, block.text, legacy)
-      : undefined
+    block?.type === 'text' ? parseResult(run.contract.schema, run.runId, block.text) : undefined
   return result ? { binding, status: 'completed', result } : { binding, status: 'invalid_result' }
 }

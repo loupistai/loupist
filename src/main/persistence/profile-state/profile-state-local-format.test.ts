@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it } from 'vitest'
 import { createDefaultLocalOrcaProfile } from '../../../shared/orca-profiles/orca-profiles'
 import {
   ownProfileIndexInThisProcess,
@@ -27,11 +27,6 @@ import { restoreProfileStateJsonExport } from './legacy-json/profile-state-recov
 import { restoreProfileStateDatabaseBackup } from './recovery/profile-state-database-recovery'
 import { importProfileStateJson } from './documents/profile-state-documents'
 import { getActiveProfileStateLocation } from './offline-access/profile-state-active-location'
-
-vi.mock(import('../../startup/mac-local-build'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  isolatedDesktop: true
-}))
 
 let root: string
 afterEach(() => {

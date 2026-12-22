@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../loupist/domain-error'
 import { averages } from './averages'
 import { pivots } from './levels'
 import { oscillator } from './oscillators'
@@ -14,7 +15,7 @@ export function compileStudy(study: StudyInstance): Calculate {
   const n = Number(p.length)
   switch (study.origin.type) {
     case 'SCRIPT':
-      throw new Error('Use the Chart Script kernel')
+      throw new LoupistDomainError('Use the Chart Script kernel')
     case 'DEMA':
     case 'TEMA':
     case 'SMMA':

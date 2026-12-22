@@ -1,4 +1,4 @@
-import { isolatedDesktop } from '../startup/mac-local-build'
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { execFile } from 'node:child_process'
 
 const KEYCHAIN_COMMAND_TIMEOUT_MS = 3_000
@@ -27,7 +27,7 @@ export function execSecurityCommand(
   connect?: (child: ReturnType<typeof execFile>) => void,
   keychainCommandTimeoutMs = KEYCHAIN_COMMAND_TIMEOUT_MS
 ): Promise<SecurityCommandResult> {
-  if (isolatedDesktop) {
+  if (!product.providerHomeIntegrationEnabled) {
     return Promise.reject(
       new Error('Provider Keychain access is disabled for the isolated desktop')
     )

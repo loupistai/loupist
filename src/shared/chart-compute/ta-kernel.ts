@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../loupist/domain-error'
 import type { ChartBar } from '../rpc-contract/chart-params'
 import { studySpec } from './catalog'
 import type { PlotRow, StudyInstance, StudyValue } from './model'
@@ -166,7 +167,7 @@ export class TaKernel {
 
   update(bar: ChartBar): { index: number; row: PlotRow }[] {
     if (this.last && bar.timestamp < this.last.timestamp) {
-      throw new Error('Earlier chart bars require a full study reset')
+      throw new LoupistDomainError('Earlier chart bars require a full study reset')
     }
     const append = this.last?.timestamp !== bar.timestamp
     if (append && this.last) {

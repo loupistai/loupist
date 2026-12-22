@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
-import { Button } from '../ui/button'
 import { useWorkspaceObjects, type Context } from './investment-context'
 import { useProjectWorkspaceCount } from './investment-bot-project'
 import { viewLabels } from './investment-labels'
@@ -131,7 +130,6 @@ export function WorkspaceObjectTree({
     }
   }, [scope.host, scope.workspace])
   const { directory, watch } = useSavedCharts(scope)
-  const recover = directory?.recover
   const chartItems = useMemo((): WorkspaceTreeChartItem[] => {
     return (directory?.charts ?? []).map((chart) => {
       const quote = formatWatchQuote(
@@ -233,11 +231,6 @@ export function WorkspaceObjectTree({
         onOpenRef={(ref) => openRef(ref)}
       />
 
-      {treeOpen && !linked && recover && (
-        <Button variant="ghost" size="xs" onClick={recover}>
-          {t('investment.data.restoreCharts', 'Review charts from this path')}
-        </Button>
-      )}
       {treeOpen ? (
         <div
           ref={treeRef}

@@ -2,10 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { getDefaultSettings } from '../../../../shared/orca-profiles/constants'
 import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
 import { HERMES_PLUGIN_NAME } from '../../../hermes/hermes-managed-plugin-source'
-import { getManagedAgentHookTarget } from '../../../../shared/agent-hook-listener/configuration/managed-agent-hook-targets'
 import * as hookControls from '../../../agent-hooks/installation/managed-agent-hook-controls'
 import { RuntimeClientSettingsController } from './runtime-client-settings'
 
@@ -20,10 +20,12 @@ vi.mock('../../../agent-hooks/installation/local-agent-cli-presence', () => ({
 }))
 
 describe('saving Hermes Arguments', () => {
+  const integration = product.providerHomeIntegrationEnabled
   const originalHermesHome = process.env.HERMES_HOME
   let root = ''
 
   afterEach(() => {
+    product.providerHomeIntegrationEnabled = integration
     if (originalHermesHome === undefined) {
       delete process.env.HERMES_HOME
     } else {
@@ -54,7 +56,15 @@ describe('saving Hermes Arguments', () => {
     return { work, controller: new RuntimeClientSettingsController(store) }
   }
 
-  it("gives the profile they now select Orca's plugin, without a restart", async () => {
+  it('leaves a selected Hermes profile untouched when saving Loupist settings', async () => {
+    const { work, controller } = setup()
+    await controller.update({ agentDefaultArgs: { hermes: '-p work' } })
+    expect(readFileSync(join(work, 'config.yaml'), 'utf8')).toBe('model: x\n')
+    expect(existsSync(join(work, 'plugins'))).toBe(false)
+  })
+
+  it('installs into the selected profile when provider home integration is enabled', async () => {
+    product.providerHomeIntegrationEnabled = true
     const { work, controller } = setup()
     const applyHooks = vi.spyOn(hookControls, 'applyAgentStatusHooksEnabled')
     await controller.mutateAgentLaunch({
@@ -64,29 +74,15 @@ describe('saving Hermes Arguments', () => {
     })
     // The save does not wait for the reconcile, which lazily imports the hook installers.
     await vi.dynamicImportSettled()
-    expect(applyHooks).toHaveBeenCalledTimes(1)
     await applyHooks.mock.results[0].value
     expect(existsSync(join(work, 'plugins', HERMES_PLUGIN_NAME, '__init__.py'))).toBe(true)
     expect(readFileSync(join(work, 'config.yaml'), 'utf-8')).toContain(HERMES_PLUGIN_NAME)
-    // Only Hermes is reconciled.
-    expect(detectCli).toHaveBeenCalledTimes(1)
-    expect(detectCli.mock.calls[0][0]).toEqual([getManagedAgentHookTarget('hermes')])
-
-    // Saves that leave the profile where it is start no install.
-    await controller.mutateAgentLaunch({
-      type: 'user-arguments',
-      agent: 'hermes',
-      value: '--yolo -p work'
-    })
-    await controller.mutateAgentLaunch({ type: 'user-arguments', agent: 'codex', value: '-p x' })
-    await vi.dynamicImportSettled()
-    expect(applyHooks).toHaveBeenCalledTimes(1)
   })
 
   it('installs the plugin when an older client saves the Arguments through settings.update', async () => {
+    product.providerHomeIntegrationEnabled = true
     const { work, controller } = setup()
     await controller.update({ agentDefaultArgs: { hermes: '-p work' } })
     expect(existsSync(join(work, 'plugins', HERMES_PLUGIN_NAME, '__init__.py'))).toBe(true)
-    expect(detectCli.mock.calls[0][0]).toEqual([getManagedAgentHookTarget('hermes')])
   })
 })

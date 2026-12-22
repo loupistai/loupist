@@ -36462,7 +36462,6 @@
     "viewOptions": "Görünüm seçenekleri",
     "data": {
       "discard": "Vazgeç",
-      "restoreCharts": "Bu yoldaki grafikleri incele",
       "resetClock": "Onay, portföyün olay zamanını sıfırlar. Geçmiş korunur.",
       "superseded": "{{revision}}. sürüm bu önerinin yerini aldı. Portföyün son durumuna göre yeni bir öneri gönderin.",
       "review": "İnceleme bekliyor",
@@ -36793,7 +36792,6 @@
       "noFavorites": "Burada görmek için Yerleşik bölümünde bir göstergeye yıldız verin.",
       "noTemplates": "Bu grafikteki göstergeleri şablon olarak kaydedin.",
       "noResults": "Eşleşme yok",
-      "importPreset": "Kayıtlı ön ayarı içe aktar",
       "saveTemplate": "Şablonu kaydet",
       "limit": "Yeni bir gösterge eklemeden önce bir göstergeyi kaldırın. Bu grafikte 24 gösterge var.",
       "integerRange": "{{label}}, {{min}} ile {{max}} arasında bir tam sayı olmalıdır.",
@@ -36832,7 +36830,6 @@
       "applyTemplate": "“{{name}}” şablonunu uygula",
       "duplicateName": "Bu şablon adı zaten kullanılıyor.",
       "deleteHint": "Şablon bu çalışma alanından kaldırılır. Şablonu kullanan grafikler değişmez.",
-      "importHint": "Eski ön ayarı adlandırılmış şablon olarak bu çalışma alanına taşıyın.",
       "applyHint": "Mevcut göstergeleri bu kümeyle değiştirin. Fiyatlar, çizimler ve atıflar değişmez.",
       "templateName": "Şablon adı",
       "current": "Şu anda grafikte",

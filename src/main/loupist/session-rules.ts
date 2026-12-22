@@ -3,7 +3,7 @@ import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
 import { privateBot } from '../../shared/loupist/private-bot'
 import { savedSourceBinding } from './bot-source'
 import { privateSourceCurrent } from './bot-market-read'
-import { workspaceSessionCheck } from './workspace-session-check'
+import { workspaceSessionCheck } from '../runtime/rpc/callers/local-owner-session'
 import { LOCAL_EXECUTION_HOST_ID } from '../../shared/execution-host/execution-host'
 import { isOrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
 import type { mainProcessState } from '../startup/main-process-state'
@@ -69,7 +69,7 @@ export function sessionRules(
         return
       }
       const home = folderWorkspaceKey(bot.folderWorkspaceId)
-      const authorized = await workspaceSessionCheck(runtime, home, session)
+      const authorized = await workspaceSessionCheck(runtime, home, session, savedSourceBinding)
       const binding = runId && !bot.projectId ? await savedSourceBinding(runtime, bot) : undefined
       const live = () => {
         const row = getStructuredAgentSessionHost()?.deps.store.getConversation(session)
@@ -110,7 +110,12 @@ export function sessionRules(
       if (!runtime || !isOrcaSessionId(sessionId)) {
         return
       }
-      const authorized = await workspaceSessionCheck(runtime, workspaceId, sessionId)
+      const authorized = await workspaceSessionCheck(
+        runtime,
+        workspaceId,
+        sessionId,
+        savedSourceBinding
+      )
       const { coordinator } = authorized
       if (
         coordinator &&

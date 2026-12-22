@@ -36462,7 +36462,6 @@
     "viewOptions": "视图选项",
     "data": {
       "discard": "舍弃",
-      "restoreCharts": "查看此路径下的图表",
       "resetClock": "批准后会重置投资组合的事件时间。历史记录将保留。",
       "superseded": "已被版本 {{revision}} 取代。请基于最新的投资组合重新提交变更建议。",
       "review": "待审核",
@@ -36793,7 +36792,6 @@
       "noFavorites": "在“内置”中为指标加星，即可在此查看。",
       "noTemplates": "将此图表上的指标保存为模板。",
       "noResults": "无匹配项",
-      "importPreset": "导入已保存的预设",
       "saveTemplate": "保存模板",
       "limit": "此图表已有 24 个指标。请先移除一个再添加。",
       "integerRange": "{{label}}必须是 {{min}} 至 {{max}} 之间的整数。",
@@ -36832,7 +36830,6 @@
       "applyTemplate": "应用模板“{{name}}”",
       "duplicateName": "此模板名称已被占用。",
       "deleteHint": "这将从工作区移除此模板。已使用此模板的图表保持不变。",
-      "importHint": "将旧预设作为命名模板移到此工作区。",
       "applyHint": "用这组指标替换当前指标。价格、绘图和引用保持不变。",
       "templateName": "模板名称",
       "current": "当前图表上",

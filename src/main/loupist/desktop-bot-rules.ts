@@ -1,4 +1,4 @@
-import { privateAudience } from './private-audience'
+import { privateAudience } from '../runtime/rpc/callers/local-owner-audience'
 import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
 import { runtimeBotGroups } from '../bots/bot-group-runtime'

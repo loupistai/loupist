@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { admitWork } from '../write-barrier'
 import { ProjectQueue } from '../project-queue'
 import type { LensWork } from '../lens-wiki/worker'
@@ -115,7 +116,7 @@ class StorageWorker {
         throw new Error('denied')
       }
       if (result.error) {
-        throw new Error(result.error)
+        throw new LoupistDomainError(result.error.message, result.error.code)
       }
       return result
     } finally {
@@ -256,13 +257,9 @@ export class StorageClient {
     scope: string,
     request: ChartRequest,
     author: 'user' | 'agent',
-    current: () => boolean,
-    legacyScope?: string
+    current: () => boolean
   ) {
-    const { chart } = await this.profile.call(
-      { op: 'chart', scope, request, author, legacyScope },
-      current
-    )
+    const { chart } = await this.profile.call({ op: 'chart', scope, request, author }, current)
     if (!chart) {
       throw new Error('Chart unavailable')
     }

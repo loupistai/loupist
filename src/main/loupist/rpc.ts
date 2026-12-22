@@ -8,7 +8,7 @@ import {
 } from '../../shared/rpc-contract/loupist-params'
 import type { McpServerAddRequest } from '../../shared/rpc-contract/mcp-servers-params'
 import { ProgramParams, type ProgramRequest } from '../../shared/rpc-contract/program-params'
-import { getActiveRpcAgentSessionId } from '../runtime/rpc/callers/active-call'
+import { localOwnerIdentity } from '../runtime/rpc/callers/local-owner-caller'
 import { defineMethod, type RpcContext } from '../runtime/rpc/core'
 
 type Service = (
@@ -33,23 +33,11 @@ export function registerWorkspaceService(run: Service) {
   }
 }
 export const runWorkspaceRequest: Service = async (request, ctx) => {
-  if (
-    ctx.plugin ||
-    ctx.caller?.kind !== 'local-cli' ||
-    ctx.pairedDeviceId !== undefined ||
-    (ctx.callerScope && ctx.callerScope.kind !== 'owner') ||
-    ctx.orchestrationCaller?.kind === 'peer'
-  ) {
-    throw new Error('denied')
-  }
+  const caller = localOwnerIdentity(ctx)
   if (
     'audience' in request &&
     request.audience &&
-    (ctx.orchestrationCaller ||
-      ctx.structuredAgentCliSourceEvidence ||
-      ctx.orchestrationCompatibilityEvidence?.structuredSession ||
-      ctx.orchestrationCompatibilityEvidence?.sessionCallerToken ||
-      getActiveRpcAgentSessionId() ||
+    (caller ||
       request.selector === 'id:@source' ||
       !request.asOf ||
       !['search', 'graph', 'compare', 'paths'].includes(request.verb))

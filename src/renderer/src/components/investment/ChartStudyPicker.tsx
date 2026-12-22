@@ -1,9 +1,8 @@
 import { useRef, useState } from 'react'
-import { BookmarkPlus, Code2, Import, X } from 'lucide-react'
+import { BookmarkPlus, Code2, X } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import type { ChartCoverage, ChartState } from '../../../../shared/chart'
 import type { IndicatorSpec, StudyInstance } from '../../../../shared/chart-compute'
-import { studies, type Study } from '../../../../shared/rpc-contract/chart-params'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandList } from '../ui/command'
 import { Button } from '../ui/button'
 import type { ScriptRecord, ScriptVersion } from '../../../../shared/chart-script/contracts'
@@ -27,13 +26,6 @@ type Tab =
   | 'favorites'
   | 'attached'
   | 'templates'
-
-function legacyPreset(value: unknown): Study[] | undefined {
-  if (!Array.isArray(value) || !value.every((s): s is Study => studies.includes(s))) {
-    return undefined
-  }
-  return [...new Set(value)]
-}
 
 export default function ChartStudyPicker({
   state,
@@ -64,7 +56,6 @@ export default function ChartStudyPicker({
   const [error, setError] = useState('')
   const [prefs, savePrefs] = useInvestmentViewPrefs(CHART_PRESETS_KEY, DEFAULT_CHART_PRESET_PREFS)
   const favorites = Array.isArray(prefs.favorites) ? prefs.favorites : []
-  const legacy = legacyPreset(prefs.savedStudies)
   const { studies: attached, templates = [], templateVersion, layoutRevision } = state
   if (template) {
     return (
@@ -75,9 +66,6 @@ export default function ChartStudyPicker({
         run={run}
         cancel={() => setTemplate(undefined)}
         complete={() => {
-          if (template.legacyStudies) {
-            savePrefs({ savedStudies: null })
-          }
           if (template.action === 'template-apply') {
             close()
           } else {
@@ -335,18 +323,6 @@ export default function ChartStudyPicker({
           className="flex flex-wrap items-center justify-end gap-2 border-t p-2"
           onKeyDown={(e) => e.stopPropagation()}
         >
-          {legacy && (
-            <Button
-              size="toolbar"
-              variant="ghost"
-              onClick={() =>
-                setTemplate({ action: 'template-save', legacyStudies: legacy, layoutRevision })
-              }
-            >
-              <Import />
-              {t('investment.study.importPreset', 'Import saved preset')}
-            </Button>
-          )}
           <Button
             size="toolbar"
             variant="outline"

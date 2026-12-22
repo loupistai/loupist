@@ -1,6 +1,6 @@
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { publishedLegacyChatPermissionMode } from '../../../../shared/agent-launch/permissions/agent-chat-permission-mode'
 import { getClaudeAgentViewService } from '../../../claude/agent-view/agent-view-service'
-import { isolatedDesktop } from '../../../startup/mac-local-build'
 import { getAppEnvironment } from '../../../../shared/app-lifecycle/app-environment'
 import { ORCA_CLOUD_TEAM_POLICY_FLAGS } from '../../../../shared/orca-profiles/orca-cloud-team-policy'
 import { SharingUnavailableOnHostError } from '../../../../shared/remote-runtime/host-status/sharing-unavailable-on-host'
@@ -212,7 +212,7 @@ export class RuntimeClientSettingsController {
       this.notifyReposChanged?.()
     }
     const reconcile = settingsUpdateHookReconcile(beforeSettings, settings, updates)
-    if (reconcile && !isolatedDesktop) {
+    if (reconcile && product.providerHomeIntegrationEnabled) {
       await this.reconcileManagedAgentHooks({ hermesOnly: reconcile === 'hermes' })
     }
     return projectRuntimeClientSettingsUpdateReply(this.get(), updates)
@@ -259,7 +259,8 @@ export class RuntimeClientSettingsController {
         }
       }
     })
-    if (!isolatedDesktop && (committed.reconcileHooks || committed.reconcileHermesHooks)) {
+    const changed = committed.reconcileHooks || committed.reconcileHermesHooks
+    if (product.providerHomeIntegrationEnabled && changed) {
       void this.reconcileManagedAgentHooks({ hermesOnly: !committed.reconcileHooks }).catch(
         (error) => console.error('[agent-hooks] Failed to reconcile managed hooks:', error)
       )
@@ -299,7 +300,7 @@ export class RuntimeClientSettingsController {
 
   /** `hermesOnly` leaves other agents alone; a full reconcile queued after it covers Hermes too. */
   private reconcileManagedAgentHooks({ hermesOnly = false } = {}): Promise<void> {
-    if (isolatedDesktop) {
+    if (!product.providerHomeIntegrationEnabled) {
       return Promise.resolve()
     }
     const generation = hermesOnly ? this.reconciliationGeneration : ++this.reconciliationGeneration

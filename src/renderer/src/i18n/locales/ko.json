@@ -723,7 +723,6 @@
     "watchCustomCurrencyPlaceholder": "예: KRW",
     "watchCustomExchangePlaceholder": "시장 코드",
     "data": {
-      "restoreCharts": "이 경로의 이전 차트 검토",
       "resetClock": "승인하면 장부의 관측 시각을 재설정합니다. 이력은 유지됩니다.",
       "superseded": "버전 {{revision}} 반영으로 만료되었습니다. 최신 장부를 기준으로 다시 제안하세요.",
       "review": "검토 대기 중",
@@ -1011,7 +1010,6 @@
       "noFavorites": "기본 지표에서 별표를 눌러 즐겨찾기에 추가하세요.",
       "noTemplates": "현재 차트의 지표를 템플릿으로 저장해 보세요.",
       "noResults": "검색 결과가 없습니다.",
-      "importPreset": "저장한 프리셋 가져오기",
       "saveTemplate": "템플릿 저장",
       "limit": "한 차트에 지표를 최대 24개까지 추가할 수 있습니다. 지표를 하나 삭제한 뒤 다시 시도하세요.",
       "integerRange": "{{label}} 항목에 {{min}}부터 {{max}}까지의 정수를 입력하세요.",
@@ -1050,7 +1048,6 @@
       "applyTemplate": "‘{{name}}’ 템플릿 적용",
       "duplicateName": "이미 사용 중인 템플릿 이름입니다.",
       "deleteHint": "이 워크스페이스에서 템플릿을 삭제합니다. 이미 적용한 차트는 바뀌지 않습니다.",
-      "importHint": "기존 프리셋에 이름을 붙여 이 워크스페이스의 템플릿으로 옮깁니다.",
       "applyHint": "현재 지표를 아래 지표로 교체합니다. 가격, 그리기, 인용은 그대로 유지됩니다.",
       "templateName": "템플릿 이름",
       "current": "현재 차트",

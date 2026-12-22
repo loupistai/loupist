@@ -57,8 +57,6 @@ export type AssetReply =
   | { action: 'matches'; grantId: string; matches: AssetMatch[]; lookup?: string }
   | { action: 'changed' | 'unavailable'; grantId: string }
 
-export type AssetDelivery = { requestId: string; deliveryId: string; reply: AssetReply }
-
 export type DesktopAssets = {
   chart: (request: ChartRequest) => Promise<ChartResult & { scopeKey: string }>
   replyChartPlacement: (requestId: string, result: OpenWorkspaceObjectResult) => void

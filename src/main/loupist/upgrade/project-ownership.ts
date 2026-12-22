@@ -20,7 +20,7 @@ import {
   type StoredProgram,
   type ProgramBinding
 } from '../program-view'
-import { attachCharts } from './project-charts'
+import { attachCharts, restoreCharts } from './project-charts'
 import type { Catalog } from './project-catalog'
 import { verifyInvestmentSource } from './investment'
 
@@ -37,7 +37,6 @@ function insert(db: Database, family: string, scope: string, value: unknown) {
   const body = Buffer.from(JSON.stringify(value))
   verify(body.length <= 32 * 1024 * 1024)
   db.prepare('INSERT INTO records VALUES(?,?,1,?)').run(family, scope, body)
-  db.prepare('INSERT INTO changes(family,scope,version) VALUES(?,?,1)').run(family, scope)
 }
 
 function attachWatch(db: Database, address: string, sources: string[]) {
@@ -137,9 +136,12 @@ function attach(
   profile: Generation,
   installation: string,
   catalog: Catalog,
-  lens: (scope: string) => string
+  lens: (scope: string) => string,
+  attached: boolean,
+  approve?: (path: string) => boolean
 ) {
   const projects = new Map<string, Map<string, string>>()
+  const paths = new Map<string, string>()
   const checkouts = new Map<string, Map<string, Checkout>>()
   for (const { owner, projectRoot, cwd, workspace, instance, directory, live } of catalog) {
     const address = projectAddress(installation, profile, projectRoot)
@@ -149,6 +151,7 @@ function attach(
     sources.set(scope, projectId)
     projects.set(address, sources)
     const checkout = workspaceAddress(address, cwd)
+    paths.set(checkout, cwd)
     const entries = checkouts.get(checkout) ?? new Map<string, Checkout>()
     const grant = key('workspace', scope, workspace, instance, directory)
     if (!entries.has(grant)) {
@@ -166,46 +169,60 @@ function attach(
     EXISTS(SELECT 1 FROM world_head h WHERE h.scope=a.scope AND h.viewer=a.viewer AND h.seq>0) AS content,
     (SELECT MAX(revision) FROM config c WHERE c.scope=a.scope) AS revision
     FROM scope_access a WHERE a.scope=? AND a.viewer=?`)
-  for (const [address, projectsByScope] of projects) {
-    const sources = [...projectsByScope.keys()]
-    attachWatch(db, address, sources)
-    const locations: Locations = {}
-    let empty: string | undefined
-    for (const [scope, projectId] of projectsByScope) {
-      const source = lensSource(installation, profile, projectId, scope)
-      const world = status?.get(source.scope, source.viewer)
-      if (world) {
-        empty ??= projectId
-        if (world.content || !world.enabled || world.epoch !== 1 || world.revision !== 1) {
-          locations.projectId ??= projectId
+  if (!attached) {
+    for (const [address, projectsByScope] of projects) {
+      const sources = [...projectsByScope.keys()]
+      attachWatch(db, address, sources)
+      const locations: Locations = {}
+      let empty: string | undefined
+      for (const [scope, projectId] of projectsByScope) {
+        const source = lensSource(installation, profile, projectId, scope)
+        const world = status?.get(source.scope, source.viewer)
+        if (world) {
+          empty ??= projectId
+          if (world.content || !world.enabled || world.epoch !== 1 || world.revision !== 1) {
+            locations.projectId ??= projectId
+          }
+        }
+        if (!locations.lens && hasLens(lens(scope))) {
+          locations.lens = scope
+        }
+        if (!locations.imports && record(db, 'world_imports', scope)) {
+          locations.imports = scope
         }
       }
-      if (!locations.lens && hasLens(lens(scope))) {
-        locations.lens = scope
+      locations.projectId ??= empty
+      if (locations.projectId || locations.lens || locations.imports) {
+        insert(db, 'project_data', address, projectLocations.parse(locations))
       }
-      if (!locations.imports && record(db, 'world_imports', scope)) {
-        locations.imports = scope
-      }
-    }
-    locations.projectId ??= empty
-    if (locations.projectId || locations.lens || locations.imports) {
-      insert(db, 'project_data', address, projectLocations.parse(locations))
     }
   }
   for (const [address, entries] of checkouts) {
     const sources = [...entries.values()]
-    for (const workspace of new Set(sources.map((source) => source.workspace))) {
-      const preferences = record(db, 'chat_knowledge', workspace)
-      if (preferences) {
-        const defaultEnabled = decodeRecord(preferences)?.defaultEnabled ?? false
-        insert(db, 'chat_knowledge', address, { defaultEnabled, sessions: {} })
-        break
+    if (!attached) {
+      for (const workspace of new Set(sources.map((source) => source.workspace))) {
+        const preferences = record(db, 'chat_knowledge', workspace)
+        if (preferences) {
+          const defaultEnabled = decodeRecord(preferences)?.defaultEnabled ?? false
+          insert(db, 'chat_knowledge', address, { defaultEnabled, sessions: {} })
+          break
+        }
+      }
+      attachPrograms(db, address, sources)
+      const locations = attachCharts(db, address, sources)
+      if (locations.chart) {
+        insert(db, 'project_data', address, projectLocations.parse(locations))
       }
     }
-    attachPrograms(db, address, sources)
-    const locations = attachCharts(db, address, sources)
-    if (locations.chart || locations.legacyChart) {
-      insert(db, 'project_data', address, projectLocations.parse(locations))
+    const stored = record(db, 'project_data', address)
+    const target = stored ? projectLocations.parse(JSON.parse(stored.toString())).chart : undefined
+    for (const source of new Set(sources.map((s) => s.legacy))) {
+      restoreCharts(
+        db,
+        target ?? key('local.chart', address),
+        source,
+        () => approve?.(paths.get(address)!) === true
+      )
     }
   }
 }
@@ -215,20 +232,24 @@ export function attachProjectData(
   profile: Generation,
   installation: string,
   catalog: Catalog,
-  lens: (scope: string) => string
+  lens: (scope: string) => string,
+  attached = false,
+  approve?: (path: string) => boolean
 ) {
   const db = new Database(join(dir, 'loupist.sqlite'), { fileMustExist: true })
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE')
     verifyInvestmentSource(db)
-    verify(!db.prepare("SELECT 1 FROM records WHERE family='project_data' LIMIT 1").get())
+    if (!attached) {
+      verify(!db.prepare("SELECT 1 FROM records WHERE family='project_data' LIMIT 1").get())
+    }
     const path = join(dir, 'loupist', 'knowledge-v1.sqlite')
-    if (entry(path)) {
+    if (!attached && entry(path)) {
       withLensKnowledge(path, (knowledge) =>
-        attach(db, knowledge, profile, installation, catalog, lens)
+        attach(db, knowledge, profile, installation, catalog, lens, attached, approve)
       )
     } else {
-      attach(db, undefined, profile, installation, catalog, lens)
+      attach(db, undefined, profile, installation, catalog, lens, attached, approve)
     }
     db.exec('COMMIT')
   } finally {

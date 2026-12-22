@@ -16,11 +16,9 @@ export function isScriptWrite({ action }: ScriptCommand) {
 
 export function linkedChartAccess(request: ChartRequest, direct: boolean) {
   const cmd = request.command
-  if (cmd.action === 'list') {
-    return !cmd.recoverLegacy
-  }
   if (
     [
+      'list',
       'read-selection',
       'study-list',
       'study-values',

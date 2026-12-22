@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../shared/loupist/domain-error'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import { structuredAgentSessionDomainFingerprint } from '../../shared/agent-session/lifecycle/operations/structured-agent-session-mutation'
@@ -27,7 +28,7 @@ export function key(domain: string, ...parts: unknown[]) {
 
 export function requireThat(check: unknown, reason: string): asserts check {
   if (!check) {
-    throw new Error(reason)
+    throw new LoupistDomainError(reason)
   }
 }
 
@@ -35,7 +36,6 @@ export const resultValues = lazyZodSchema(() =>
   z.record(z.string(), z.union([z.number(), z.string(), z.boolean()]))
 )
 export type TypedResult = z.infer<typeof resultValues>
-export const legacyResultType = 'aie.result'
 const frame = lazyZodSchema(() =>
   z.strictObject({
     type: z.literal('loupist.result'),
@@ -44,19 +44,17 @@ const frame = lazyZodSchema(() =>
     result: resultValues
   })
 )
-const legacyFrame = lazyZodSchema(() => frame.extend({ type: z.literal(legacyResultType) }))
 
 export function parseResult(
   schema: z.infer<typeof resultSchema>,
   runId: string,
-  output: string,
-  legacy = false
+  output: string
 ): TypedResult | undefined {
   if (Buffer.byteLength(output) > 16384) {
     return
   }
   try {
-    const parsed = (legacy ? legacyFrame : frame).safeParse(
+    const parsed = frame.safeParse(
       JSON.parse(output, (name, value: unknown) => {
         requireThat(name !== '__proto__', 'invalid_result')
         return value

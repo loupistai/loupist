@@ -11,21 +11,19 @@ export function isLensLookup(request: {
   action: string
   input?: Record<string, unknown>
 }): boolean {
-  return (
-    [
-      'status',
-      'suggestion.list',
-      'list',
-      'search',
-      'page.show',
-      'rules.get',
-      'backlinks',
-      'check.list',
-      'forecast.history',
-      'check.evaluate',
-      'compare'
-    ].includes(request.action) && !request.input?.userInstructed
-  )
+  return [
+    'status',
+    'suggestion.list',
+    'list',
+    'search',
+    'page.show',
+    'rules.get',
+    'backlinks',
+    'check.list',
+    'forecast.history',
+    'check.evaluate',
+    'compare'
+  ].includes(request.action)
 }
 
 export function isKnowledgeLookup(req: KnowledgeRequest | LensWorkspaceRequest): boolean {
@@ -45,9 +43,7 @@ export function isKnowledgeLookup(req: KnowledgeRequest | LensWorkspaceRequest):
 
 export function lensWriteAction({ action, input, id }: LensWorkspaceRequest['lens']) {
   if (action === 'page.create' || action === 'page.patch') {
-    return input?.userInstructed === true || input?.kind === 'method' || id?.startsWith('method/')
-      ? 'source-update'
-      : 'source-record'
+    return input?.kind === 'method' || id?.startsWith('method/') ? 'source-update' : 'source-record'
   }
   return [
     'import',

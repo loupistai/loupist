@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { diffLines } from 'diff'
 import { parse, stringify } from 'yaml'
 import { lensPage, type LensPage } from '../../../shared/loupist/lens-page'
@@ -7,11 +8,11 @@ export { omitUserSections, restoreUserSections } from '../../../shared/loupist/l
 export function parsePage(text: string) {
   const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
   if (!header) {
-    throw new Error('missing_lens_frontmatter')
+    throw new LoupistDomainError('missing_lens_frontmatter')
   }
   const data: unknown = parse(header[1], { maxAliasCount: 0 })
   if (typeof data !== 'object' || !data) {
-    throw new Error('invalid_lens_frontmatter')
+    throw new LoupistDomainError('invalid_lens_frontmatter')
   }
   return lensPage.parse({ ...data, body: text.slice(header[0].length) })
 }
@@ -31,11 +32,11 @@ export function patchSections(body: string, operations: SectionPatch[]): string 
     const heading = normalize(op.heading)
     const matches = sections.filter((s) => s.heading === heading)
     if (matches.length > 1 || (!matches.length && op.op !== 'append')) {
-      throw new Error('section_not_unique')
+      throw new LoupistDomainError('section_not_unique')
     }
     let text = op.markdown ?? ''
     if (op.op !== 'remove' && !text.trim()) {
-      throw new Error('missing_section_text')
+      throw new LoupistDomainError('missing_section_text')
     }
     const match = matches[0]
     if (!match) {

@@ -225,7 +225,7 @@ export const electronViteConfig: UserConfig = {
     },
     define: {
       LOUPIST_UPDATE_REHEARSAL: JSON.stringify(process.env.LOUPIST_UPDATE_REHEARSAL === '1'),
-      LOUPIST_DESKTOP_TARGET: JSON.stringify('standard'),
+      LOUPIST_MAC_LOCAL_BUILD: 'false',
       LOUPIST_RELEASE_TAG: JSON.stringify(releaseTag()),
       ORCA_BUILD_IDENTITY: ORCA_BUILD_IDENTITY_LITERAL,
       ORCA_POSTHOG_WRITE_KEY: ORCA_POSTHOG_WRITE_KEY_LITERAL,

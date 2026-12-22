@@ -10,7 +10,6 @@ crate-type = ["staticlib"]
 
 [dependencies]
 loupist-knowledge = { path = "../../crates/loupist-knowledge" }
-loupist-knowledge-boundary = { path = "../../crates/loupist-knowledge/boundary" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

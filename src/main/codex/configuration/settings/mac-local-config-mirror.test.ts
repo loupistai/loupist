@@ -7,7 +7,6 @@ import { syncSystemConfigIntoManagedCodexHome } from './codex-config-mirror'
 vi.mock(import('../../../startup/mac-local-build'), async (original) => ({
   ...(await original()),
   macLocalBuild: true,
-  isolatedDesktop: true,
   macLocalQa: false
 }))
 

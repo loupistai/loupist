@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -152,14 +153,14 @@ export function decode(tree: FileTree): LensLibrary {
           (p, i) => historyFile(p.id) !== path || (i > 0 && p.revision <= chain[i - 1].revision)
         )
       ) {
-        throw new Error('invalid_lens_history')
+        throw new LoupistDomainError('invalid_lens_history')
       }
       revisions.push(...chain)
     }
     if (path.startsWith('meta/suggestions/')) {
       const item = lensSuggestion.parse(JSON.parse(text))
       if (suggestionFile(item.id) !== path) {
-        throw new Error('invalid_lens_suggestion')
+        throw new LoupistDomainError('invalid_lens_suggestion')
       }
       suggestions.push(item)
     }
@@ -171,7 +172,7 @@ export function decode(tree: FileTree): LensLibrary {
     }
     const page = parsePage(text)
     if (`pages/${page.id}.md` !== path) {
-      throw new Error('invalid_lens_page_path')
+      throw new LoupistDomainError('invalid_lens_page_path')
     }
     const head = heads.get(page.id)
     page.restricted = isReservedLensId(page.id) || page.restricted || (head?.restricted ?? true)
@@ -215,7 +216,7 @@ function recordHeads(library: LensLibrary) {
       continue
     }
     if (previous && page.revision <= previous.revision) {
-      throw new Error('lens_revision_conflict')
+      throw new LoupistDomainError('lens_revision_conflict')
     }
     library.revisions.push(lensPage.parse(page))
   }
@@ -271,7 +272,7 @@ export function readLensSnapshot(root: string) {
     return decode(new Map())
   }
   if (readFile(join(root, '.transaction.json')) !== undefined) {
-    throw new Error('lens_file_changed')
+    throw new LoupistDomainError('lens_file_changed')
   }
   return decode(readTree(root))
 }

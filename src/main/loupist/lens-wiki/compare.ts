@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { requireThat } from '../contract'
 import { comparisonPeers } from '../../../shared/loupist/lens-wiki'
 import { comparisonInput, type LensRequest } from '../../../shared/loupist/lens-request'
@@ -68,7 +69,7 @@ export function comparePeers(
 ) {
   return dimensions.map((dimension) => {
     if (mode === 'exact' && dimension.periodSelector.mode !== 'exact') {
-      throw new Error('exact_period_required')
+      throw new LoupistDomainError('exact_period_required')
     }
     const selected: PortableDimension =
       mode === 'latest' ? { ...dimension, periodSelector: { mode: 'latest' } } : dimension

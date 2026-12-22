@@ -1,4 +1,5 @@
-import { isolatedDesktop, macLocalQa } from '../mac-local-build'
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
+import { macLocalQa } from '../mac-local-build'
 import { join } from 'node:path'
 import { getCanonicalUserDataPath } from '../../persistence/loading-store/user-data-path'
 import { installProviderAccountCatalogWarmup } from '../../providers/accounts/provider-account-catalog-warmup'
@@ -58,7 +59,7 @@ export async function initializeMainProcessAccountServices(
   let lastImportSetting = importSetting()
   store.onSettingsChanged(() => {
     const next = importSetting()
-    if (!isolatedDesktop && next !== lastImportSetting) {
+    if (product.providerHomeIntegrationEnabled && next !== lastImportSetting) {
       lastImportSetting = next
       services.codexRuntimeHome.importCodexHistoryInBackground({ settingChanged: true })
     }
@@ -68,7 +69,7 @@ export async function initializeMainProcessAccountServices(
   core.claudeAccounts = services.claudeAccounts
   core.orcaAccount = createDesktopOrcaAccountService(openExternal)
   const orcaAccount = core.orcaAccount
-  if (!isolatedDesktop) {
+  if (product.hostedServicesEnabled) {
     // A paired client may sign this host in too (D3); the desktop keeps its own window sign-in.
     installOrcaServerSignIn(async () => {
       const { OrcaServerSignIn } = await import('../../orca-profiles/orca-server-sign-in')
@@ -78,6 +79,8 @@ export async function initializeMainProcessAccountServices(
       const { GoogleConnect } = await import('../../google/google-connect')
       return new GoogleConnect({ openBrowser: openExternal })
     })
+  }
+  if (product.providerHomeIntegrationEnabled) {
     // Defer shared-home migration; compatibility launches re-arm non-destructive scans for new rollouts (#4444, #8612, #12480).
     core.codexSessionMigration.scheduleInitialRun()
     await store.migrateLegacyOpenCodeGoApiKey({

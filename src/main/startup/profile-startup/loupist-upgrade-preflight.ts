@@ -1,3 +1,4 @@
+import { upgradeConsent } from './upgrade-consent'
 import { mainProcessState } from '../main-process-state'
 import { handleMainProcessPreflightFailure } from '../main-process-preflight-failure'
 import { app, BrowserWindow, dialog } from 'electron'
@@ -160,6 +161,7 @@ async function execute(root: string, lock: OrcadInstanceLock, rollback: boolean,
       worker.on(
         'message',
         (message: {
+          chartPath?: string
           answer?: Int32Array
           profile?: string
           phase?: Phase
@@ -171,7 +173,7 @@ async function execute(root: string, lock: OrcadInstanceLock, rollback: boolean,
           if (message.answer) {
             const answer = message.answer
             const respond = (allow: boolean) => {
-              if (!allow) {
+              if (!allow && !message.chartPath) {
                 Atomics.store(cancelled, 0, 1)
               }
               Atomics.store(answer, 0, allow ? 1 : -1)
@@ -181,28 +183,10 @@ async function execute(root: string, lock: OrcadInstanceLock, rollback: boolean,
               respond(false)
               return
             }
-            void dialog
-              .showMessageBox({
-                type: 'warning',
-                message: translateMain(
-                  'profileState.upgrade.share',
-                  'Allow all workspaces in this profile to see its portfolios?'
-                ),
-                detail: `${message.profile}\n\n${translateMain(
-                  'profileState.upgrade.portfolios',
-                  'Loupist will combine older portfolios and proposals in this profile. Quit to leave them private and pause the upgrade.'
-                )}`,
-                buttons: [
-                  translateMain('profileState.upgrade.quit', 'Quit'),
-                  translateMain('profileState.upgrade.allow', 'Allow and continue')
-                ],
-                defaultId: 0,
-                cancelId: 0
-              })
-              .then(
-                ({ response }) => respond(response === 1),
-                () => respond(false)
-              )
+            void dialog.showMessageBox(upgradeConsent(message.profile, message.chartPath)).then(
+              ({ response }) => respond(response === 1),
+              () => respond(false)
+            )
           } else if (message.phase) {
             latest = [message.phase, message.completed, message.total]
             view?.update(...latest)

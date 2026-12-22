@@ -1,3 +1,4 @@
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { initializeProgramLogin, assertProgramLoginOwner } from '../loupist/program-login'
 import { isProgramBackground } from '../loupist/program-mode'
 import { app, session } from 'electron'
@@ -44,7 +45,7 @@ import {
 import { initializeBrowserExtensionSupportIfEnabled } from '../browser/extensions/browser-extension-support'
 import { logStartupMilestone } from './diagnostics/startup-diagnostics'
 import { writeHttp1CompatibilityMarker } from './network-compatibility/http1-compatibility-marker'
-import { isolatedDesktop, macLocalQa } from './mac-local-build'
+import { macLocalQa } from './mac-local-build'
 import { mainProcessState as state } from './main-process-state'
 import { createStoreNativeSettingsProjection } from '../core-desktop/native-settings-projection'
 import { followNativeSettingChanges } from './native-setting-subscriptions'
@@ -113,7 +114,7 @@ export async function initializeReadyFoundation(): Promise<void> {
     })
   }
   // Managed WSL launchers live outside the bundle; reconcile launcher/bridge compatibility after app updates.
-  if (!isolatedDesktop && process.platform === 'win32' && app.isPackaged) {
+  if (product.providerHomeIntegrationEnabled && process.platform === 'win32' && app.isPackaged) {
     state.managedWslCliReconciliationStatus = 'pending'
     state.managedWslCliReconciliationReady =
       import('../cli/wsl/wsl-cli-registration-reconciliation')

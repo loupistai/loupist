@@ -41,14 +41,7 @@ export function author(
   direct: boolean,
   head?: LensPage
 ) {
-  const {
-    citations = [],
-    summary = '',
-    userInstructed: _legacy,
-    sections,
-    addIdentity,
-    ...fields
-  } = request.input ?? {}
+  const { citations = [], summary = '', sections, addIdentity, ...fields } = request.input ?? {}
   const creating = request.action === 'page.create'
   const expected = creating ? 0 : request.expectedRevision
   const base = creating

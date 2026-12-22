@@ -1,8 +1,6 @@
 import { useId, useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import type { ChartCoverage, ChartState, ChartTemplate } from '../../../../shared/chart'
-import type { Study } from '../../../../shared/rpc-contract/chart-params'
-import { normalizeStudies } from '../../../../shared/chart-compute'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
@@ -26,7 +24,6 @@ import {
 export type TemplateEdit = {
   layoutRevision: number
   templateVersion?: number
-  legacyStudies?: Study[]
 } & (
   | { action: 'template-save' }
   | { action: 'template-apply' | 'template-delete'; item: ChartTemplate }
@@ -52,22 +49,16 @@ export function ChartTemplateDialog({
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const { action, layoutRevision, templateVersion, legacyStudies } = edit
+  const { action, layoutRevision, templateVersion } = edit
   const save = action === 'template-save'
   const remove = action === 'template-delete'
   const name = save ? value.trim() : edit.item.name
   const duplicate = save && state.templates?.some((s) => s.name === name)
   const stale =
     state.layoutRevision !== layoutRevision || (!save && state.templateVersion !== templateVersion)
-  const studies = save
-    ? legacyStudies
-      ? normalizeStudies(legacyStudies)
-      : state.studies
-    : edit.item.studies
+  const studies = save ? state.studies : edit.item.studies
   const title = save
-    ? legacyStudies
-      ? t('investment.study.importPreset', 'Import saved preset')
-      : t('investment.study.saveTemplate', 'Save template')
+    ? t('investment.study.saveTemplate', 'Save template')
     : remove
       ? t('investment.study.deleteTemplate', 'Delete template “{{name}}”', { name })
       : t('investment.study.applyTemplate', 'Apply template “{{name}}”', { name })
@@ -96,15 +87,10 @@ export function ChartTemplateDialog({
                   'This removes the template from this workspace. Charts already using it stay unchanged.'
                 )
               : save
-                ? legacyStudies
-                  ? t(
-                      'investment.study.importHint',
-                      'Move the old preset into this workspace as a named template.'
-                    )
-                  : t(
-                      'investment.chart.saveLayoutHint',
-                      'Save the indicators, pane layout, chart type and price scale for charts in this workspace.'
-                    )
+                ? t(
+                    'investment.chart.saveLayoutHint',
+                    'Save the indicators, pane layout, chart type and price scale for charts in this workspace.'
+                  )
                 : edit.item.layout
                   ? t(
                       'investment.chart.applyLayoutHint',
@@ -127,7 +113,7 @@ export function ChartTemplateDialog({
             setError('')
             run(
               save
-                ? { action, name, layoutRevision, legacyStudies }
+                ? { action, name, layoutRevision }
                 : { action, name, layoutRevision, templateVersion },
               complete,
               (message) => {

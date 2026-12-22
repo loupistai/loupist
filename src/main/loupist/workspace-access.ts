@@ -1,25 +1,18 @@
-import { workspaceSessionCheck } from './workspace-session-check'
+import { resolveLocalOwnerCaller } from '../runtime/rpc/callers/local-owner-caller'
+import { savedSourceBinding } from './bot-source'
 import type { LensHost } from './lens-wiki/service'
 import { randomUUID } from 'node:crypto'
 import { key, requireThat } from './contract'
 import { projectData } from './project-data'
 import { watchlistScope } from './investment-storage'
 import { resolveWatchOwner } from './watchlist-owner'
-import {
-  investmentCaller,
-  marketReader,
-  type MarketReader,
-  type RoomAction
-} from './bot-market-read'
+import { marketReader, type MarketReader, type RoomAction } from './bot-market-read'
 import { workspaceKnowledgeClient, type WorldContext } from './desktop-knowledge-graph'
 import { configurationLifetime } from './world/publisher'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
 import type { mainProcessState } from '../startup/main-process-state'
 import type { RpcContext } from '../runtime/rpc/core'
-import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
-import { hasActiveSessionCallerCredential } from '../runtime/agent-session/environment/session-caller-tokens'
-import { agentSessionOwnerObservationIsLive } from '../../shared/agent-session/lifecycle/leases/agent-session-lease-adjudication'
 
 type ResolvedAccess = Awaited<ReturnType<typeof workspaceAccess>>
 export type Access = Omit<ResolvedAccess, 'direct' | 'coordinator'> &
@@ -116,46 +109,19 @@ export async function workspaceAccess(
   const { runtime, binding, ...base } = await resolveWorkspaceBinding(state, selector, attached)
   const { workspace } = base
   requireThat(!ctx || ctx.runtime === runtime, 'denied')
-  const caller = ctx && investmentCaller(ctx)
-  const session = caller?.sessionId
-  const verifiedLaunch = caller?.verifiedLaunch
-  const authorized =
-    caller && (await workspaceSessionCheck(runtime, workspace, caller.sessionId, caller))
-  const record = session
-    ? getStructuredAgentSessionHost()?.deps.store.getConversation(session)
-    : undefined
-  const current = () => {
-    if (!attached() || !binding.current() || ctx?.signal?.aborted) {
-      return false
-    }
-    if (!session) {
-      return true
-    }
-    const row = getStructuredAgentSessionHost()?.deps.store.getConversation(session)
-    return !!(
-      record &&
-      verifiedLaunch &&
-      row &&
-      row.createdAt === record.createdAt &&
-      row.currentFence === record.currentFence &&
-      row.currentFence === verifiedLaunch.fence &&
-      agentSessionOwnerObservationIsLive(row.ownerObservation) &&
-      row.ownerObservation.ownerProcess?.spawnToken === verifiedLaunch.spawnToken &&
-      hasActiveSessionCallerCredential(session, verifiedLaunch.spawnToken) &&
-      caller?.workspaceId === workspace &&
-      row.location.workspaceId === workspace &&
-      authorized?.(admitted?.())
-    )
-  }
+  const owner =
+    ctx && (await resolveLocalOwnerCaller(ctx, savedSourceBinding, { workspace, admitted }))
+  requireThat(!owner || owner.kind === 'workspace', 'denied')
+  const current = () =>
+    attached() && binding.current() && !ctx?.signal?.aborted && (!owner || owner.current())
   requireThat(current(), 'denied')
-  const sessionAuthenticated = () => Boolean(session && current() && verifiedLaunch)
   return {
     ...base,
     current,
-    sessionAuthenticated,
-    direct: authorized?.direct ?? (!!ctx && !caller && ctx.caller?.kind === 'local-cli'),
-    coordinator: authorized?.coordinator,
-    session
+    sessionAuthenticated: () => !!owner && current(),
+    direct: owner?.direct ?? !!ctx,
+    coordinator: owner?.coordinator,
+    session: owner?.session
   }
 }
 

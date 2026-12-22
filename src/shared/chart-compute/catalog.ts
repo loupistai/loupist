@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../loupist/domain-error'
 import { levelCatalog } from './level-catalog'
 import { extendedCatalog } from './extended-catalog'
 import type { IndicatorSpec, PlotDef, StudyInstance } from './model'
@@ -278,7 +279,7 @@ export function studySpec(type: string): IndicatorSpec {
   const key = type.toUpperCase()
   const spec = catalog.find((s) => s.type === key || s.aliases?.includes(key))
   if (!spec) {
-    throw new Error('Invalid study: unknown type')
+    throw new LoupistDomainError('Invalid study: unknown type')
   }
   return spec
 }

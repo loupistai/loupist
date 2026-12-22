@@ -39,7 +39,6 @@ export type SidebarTreePrefs = {
 
 export type ChartPresetPrefs = {
   favorites: string[]
-  savedStudies: string[] | null
 }
 
 export const WATCHLIST_PREFS_KEY = 'loupist:prefs:watchlist:v1'
@@ -71,8 +70,7 @@ export const DEFAULT_SIDEBAR_TREE_PREFS: SidebarTreePrefs = {
 }
 
 export const DEFAULT_CHART_PRESET_PREFS: ChartPresetPrefs = {
-  favorites: [],
-  savedStudies: null
+  favorites: []
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

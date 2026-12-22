@@ -152,11 +152,6 @@ export function readScripts(db: Database, scope: string) {
         version,
         body
       )
-      db.prepare('INSERT INTO changes(family,scope,version) VALUES (?,?,?)').run(
-        family,
-        scope,
-        version
-      )
       return script
     }
   }

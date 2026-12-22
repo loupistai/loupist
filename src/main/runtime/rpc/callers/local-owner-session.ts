@@ -1,30 +1,34 @@
-import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
-import { dispatchCompletionEpoch } from '../runtime/orchestration/db/dispatch-context/dispatch-completion-epoch'
-import { savedSourceBinding } from './bot-source'
-import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
-import { readBotTurn } from '../runtime/rpc/methods/orchestration/messaging/bot-turn-read'
-import type { BotActingTurn } from '../bots/bot-request-asker'
-import type { DispatchContextRow } from '../runtime/orchestration/db/orchestration-records'
-import { LOCAL_EXECUTION_HOST_ID } from '../../shared/execution-host/execution-host'
-import { actsForOwner } from '../../shared/bots/bot-acts-for'
-import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
-import type { OrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
-import { privateAudience, ownerPost, directOwner } from './private-audience'
-import { runtimeBotGroups } from '../bots/bot-group-runtime'
-import { botOfSession } from '../bots/bot-session-tabs'
-import { privateBot } from '../../shared/loupist/private-bot'
-import type { OrcaRuntimeService } from '../runtime/orca-runtime'
-import { isPeerCoordinatorAddress } from '../runtime/orchestration/addressing/orchestration-caller-identity'
-import { resolveOrcaSessionParty } from '../runtime/orchestration/addressing/orchestration-party'
-import { currentRunCoordinatorOrcaSessionId } from '../runtime/orchestration/db/runs/run-coordinator-orca-session'
-import { runStarter } from '../bots/team-share/chat-tab-person'
-import { chatPaneKey } from '../../shared/agent-session/view/structured-agent-session-projection'
+import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
+import { dispatchCompletionEpoch } from '../../orchestration/db/dispatch-context/dispatch-completion-epoch'
+import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import { readBotTurn } from '../methods/orchestration/messaging/bot-turn-read'
+import type { BotActingTurn } from '../../../bots/bot-request-asker'
+import type { DispatchContextRow } from '../../orchestration/db/orchestration-records'
+import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
+import { actsForOwner } from '../../../../shared/bots/bot-acts-for'
+import { isBotGroupMemberSession } from '../../../../shared/bots/bot-group'
+import type { OrcaSessionId } from '../../../../shared/agent-session/identity/orca-session-address'
+import { privateAudience, ownerPost, directOwner, localRecipient } from './local-owner-audience'
+import type { Bot } from '../../../../shared/bot-types'
+import { runtimeBotGroups } from '../../../bots/bot-group-runtime'
+import { botOfSession } from '../../../bots/bot-session-tabs'
+import { privateBot } from '../../../../shared/loupist/private-bot'
+import type { OrcaRuntimeService } from '../../orca-runtime'
+import { isPeerCoordinatorAddress } from '../../orchestration/addressing/orchestration-caller-identity'
+import { resolveOrcaSessionParty } from '../../orchestration/addressing/orchestration-party'
+import { currentRunCoordinatorOrcaSessionId } from '../../orchestration/db/runs/run-coordinator-orca-session'
+import { runStarter } from '../../../bots/team-share/chat-tab-person'
 import {
   isRecordedStructuredWorkerSession,
   resolveStructuredWorkerAuthority,
   resolveStructuredWorkerIdentity,
   holdStructuredWorker
-} from '../runtime/orchestration/terminal-authority/structured-sessions/structured-worker-authority'
+} from '../../orchestration/terminal-authority/structured-sessions/structured-worker-authority'
+
+export type ResolveSource = (
+  runtime: OrcaRuntimeService,
+  bot: Bot
+) => Promise<{ current: () => boolean; owner: { id: string } } | undefined>
 
 function actsOnlyForOwner(stamp: string | null) {
   if (stamp === null) {
@@ -60,6 +64,7 @@ export async function workspaceSessionCheck(
   runtime: OrcaRuntimeService,
   workspace: string,
   session: OrcaSessionId,
+  resolveSource: ResolveSource,
   party = resolveOrcaSessionParty(session, runtime.getOrchestrationDb())
 ) {
   const db = runtime.getOrchestrationDb()
@@ -92,16 +97,15 @@ export async function workspaceSessionCheck(
     initial &&
     source.workspace === workspace &&
     (dispatchCompletionEpoch(started) ?? -1) >= source.selectedAt
-      ? await savedSourceBinding(runtime, principal).catch(() => undefined)
+      ? await resolveSource(runtime, principal).catch(() => undefined)
       : undefined
   const liveAtStart = liveOwner()
   const current = (admitted = false) => {
     if (
       runtime.getOrchestrationDb() !== db ||
       runtime.chatTabPersonOf(session) !== 'owner' ||
-      runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(session)) ||
-      (!admitted && liveAtStart && !liveOwner()) ||
-      runtime.teammateChatTabSessionIds().has(session)
+      !localRecipient(runtime, session) ||
+      (!admitted && liveAtStart && !liveOwner())
     ) {
       return false
     }
@@ -134,7 +138,6 @@ export async function workspaceSessionCheck(
         !host.isSessionTabVisible(session) ||
         row?.location.executionHostId !== LOCAL_EXECUTION_HOST_ID ||
         row.location.workspaceId !== workspace ||
-        runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(session)) ||
         !freshOwnerFollowup(
           dispatch,
           interactive.turn,
@@ -197,10 +200,7 @@ export async function workspaceSessionCheck(
     if (source && (!binding || !binding.current())) {
       return false
     }
-    return (
-      !runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(recipient)) &&
-      (!bot || privateBot(bot))
-    )
+    return localRecipient(runtime, recipient) && (!bot || privateBot(bot))
   }
   return Object.assign(current, {
     direct: liveAtStart,

@@ -1,15 +1,10 @@
-use loupist_knowledge::{Actor, Apply, Context, Document, Owner, Scope, Store};
-use loupist_knowledge_boundary::{Access, Boundary, Failure, Host, Reply, Request, Review, Stage};
+use loupist_knowledge::{Actor, Context, Failure, Owner, Scope, Store};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::sync::atomic::AtomicI32;
 
 mod author;
 mod compatibility;
-mod records;
-mod world;
-
 #[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Principal {
@@ -68,54 +63,6 @@ impl Identity {
     }
 }
 
-enum Permit<'a> {
-    Stage(&'a Document),
-    Call,
-    Preview,
-    Confirm(&'a Apply),
-}
-
-struct Authorized<'a> {
-    identity: &'a Identity,
-    permit: Permit<'a>,
-}
-
-impl Host for Authorized<'_> {
-    fn authorize(&self, access: Access<'_>) -> Option<Context> {
-        let i = self.identity;
-        let p = &i.principal;
-        if p.workspace_id.is_empty() || i.epoch.is_empty() {
-            return None;
-        }
-        match (&self.permit, access) {
-            (Permit::Stage(_), Access::Call(Request::Stage(_)))
-            | (Permit::Call, Access::Call(Request::Draft { .. })) => (),
-            (
-                Permit::Call,
-                Access::Call(Request::Apply(_) | Request::Receipt { .. } | Request::Inspect { .. }),
-            )
-            | (Permit::Preview, Access::Call(Request::Preview { .. }))
-                if i.actor == Role::User => {}
-            (Permit::Confirm(a), Access::Confirm(b))
-                if i.actor == Role::User
-                    && a.version == b.version
-                    && a.request_id == b.request_id
-                    && a.draft_id == b.draft_id
-                    && a.base == b.base
-                    && a.preview_hash == b.preview_hash => {}
-            _ => return None,
-        }
-        Some(i.context())
-    }
-
-    fn resolve(&self, _: &Context, _: &Stage) -> Option<Document> {
-        match self.permit {
-            Permit::Stage(doc) => Some(doc.clone()),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Message {
@@ -131,7 +78,7 @@ enum Command {
         path: String,
     },
     Adopt {
-        identity: Identity,
+        identity: Box<Identity>,
         destination: String,
         view: String,
         source: String,
@@ -140,36 +87,7 @@ enum Command {
     Open {
         path: String,
     },
-    Stage {
-        identity: Identity,
-        request: String,
-        document: Document,
-    },
-    Call {
-        identity: Identity,
-        request: String,
-    },
-    Preview {
-        identity: Identity,
-        request: String,
-        slot: String,
-    },
-    Confirm {
-        identity: Identity,
-        approved: Apply,
-        slot: String,
-    },
-    Release {
-        slot: String,
-    },
-    Records {
-        identity: Identity,
-        request: Box<records::Request>,
-    },
     Author(Box<author::Request>),
-    WorldPage(Box<world::Page>),
-    World(Box<world::Request>),
-    Count {},
     Close {},
 }
 
@@ -178,8 +96,6 @@ pub struct Session {
     ledger: Option<std::path::PathBuf>,
     maintenance: bool,
     store: Store,
-    pages: Option<world::Page>,
-    reviews: HashMap<String, (Identity, Box<Review>)>,
 }
 
 fn encode(value: impl serde::Serialize) -> Result<Value, Failure> {
@@ -193,11 +109,7 @@ pub fn dispatch(
 ) -> Result<Value, Failure> {
     use Command::*;
     let Message { session, command } = msg;
-    if matches!(
-        command,
-        Author(_) | World(_) | WorldPage(_) | Records { .. } | Adopt { .. }
-    ) != revoked.is_some()
-    {
+    if matches!(command, Author(_) | Adopt { .. }) != revoked.is_some() {
         return Err(Failure::Denied);
     }
     if let Capabilities {} = command {
@@ -219,8 +131,6 @@ pub fn dispatch(
             } else {
                 Store::open(path)?
             },
-            pages: None,
-            reviews: HashMap::new(),
         });
         return Ok(json!(1));
     }
@@ -239,7 +149,7 @@ pub fn dispatch(
     if matches!(command, Adopt { .. }) != active.maintenance {
         return Err(Failure::Denied);
     }
-    let Session { store, reviews, .. } = active;
+    let Session { store, .. } = active;
     match command {
         Open { .. } | Close {} | Capabilities {} | Upgrade { .. } => Err(Failure::Unavailable),
         Adopt {
@@ -265,70 +175,6 @@ pub fn dispatch(
                 live,
             )?)
         }
-        Stage {
-            identity,
-            request,
-            document,
-        } => {
-            let host = Authorized {
-                identity: &identity,
-                permit: Permit::Stage(&document),
-            };
-            encode(Boundary::new(store, &host).call_json(request.as_bytes())?)
-        }
-        Call { identity, request } => {
-            let host = Authorized {
-                identity: &identity,
-                permit: Permit::Call,
-            };
-            encode(Boundary::new(store, &host).call_json(request.as_bytes())?)
-        }
-        Preview {
-            identity,
-            request,
-            slot,
-        } => {
-            if slot.len() != 36 || reviews.len() >= 8 || reviews.contains_key(&slot) {
-                return Err(Failure::Unavailable);
-            }
-            let host = Authorized {
-                identity: &identity,
-                permit: Permit::Preview,
-            };
-            let Reply::Preview(review) =
-                Boundary::new(store, &host).call_json(request.as_bytes())?
-            else {
-                return Err(Failure::Unavailable);
-            };
-            let display = encode(&review)?;
-            reviews.insert(slot, (identity, review));
-            Ok(display)
-        }
-        Confirm {
-            identity,
-            approved,
-            slot,
-        } => {
-            let (issued, review) = reviews.remove(&slot).ok_or(Failure::Denied)?;
-            if identity != issued {
-                return Err(Failure::Denied);
-            }
-            let host = Authorized {
-                identity: &identity,
-                permit: Permit::Confirm(&approved),
-            };
-            encode(Boundary::new(store, &host).confirm(&review, &approved.request_id)?)
-        }
-        Release { slot } => {
-            reviews.remove(&slot);
-            Ok(Value::Null)
-        }
-        Records { identity, request } => {
-            request.run(store, identity, revoked.ok_or(Failure::Denied)?)
-        }
         Author(request) => request.run(store, revoked.ok_or(Failure::Denied)?),
-        WorldPage(page) => page.push(&mut active.pages, store, revoked.ok_or(Failure::Denied)?),
-        World(request) => request.run(store, revoked.ok_or(Failure::Denied)?),
-        Count {} => Ok(json!(reviews.len())),
     }
 }

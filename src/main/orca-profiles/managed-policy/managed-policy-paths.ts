@@ -1,7 +1,6 @@
 import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import { posix } from 'node:path'
 import type { OrcaManagedPolicyLoadState } from '../../../shared/orca-profiles/orca-managed-policy'
-import { isolatedDesktop } from '../../startup/mac-local-build'
 import {
   WINDOWS_REG_DWORD,
   WINDOWS_REG_EXPAND_SZ,
@@ -28,7 +27,7 @@ export function getMacOsManagedPreferencesPaths(username: string | undefined): s
 
 export function missingMacOsManagedPolicy(paths: readonly string[]): OrcaManagedPolicyLoadState {
   // A missing machine policy cannot establish that an unresolved account is unmanaged.
-  if (isolatedDesktop && (!paths[1] || paths[0] === paths[1])) {
+  if (product.strictLocalProfiles && (!paths[1] || paths[0] === paths[1])) {
     return {
       status: 'invalid',
       source: 'macos-mdm',

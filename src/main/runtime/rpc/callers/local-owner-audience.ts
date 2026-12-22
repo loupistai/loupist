@@ -1,18 +1,18 @@
-import type { SendBotRequestArgs } from '../runtime/rpc/methods/orchestration/messaging/bot-request-send-args'
-import type { Bot } from '../../shared/bot-types'
-import { parseOrcaSessionAddress } from '../../shared/agent-session/identity/orca-session-address'
-import { isBotGroupMemberSession, type BotGroup } from '../../shared/bots/bot-group'
-import { isBotGroupPersonPost } from '../../shared/bots/bot-group-turn-takeovers'
-import { privateBot } from '../../shared/loupist/private-bot'
-import { chatPaneKey } from '../../shared/agent-session/view/structured-agent-session-projection'
-import { LOCAL_EXECUTION_HOST_ID } from '../../shared/execution-host/execution-host'
-import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
-import { runtimeBotGroups } from '../bots/bot-group-runtime'
-import { groupOperationTurn, isGroupTurnStopped } from '../bots/bot-group-stopped-turn'
-import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
-import type { OrcaRuntimeService } from '../runtime/orca-runtime'
-import type { BotActingTurn } from '../bots/bot-request-asker'
-import { botRequestRecord } from '../runtime/rpc/methods/orchestration/messaging/bot-request-record'
+import type { SendBotRequestArgs } from '../methods/orchestration/messaging/bot-request-send-args'
+import type { Bot } from '../../../../shared/bot-types'
+import { parseOrcaSessionAddress } from '../../../../shared/agent-session/identity/orca-session-address'
+import { isBotGroupMemberSession, type BotGroup } from '../../../../shared/bots/bot-group'
+import { isBotGroupPersonPost } from '../../../../shared/bots/bot-group-turn-takeovers'
+import { privateBot } from '../../../../shared/loupist/private-bot'
+import { chatPaneKey } from '../../../../shared/agent-session/view/structured-agent-session-projection'
+import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
+import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
+import { runtimeBotGroups } from '../../../bots/bot-group-runtime'
+import { groupOperationTurn, isGroupTurnStopped } from '../../../bots/bot-group-stopped-turn'
+import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import type { OrcaRuntimeService } from '../../orca-runtime'
+import type { BotActingTurn } from '../../../bots/bot-request-asker'
+import { botRequestRecord } from '../methods/orchestration/messaging/bot-request-record'
 
 export function privateRoster(
   group: Pick<BotGroup, 'members' | 'remoteMembers'>,
@@ -28,12 +28,16 @@ export function privateRoster(
   )
 }
 
+export function localRecipient(runtime: OrcaRuntimeService, session: string) {
+  return (
+    !runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(session)) &&
+    !runtime.teammateChatTabSessionIds().has(session)
+  )
+}
+
 export function privateAudience(runtime: OrcaRuntimeService, bot: Bot, session: string) {
   const bots = runtime.bots.list()
   const live = bots.find((b) => b.id === bot.id)
-  const local = (id: string) =>
-    !runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(id)) &&
-    !runtime.teammateChatTabSessionIds().has(id)
   const row = getStructuredAgentSessionHost()?.deps.store.getConversation(session)
   if (
     !runtime.bots.enabled() ||
@@ -48,7 +52,7 @@ export function privateAudience(runtime: OrcaRuntimeService, bot: Bot, session: 
     live.investmentSource?.selectedAt !== bot.investmentSource?.selectedAt ||
     row?.location.workspaceId !== folderWorkspaceKey(bot.folderWorkspaceId) ||
     row.location.executionHostId !== LOCAL_EXECUTION_HOST_ID ||
-    !local(session) ||
+    !localRecipient(runtime, session) ||
     runtime.chatTabPersonOf(session) !== 'owner'
   ) {
     return false
@@ -62,7 +66,8 @@ export function privateAudience(runtime: OrcaRuntimeService, bot: Bot, session: 
     return false
   }
   return [seat.group, store.get(seat.group.id)].every(
-    (room) => privateRoster(room, bots) && room.members.every((m) => local(m.sessionId))
+    (room) =>
+      privateRoster(room, bots) && room.members.every((m) => localRecipient(runtime, m.sessionId))
   )
 }
 

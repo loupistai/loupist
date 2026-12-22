@@ -164,7 +164,7 @@ it('preserves exact readings offline, redacts private dependencies and late bind
     run(
       {
         action: 'rules.toggle',
-        input: { expectedRevision: 1, enabled: false, userInstructed: true }
+        input: { expectedRevision: 1, enabled: false }
       },
       undefined,
       'agent'

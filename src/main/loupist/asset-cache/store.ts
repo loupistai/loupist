@@ -13,11 +13,12 @@ export type Stored = Observation & { revision: number }
 
 export type Update = { query: string; observation: Observation; expected?: number }
 export type Operation =
-  | (CacheKey & { op: 'read' })
+  | { op: 'readBatch'; scope: string; queries: string[] }
   | (CacheKey & { op: 'history'; before: number })
   | { op: 'append'; scope: string; updates: Update[] }
 export type Request = { id: number; cancelled?: Int32Array } & (Operation | { op: 'close' })
-export type Reply = { id: number; rows?: Stored[]; evicted?: number }
+export type CacheRead = { rows: Stored[]; evicted?: number }
+export type Reply = { id: number; rows?: Stored[]; batch?: CacheRead[] }
 
 export class AssetStore {
   private readonly queue: WorkerThreadRequestQueue<Request, Reply>
@@ -57,7 +58,7 @@ export class AssetStore {
       if (!reply.rows) {
         throw new Error('Asset cache unavailable')
       }
-      return { rows: reply.rows, evicted: reply.evicted }
+      return { rows: reply.rows, batch: reply.batch }
     } finally {
       signal.removeEventListener('abort', cancel)
     }

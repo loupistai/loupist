@@ -218,21 +218,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "loupist-knowledge-boundary"
-version = "0.1.0"
-dependencies = [
- "loupist-knowledge",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "loupist-knowledge-node"
 version = "0.1.0"
 dependencies = [
  "loupist-knowledge",
- "loupist-knowledge-boundary",
  "rusqlite",
  "serde",
  "serde_json",

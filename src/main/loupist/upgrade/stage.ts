@@ -163,7 +163,8 @@ export async function prepare(
   plan: Plan,
   images: Image[],
   addon?: Addon,
-  approvePortfolios?: (profile: string) => boolean
+  approvePortfolios?: (profile: string) => boolean,
+  approveCharts?: (profile: string, path: string) => boolean
 ) {
   for (const dir of [scratch, stage]) {
     if (entry(dir, true)) {
@@ -211,7 +212,15 @@ export async function prepare(
   let rebuilt = 0
   const deletions = new Set<string>()
   for (const profile of plan.profiles) {
-    rebuilt += await deriveProfile(work, root, profile, deletions)
+    const owner = index.profiles.find((p) => p.id === profile.id)
+    verify(owner)
+    rebuilt += await deriveProfile(
+      work,
+      root,
+      profile,
+      deletions,
+      (path) => approveCharts?.(owner.name, path) === true
+    )
   }
   const files = new Set(plan.keys)
   work.collect(files)

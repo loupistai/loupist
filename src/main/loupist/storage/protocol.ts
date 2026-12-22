@@ -1,3 +1,4 @@
+import type { SerializedDomainError } from '../../../shared/loupist/domain-error'
 import type { LensWork } from '../lens-wiki/worker'
 import type { PortfolioRequest } from '../../../shared/rpc-contract/loupist-params'
 import type {
@@ -50,7 +51,6 @@ export type Operation =
   | {
       op: 'chart'
       scope: string
-      legacyScope?: string
       request: ChartRequest
       author: 'user' | 'agent'
     }
@@ -66,7 +66,7 @@ export type Reply = {
   lens?: unknown
   id: number
   verdict?: Int32Array
-  error?: string
+  error?: SerializedDomainError
   row?: Version
   chart?: ChartReply
   workspaces?: { workspace: string; scope: string }[]

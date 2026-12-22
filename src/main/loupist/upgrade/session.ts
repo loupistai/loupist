@@ -51,6 +51,7 @@ export type MaintenanceOptions = {
   addon?: Addon
   rollback?: boolean
   cancelled?: () => boolean
+  approveCharts?: (profile: string, path: string) => boolean
   approvePortfolios?: (profile: string) => boolean
   progress?: (phase: Phase, completed: number, total: number) => void
   check?: () => void
@@ -215,7 +216,8 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
         plan,
         images,
         options.addon,
-        options.approvePortfolios
+        options.approvePortfolios,
+        options.approveCharts
       )
       for (const image of images) {
         const live = identify(root, image.key)

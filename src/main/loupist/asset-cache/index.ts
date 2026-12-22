@@ -146,6 +146,17 @@ export class AssetCache {
     check.verify()
   }
 
+  async lookupBatch(grant: AssetGrant, inputs: readonly NormalizedQuery[]) {
+    if (inputs.length > 256) {
+      throw new Error('Too many asset lookups')
+    }
+    const queries = inputs.map(normalizeAssetQuery)
+    const check = this.guard(grant, queries, 'local')
+    const results = await this.run(grant, queries, 'local', check)
+    check.verify()
+    return results
+  }
+
   async lookup(
     grant: AssetGrant,
     input: AssetQuery,
@@ -232,10 +243,18 @@ export class AssetCache {
   }
 
   private async resolve(batch: Batch, entries: [string, NormalizedQuery][], check: Check) {
+    const { batch: reads } = await this.store.request(
+      { op: 'readBatch', scope: batch.scope, queries: entries.map(([encoded]) => encoded) },
+      check.signal
+    )
+    if (!reads || reads.length !== entries.length) {
+      throw new Error('Asset cache unavailable')
+    }
+    check.verify()
     const items = await Promise.all(
-      entries.map(async ([encoded, query]): Promise<Item> => {
+      entries.map(async ([encoded, query], index): Promise<Item> => {
         const key = { scope: batch.scope, query: encoded }
-        const { rows, evicted } = await this.store.request({ ...key, op: 'read' }, check.signal)
+        const { rows, evicted } = reads[index]
         const local = await localLookup(query, rows, this.now(), evicted !== undefined)
         return { key, query, expected: evicted ?? rows[0]?.revision ?? 0, local }
       })

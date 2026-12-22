@@ -1,7 +1,7 @@
 mod bridge;
 
 use bridge::Session;
-use loupist_knowledge_boundary::Failure;
+use loupist_knowledge::Failure;
 use std::ffi::{c_char, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;

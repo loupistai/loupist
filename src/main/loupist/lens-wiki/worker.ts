@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
@@ -90,7 +91,7 @@ function runRequest(
     request.action === 'hasContent' ||
     request.action === 'hasEnabledChecks'
   ) {
-    throw new Error('invalid')
+    throw new LoupistDomainError('invalid')
   }
   const { action, input, id: requested, expectedRevision } = request
   const direct = work.direct === true && !work.passive
@@ -227,7 +228,7 @@ function runRequest(
     case 'world.export':
     case 'world.import':
     case 'world.imports':
-      throw new Error('invalid_lens_request')
+      throw new LoupistDomainError('invalid_lens_request')
   }
 }
 
@@ -291,7 +292,9 @@ export function runLens(directory: string, work: LensWork, live: () => void): Le
     return withLens(root, run, live)
   } catch (error) {
     if (error instanceof z.ZodError || error instanceof SyntaxError) {
-      throw new Error(action === 'import' ? 'invalid_lens_bundle' : 'invalid_lens_request')
+      throw new LoupistDomainError(
+        action === 'import' ? 'invalid_lens_bundle' : 'invalid_lens_request'
+      )
     }
     throw error
   }

@@ -79,11 +79,6 @@ export function importCharts(db: Database, path: string) {
           )
         } else {
           db.prepare('INSERT INTO records VALUES(?,?,?,?)').run(family, scope, version, body)
-          db.prepare('INSERT INTO changes(family,scope,version) VALUES(?,?,?)').run(
-            family,
-            scope,
-            version
-          )
         }
       }
     }

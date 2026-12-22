@@ -1,7 +1,9 @@
+import type { AssetCache, NormalizedQuery } from './asset-cache'
+import { normalizeAssetQuery } from './asset-cache/openfigi'
 import type { AssetSelection } from '../../shared/asset-selection'
 import type { CatalogAsset } from '../../shared/asset-catalog'
 import type { WatchEntry } from '../../shared/desktop-assets'
-import { listingQuery } from './asset-cache/public-lookup'
+import { listingEvidence, listingQuery } from './asset-cache/public-lookup'
 import type { SavedAsset } from './asset-watchlist'
 
 export type Choice = {
@@ -72,26 +74,19 @@ export function choiceForReuse(
   }
 }
 
-export async function presentWatchEntry(
+function presentWatchEntry(
   scope: string,
   { id, entry, reference }: SavedAsset,
-  evidence: (
-    figi: string,
-    query?: Choice['reference']['query']
-  ) => Promise<
-    | {
-        candidate: CatalogAsset
-        stale: boolean
-        refreshDue?: boolean
-        reference: Choice['reference']
-      }
-    | undefined
-  >
-): Promise<WatchEntry> {
+  match?: {
+    candidate: CatalogAsset
+    stale: boolean
+    refreshDue?: boolean
+    reference: Choice['reference']
+  }
+): WatchEntry {
   if (!reference) {
     return { id, asset: entry, status: 'manual' }
   }
-  const match = await evidence(reference.figi, reference.query).catch(() => undefined)
   if (!match) {
     return { id, asset: entry, status: 'missing' }
   }
@@ -105,4 +100,37 @@ export async function presentWatchEntry(
     refreshDue: match.refreshDue,
     status: match.stale ? 'stale' : 'current'
   }
+}
+
+export async function watchEntries(
+  scope: string,
+  rows: SavedAsset[],
+  lookup: (queries: NormalizedQuery[]) => ReturnType<AssetCache['lookupBatch']>
+) {
+  const queries: NormalizedQuery[] = []
+  const indices = rows.map(({ reference }) => {
+    if (!reference) {
+      return -1
+    }
+    try {
+      return (
+        queries.push(
+          normalizeAssetQuery(reference.query ?? { kind: 'figi', value: reference.figi })
+        ) - 1
+      )
+    } catch {
+      // An invalid historical reference must not suppress evidence for other entries.
+      return -1
+    }
+  })
+  const results = queries.length ? await lookup(queries).catch(() => []) : []
+  return rows.map((row, index) => {
+    const i = indices[index]
+    const matches = results[i]
+      ? listingEvidence(results[i], queries[i]).listings.filter(
+          (item) => item.candidate.figi === row.reference?.figi
+        )
+      : []
+    return presentWatchEntry(scope, row, matches.length === 1 ? matches[0] : undefined)
+  })
 }

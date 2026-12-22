@@ -1,3 +1,4 @@
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { app } from 'electron'
 import { createHash } from 'node:crypto'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
@@ -6,7 +7,6 @@ import { PROGRAM_LOGIN_FLAG } from '../../shared/app-lifecycle/launch/background
 import { DEFAULT_LOCAL_ORCA_PROFILE_ID } from '../../shared/orca-profiles/orca-profiles'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { mainProcessState as state } from '../startup/main-process-state'
-import { isolatedDesktop } from '../startup/mac-local-build'
 import { isBackgroundLaunch } from '../window/activation/foreground-activation-policy'
 import { admitOperation } from './write-barrier'
 import { programMode } from './program-mode'
@@ -19,7 +19,7 @@ import {
 
 function supported() {
   return (
-    isolatedDesktop &&
+    product.nativeLaunchEnabled &&
     app.isPackaged &&
     !state.isServeMode &&
     !isBackgroundLaunch() &&
@@ -72,7 +72,7 @@ function owner() {
 
 export function isLoginLaunch(): boolean {
   return (
-    isolatedDesktop &&
+    product.nativeLaunchEnabled &&
     app.isPackaged &&
     !isBackgroundLaunch() &&
     (process.platform === 'darwin'

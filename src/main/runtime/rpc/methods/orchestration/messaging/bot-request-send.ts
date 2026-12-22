@@ -1,6 +1,6 @@
 /** Stores mail to a bot with Orca's record of the request beside it, after the checks pass. */
 
-import { questionGrant } from '../../../../../loupist/private-audience'
+import { questionGrant } from '../../../callers/local-owner-audience'
 import { isBotGroupMemberSession } from '../../../../../../shared/bots/bot-group'
 import { runtimeBotGroups } from '../../../../../bots/bot-group-runtime'
 import { randomUUID } from 'node:crypto'

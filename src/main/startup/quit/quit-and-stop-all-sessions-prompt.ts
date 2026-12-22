@@ -1,5 +1,5 @@
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import { app } from 'electron'
-import { isolatedDesktop } from '../mac-local-build'
 import { mainProcessState as state } from '../main-process-state'
 import { quitTeardownStartGate } from './quit-teardown-start-gate'
 import { isNativeUpdateInstallUnderWay } from '../../updater/updater-service-slot'
@@ -62,7 +62,7 @@ export async function explainStopAllSessionsUnavailable(
 
 export function quitIsolatedDesktopCompletely(): void {
   if (
-    !isolatedDesktop ||
+    product.persistentTerminalDaemonEnabled ||
     state.isServeMode ||
     isNativeUpdateInstallUnderWay() ||
     quitTeardownStartGate.hasStarted()
@@ -76,7 +76,7 @@ export function quitIsolatedDesktopCompletely(): void {
 export async function requestCompleteQuit(
   show: Parameters<typeof confirmQuitAndStopAllSessions>[0]
 ) {
-  if (isolatedDesktop) {
+  if (!product.persistentTerminalDaemonEnabled) {
     if (await confirmQuitAndStopAllSessions(show)) {
       quitIsolatedDesktopCompletely()
     }

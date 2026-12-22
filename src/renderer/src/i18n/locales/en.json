@@ -720,7 +720,6 @@
     "watchCustomCurrencyPlaceholder": "e.g. KRW",
     "watchCustomExchangePlaceholder": "Market code",
     "data": {
-      "restoreCharts": "Review charts from this path",
       "resetClock": "Approval resets the book event time. History is retained.",
       "superseded": "Superseded by revision {{revision}}. Submit a new proposal against the latest book.",
       "review": "Pending review",
@@ -1010,7 +1009,6 @@
       "noFavorites": "Star an indicator in Built-in to see it here.",
       "noTemplates": "Save the indicators on this chart as a template.",
       "noResults": "No matches",
-      "importPreset": "Import saved preset",
       "saveTemplate": "Save template",
       "limit": "Remove an indicator before adding another. This chart has 24 indicators.",
       "integerRange": "{{label}} must be a whole number from {{min}} to {{max}}.",
@@ -1049,7 +1047,6 @@
       "applyTemplate": "Apply template “{{name}}”",
       "duplicateName": "This template name is already in use.",
       "deleteHint": "This removes the template from this workspace. Charts already using it stay unchanged.",
-      "importHint": "Move the old preset into this workspace as a named template.",
       "applyHint": "Replace the current indicators with this set. Prices, drawings and citations stay unchanged.",
       "templateName": "Template name",
       "current": "On chart now",

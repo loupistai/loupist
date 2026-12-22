@@ -1,7 +1,7 @@
-import { isolatedDesktop } from '../startup/mac-local-build'
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 
-export const desktopOnly = { enabled: isolatedDesktop }
-export const hostedOnly = { enabled: !isolatedDesktop }
+export const desktopOnly = { enabled: !product.hostedServicesEnabled }
+export const hostedOnly = { enabled: product.hostedServicesEnabled }
 export const mcpSetup = { enabled: true }
 export const allHosts = { enabled: true }
 

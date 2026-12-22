@@ -1,4 +1,4 @@
-import { isolatedDesktop } from '../../../startup/mac-local-build'
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { prefixRpcMethodGroup, type LazyRpcMethodGroup } from '../lazy-rpc-method-group'
 
 const hostedPrefixes = ['webhooks.', 'bots.connect', 'bots.composio.']
@@ -29,7 +29,7 @@ export const LAZY_INTEGRATION_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] =
     async () => {
       const { BOT_RPC_METHODS } = await import('./bot-rpc-methods')
       const methods = BOT_RPC_METHODS.filter((method) => !inventory.matches(method.name))
-      if (!isolatedDesktop) {
+      if (product.hostedServicesEnabled) {
         return methods
       }
       return methods.filter(({ name }) => !hostedPrefixes.some((prefix) => name.startsWith(prefix)))
@@ -37,7 +37,7 @@ export const LAZY_INTEGRATION_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] =
     { exactNames: ['worktree.releaseBotHome'] }
   ),
   prefixRpcMethodGroup(['connector.'], async () => {
-    if (isolatedDesktop) {
+    if (!product.hostedServicesEnabled) {
       return []
     }
     const [{ CONNECTOR_METHODS }, { CONNECTOR_SLACK_MIRROR_METHODS }] = await Promise.all([

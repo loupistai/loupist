@@ -57,8 +57,7 @@ function chat(project = first, passive?: true, direct = true) {
       imports: project,
       chart: project,
       chatDefaults: project,
-      programs: project,
-      legacyChart: undefined
+      programs: project
     },
     projectName: project,
     projectId: project,
@@ -134,9 +133,6 @@ it('uses only a live direct owner turn for Lens edits and keeps notes private th
     await expect(indirect(request)).rejects.toThrow('denied')
     await expect(passive(request)).rejects.toThrow('denied')
   }
-  await expect(
-    indirect({ ...rules, input: { ...rules.input, userInstructed: true } })
-  ).rejects.toThrow('denied')
   await expect(owner(rules)).resolves.toMatchObject({ revision: 1 })
   await expect(owner(rules)).rejects.toThrow('lens_revision_conflict')
   await expect(owner(toggle)).resolves.toMatchObject({ enabled: true })

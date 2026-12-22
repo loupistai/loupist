@@ -1,7 +1,7 @@
 import type { ChartNotice } from '../../shared/chart'
 import { ipcRenderer } from 'electron'
 import type {
-  AssetDelivery,
+  AssetReply,
   DesktopAssets,
   WatchChange,
   QuoteSnapshot
@@ -12,7 +12,6 @@ type Connection = {
   openingId: string
   attempt?: string
   grantId?: string
-  list?: string
   search?: string
 }
 
@@ -62,42 +61,27 @@ export const assetsApi: DesktopAssets = {
       await release(connection)
       return null
     }
-    const lane = command.action === 'search' ? 'search' : 'list'
-    connection[lane] = requestId
-    const current = () => active === connection && connection[lane] === requestId
+    if (command.action === 'search') {
+      connection.search = requestId
+    }
+    const current = () =>
+      active === connection && (command.action !== 'search' || connection.search === requestId)
     try {
-      const delivery: AssetDelivery | null = await ipcRenderer.invoke(
+      const reply: AssetReply | null = await ipcRenderer.invoke(
         'assets:request',
         command,
         requestId
       )
       if (!current()) {
-        if (command.action === 'open' && delivery) {
-          void release(connection)
+        return null
+      }
+      if (reply) {
+        if (command.action === 'open') {
+          connection.grantId = reply.grantId
         }
-        return null
-      }
-      if (!delivery || delivery.requestId !== requestId || !delivery.deliveryId) {
-        void release(connection)
-        return null
-      }
-      const { reply, deliveryId } = delivery
-      if (command.action === 'open') {
-        connection.grantId = reply.grantId
-      }
-      if (reply.grantId !== connection.grantId) {
-        void release(connection)
-        return null
-      }
-      // Keep the payload in the isolated world until main has rechecked the original lease.
-      const proof: unknown = await ipcRenderer.invoke(
-        'assets:verifyDelivery',
-        requestId,
-        deliveryId,
-        reply.grantId
-      )
-      if (current() && proof === deliveryId) {
-        return reply
+        if (reply.grantId === connection.grantId) {
+          return reply
+        }
       }
     } catch {
       // A write might already have reached disk. Never replay the request.
@@ -127,8 +111,8 @@ export const assetsApi: DesktopAssets = {
     }
   },
   onRevoked(listener) {
-    const receive = (_event: Electron.IpcRendererEvent, grantId: string) => {
-      if (active?.grantId === grantId) {
+    const receive = (_event: Electron.IpcRendererEvent, grantId: string, openingId: string) => {
+      if (active?.openingId === openingId) {
         active = undefined
       }
       listener(grantId)

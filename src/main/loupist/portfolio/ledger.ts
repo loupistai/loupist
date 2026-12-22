@@ -6,7 +6,7 @@ import type {
   PortfolioCommit
 } from '../../../shared/loupist/portfolio'
 import { requireThat } from '../contract'
-import { describe, inverse, previousBook, type Before } from './history'
+import { addsPosition, describe, inverse, previousBook, type Before } from './history'
 import type { BooksOperation, BooksResult } from '../storage/protocol'
 import { transact } from './transaction'
 
@@ -38,21 +38,6 @@ function record(row: Record<string, unknown> | undefined) {
   }
   const { originalBook, ...receipt } = parse<PortfolioReceipt & { originalBook?: string }>(row.body)
   return { digest: row.digest, receipt, originalBook }
-}
-
-function addsPosition(prior: Book, book: Book) {
-  if (
-    prior.stale ||
-    !prior.stream ||
-    prior.stream !== book.stream ||
-    prior.seq + 1 !== book.seq ||
-    book.mode !== 'live'
-  ) {
-    return false
-  }
-  const held = (row: Book['positions'][number]) => !row.isCash && /[1-9]/.test(row.quantity.value)
-  const existing = new Set(prior.positions.filter(held).map((row) => row.positionId))
-  return book.positions.some((row) => held(row) && !existing.has(row.positionId))
 }
 
 function ledger(
@@ -111,14 +96,23 @@ function ledger(
     const heads = name
       ? db.prepare('SELECT head FROM books WHERE scope=? AND book=?').all(scope, name)
       : db.prepare('SELECT head FROM books WHERE scope=? ORDER BY book').all(scope)
-    const rows = db.prepare('SELECT body FROM positions WHERE scope=? AND book=? ORDER BY ordinal')
-    return heads.map(({ head }) => {
+    const books = new Map<string, Book>()
+    for (const { head } of heads) {
       const book = parse<Book>(head)
-      book.positions = rows
-        .all(scope, book.book)
-        .map((row) => parse<Book['positions'][number]>(row.body))
-      return book
-    })
+      book.positions = []
+      books.set(book.book, book)
+    }
+    const rows = name
+      ? db
+          .prepare('SELECT book,body FROM positions WHERE scope=? AND book=? ORDER BY ordinal')
+          .iterate(scope, name)
+      : db
+          .prepare('SELECT book,body FROM positions WHERE scope=? ORDER BY book,ordinal')
+          .iterate(scope)
+    for (const { book, body } of rows) {
+      books.get(String(book))?.positions.push(parse<Book['positions'][number]>(body))
+    }
+    return [...books.values()]
   }
   return {
     cursor,

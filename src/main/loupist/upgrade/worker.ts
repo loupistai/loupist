@@ -29,17 +29,19 @@ async function upgradeWorker(port: MessagePort, request: Request) {
       return
     }
     const { maintainRoot } = await import('./session')
+    const approve = (profile: string, chartPath?: string) => {
+      if (!request.interactive || Atomics.load(request.cancelled, 0)) {
+        return false
+      }
+      const answer = new Int32Array(new SharedArrayBuffer(4))
+      port.postMessage({ profile, answer, chartPath })
+      Atomics.wait(answer, 0, 0)
+      return Atomics.load(answer, 0) === 1
+    }
     const result = await maintainRoot(request.root, {
       rollback: request.rollback,
-      approvePortfolios(profile) {
-        if (!request.interactive || Atomics.load(request.cancelled, 0)) {
-          return false
-        }
-        const answer = new Int32Array(new SharedArrayBuffer(4))
-        port.postMessage({ profile, answer })
-        Atomics.wait(answer, 0, 0)
-        return Atomics.load(answer, 0) === 1
-      },
+      approvePortfolios: approve,
+      approveCharts: approve,
       cancelled: () => Atomics.load(request.cancelled, 0) === 1,
       addon: request.addon,
       check,

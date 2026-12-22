@@ -37098,7 +37098,6 @@
     "viewOptions": "Options d’affichage",
     "data": {
       "discard": "Ignorer",
-      "restoreCharts": "Examiner les graphiques à cet emplacement",
       "resetClock": "L’approbation réinitialise l’heure de l’événement du registre. L’historique est conservé.",
       "superseded": "Remplacé par la version {{revision}}. Soumettez une nouvelle proposition à partir de la dernière version du registre.",
       "review": "À vérifier",
@@ -37429,7 +37428,6 @@
       "noFavorites": "Sélectionnez l’étoile d’un indicateur dans Intégrés pour l’afficher ici.",
       "noTemplates": "Enregistrez les indicateurs de ce graphique comme modèle.",
       "noResults": "Aucun résultat",
-      "importPreset": "Importer un préréglage enregistré",
       "saveTemplate": "Enregistrer le modèle",
       "limit": "Retirez un indicateur avant d’en ajouter un autre. Ce graphique contient 24 indicateurs.",
       "integerRange": "{{label}} doit être un entier compris entre {{min}} et {{max}}.",
@@ -37468,7 +37466,6 @@
       "applyTemplate": "Appliquer le modèle « {{name}} »",
       "duplicateName": "Ce nom de modèle est déjà utilisé.",
       "deleteHint": "Le modèle sera retiré de cet espace de travail. Les graphiques qui l’utilisent déjà resteront inchangés.",
-      "importHint": "Déplacer l’ancien préréglage vers cet espace de travail sous forme de modèle nommé.",
       "applyHint": "Remplacer les indicateurs actuels par cet ensemble. Les cours, les dessins et les citations restent inchangés.",
       "templateName": "Nom du modèle",
       "current": "Sur le graphique actuellement",

@@ -1,11 +1,9 @@
-use super::{
-    world::{decimal, Passage},
-    Identity, Role, Store,
-};
+use super::{Identity, Role, Store};
+use loupist_knowledge::Failure;
 use loupist_knowledge::{ObjectRef, Pin, Selection};
-use loupist_knowledge_boundary::Failure;
-use serde::Deserialize;
+use serde::{de::Error, Deserialize, Deserializer};
 use serde_json::{json, Value};
+use std::str::FromStr;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 #[derive(Deserialize)]
@@ -142,5 +140,42 @@ impl Request {
             reply["pin"] = value;
         }
         Ok(reply)
+    }
+}
+
+fn decimal<'de, D: Deserializer<'de>, T: FromStr>(d: D) -> std::result::Result<T, D::Error> {
+    let digits = String::deserialize(d)?;
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(D::Error::custom("invalid revision"));
+    }
+    digits
+        .parse()
+        .map_err(|_| D::Error::custom("invalid revision"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Passage {
+    object: ObjectRef,
+    route_id: String,
+    binding: String,
+    #[serde(deserialize_with = "decimal")]
+    grant_epoch: i64,
+    digest: String,
+    selection: Selection,
+    selected_digest: String,
+}
+
+impl From<Passage> for Pin {
+    fn from(pin: Passage) -> Self {
+        Self {
+            object: pin.object,
+            route_id: pin.route_id,
+            binding: pin.binding,
+            grant_epoch: pin.grant_epoch,
+            digest: pin.digest,
+            selection: pin.selection,
+            selected_digest: pin.selected_digest,
+        }
     }
 }

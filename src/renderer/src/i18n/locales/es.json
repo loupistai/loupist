@@ -37098,7 +37098,6 @@
     "viewOptions": "Opciones de vista",
     "data": {
       "discard": "Descartar",
-      "restoreCharts": "Revisar gráficos de esta ruta",
       "resetClock": "La aprobación restablece la hora del evento de la cartera. El historial se conserva.",
       "superseded": "La revisión {{revision}} sustituyó esta propuesta. Envía otra con la versión más reciente de la cartera.",
       "review": "Pendiente de revisión",
@@ -37429,7 +37428,6 @@
       "noFavorites": "Marca un indicador con una estrella en Integrados para verlo aquí.",
       "noTemplates": "Guarda los indicadores de este gráfico como plantilla.",
       "noResults": "Sin coincidencias",
-      "importPreset": "Importar ajuste guardado",
       "saveTemplate": "Guardar plantilla",
       "limit": "Elimina un indicador antes de añadir otro. Este gráfico tiene 24 indicadores.",
       "integerRange": "{{label}} debe ser un número entero entre {{min}} y {{max}}.",
@@ -37468,7 +37466,6 @@
       "applyTemplate": "Aplicar plantilla «{{name}}»",
       "duplicateName": "Este nombre de plantilla ya está en uso.",
       "deleteHint": "La plantilla se quitará de este espacio de trabajo. Los gráficos que ya la usan no cambiarán.",
-      "importHint": "Traslada el ajuste anterior a este espacio de trabajo como plantilla con nombre.",
       "applyHint": "Reemplaza los indicadores actuales por este conjunto. Los precios, los dibujos y las citas no cambian.",
       "templateName": "Nombre de la plantilla",
       "current": "Ahora en el gráfico",

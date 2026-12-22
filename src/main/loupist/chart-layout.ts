@@ -263,8 +263,8 @@ export function writeTemplates(
     templates.push({
       name: c.name,
       author,
-      studies: c.legacyStudies ? normalizeStudies(c.legacyStudies) : state.studies,
-      layout: c.legacyStudies ? undefined : (state.layout ?? {})
+      studies: state.studies,
+      layout: state.layout ?? {}
     })
   } else {
     requireThat(index !== -1, 'Unknown template')
@@ -276,11 +276,6 @@ export function writeTemplates(
     scope,
     templateVersion,
     Buffer.from(JSON.stringify(templates))
-  )
-  db.prepare('INSERT INTO changes(family,scope,version) VALUES (?,?,?)').run(
-    family,
-    scope,
-    templateVersion
   )
   return { templates, templateVersion }
 }

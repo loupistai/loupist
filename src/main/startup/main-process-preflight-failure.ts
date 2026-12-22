@@ -1,5 +1,6 @@
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { isLoginLaunch } from '../loupist/program-login'
-import { isolatedDesktop, macLocalBuild, macLocalQa } from './mac-local-build'
+import { macLocalBuild, macLocalQa } from './mac-local-build'
 import { app, dialog } from 'electron'
 import { prepareEarlyMainUiLanguage, translateMain } from '../i18n/main-i18n'
 import {
@@ -16,10 +17,10 @@ import { acquireDesktopProfileInstanceLock } from './profile-startup/desktop-pro
 /** False when orcad holds the profile; unlike a second desktop, nothing else would say why. */
 export function acquireDesktopProfileLockOrExplain(userDataPath: string) {
   const profileLock = acquireDesktopProfileInstanceLock(userDataPath)
-  if (isolatedDesktop && profileLock.state === 'unavailable') {
+  if (product.strictLocalProfiles && profileLock.state === 'unavailable') {
     throw new Error('Loupist could not acquire its profile lock')
   }
-  if (profileLock.state === 'acquired' && isolatedDesktop) {
+  if (profileLock.state === 'acquired' && product.strictLocalProfiles) {
     return profileLock.lock
   }
   if (profileLock.state === 'acquired') {

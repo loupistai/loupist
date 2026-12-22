@@ -33,7 +33,7 @@ export default defineConfig(({ command, mode }) => {
     main: {
       ...main,
       publicDir,
-      define: { ...main.define, LOUPIST_DESKTOP_TARGET: JSON.stringify('mac-local') },
+      define: { ...main.define, LOUPIST_MAC_LOCAL_BUILD: 'true' },
       build: {
         ...main.build,
         outDir: resolve(output, 'main'),

@@ -1,10 +1,11 @@
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import { constants } from 'node:fs'
 import { access, readFile, realpath } from 'node:fs/promises'
 import { dirname, join, win32 } from 'node:path'
 import type { App } from 'electron'
 import type { LoupistUpdateState } from '../../../shared/loupist/updates'
 import { desktopProfileCandidate } from '../../../shared/app-lifecycle/identity/loupist-profile'
-import { isolatedDesktop, macLocalBuild } from '../../startup/mac-local-build'
+import { macLocalBuild } from '../../startup/mac-local-build'
 import { isBackgroundLaunch } from '../../window/activation/foreground-activation-policy'
 import { resolveOrcaInstallIdentity } from '../../uninstall/orca-install-identity'
 
@@ -145,7 +146,7 @@ export function desktopUpdateChannel(
     arch: process.arch,
     packaged: app.isPackaged && !process.defaultApp,
     standardDesktop:
-      isolatedDesktop &&
+      product.nativeLaunchEnabled &&
       !macLocalBuild &&
       process.type === 'browser' &&
       app.getName() === 'Loupist' &&

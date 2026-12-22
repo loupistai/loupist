@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../loupist/domain-error'
 import type { PlotRow, StudyInstance, StudyValue } from './model'
 import { average, type Calculate } from './rolling'
 import { lagged, rolling, type Series } from './window'
@@ -58,7 +59,7 @@ function kaufman(n: number, p: Inputs): Series {
 
 export function movingAverage(n: number, method: StudyValue, p: Inputs = {}): Series {
   if (typeof method !== 'string') {
-    throw new Error('Invalid moving average method')
+    throw new LoupistDomainError('Invalid moving average method')
   }
   switch (method) {
     case 'ALMA':

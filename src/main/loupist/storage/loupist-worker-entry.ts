@@ -1,4 +1,4 @@
-import { knowledgeRecovery } from '../knowledge-recovery'
+import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { installWorkerSendLedger } from '../../worker-threads/worker-send-ledger'
 import { parentPort, workerData } from 'node:worker_threads'
 import type { Request, Reply } from './protocol'
@@ -18,13 +18,13 @@ port?.on('message', (request: Request) => {
       } else {
         const authorize = () => {
           if (request.cancelled && Atomics.load(request.cancelled, 0)) {
-            throw new Error('denied')
+            throw new LoupistDomainError('denied')
           }
           const verdict = new Int32Array(new SharedArrayBuffer(4))
           port.postMessage({ id: request.id, verdict })
           Atomics.wait(verdict, 0, 0, 2000)
           if (Atomics.load(verdict, 0) !== 1) {
-            throw new Error('denied')
+            throw new LoupistDomainError('denied')
           }
         }
         if (request.op === 'lens') {
@@ -36,89 +36,16 @@ port?.on('message', (request: Request) => {
         }
       }
     } catch (error) {
-      reply.error =
-        error instanceof Error &&
-        (knowledgeRecovery.has(error.message) ||
-          error.message.startsWith('Invalid study: ') ||
-          [
-            'Script changed',
-            'Script preview changed',
-            'Unknown script',
-            'Invalid script version',
-            'Script limit reached',
-            'Script chart limit reached',
-            'Chart layout changed',
-            'Templates changed',
-            'Template already exists',
-            'Unknown template',
-            'Unknown study',
-            'Invalid chart layout',
-            'Invalid pane',
-            'Template limit reached',
-            'Study limit reached',
-            'Multiple studies match. Use study remove with an ID.',
-            'Select a shorter range',
-            'Indicator values were not saved',
-            'conflict',
-            'invalid_lens_request',
-            'invalid_lens_bundle',
-            'private_lens_content',
-            'lens_revision_conflict',
-            'legacy_history_changed',
-            'exact_period_required',
-            'missing',
-            'invalid',
-            'invalid_range',
-            'section_not_unique',
-            'user_owned_section_protected',
-            'wiki_is_not_primary_evidence',
-            'insufficient_independent_evidence',
-            'invalid_citation',
-            'missing_citation',
-            'lens_file_changed',
-            'unknown_proposal',
-            'unknown_position',
-            'holdings_changed',
-            'sequence_conflict',
-            'request_conflict',
-            'stale',
-            'too_many_pending',
-            'too_many_positions',
-            'frame_too_large',
-            'no_history',
-            'book_limit',
-            'book_exists',
-            'unknown_book',
-            'denied',
-            'Unknown citation revision',
-            'Chart changed. Select the bars again.',
-            'Chart changed before import',
-            'Chart changed before deletion',
-            'Unknown chart',
-            'Load a new snapshot before streaming to a deleted chart',
-            'Switch the chart to Live before streaming',
-            'Stream resolution changed',
-            'Invalid study signal',
-            'Drawing limit reached',
-            'Drawing is locked',
-            'Unknown drawing',
-            'Reserved source',
-            'Bars must be aligned and strictly ascending',
-            'Load a provider series before streaming',
-            'Load a fresh snapshot before switching feeds',
-            'Conflicting sequence',
-            'Late trade requires a correction',
-            'Cannot mix ticks with a bar image',
-            'Invalid volume',
-            'Unknown bar or stale revision',
-            'Unaligned bar',
-            'Cannot mix bars with ticks',
-            'Use correct for historical bars',
-            'Unsupported timeframe',
-            'Invalid range'
-          ].includes(error.message))
-          ? error.message
-          : 'Storage unavailable'
+      if (error instanceof LoupistDomainError) {
+        reply.error = error.serialize()
+      } else {
+        console.error(
+          '[Loupist] Storage operation failed',
+          request.op,
+          error instanceof Error ? error.name : 'unknown'
+        )
+        reply.error = { code: 'storage_unavailable', message: 'Storage unavailable' }
+      }
     }
     port.postMessage(reply)
   })

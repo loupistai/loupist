@@ -1,4 +1,4 @@
-use loupist_knowledge_boundary::Failure;
+use loupist_knowledge::Failure;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 

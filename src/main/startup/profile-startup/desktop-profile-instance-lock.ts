@@ -1,4 +1,4 @@
-import { isolatedDesktop } from '../mac-local-build'
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 /** Share orcad's profile lock to prevent concurrent desktop/serve writers; Electron's own instance lock cannot fence plain Node. */
 import {
   ownProfileIndexInThisProcess,
@@ -28,7 +28,7 @@ export function acquireDesktopProfileInstanceLock(
       role: 'desktop',
       onExclusivityLost: () => {
         releaseProfileIndexInThisProcess()
-        if (isolatedDesktop) {
+        if (product.strictLocalProfiles) {
           // A successor may already own the database. Do not run final profile saves.
           process.exit(1)
         }

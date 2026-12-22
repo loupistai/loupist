@@ -27,7 +27,7 @@ const legacy = `${runs}
     state TEXT NOT NULL CHECK (state IN ('unknown','running','settled')));
   CREATE INDEX active_targets ON activations(target,state);`
 
-test('a full disk rolls back adoption and retry replays the same pending run and occurrence', async () => {
+test('offline adoption preserves a pending run and retires the old event tables', async () => {
   const principal = { hostId: 'h', projectId: 'p', workspaceId: 'w', viewerId: 'u', callerKey: 'c' }
   const scope = key('owner', owner(principal))
   const original: Run = {
@@ -70,8 +70,7 @@ test('a full disk rolls back adoption and retry replays the same pending run and
     rule
   )
   const before = readFileSync(file)
-  db.exec(`PRAGMA max_page_count=${Number(db.pragma('page_count', { simple: true })) + 3}`)
-  expect(() => initializeExecution(db, (value) => runReceipt.parse(value), true)).toThrow()
+  expect(() => initializeExecution(db, (value) => runReceipt.parse(value))).toThrow()
   db.close()
   expect(readFileSync(file).equals(before)).toBe(true)
   refused()
@@ -90,10 +89,10 @@ test('a full disk rolls back adoption and retry replays the same pending run and
     expect(result).toEqual({ run: original })
     store.transaction((db) => {
       expect(db.pragma('application_id', { simple: true })).toBe(0x41494552)
-      expect(db.pragma('user_version', { simple: true })).toBe(1)
-      expect(db.prepare('SELECT count(*) AS n FROM rule_state').get()?.n).toBe(1)
-      expect(db.prepare('SELECT count(*) AS n FROM activations').get()?.n).toBe(1)
-      expect(db.prepare('SELECT count(*) AS n FROM occurrences').get()?.n).toBe(1)
+      expect(db.pragma('user_version', { simple: true })).toBe(2)
+      expect(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()).toEqual([
+        { name: 'runs' }
+      ])
       expect(db.prepare('SELECT count(*) AS n FROM runs').get()?.n).toBe(1)
     })
   } finally {
@@ -107,7 +106,7 @@ test('accepts a stopped initial installer, refuses damage once marked', () => {
   db.close()
   upgradeExecution(file)
   const store = new Receipts(file)
-  store.transaction((db) => db.exec('DROP TABLE knowledge_resolution_versions'))
+  store.transaction((db) => db.exec('DROP TABLE runs'))
   store.close()
   refused()
 })
@@ -146,7 +145,7 @@ test('a concurrent first open waits for the original writer to commit its header
   const writer = new Database(file)
   try {
     writer.exec('BEGIN IMMEDIATE')
-    writer.exec('PRAGMA application_id=0x41494552; PRAGMA user_version=1')
+    writer.exec('PRAGMA application_id=0x41494552; PRAGMA user_version=2')
     const sample = join(dir, 'template.db')
     new Receipts(sample).close()
     const template = new Database(sample)

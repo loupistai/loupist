@@ -25,6 +25,12 @@ function fakeWindowsDpapi(plaintext: Buffer): void {
   setWindowsSecurityForTests(fake)
 }
 
+vi.mock(
+  import('../../../../shared/app-lifecycle/identity/loupist-product.json'),
+  async (original) => ({
+    default: { ...(await original()).default, providerHomeIntegrationEnabled: true }
+  })
+)
 vi.mock('@orca/process-host', () => ({ runProcess: vi.fn() }))
 vi.mock('../../../foreign-sqlite-readers/foreign-sqlite-reader-spawn', () => ({
   readCursorDesktopProfile: vi.fn(async () => ({ status: 'missing' }))

@@ -37103,7 +37103,6 @@
     "viewOptions": "Opções de visualização",
     "data": {
       "discard": "Descartar",
-      "restoreCharts": "Revisar gráficos deste caminho",
       "resetClock": "A aprovação redefine a hora do evento da carteira. O histórico é mantido.",
       "superseded": "A revisão {{revision}} substituiu esta proposta. Envie uma nova com base na versão mais recente da carteira.",
       "review": "Revisão pendente",
@@ -37434,7 +37433,6 @@
       "noFavorites": "Marque um indicador com uma estrela em Integrados para vê-lo aqui.",
       "noTemplates": "Salve os indicadores deste gráfico como modelo.",
       "noResults": "Nenhuma correspondência",
-      "importPreset": "Importar predefinição salva",
       "saveTemplate": "Salvar modelo",
       "limit": "Remova um indicador antes de adicionar outro. Este gráfico tem 24 indicadores.",
       "integerRange": "{{label}} deve ser um número inteiro de {{min}} a {{max}}.",
@@ -37473,7 +37471,6 @@
       "applyTemplate": "Aplicar modelo “{{name}}”",
       "duplicateName": "Este nome de modelo já está em uso.",
       "deleteHint": "Isso remove o modelo deste espaço de trabalho. Os gráficos que já usam o modelo não serão alterados.",
-      "importHint": "Mova a predefinição antiga para este espaço de trabalho como um modelo com nome.",
       "applyHint": "Substitua os indicadores atuais por este conjunto. Os preços, desenhos e citações permanecem inalterados.",
       "templateName": "Nome do modelo",
       "current": "No gráfico agora",

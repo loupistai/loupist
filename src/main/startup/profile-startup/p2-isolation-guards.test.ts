@@ -23,11 +23,6 @@ vi.mock('electron', () => ({
   }
 }))
 
-vi.mock(import('../mac-local-build'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  isolatedDesktop: true
-}))
-
 vi.mock('../../claude/agent-view/agent-view-service', () => ({
   getClaudeAgentViewService: () => ({ reconcile: vi.fn().mockResolvedValue(undefined) })
 }))
@@ -39,7 +34,7 @@ afterEach(() => {
 })
 
 describe('Phase 0 P2 isolation cleanups', () => {
-  it('binds managed policy identifiers and fail-closed MDM checks to isolatedDesktop product identity', () => {
+  it('binds managed policy identifiers and fail-closed MDM checks to the product identity', () => {
     expect(MACOS_MANAGED_PREFERENCES_BUNDLE_ID).toBe(product.id)
     expect(MACOS_MANAGED_PREFERENCES_BUNDLE_ID).toBe('ai.loupist.desktop')
     expect(getMacOsManagedPreferencesPaths('alice')).toEqual([

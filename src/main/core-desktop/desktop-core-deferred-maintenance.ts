@@ -1,3 +1,4 @@
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import type { DesktopCore } from './desktop-core'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { Store } from '../persistence/loading-store/store'
@@ -7,7 +8,6 @@ import { registerWorkspaceCleanupRunnerLoader } from '../workspaces/cleanup/work
 import { worktreeRemovalLifetime } from '../workspaces/removal/worktree-removal-lifetime'
 import { wslHostsServing } from '../wsl/host-lifecycle/wsl-host-gate'
 import { hasWslMoveJournalFiles } from '../startup/wsl-move-startup-probe'
-import { isolatedDesktop } from '../startup/mac-local-build'
 
 const STAR_NAG_IPC_CHANNELS = [
   'star-nag:dismiss',
@@ -86,7 +86,7 @@ export function scheduleDeferredMaintenance(
     worktreeRemovalLifetime.resume(() => runtime.finishInterruptedWorktreeRemovals())
   )
   // Provider maintenance also installs hooks and syncs files outside the local profile.
-  if (isolatedDesktop) {
+  if (!product.providerHomeIntegrationEnabled) {
     return
   }
   const { promise, resolve: releaseProviderMaintenance } = Promise.withResolvers<void>()

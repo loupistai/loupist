@@ -93,8 +93,7 @@ export const rulesInput = lazyZodSchema(() =>
   z.strictObject({
     markdown: lensRules.shape.body.optional(),
     enabled: z.boolean().optional(),
-    expectedRevision: z.int().nonnegative(),
-    userInstructed: z.boolean().optional()
+    expectedRevision: z.int().nonnegative()
   })
 )
 export const evolutionInput = lazyZodSchema(() =>
@@ -127,8 +126,7 @@ export const comparisonInput = lazyZodSchema(() =>
 const authorFields = lazyZodSchema(() =>
   z.strictObject({
     citations: citationInput.optional(),
-    summary: z.string().max(2048).optional(),
-    userInstructed: z.boolean().optional()
+    summary: z.string().max(2048).optional()
   })
 )
 const createInput = lazyZodSchema(() => pageDraft.safeExtend(authorFields.shape))

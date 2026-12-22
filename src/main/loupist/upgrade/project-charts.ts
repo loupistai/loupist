@@ -86,7 +86,7 @@ function mergeCharts(db: Database, target: string, source: string) {
 export function attachCharts(
   db: Database,
   address: string,
-  sources: { chart: string; legacy: string }[]
+  sources: { chart: string }[]
 ): Locations {
   const present = db.prepare('SELECT 1 FROM charts WHERE scope=? LIMIT 1')
   const scripts = db.prepare(
@@ -102,6 +102,27 @@ export function attachCharts(
       mergeCharts(db, chart, source.chart)
     }
   }
-  const legacyChart = sources.find(({ legacy }) => present.get(legacy))?.legacy
-  return { chart, legacyChart }
+  return { chart }
+}
+
+export function restoreCharts(
+  db: Database,
+  target: string,
+  source: string,
+  approve: () => boolean
+) {
+  if (
+    target === source ||
+    !db
+      .prepare('SELECT id FROM charts WHERE scope=? EXCEPT SELECT id FROM charts WHERE scope=?')
+      .get(source, target) ||
+    !approve()
+  ) {
+    return
+  }
+  for (const table of ['tails', 'citations', 'charts']) {
+    db.prepare(
+      `UPDATE ${table} SET scope=? WHERE scope=? AND id IN (SELECT id FROM charts WHERE scope=? EXCEPT SELECT id FROM charts WHERE scope=?)`
+    ).run(target, source, source, target)
+  }
 }

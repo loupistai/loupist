@@ -1,7 +1,7 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
-import type { AssetDelivery, WatchTarget } from '../../shared/desktop-assets'
-import { mainWindowWebContents, isFullTrustWindowSender } from '../window/app-window-registry'
+import type { AssetReply, WatchTarget } from '../../shared/desktop-assets'
+import { isFullTrustWindowSender } from '../window/app-window-registry'
 import { isFullTrustUIRendererMainFrame } from '../ipc/ui'
 import type { mainProcessState } from '../startup/main-process-state'
 import {
@@ -9,7 +9,6 @@ import {
   resolveWorkerThreadEntryPath
 } from '../worker-threads/worker-thread-entry-path'
 import { spawnWorkerThread } from '../worker-threads/worker-thread-spawn'
-import { createAssetDeliveries } from './asset-delivery'
 import { createAssetProfile } from './asset-session'
 import { LiveQuotes } from './live-quotes'
 import { bindWorkspaceAssets } from './watchlist-workspace'
@@ -21,13 +20,13 @@ type Lease = {
   session?: Session
   openingId: string
   owns(event: IpcMainInvokeEvent): boolean
-  deliveries: ReturnType<typeof createAssetDeliveries>
+  frame: Electron.WebFrameMain
 }
 
 function trusted({ sender, senderFrame }: IpcMainInvokeEvent) {
   return (
     !sender.isDestroyed() &&
-    mainWindowWebContents() === sender &&
+    isFullTrustWindowSender(sender) &&
     isFullTrustUIRendererMainFrame({ sender, senderFrame })
   )
 }
@@ -39,6 +38,18 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
     return
   }
   const { profileDirectory: directory } = active
+  const leases = new Map<number, Lease>()
+  function eachSession(send: (session: Session, frame: Electron.WebFrameMain) => void) {
+    for (const { session, frame } of leases.values()) {
+      try {
+        if (session?.current()) {
+          send(session, frame)
+        }
+      } catch {
+        // Navigation can detach a frame after the commit.
+      }
+    }
+  }
   const assets = createAssetProfile(
     directory,
     () =>
@@ -49,34 +60,23 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
         ),
         { name: 'orca-asset-cache', workerData: { directory } }
       ),
-    (change) => {
-      if (connection?.session?.current() && connection.session.scope === change.objectRef.id) {
-        try {
-          mainWindowWebContents()?.send('assets:changed', change)
-        } catch {
-          // Navigation can detach the frame after the commit.
+    (change) =>
+      eachSession((session, frame) => {
+        if (session.scope === change.objectRef.id) {
+          frame.send('assets:changed', change)
         }
-      }
-    }
+      })
   )
   let stopped = false
-  let connection: Lease | undefined
-  const pending = new Set<Promise<AssetDelivery | null>>()
-
-  const quotes = new LiveQuotes(() => {
-    try {
-      const session = connection?.session
-      const snapshot = session?.quotes()
-      if (session && snapshot) {
-        mainWindowWebContents()?.send('assets:quotes', {
-          ...snapshot,
-          grantId: session.grantId
-        })
+  const pending = new Set<Promise<AssetReply | null>>()
+  const quotes = new LiveQuotes(() =>
+    eachSession((session, frame) => {
+      const snapshot = session.quotes()
+      if (snapshot) {
+        frame.send('assets:quotes', { ...snapshot, grantId: session.grantId })
       }
-    } catch {
-      // Navigation can detach the frame after the commit.
-    }
-  })
+    })
+  )
   const controls = bindWorkspaceAssets(state, assets, quotes, () => stopped)
   const { profileCurrent, workspaceSession, unregister } = controls
   const openCommand = z.strictObject({
@@ -84,8 +84,9 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
     target: z.strictObject({ workspace: z.string().min(1).max(4096) })
   })
   const open = async (event: IpcMainInvokeEvent, target: WatchTarget, openingId: string) => {
-    connection?.close()
     const { sender, senderFrame } = event
+    const id = sender.id
+    leases.get(id)?.close()
     if (!senderFrame || !profileCurrent()) {
       return null
     }
@@ -95,22 +96,20 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
       openingId,
       owns: (caller) =>
         caller.sender === sender && caller.senderFrame === senderFrame && trusted(caller),
-      deliveries: createAssetDeliveries(
-        () => connection === lease && lease.session?.current() === true
-      )
+      frame: senderFrame
     }
-    connection = lease
+    leases.set(id, lease)
     function close() {
-      if (connection !== lease) {
+      if (leases.get(id) !== lease) {
         return
       }
-      connection = undefined
+      leases.delete(id)
       for (const stop of cleanup) {
         stop()
       }
       try {
         if (lease.session && trusted(event)) {
-          senderFrame?.send('assets:revoked', lease.session.grantId)
+          senderFrame?.send('assets:revoked', lease.session.grantId, openingId)
         }
       } catch {
         // Navigation can detach the frame before notification.
@@ -121,7 +120,7 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
         close()
       }
     }
-    const attached = () => connection === lease && trusted(event) && profileCurrent()
+    const attached = () => leases.get(id) === lease && trusted(event) && profileCurrent()
     try {
       sender.on('did-start-navigation', navigation)
       sender.once('destroyed', close)
@@ -157,21 +156,23 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
     event: IpcMainInvokeEvent,
     input: unknown,
     requestId: unknown
-  ): Promise<AssetDelivery | null> => {
+  ): Promise<AssetReply | null> => {
     try {
       if (!trusted(event) || stopped || typeof requestId !== 'string' || requestId.length !== 36) {
         return null
       }
       const parsed = openCommand.safeParse(input)
-      const reply =
-        parsed.success && parsed.data.action === 'open'
-          ? await open(event, parsed.data.target, requestId)
-          : await connection?.session?.request(input, requestId)
-      const lease = connection
+      const existing = leases.get(event.sender.id)
+      const reply = parsed.success
+        ? await open(event, parsed.data.target, requestId)
+        : existing?.owns(event)
+          ? await existing.session?.request(input, requestId)
+          : null
+      const lease = leases.get(event.sender.id)
       const session = lease?.session
       if (
         !reply ||
-        !lease ||
+        !lease?.owns(event) ||
         !session ||
         reply.grantId !== session.grantId ||
         !session.current() ||
@@ -179,28 +180,14 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
       ) {
         return null
       }
-      const search =
-        typeof input === 'object' &&
-        input !== null &&
-        'action' in input &&
-        input.action === 'search'
-      return lease.deliveries.issue(requestId, reply, search)
+      return reply
     } catch {
       return null
     }
   }
 
-  ipcMain.handle(
-    'assets:verifyDelivery',
-    (event, requestId: unknown, deliveryId: unknown, grantId: unknown) => {
-      const lease = connection
-      if (!lease?.session || lease.session.grantId !== grantId || !lease.owns(event)) {
-        return null
-      }
-      return lease.deliveries.verify(requestId, deliveryId)
-    }
-  )
   ipcMain.handle('assets:release', (event, openingId: unknown) => {
+    const connection = leases.get(event.sender.id)
     if (connection && connection.openingId === openingId && connection.owns(event)) {
       connection.close()
     }
@@ -217,16 +204,16 @@ export function registerDesktopAssets(state: typeof mainProcessState) {
   return {
     quotes,
     current: profileCurrent,
-    trusted: ({ sender, senderFrame }: IpcMainInvokeEvent) =>
-      isFullTrustWindowSender(sender) && isFullTrustUIRendererMainFrame({ sender, senderFrame }),
+    trusted,
     async close() {
       stopped = true
       quotes.clear()
       unregister()
       ipcMain.removeHandler('assets:request')
-      ipcMain.removeHandler('assets:verifyDelivery')
       ipcMain.removeHandler('assets:release')
-      connection?.close()
+      for (const lease of leases.values()) {
+        lease.close()
+      }
       await Promise.allSettled([...pending, assets.close()])
     }
   }

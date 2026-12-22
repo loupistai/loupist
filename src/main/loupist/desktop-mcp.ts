@@ -20,7 +20,7 @@ import type { Bot } from '../../shared/bot-types'
 import { isBotHome } from '../../shared/bots/bot-homes'
 import { savedSourceBinding } from './bot-source'
 import { marketReader } from './bot-market-read'
-import { privateAudience } from './private-audience'
+import { privateAudience } from '../runtime/rpc/callers/local-owner-audience'
 
 type ReviewAccess = Pick<Access, 'workspace' | 'cwd' | 'current'>
 export async function botMcpReviewAccess(

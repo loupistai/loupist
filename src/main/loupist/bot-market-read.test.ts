@@ -16,8 +16,12 @@ import {
 } from '../runtime/agent-session/environment/session-caller-tokens'
 import { createOrchestrationRpcHarness } from '../runtime/rpc/methods/orchestration/rpc-test-harness'
 import { runtimeBotGroups } from '../bots/bot-group-runtime'
-import { privateRoster, ownerPost, roomOwnerTurn } from './private-audience'
-import { freshOwnerFollowup } from './workspace-session-check'
+import {
+  privateRoster,
+  ownerPost,
+  roomOwnerTurn
+} from '../runtime/rpc/callers/local-owner-audience'
+import { freshOwnerFollowup } from '../runtime/rpc/callers/local-owner-session'
 import { agentProgramView } from './program-view'
 import { credentialFreeFeed } from '../runtime/rpc/methods/bots-tools-add'
 import { matchesSignalOrigin } from './bot-events'
@@ -147,9 +151,6 @@ it('limits changes in the selected workspace to direct private owner requests', 
   )
   expect(ownerMarketAccess({ action: 'list', selector: 'id:@source' }, run, false)).toBe(true)
   expect(ownerMarketAccess({ ...selection, selector: 'id:@source' }, run, false)).toBe(true)
-  expect(
-    ownerMarketAccess({ ...chart, command: { action: 'list', recoverLegacy: true } }, run, false)
-  ).toBe(false)
   expect(
     ownerMarketAccess({ ...chart, command: { action: 'rename', name: 'new' } }, owner, true)
   ).toBe(false)

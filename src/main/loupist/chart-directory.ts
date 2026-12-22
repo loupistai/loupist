@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../shared/loupist/domain-error'
 import { isChartReplay, initialChart } from '../../shared/chart-sample'
 import { normalizeLayout } from './chart-layout'
 import type { ChartResult, ChartSummary, CitationSnapshot } from '../../shared/chart'
@@ -25,38 +26,9 @@ export function restoreTail(stored: StoredChart, patch?: Tail) {
   }
 }
 
-export function listCharts(
-  db: Database,
-  scope: string,
-  legacyScope?: string,
-  recoverLegacy?: boolean,
-  check?: () => void
-): ChartResult {
-  let legacyAvailable: boolean | undefined
-  if (legacyScope && scope !== legacyScope) {
-    const available = db.prepare(
-      'SELECT id FROM charts WHERE scope=? EXCEPT SELECT id FROM charts WHERE scope=?'
-    )
-    if (recoverLegacy) {
-      db.exec('BEGIN IMMEDIATE')
-      try {
-        for (const table of ['tails', 'citations', 'charts']) {
-          db.prepare(
-            `UPDATE ${table} SET scope=? WHERE scope=? AND id IN (SELECT id FROM charts WHERE scope=? EXCEPT SELECT id FROM charts WHERE scope=?)`
-          ).run(scope, legacyScope, legacyScope, scope)
-        }
-        check?.()
-        db.exec('COMMIT')
-      } finally {
-        if (db.isTransaction) {
-          db.exec('ROLLBACK')
-        }
-      }
-    }
-    legacyAvailable = !!available.get(legacyScope, scope)
-  }
+export function listCharts(db: Database, scope: string): ChartResult {
   const summaries = chartSummaries(db, scope)
-  return { objects: summaries.map((s) => s.id), summaries, legacyAvailable }
+  return { objects: summaries.map((s) => s.id), summaries }
 }
 
 export function chartSummaries(db: Database, scope: string, ids?: string[]): ChartSummary[] {
@@ -70,7 +42,7 @@ export function chartSummaries(db: Database, scope: string, ids?: string[]): Cha
   for (const row of rows) {
     const tail: Tail = JSON.parse(String(row.data))
     if (!tail.summary || !Number.isSafeInteger(tail.summary.barCount)) {
-      throw new Error('Invalid chart summary')
+      throw new LoupistDomainError('Invalid chart summary')
     }
     summaries.push(tail.summary)
   }

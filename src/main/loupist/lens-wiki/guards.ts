@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { isReservedLensId } from '../../../shared/loupist/lens-id'
 import type { CitationSnapshot, PageDraft } from '../../../shared/loupist/lens-page'
 import type { EntityRef } from '../../../shared/loupist/lens-wiki'
@@ -102,12 +103,12 @@ export function guardEvidence(
       available.has(item.id) ||
       library.citations.some((c) => c.id === item.id)
     ) {
-      throw new Error('invalid_citation')
+      throw new LoupistDomainError('invalid_citation')
     }
     available.set(item.id, item)
   }
   if (refs.some((id) => !available.has(id))) {
-    throw new Error('missing_citation')
+    throw new LoupistDomainError('missing_citation')
   }
   const evidence = [...available.values()].filter(
     (item) => refs.includes(item.id) || incoming.includes(item)
@@ -155,7 +156,7 @@ export function guardEvidence(
         generated.some((body) => body.includes(quote)) &&
         !alreadySourced(item))
     ) {
-      throw new Error('wiki_is_not_primary_evidence')
+      throw new LoupistDomainError('wiki_is_not_primary_evidence')
     }
   }
   if (!automaticMethod) {
@@ -170,6 +171,6 @@ export function guardEvidence(
       item.origin !== 'legacy'
   )
   if (!independent(draft.entities.map(identity)) || !independent(primary.map(sourceKeys))) {
-    throw new Error('insufficient_independent_evidence')
+    throw new LoupistDomainError('insufficient_independent_evidence')
   }
 }

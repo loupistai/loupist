@@ -46,6 +46,7 @@ it('keeps archived proposal placeholders separate from preferences and preserves
       db.prepare("INSERT INTO records VALUES('chat_knowledge','workspace',7,?)").run(
         Buffer.from(JSON.stringify({ defaultEnabled: false, worldReuseScope: owner, sessions }))
       )
+      db.prepare("INSERT INTO changes VALUES(122,'portfolio','ledger',9)").run()
       db.prepare("INSERT INTO changes VALUES(123,'chat_knowledge','workspace',7)").run()
     } finally {
       db.close()
@@ -79,8 +80,7 @@ it('keeps archived proposal placeholders separate from preferences and preserves
           .get()
       ).toEqual({ version: 8, contents: JSON.stringify({ defaultEnabled: false, sessions }) })
       expect(target.prepare('SELECT cursor,version FROM changes ORDER BY cursor').all()).toEqual([
-        { cursor: 123, version: 7 },
-        { cursor: 124, version: 8 }
+        { cursor: 122, version: 122 }
       ])
     } finally {
       target.close()

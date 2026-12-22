@@ -6,7 +6,11 @@ import { normalizeSupportedUiLocale } from '../../shared/i18n/ui-locale'
 import { ownerMessage } from '../bots/bot-turn-rows'
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
 import { privateBot } from '../../shared/loupist/private-bot'
-import { privateAudience, ownerPost, questionCurrent } from './private-audience'
+import {
+  privateAudience,
+  ownerPost,
+  questionCurrent
+} from '../runtime/rpc/callers/local-owner-audience'
 import { botSystemLocale, sourceHint, sourceRuntime } from './bot-source'
 import { linkedKnowledge, readSessionKnowledgePolicy } from './context/chat-knowledge-settings'
 import { botResearch, researchRules, worldSetupHint } from './context/session-instructions'

@@ -6584,9 +6584,6 @@
   "investment.study.noResults": {
     "ko": "검색 결과가 없습니다."
   },
-  "investment.study.importPreset": {
-    "ko": "저장한 프리셋 가져오기"
-  },
   "investment.study.saveTemplate": {
     "ko": "템플릿 저장"
   },
@@ -6679,9 +6676,6 @@
   },
   "investment.study.deleteHint": {
     "ko": "이 워크스페이스에서 템플릿을 삭제합니다. 이미 적용한 차트는 바뀌지 않습니다."
-  },
-  "investment.study.importHint": {
-    "ko": "기존 프리셋에 이름을 붙여 이 워크스페이스의 템플릿으로 옮깁니다."
   },
   "investment.study.applyHint": {
     "ko": "현재 지표를 아래 지표로 교체합니다. 가격, 그리기, 인용은 그대로 유지됩니다."

@@ -28,13 +28,13 @@ import {
 import { createOrchestrationRpcHarness } from '../runtime/rpc/methods/orchestration/rpc-test-harness'
 import type { RpcContext } from '../runtime/rpc/core'
 import { testState, createStore, closeTestStores } from '../persistence/persistence-test-harness'
-import { linkedQuestion, questionCurrent } from './private-audience'
+import { linkedQuestion, questionCurrent } from '../runtime/rpc/callers/local-owner-audience'
 import { makeTestBot } from '../bots/bot.test-fixture'
 import type { BotActingTurn } from '../bots/bot-request-asker'
 import { canEditBotAutomation, marketReader } from './bot-market-read'
-import { workspaceSessionCheck } from './workspace-session-check'
+import { workspaceSessionCheck } from '../runtime/rpc/callers/local-owner-session'
 import { botMcpReviewAccess } from './desktop-mcp'
-import { registerBotSources } from './bot-source'
+import { registerBotSources, savedSourceBinding } from './bot-source'
 import { resolveWatchOwner } from './watchlist-owner'
 import { StorageClient } from './storage/client'
 import { localPrograms } from './programs'
@@ -103,7 +103,8 @@ it('retires the worker grant, then authenticates only a new host-typed turn in t
     paneKey,
     verifiedLaunch: { spawnToken, fence: 1 }
   }
-  const access = () => workspaceSessionCheck(runtime, workspaceId, sessionId, caller)
+  const access = () =>
+    workspaceSessionCheck(runtime, workspaceId, sessionId, savedSourceBinding, caller)
   const during = await access()
   expect(during()).toBe(true)
   expect(during.direct).toBe(false)

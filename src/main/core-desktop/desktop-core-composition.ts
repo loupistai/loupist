@@ -1,5 +1,5 @@
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { isProgramBackground } from '../loupist/program-mode'
-import { isolatedDesktop } from '../startup/mac-local-build'
 import { registerAgentCliConsent } from '../runtime/host-runtime-capabilities'
 import { randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
@@ -223,7 +223,7 @@ export async function composeDesktopCore(
   startCoreObservers(core, store, deps)
   await initializeMainProcessAccountServices(core, {
     store,
-    homePath: isolatedDesktop ? paths.userData : paths.home,
+    homePath: product.strictLocalProfiles ? paths.userData : paths.home,
     isQuitting: native.isQuitting,
     openExternal: native.openExternal
   })
@@ -268,7 +268,7 @@ export async function composeDesktopCore(
   configureRuntimeServices(core, runtime, { store, userDataPath, isPackaged })
   installFirstWorkRenameHookSubscription(firstWorkRenameDeps(store, runtime))
   installAgentTurnWorktreeActivity()
-  const setupPlugins = isolatedDesktop
+  const setupPlugins = !product.hostedServicesEnabled
     ? (await import('../startup/plugin-startup/mac-local-plugins')).initializeMacLocalPlugins
     : setupMainProcessPlugins
   await setupPlugins(core, store)
@@ -301,7 +301,7 @@ export async function composeDesktopCore(
   native.startCrashObservers()
   // Await duplicate-pane repair behind queued writes; all later phases must read the repaired tree.
   await repairDuplicatePtyPanesOnStart(store, runtime)
-  if (!isolatedDesktop) {
+  if (product.providerHomeIntegrationEnabled) {
     registerAgentCliConsent(runtime, store)
     runtime.agentCliAutoUpdate().activate()
   }
