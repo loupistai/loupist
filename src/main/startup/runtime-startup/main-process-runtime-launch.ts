@@ -164,7 +164,9 @@ async function launchDesktopMode(
   scheduleAgentLaunchRecordWarmup(win)
   restoreSecondaryWindows(win)
   chatJournalHostServing()
-  if (!runtimeRpcStartResult.ok) {
+  if (runtimeRpcStartResult.ok) {
+    void programMode.start()
+  } else {
     // Await i18n only for the failure dialog; parallel launch must not show English fallback to non-English users.
     void state.mainProcessI18nReady.then(async () => {
       const { showRuntimeRpcStartupFailureDialog } =
@@ -320,6 +322,5 @@ export async function initializeMainProcessRuntimeLaunch(
     chatJournalHostServing()
     return
   }
-  void programMode.start()
   await launchDesktopMode(runtimeRpc, shellPathReady, desktopWindow, options.openMainWindow)
 }

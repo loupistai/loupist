@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import Database from '../../sqlite/sync-database'
+import { scopeKey } from '../../../shared/loupist/upgrade/compatibility'
 import formats from '../../../shared/loupist/upgrade/formats.json'
 import { initializeCache } from '../asset-cache/format'
 import { watchlist } from '../asset-watchlist'
@@ -209,6 +210,7 @@ function convertRecords(db: Database) {
 }
 
 export function upgradeInvestment(path: string, sources: Sources = {}) {
+  const legacyCharts = new Map<string, string>()
   stage(
     path,
     (db) => {
@@ -261,6 +263,18 @@ export function upgradeInvestment(path: string, sources: Sources = {}) {
           convertPrograms(db)
         }
         if (prior === 4) {
+          for (const { scope, legacy } of db
+            .prepare(`SELECT scope,json_extract(CAST(body AS TEXT),'$.legacyChart') AS legacy
+            FROM records WHERE family='project_data' AND json_type(CAST(body AS TEXT),'$.legacyChart') IS NOT NULL`)
+            .iterate()) {
+            checkFormat(
+              typeof scope === 'string' &&
+                scopeKey.test(scope) &&
+                typeof legacy === 'string' &&
+                scopeKey.test(legacy)
+            )
+            legacyCharts.set(scope, legacy)
+          }
           db.exec(`UPDATE records SET body=CAST(json_remove(CAST(body AS TEXT),'$.legacyChart') AS BLOB),version=version+1
              WHERE family='project_data' AND json_type(CAST(body AS TEXT),'$.legacyChart') IS NOT NULL`)
         }
@@ -278,4 +292,5 @@ export function upgradeInvestment(path: string, sources: Sources = {}) {
     },
     true
   )
+  return legacyCharts
 }

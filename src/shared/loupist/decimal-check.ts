@@ -1,3 +1,4 @@
+import { LoupistDomainError } from './domain-error'
 import type { DecimalPredicate } from './lens-wiki'
 
 const decimalPattern = /^[+-]?\d+(?:\.\d+)?$/
@@ -11,7 +12,7 @@ export function exactDecimal(value: string) {
 type Fraction = { n: bigint; d: bigint }
 function parse(value: string): Fraction {
   if (!exactDecimal(value)) {
-    throw new Error('invalid_decimal')
+    throw new LoupistDomainError('invalid_decimal')
   }
   const [integer, fraction = ''] = value.split('.')
   return { n: BigInt(integer + fraction), d: 10n ** BigInt(fraction.length) }
@@ -52,7 +53,7 @@ export function testDecimal(
     const min = compare(result, parse(predicate.min))
     const max = compare(result, parse(predicate.max))
     if (compareDecimals(predicate.min, predicate.max) > 0n) {
-      throw new Error('invalid_range')
+      throw new LoupistDomainError('invalid_range')
     }
     return predicate.inclusive === false ? min > 0n && max < 0n : min >= 0n && max <= 0n
   }

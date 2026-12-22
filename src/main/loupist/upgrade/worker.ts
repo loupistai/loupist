@@ -41,7 +41,7 @@ async function upgradeWorker(port: MessagePort, request: Request) {
     const result = await maintainRoot(request.root, {
       rollback: request.rollback,
       approvePortfolios: approve,
-      approveCharts: approve,
+      approveCharts: request.interactive ? approve : undefined,
       cancelled: () => Atomics.load(request.cancelled, 0) === 1,
       addon: request.addon,
       check,

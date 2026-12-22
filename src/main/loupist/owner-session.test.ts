@@ -51,7 +51,10 @@ it('retires the worker grant, then authenticates only a new host-typed turn in t
   onTestFinished(() => {
     vi.useRealTimers()
   })
-  const rig = await createQueuedMessageTestRig({ sessionId })
+  const rig = await createQueuedMessageTestRig({
+    sessionId,
+    hostDeps: { mintSpawnToken: () => spawnToken }
+  })
   testState.dir = rig.root
   const { runtime, db } = h.setup(false, createStore())
   setStructuredAgentSessionHost(rig.host)
@@ -301,15 +304,16 @@ async function beginOwnerTurn(
 it('keeps an owner-requested MCP review bound to the private project after the bot exits', async () => {
   const sessionId = createOrcaSessionId(() => 'f86bf815-7cc7-4667-80b0-2e5a6a4c405b')
   const workspaceId = 'folder:w1'
+  const spawnToken = 'review-test'
   const rig = await createQueuedMessageTestRig({
     sessionId,
+    hostDeps: { mintSpawnToken: () => spawnToken },
     location: { ...HOST_TEST_LOCATION, workspaceId, workspaceKind: 'folder' }
   })
   testState.dir = rig.root
   const store = createStore()
   const h = createOrchestrationRpcHarness()
   const { runtime } = h.setup(false, store)
-  const spawnToken = 'review-test'
   const ctx: RpcContext = {
     runtime,
     caller: { kind: 'local-cli' },

@@ -67,9 +67,6 @@ export async function resolveLocalOwnerCaller(
     if (ctx.signal?.aborted || !hasActiveSessionCallerCredential(session, launch.spawnToken)) {
       return false
     }
-    if (!options.workspace) {
-      return true
-    }
     const row = host?.deps.store.getConversation(session)
     return !!(
       record &&

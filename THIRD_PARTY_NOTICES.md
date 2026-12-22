@@ -20,7 +20,7 @@ Loupist incorporates [Orca](https://github.com/stablyai/orca), copyright © 2026
 
 ## Native Knowledge store
 
-The [Knowledge store](crates/loupist-knowledge), its boundary and the [Node add-on](native/loupist-knowledge-node) use MIT. The [locked dependencies](native/loupist-knowledge-node/Cargo.lock) include [rusqlite](resources/licenses/rusqlite/LICENSE) (MIT), bundled SQLite (public domain), and serde, serde_json, sha2 and thiserror (MIT or Apache-2.0). Each crate retains its own terms.
+The [Knowledge store](crates/loupist-knowledge) and the [Node add-on](native/loupist-knowledge-node) use MIT. The [locked dependencies](native/loupist-knowledge-node/Cargo.lock) include [rusqlite](resources/licenses/rusqlite/LICENSE) (MIT), bundled SQLite (public domain), and serde, serde_json, sha2 and thiserror (MIT or Apache-2.0). Each crate retains its own terms.
 
 ## Asset catalog
 

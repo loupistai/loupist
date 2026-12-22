@@ -58,6 +58,7 @@ async function transform(
   approvePortfolios?: () => boolean
 ) {
   const { id, stores, json } = profile
+  let legacyCharts: Map<string, string> | undefined
   verify(
     typeof id === 'string' &&
       profileKey.test(id) &&
@@ -112,7 +113,7 @@ async function transform(
           path: join(dir, 'loupist', name, 'changes.sqlite')
         }))
         .filter((item) => entry(item.path))
-      upgradeInvestment(join(dir, databases.investment[0]), {
+      legacyCharts = upgradeInvestment(join(dir, databases.investment[0]), {
         approvePortfolios,
         charts: entry(charts) ? charts : undefined,
         watchlists: list(watch)
@@ -128,6 +129,7 @@ async function transform(
       upgradeAssetCache(join(dir, databases.assetCache[0]))
     }
   }
+  return legacyCharts
 }
 
 function upgradeIndex(root: string, stage: string, plan: Plan) {
@@ -188,10 +190,20 @@ export async function prepare(
     clone(work.path('.orca/keybindings.json'), work.path('.loupist/keybindings.json'))
   }
   const index = upgradeIndex(root, scratch, plan)
+  const previousCharts = new Map<string, Map<string, string>>()
   for (const profile of plan.profiles) {
     const owner = index.profiles.find((p) => p.id === profile.id)
     verify(owner)
-    await transform(work, profile, plan.now, addon, () => approvePortfolios?.(owner.name) === true)
+    const charts = await transform(
+      work,
+      profile,
+      plan.now,
+      addon,
+      () => approvePortfolios?.(owner.name) === true
+    )
+    if (profile.stores.investment === 4 && charts) {
+      previousCharts.set(profile.id, charts)
+    }
   }
   const moving = plan.profiles.filter((p) => p.moving)
   if (moving.length) {
@@ -219,7 +231,8 @@ export async function prepare(
       root,
       profile,
       deletions,
-      (path) => approveCharts?.(owner.name, path) === true
+      previousCharts.get(profile.id),
+      approveCharts && ((path) => approveCharts(owner.name, path))
     )
   }
   const files = new Set(plan.keys)

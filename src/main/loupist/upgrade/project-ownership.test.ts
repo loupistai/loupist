@@ -491,7 +491,8 @@ it('revokes a removed folder grant while its replacement inherits only the local
 it('moves only approved, nonconflicting v4 charts with their citation views after a sealed restart', async () => {
   const { root, directory, cwd, binding, save } = profileRoot()
   const active = registration(cwd, 10)
-  const legacy = key('chart', active.project, active.workspace)
+  const legacy = key('chart', 'removed-project', 'removed-workspace')
+  const currentLegacy = key('chart', active.project, active.workspace)
   try {
     save(active.catalog)
     await openStorage(directory)
@@ -510,28 +511,41 @@ it('moves only approved, nonconflicting v4 charts with their citation views afte
       db.prepare(
         "INSERT INTO charts VALUES(?,'keep','current'),(?,'keep','old'),(?,'move','saved')"
       ).run(active.chart, legacy, legacy)
+      db.prepare("INSERT INTO charts VALUES(?,'recent','recent')").run(currentLegacy)
       db.prepare("INSERT INTO citations VALUES(?,'move','1','citation')").run(legacy)
       db.prepare("INSERT INTO citation_views VALUES(?,'move','1','view')").run(legacy)
     } finally {
       db.close()
     }
-    await expect(
-      maintainRoot(root, {
-        progress(phase) {
-          if (phase === 'sealed') {
-            throw new Error('interrupted')
-          }
+    await expect(maintainRoot(root)).rejects.toMatchObject({ code: 'recovery_required' })
+    const deferred = new Database(path, { readonly: true })
+    try {
+      expect(deferred.pragma('user_version', { simple: true })).toBe(4)
+      expect(
+        deferred
+          .prepare(
+            "SELECT json_extract(CAST(body AS TEXT),'$.legacyChart') AS legacy FROM records WHERE family='project_data' AND scope=?"
+          )
+          .get(data.programs)?.legacy
+      ).toBe(legacy)
+    } finally {
+      deferred.close()
+    }
+    const prompts: string[] = []
+    expect(
+      await maintainRoot(root, {
+        approveCharts: (_, path) => {
+          prompts.push(path)
+          return path === cwd
         }
       })
-    ).rejects.toMatchObject({ code: 'recovery_required' })
-    expect(await maintainRoot(root, { approveCharts: (_, path) => path === cwd })).toMatchObject({
-      snapshots: 0
-    })
+    ).toMatchObject({ snapshots: 0 })
+    expect(prompts).toEqual([cwd])
     const after = new Database(path, { readonly: true })
     try {
       expect(
         after.prepare('SELECT data FROM charts WHERE scope=? ORDER BY id').all(active.chart)
-      ).toEqual([{ data: 'current' }, { data: 'saved' }])
+      ).toEqual([{ data: 'current' }, { data: 'saved' }, { data: 'recent' }])
       expect(after.prepare('SELECT data FROM charts WHERE scope=?').all(legacy)).toEqual([
         { data: 'old' }
       ])

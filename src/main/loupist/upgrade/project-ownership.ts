@@ -137,7 +137,7 @@ function attach(
   installation: string,
   catalog: Catalog,
   lens: (scope: string) => string,
-  attached: boolean,
+  previousCharts: ReadonlyMap<string, string> | undefined,
   approve?: (path: string) => boolean
 ) {
   const projects = new Map<string, Map<string, string>>()
@@ -169,7 +169,7 @@ function attach(
     EXISTS(SELECT 1 FROM world_head h WHERE h.scope=a.scope AND h.viewer=a.viewer AND h.seq>0) AS content,
     (SELECT MAX(revision) FROM config c WHERE c.scope=a.scope) AS revision
     FROM scope_access a WHERE a.scope=? AND a.viewer=?`)
-  if (!attached) {
+  if (!previousCharts) {
     for (const [address, projectsByScope] of projects) {
       const sources = [...projectsByScope.keys()]
       attachWatch(db, address, sources)
@@ -199,7 +199,7 @@ function attach(
   }
   for (const [address, entries] of checkouts) {
     const sources = [...entries.values()]
-    if (!attached) {
+    if (!previousCharts) {
       for (const workspace of new Set(sources.map((source) => source.workspace))) {
         const preferences = record(db, 'chat_knowledge', workspace)
         if (preferences) {
@@ -216,13 +216,18 @@ function attach(
     }
     const stored = record(db, 'project_data', address)
     const target = stored ? projectLocations.parse(JSON.parse(stored.toString())).chart : undefined
-    for (const source of new Set(sources.map((s) => s.legacy))) {
-      restoreCharts(
-        db,
-        target ?? key('local.chart', address),
-        source,
-        () => approve?.(paths.get(address)!) === true
-      )
+    const saved = previousCharts?.get(address)
+    const legacy = new Set(saved ? [saved] : [])
+    for (const source of sources) {
+      legacy.add(source.legacy)
+    }
+    let decision: boolean | undefined
+    for (const source of legacy) {
+      restoreCharts(db, target ?? key('local.chart', address), source, () => {
+        verify(approve)
+        decision ??= approve(paths.get(address)!)
+        return decision
+      })
     }
   }
 }
@@ -233,23 +238,23 @@ export function attachProjectData(
   installation: string,
   catalog: Catalog,
   lens: (scope: string) => string,
-  attached = false,
+  previousCharts?: ReadonlyMap<string, string>,
   approve?: (path: string) => boolean
 ) {
   const db = new Database(join(dir, 'loupist.sqlite'), { fileMustExist: true })
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE')
     verifyInvestmentSource(db)
-    if (!attached) {
+    if (!previousCharts) {
       verify(!db.prepare("SELECT 1 FROM records WHERE family='project_data' LIMIT 1").get())
     }
     const path = join(dir, 'loupist', 'knowledge-v1.sqlite')
-    if (!attached && entry(path)) {
+    if (!previousCharts && entry(path)) {
       withLensKnowledge(path, (knowledge) =>
-        attach(db, knowledge, profile, installation, catalog, lens, attached, approve)
+        attach(db, knowledge, profile, installation, catalog, lens, previousCharts, approve)
       )
     } else {
-      attach(db, undefined, profile, installation, catalog, lens, attached, approve)
+      attach(db, undefined, profile, installation, catalog, lens, previousCharts, approve)
     }
     db.exec('COMMIT')
   } finally {

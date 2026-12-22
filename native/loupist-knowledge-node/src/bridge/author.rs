@@ -1,6 +1,6 @@
 use super::{Identity, Role, Store};
 use loupist_knowledge::Failure;
-use loupist_knowledge::{ObjectRef, Pin, Selection};
+use loupist_knowledge::{ObjectRef, Selection};
 use serde::{de::Error, Deserialize, Deserializer};
 use serde_json::{json, Value};
 use std::str::FromStr;
@@ -40,15 +40,6 @@ pub(super) enum Request {
         source: String,
         selection: Selection,
     },
-    Verify {
-        version: u32,
-        identity: Identity,
-        #[serde(deserialize_with = "decimal")]
-        scope_epoch: i64,
-        #[serde(deserialize_with = "decimal")]
-        config_revision: i64,
-        pins: Vec<Passage>,
-    },
 }
 
 impl Request {
@@ -59,9 +50,6 @@ impl Request {
                 version, identity, ..
             }
             | Self::Capture {
-                version, identity, ..
-            }
-            | Self::Verify {
                 version, identity, ..
             } => (*version, identity),
         };
@@ -117,17 +105,6 @@ impl Request {
                 )?;
                 (head, Some(pin))
             }
-            Self::Verify {
-                scope_epoch,
-                config_revision,
-                pins,
-                ..
-            } => {
-                let head = (scope_epoch, config_revision);
-                let pins: Vec<_> = pins.into_iter().map(Pin::from).collect();
-                store.verify_author_pins(&ctx, head, &pins, live)?;
-                (head, None)
-            }
         };
         if !live() {
             return Err(Failure::Denied);
@@ -151,31 +128,4 @@ fn decimal<'de, D: Deserializer<'de>, T: FromStr>(d: D) -> std::result::Result<T
     digits
         .parse()
         .map_err(|_| D::Error::custom("invalid revision"))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Passage {
-    object: ObjectRef,
-    route_id: String,
-    binding: String,
-    #[serde(deserialize_with = "decimal")]
-    grant_epoch: i64,
-    digest: String,
-    selection: Selection,
-    selected_digest: String,
-}
-
-impl From<Passage> for Pin {
-    fn from(pin: Passage) -> Self {
-        Self {
-            object: pin.object,
-            route_id: pin.route_id,
-            binding: pin.binding,
-            grant_epoch: pin.grant_epoch,
-            digest: pin.digest,
-            selection: pin.selection,
-            selected_digest: pin.selected_digest,
-        }
-    }
 }

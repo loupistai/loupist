@@ -46,6 +46,54 @@ function open(directory: string) {
   )
 }
 
+it('rejects a fence hiding private notes with the specific error and keeps the user revision', async () => {
+  const directory = await mkdtemp(join(root, 'sections-'))
+  const storage = open(directory)
+  const signal = new AbortController().signal
+  const id = 'note/supply'
+  const body = '## Analysis\nFirst\n## My Notes\nPrivate\n'
+  try {
+    await storage.lens(
+      {
+        scopeKey: scope,
+        actor: 'user',
+        request: { action: 'page.create', input: { id, kind: 'note', title: 'Supply', body } }
+      },
+      live,
+      signal
+    )
+    await expect(
+      storage.lens(
+        {
+          scopeKey: scope,
+          actor: 'agent',
+          direct: true,
+          request: {
+            action: 'page.patch',
+            id,
+            expectedRevision: 1,
+            input: { body: '## Analysis\n~~~md\nunclosed\n' }
+          }
+        },
+        live,
+        signal
+      )
+    ).rejects.toMatchObject({
+      code: 'user_owned_section_protected',
+      message: 'user_owned_section_protected'
+    })
+    expect(
+      await storage.lens(
+        { scopeKey: scope, actor: 'user', request: { action: 'page.show', id } },
+        live,
+        signal
+      )
+    ).toMatchObject({ page: { revision: 1, body } })
+  } finally {
+    await retireStorage(directory)
+  }
+})
+
 it('keeps imported World collections private, untrusted and isolated across retries and project switches', async () => {
   const directory = await mkdtemp(join(root, 'import-'))
   const owner = { directory, project: scope, current: live }

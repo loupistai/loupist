@@ -1,3 +1,4 @@
+import { LoupistDomainError } from './domain-error'
 type Section = { heading: string; depth: number; text: string; owned: boolean }
 export const normalize = (s: string) =>
   s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
@@ -58,7 +59,7 @@ export function restoreUserSections(body: string, publicBody: string): string {
   const parts = split(body)
   const next = split(publicBody)
   if (next.some((s) => s.owned)) {
-    throw new Error('user_owned_section_protected')
+    throw new LoupistDomainError('user_owned_section_protected')
   }
   const hidden = parts.filter((s) => s.owned)
   if (!hidden.length) {
@@ -107,7 +108,7 @@ export function restoreUserSections(body: string, publicBody: string): string {
       .map((s) => s.text)
       .join('')
   if (protectedText(split(merged)) !== protectedText(parts)) {
-    throw new Error('user_owned_section_protected')
+    throw new LoupistDomainError('user_owned_section_protected')
   }
   return merged
 }

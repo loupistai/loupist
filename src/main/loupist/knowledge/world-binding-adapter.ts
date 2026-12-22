@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import type {
   BoundEntity,
   BoundObservation,
@@ -70,7 +71,7 @@ function importedSubjects(world: ImportedWorld) {
   for (const row of world.observations) {
     const { periodSelector: period } = row.dimension
     if (period.mode !== 'exact') {
-      throw new Error('invalid_period')
+      throw new LoupistDomainError('invalid_period')
     }
     index.get(row.from)!.observations.push({
       imported: true,
@@ -95,7 +96,7 @@ export class WorldBindingAdapter implements WorldBindingPort {
     const subjects = [...native, ...imports.flatMap(importedSubjects)]
     this.subjects = new Map(subjects.map((row) => [row.localWorldId, row]))
     if (this.subjects.size !== subjects.length) {
-      throw new Error('duplicate_world_id')
+      throw new LoupistDomainError('duplicate_world_id')
     }
   }
 

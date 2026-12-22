@@ -172,20 +172,20 @@ async function execute(root: string, lock: OrcadInstanceLock, rollback: boolean,
         }) => {
           if (message.answer) {
             const answer = message.answer
-            const respond = (allow: boolean) => {
-              if (!allow && !message.chartPath) {
+            const respond = (allow?: boolean) => {
+              if (allow === undefined || (!allow && !message.chartPath)) {
                 Atomics.store(cancelled, 0, 1)
               }
               Atomics.store(answer, 0, allow ? 1 : -1)
               Atomics.notify(answer, 0)
             }
             if (quiet || !message.profile || Atomics.load(cancelled, 0)) {
-              respond(false)
+              respond()
               return
             }
             void dialog.showMessageBox(upgradeConsent(message.profile, message.chartPath)).then(
               ({ response }) => respond(response === 1),
-              () => respond(false)
+              () => respond()
             )
           } else if (message.phase) {
             latest = [message.phase, message.completed, message.total]

@@ -15,6 +15,7 @@ export async function deriveProfile(
   root: string,
   profile: ProfilePlan,
   deletions: Set<string>,
+  previousCharts?: ReadonlyMap<string, string>,
   approveCharts?: (path: string) => boolean
 ) {
   const dir = work.profileDir(profile.id)
@@ -46,7 +47,7 @@ export async function deriveProfile(
         entry(path, true)
         return path
       },
-      profile.stores.investment === 4,
+      previousCharts,
       approveCharts
     )
   }
