@@ -9,6 +9,7 @@ import { profileStateDatabaseBackups } from '../../persistence/profile-state/bac
 import { profileStatePreMigrationBackupPath } from '../../persistence/profile-state/backup/profile-state-pre-migration-backup'
 import { readProfileStateDomains } from '../../persistence/profile-state/documents/profile-state-domain-reader'
 import { profileStateJsonExportPaths } from '../../persistence/profile-state/legacy-json/profile-state-export-path'
+import { localBindingPath } from '../investment-storage'
 import type { Generation } from '../lens-wiki/source'
 import { localDirectory, localPath, outsideBotHomes } from '../project-data'
 import { historicalCatalogs, readHistoricalDomains } from './project-history'
@@ -149,12 +150,14 @@ function registrations(state: Row, bots: string) {
     ) {
       continue
     }
+    const root = localBindingPath(repo.path)
     const attached = setups.filter((s) => s.repoId === repo.id)
     const ids = new Set(
       attached
         .filter(
           (s) =>
-            s.path === repo.path &&
+            typeof s.path === 'string' &&
+            localBindingPath(s.path) === root &&
             s.setupState === 'ready' &&
             !s.runtimeOwnerEnvironmentId &&
             local(s)

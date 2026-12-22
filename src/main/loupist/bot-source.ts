@@ -1,5 +1,5 @@
 import { normalizeBotProjectUpdate } from '../../shared/bots/bot-project-context'
-import { privateBot } from '../../shared/loupist/private-bot'
+import { hasPrivateBotAudience, privateBot } from '../../shared/loupist/private-bot'
 import type { Bot } from '../../shared/bot-types'
 import type { InvestmentSourceRequest } from '../../shared/rpc-contract/investment-params'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
@@ -116,6 +116,20 @@ export function registerBotSources(
         project,
         workspace
       ).slice(0, 16)
+      // Linked questions need the same fingerprint even after a private peer resumes.
+      if (process.platform === 'win32' && (mode === 'initial' || mode === 'set')) {
+        const peer = store
+          .getBots()
+          .find(
+            (b) =>
+              b.id !== bot.id &&
+              hasPrivateBotAudience(b) &&
+              binding.matchesSource?.(b.investmentSource)
+          )
+        if (peer?.investmentSource) {
+          binding.fingerprint = peer.investmentSource.fingerprint
+        }
+      }
       choices.push({ binding, label: { project, workspace, choice } })
     }
     requireThat(current(), 'unavailable')
@@ -178,9 +192,7 @@ export async function savedSourceBinding(runtime: RpcContext['runtime'], bot: Bo
 
 export async function sourceHint(bot: Bot) {
   const entries = bot.investmentSource && (await catalog?.(bot, 'hint').catch(() => undefined))
-  const label = entries?.find(
-    (e) => bot.investmentSource?.fingerprint === e.binding.fingerprint
-  )?.label
+  const label = entries?.find((e) => e.binding.matchesSource?.(bot.investmentSource))?.label
   if (!label) {
     return
   }
@@ -212,7 +224,7 @@ export async function updateBotSource(
     return {
       choices: entries.map(({ label, binding }) => ({
         ...label,
-        selected: binding.fingerprint === bot.investmentSource?.fingerprint
+        selected: !!binding.matchesSource?.(bot.investmentSource)
       }))
     }
   }

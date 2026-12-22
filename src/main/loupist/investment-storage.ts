@@ -1,7 +1,17 @@
+import {
+  isCaseInsensitiveRuntimeRoot,
+  normalizeRuntimePathForLocalPlatform
+} from '../../shared/file-access/cross-platform-path'
 import { key, requireThat } from './contract'
 import type { GraphDestination } from './graph/desktop'
 
 type Generation = { id: string; createdAt: number }
+
+export function localBindingPath(path: string) {
+  return process.platform === 'win32' && isCaseInsensitiveRuntimeRoot(path)
+    ? normalizeRuntimePathForLocalPlatform(path, 'win32')
+    : path
+}
 
 // Session, workspace and journal epoch fence live grants, never persisted ownership.
 export function watchlistScope(

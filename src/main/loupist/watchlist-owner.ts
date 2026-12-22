@@ -3,6 +3,8 @@ import {
   getRepoDialableSshTargetId,
   isOwnedSshTargetId
 } from '../../shared/execution-host/execution-host'
+import { splitWorktreeIdForFilesystem } from '../../shared/worktree/id'
+import { localBindingPath } from './investment-storage'
 import type { MarketReader } from './bot-market-read'
 import { botOwnerOf } from '../bots/bot-workspace-place'
 import { isBotsProjectGroup } from '../bots/bot-home'
@@ -95,6 +97,9 @@ export async function resolveWatchOwner(
       projectName: repo?.displayName
     }
   }
+  const root = folder ? folder.folderPath : repo!.path
+  const rootPath = localBindingPath(root)
+  const path = localBindingPath(workspace.path)
   const resolve = () => {
     let projectId: string | undefined
     if (folder) {
@@ -105,7 +110,8 @@ export async function resolveWatchOwner(
         current.botOwner ||
         current.connectionId ||
         (current.executionHostId ?? 'local') !== 'local' ||
-        current.folderPath !== folder.folderPath ||
+        path !== rootPath ||
+        localBindingPath(current.folderPath) !== rootPath ||
         current.createdAt !== folder.createdAt
       ) {
         return
@@ -121,7 +127,7 @@ export async function resolveWatchOwner(
         current.connectionId ||
         (current.executionHostId ?? 'local') !== 'local' ||
         current.orcadRetained ||
-        current.path !== repo.path ||
+        localBindingPath(current.path) !== rootPath ||
         current.addedAt !== repo.addedAt
       ) {
         return
@@ -136,7 +142,9 @@ export async function resolveWatchOwner(
         setups
           .filter(
             (s) =>
-              s.path === current.path && !s.runtimeOwnerEnvironmentId && s.setupState === 'ready'
+              localBindingPath(s.path) === rootPath &&
+              !s.runtimeOwnerEnvironmentId &&
+              s.setupState === 'ready'
           )
           .map((s) => s.projectId)
       )
@@ -186,28 +194,60 @@ export async function resolveWatchOwner(
       : 'This workspace is outside the bot’s reading scope.'
   )
   requireThat(owner, 'Local workspace owner unavailable')
-  const fingerprint = key(
-    'investment.source',
-    owner.id,
-    owner.createdAt,
-    workspace.id,
-    workspace.path,
-    instance,
-    folder?.createdAt
-  )
+  // Keep the registered spelling for existing chart, room and program keys.
+  let directory = workspace.path
+  if (process.platform === 'win32' && !privateWorkspace) {
+    const registered = folder
+      ? store.getFolderWorkspace(folder.id)?.folderPath
+      : splitWorktreeIdForFilesystem(workspace.id)?.worktreePath
+    if (registered && localBindingPath(registered) === path) {
+      directory = registered
+    }
+  }
+  const stamp = (value: string) =>
+    key(
+      'investment.source',
+      owner.id,
+      owner.createdAt,
+      workspace.id,
+      value,
+      instance,
+      folder?.createdAt
+    )
+  const fingerprint = stamp(path)
+  const matchesSource = (saved: MarketReader['source']) => {
+    if (!saved || saved.workspace !== workspace.id) {
+      return false
+    }
+    if (saved.fingerprint === fingerprint) {
+      return true
+    }
+    if (process.platform !== 'win32') {
+      return false
+    }
+    // Old links hashed the exact launch spelling. Only try aliases of this checkout.
+    const aliases = [workspace.path, directory, root].flatMap((raw) => [
+      raw,
+      raw.replaceAll('\\', '/'),
+      raw.replaceAll('/', '\\')
+    ])
+    return [...new Set(aliases)].some(
+      (alias) => localBindingPath(alias) === path && saved.fingerprint === stamp(alias)
+    )
+  }
   requireThat(
-    !reader?.source ||
-      (reader.source.workspace === workspace.id && reader.source.fingerprint === fingerprint),
+    !reader?.source || matchesSource(reader.source),
     'The linked project changed. Check the link in the bot sidebar.'
   )
   return {
     owner,
     isolated: privateWorkspace ? { owner, workspace: workspace.id, instance } : undefined,
-    root: folder ? folder.folderPath : repo!.path,
+    root,
     fingerprint,
+    matchesSource,
     projectName: 'displayName' in owner ? owner.displayName : repo?.displayName,
     workspace: workspace.id,
-    directory: workspace.path,
+    directory,
     instance,
     current: () => {
       if (!accessible()) {
