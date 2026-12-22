@@ -8,6 +8,7 @@ import {
   entityRef,
   portableDimension,
   comparisonPeers,
+  worldBindingStatus,
   type EntityRef
 } from '../../../../shared/loupist/lens-wiki'
 import metrics from '../../../../../crates/loupist-knowledge/data/financial_metrics.v1.json'
@@ -59,6 +60,7 @@ const cellSchema = lazyZodSchema(() =>
 
 const resultSchema = lazyZodSchema(() =>
   z.object({
+    worldBindingStatus: worldBindingStatus.optional(),
     total: z.int().nonnegative(),
     rows: z.array(
       z.object({
@@ -72,7 +74,15 @@ const resultSchema = lazyZodSchema(() =>
 type Cell = z.infer<typeof cellSchema>
 type Result = z.infer<typeof resultSchema>
 
-export function Reading({ cell, currency }: { cell: Cell; currency?: string }) {
+export function Reading({
+  cell,
+  currency,
+  unavailable
+}: {
+  unavailable: boolean
+  cell: Cell
+  currency?: string
+}) {
   const t = useTranslate()
   const locale = useIntlLocale()
   if (cell.source === 'ambiguous' || cell.source === 'unbound') {
@@ -80,7 +90,9 @@ export function Reading({ cell, currency }: { cell: Cell; currency?: string }) {
       <span className="text-muted-foreground">
         {cell.source === 'ambiguous'
           ? t('investment.lens.ambiguous', 'Ambiguous')
-          : t('investment.lens.unbound', 'Unbound')}
+          : unavailable
+            ? t('investment.processor.unavailable', 'Unavailable')
+            : t('investment.lens.unbound', 'Unbound')}
       </span>
     )
   }

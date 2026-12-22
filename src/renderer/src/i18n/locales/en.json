@@ -300,7 +300,7 @@
       "utc": "UTC",
       "local": "Charts require a local project or folder workspace.",
       "loading": "Loading chart…",
-      "large": "File exceeds 2 MiB.",
+      "large": "File exceeds 32 MiB.",
       "keys": "Chart. Shift and arrow keys select bars.",
       "openCsv": "Open CSV",
       "prices": "Prices",
@@ -331,7 +331,7 @@
       "chat": "Open a workspace chat to attach this range",
       "copy": "Copy citation and question",
       "unavailable": "The chat is no longer available.",
-      "expected": "Expected 1–10,000 daily rows with date and close.",
+      "expected": "Expected 1–100,000 daily rows with date and close.",
       "badFile": "Invalid daily CSV or JSON.",
       "paneTitle": "{{symbol}} · Chart",
       "status": {
@@ -385,7 +385,7 @@
       "limit": "Drawing limit reached. Remove a drawing and try again.",
       "selectAgain": "The chart changed. Select the bars again.",
       "updateFailed": "Could not update this chart. Try again.",
-      "studyError": "Could not calculate indicators. Reopen the chart to try again.",
+      "studyError": "Indicator values may be out of date.",
       "compareUnavailable": "Latest prices are unavailable for this interval.",
       "compareHistory": "Price history now starts on {{date}}. Earlier prices can affect indicator values.",
       "seriesFailed": "Heikin Ashi is unavailable. Choose another chart type.",
@@ -740,6 +740,8 @@
       "restoreHistoryDetail": "Loupist will recheck saved sources under current permissions. Other eligible workspaces in this project can see the history and drafts. Authorized CLI and chat sessions can also read published records."
     },
     "worldCanvas": {
+      "omitted": "{{count}} links omitted. Narrow the search to see more.",
+      "partial": "Some links are hidden. Narrow the search to see more.",
       "legacyPrivate": "Private · hidden from chats",
       "shareFact": "Share with project chats",
       "confirmShare": "Share this fact with project chats?",
@@ -913,7 +915,7 @@
     "watchInvalidQuery": "Enter up to 256 characters without control or invisible formatting characters.",
     "script": {
       "changed": "This script changed or was deleted. Check My Scripts for the latest version or save a copy under a new name.",
-      "chartLimit": "A chart can have up to 8 scripts and 48 script outputs.",
+      "chartLimit": "A chart can have up to 24 scripts and 128 script outputs.",
       "confirm": "Remove this script from My Scripts? You can recover it from recent script history. Charts, templates and citations keep their copies.",
       "delete": "Delete {{name}}",
       "drawer": {
@@ -1010,7 +1012,7 @@
       "noTemplates": "Save the indicators on this chart as a template.",
       "noResults": "No matches",
       "saveTemplate": "Save template",
-      "limit": "Remove an indicator before adding another. This chart has 24 indicators.",
+      "limit": "Remove an indicator before adding another. This chart has 64 indicators.",
       "integerRange": "{{label}} must be a whole number from {{min}} to {{max}}.",
       "range": "{{label}} must be between {{min}} and {{max}}.",
       "fastSlow": "Fast length must be less than slow length.",
@@ -1261,6 +1263,10 @@
       "signalIncomplete": "Could not verify signals through {{time}}."
     },
     "wiki": {
+      "bindingDisabled": "World is off. Turn it on to refresh links.",
+      "bindingSetup": "Set up World to refresh links.",
+      "bindingUnavailable": "World links are unavailable. You can keep reading this page.",
+      "partial": "Some page details could not be refreshed.",
       "alert": "A Lens check needs attention.",
       "local": "Open this project on its local host to use Lens.",
       "entity": "Entity",

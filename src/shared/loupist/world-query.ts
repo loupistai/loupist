@@ -4,9 +4,6 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import type { KnowledgeRequest } from '../rpc-contract/loupist-params'
 
-// The desktop draw budget is independent of how much a query can return.
-export const WORLD_CANVAS_MAX_NODES = 500
-export const WORLD_CANVAS_MAX_EDGES = 500
 export const WORLD_CANVAS_PAGE_MAX_NODES = 2000
 export const WORLD_CANVAS_PAGE_MAX_EDGES = 4000
 

@@ -1,3 +1,5 @@
+import { knowledgeAccessFailure } from '../knowledge-access'
+import { useWorldQuery } from './use-world-query'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { Translate } from '@/i18n/use-translate'
 import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
@@ -9,11 +11,7 @@ import {
   filterWorldPage,
   buildWorldDetailQuery
 } from './world-explorer-pages'
-import {
-  buildWorldQueryRequest,
-  INITIAL_WORLD_EXPLORER_STATE,
-  type WorldExplorerState
-} from './world-explorer-state'
+import type { WorldExplorerState } from './world-explorer-state'
 
 type QueryKey = {
   scope: { selector: string; host: string; queryRequest: WorldQuery }
@@ -35,6 +33,7 @@ export function useWorldExplorerQueries(args: {
   const [result, setResult] = useState<{
     key: QueryKey
     window?: WorldWindow
+    error?: boolean
     failure?: 'unavailable' | 'disabled' | 'setup-required' | 'missing-binary'
   } | null>(null)
   const [initialLoading, setInitialLoading] = useState(() => Boolean(api))
@@ -55,32 +54,7 @@ export function useWorldExplorerQueries(args: {
     return () => clearTimeout(timer)
   }, [state.searchText])
 
-  const { searchMode, grouping, activePath, community, focusEntity, timeSlice, customAsOfDate } =
-    state
-  const queryRequest: WorldQuery = useMemo(
-    () =>
-      buildWorldQueryRequest({
-        ...INITIAL_WORLD_EXPLORER_STATE,
-        searchText,
-        searchMode,
-        grouping,
-        activePath,
-        community,
-        focusEntity,
-        timeSlice,
-        customAsOfDate
-      }),
-    [
-      searchText,
-      searchMode,
-      grouping,
-      activePath,
-      community,
-      focusEntity,
-      timeSlice,
-      customAsOfDate
-    ]
-  )
+  const queryRequest = useWorldQuery(state, searchText)
   const scope = useMemo(() => ({ selector, host, queryRequest }), [selector, host, queryRequest])
   const key = useMemo(() => ({ scope, refreshTick }), [scope, refreshTick])
   // Reuse the last authorized page only while refreshing this exact query.
@@ -92,20 +66,25 @@ export function useWorldExplorerQueries(args: {
   const invalidate = useCallback(() => setRefreshTick(++latest.current), [])
 
   const fail = useCallback(
-    (error: unknown) => {
-      const message = error instanceof Error ? error.message.trim() : ''
-      const code = message.split(/:\s*/).at(-1)
-      const failure =
-        code === 'denied'
-          ? 'unavailable'
-          : code === 'setup-required' ||
-              code === 'missing-binary' ||
-              code === 'disabled' ||
-              code === 'unavailable'
-            ? code
-            : undefined
-      setResult({ key, failure })
-      setDetailResult(null)
+    (error: unknown, expected?: WorldPage) => {
+      const failure = knowledgeAccessFailure(error)
+      setResult((previous) => {
+        if (expected && (previous?.key !== key || previous.window?.page !== expected)) {
+          return previous
+        }
+        return {
+          key,
+          error: true,
+          failure,
+          window: !failure && previous?.key.scope === key.scope ? previous.window : undefined
+        }
+      })
+      setDetailResult((previous) => {
+        if (expected && previous?.page !== expected) {
+          return previous
+        }
+        return !failure && previous ? { ...previous, pending: false } : null
+      })
     },
     [key]
   )
@@ -162,7 +141,7 @@ export function useWorldExplorerQueries(args: {
         notice.domain === 'knowledge' &&
         (!notice.chatKnowledge || notice.revoked)
       ) {
-        if (notice.revoked) {
+        if (notice.revoked || ('withdrawn' in notice && notice.withdrawn)) {
           setResult(null)
           setDetailResult(null)
         }
@@ -275,16 +254,14 @@ export function useWorldExplorerQueries(args: {
           return { key, window: appendWorldPage(current.window, next, cursor) }
         })
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (key.refreshTick !== latest.current) {
           return
         }
-        setResult((current) =>
-          current?.key === key && current.window?.page === page ? { key } : current
-        )
+        fail(err, page)
       })
       .finally(() => setPendingPage((pending) => (pending === page ? null : pending)))
-  }, [api, displayPage, key, refreshing, loadingMore, page, queryRequest, selector])
+  }, [api, displayPage, key, refreshing, loadingMore, page, queryRequest, selector, fail])
 
   return {
     apiAvailable: Boolean(api),
@@ -297,18 +274,23 @@ export function useWorldExplorerQueries(args: {
     showPendingIndicator,
     loadingMore,
     errorMessage:
-      result?.key === key && !result.window && !result.failure
+      result?.key === key && result.error
         ? t('investment.worldCanvas.queryFailed', 'Could not load matching World records.')
         : null,
     detailHits: state.contestedOnly
       ? (detail?.hits.filter((hit) => hit.contested) ?? [])
       : (detail?.hits ?? []),
-    detailLoading: Boolean(detailTarget && (!detail || detail.pending)),
+    detailLoading: Boolean(!result?.error && detailTarget && (!detail || detail.pending)),
     loadMoreDetails:
       detail && detail.cursor !== null && !detail.pending
         ? () => setDetailResult({ ...detail, pending: true })
         : undefined,
     handleLoadMore,
-    refresh: invalidate
+    refresh: invalidate,
+    refreshAfterEdit: () => {
+      setResult(null)
+      setDetailResult(null)
+      invalidate()
+    }
   }
 }

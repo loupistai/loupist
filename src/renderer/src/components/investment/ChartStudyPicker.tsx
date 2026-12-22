@@ -1,3 +1,4 @@
+import { maxChartStudies } from '../../../../shared/rpc-contract/chart-params'
 import { useRef, useState } from 'react'
 import { BookmarkPlus, Code2, X } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
@@ -111,7 +112,7 @@ export default function ChartStudyPicker({
       : tab === 'templates'
         ? t('investment.study.findTemplate', 'Search templates…')
         : t('investment.study.search', 'Search indicators…')
-  const limit = attached.length >= 24
+  const limit = attached.length >= maxChartStudies
   function add(spec: IndicatorSpec) {
     if (busy) {
       return
@@ -338,7 +339,7 @@ export default function ChartStudyPicker({
           {error ||
             t(
               'investment.study.limit',
-              'Remove an indicator before adding another. This chart has 24 indicators.'
+              'Remove an indicator before adding another. This chart has 64 indicators.'
             )}
         </p>
       )}

@@ -1,3 +1,4 @@
+import { knowledgeAccessFailure } from './knowledge-access'
 import { useCallback, useEffect, useEffectEvent, useReducer, useState } from 'react'
 import { z } from 'zod'
 import { forecastHistory } from '../../../../shared/loupist/forecast-history'
@@ -8,8 +9,12 @@ import {
   lensRules,
   lensSuggestion
 } from '../../../../shared/loupist/lens-page'
-import type { LensRequest } from '../../../../shared/loupist/lens-request'
-import { lensCheck, snapshot } from '../../../../shared/loupist/lens-wiki'
+import {
+  lensHistoryLimit,
+  lensListLimit,
+  type LensRequest
+} from '../../../../shared/loupist/lens-request'
+import { lensCheck, snapshot, worldBindingStatus } from '../../../../shared/loupist/lens-wiki'
 
 export { citedSources, groupCitedSources, type GroupedCitedSource } from './lens-source-groups'
 
@@ -54,14 +59,25 @@ const bound = z.object({
   displayLabel: z.string().optional(),
   chartSymbol: z.string().optional()
 })
+const revisionMetadata = z.object(lensPage.shape).pick({
+  id: true,
+  revision: true,
+  updatedBy: true,
+  updatedAt: true,
+  title: true,
+  archived: true
+})
 const detailSchema = z.object({
   page: lensPage,
+  worldBindingStatus: worldBindingStatus.optional(),
   readOnly: z.boolean(),
   citations: z.array(citationSnapshot),
   evolution: z.array(evolutionEntry),
   bindings: z.array(bound),
   checks: z.array(lensCheck),
   readings: z.array(reading),
+  revisionMetadata: z.array(revisionMetadata).optional(),
+  historyCount: z.int().nonnegative().optional(),
   revisions: z.array(lensPage).default([])
 })
 export type LensDetail = z.infer<typeof detailSchema> & {
@@ -78,9 +94,9 @@ export async function pageList(request: LensCall, query: LensRequest) {
   for (;;) {
     const batch = z
       .array(summary)
-      .parse(await request({ ...query, offset: rows.length, limit: 50 }))
+      .parse(await request({ ...query, offset: rows.length, limit: lensListLimit }))
     rows.push(...batch)
-    if (batch.length < 50) {
+    if (batch.length < lensListLimit) {
       return rows
     }
   }
@@ -133,24 +149,59 @@ function pageForecasts(entries: z.infer<typeof evolutionEntry>[]) {
   return data
 }
 
-export async function loadPage(request: LensCall, id: string, includeHistory: boolean) {
+export async function loadPage(request: LensCall, id: string) {
   if (id === 'rules') {
     return { rules: lensRules.parse(await request({ action: 'rules.get' })) }
   }
-  const detail = detailSchema.parse(await request({ action: 'page.show', id, includeHistory }))
-  const [backlinks, suggestions] = await Promise.all([
-    pageList(request, { action: 'backlinks', id: detail.page.id }),
-    request({ action: 'suggestion.list', id: detail.page.id, limit: 1 }).then((r) =>
-      z.array(lensSuggestion).parse(r)
-    )
-  ])
+  const detail = detailSchema.parse(await request({ action: 'page.show', id }))
+  if (detail.worldBindingStatus?.status === 'degraded') {
+    detail.bindings = detail.bindings.filter((binding) => binding.status !== 'unbound')
+  }
   const forecasts = detail.page.kind === 'thesis' ? pageForecasts(detail.evolution) : undefined
-  return { detail: { ...detail, forecasts }, backlinks, suggestions }
+  return { detail: { ...detail, forecasts } }
+}
+const historySchema = detailSchema.extend({
+  revisions: z.array(revisionMetadata),
+  historyCount: z.int().nonnegative()
+})
+export async function loadHistory(request: LensCall, id: string, offset: number) {
+  const result = historySchema.parse(
+    await request({
+      action: 'page.show',
+      id,
+      includeHistory: true,
+      offset,
+      limit: lensHistoryLimit
+    })
+  )
+  return { rows: result.revisionMetadata ?? result.revisions, count: result.historyCount }
 }
 
-export function useLensRead<T>(key: string, version: number, load: () => Promise<T>) {
-  const [result, set] = useState<{ key: string; data?: T; error?: boolean }>()
+export async function loadRevision(request: LensCall, id: string, historyRevision: number) {
+  const { revisions } = detailSchema.parse(
+    await request({ action: 'page.show', id, historyRevision })
+  )
+  const row = revisions.find((r) => r.id === id && r.revision === historyRevision)
+  if (!row) {
+    throw new Error('lens_revision_missing')
+  }
+  return row
+}
+
+export async function loadSuggestions(request: LensCall, id: string) {
+  return z.array(lensSuggestion).parse(await request({ action: 'suggestion.list', id, limit: 1 }))
+}
+
+export function useLensRead<T>(
+  key: string,
+  version: number,
+  load: () => Promise<T>,
+  cancel?: () => void,
+  retainPage = false
+) {
+  const [result, set] = useState<{ key: string; version: number; data?: T; error?: boolean }>()
   const read = useEffectEvent(load)
+  const cancelPending = useEffectEvent(() => cancel?.())
   useEffect(() => {
     if (!key) {
       return
@@ -159,12 +210,21 @@ export function useLensRead<T>(key: string, version: number, load: () => Promise
     void read().then(
       (data) => {
         if (active) {
-          set({ key, data })
+          set({ key, version, data })
         }
       },
-      () => {
+      (reason: unknown) => {
         if (active) {
-          set({ key, error: true })
+          const revoked = knowledgeAccessFailure(reason)
+          if (revoked) {
+            cancelPending()
+          }
+          set((previous) => ({
+            key,
+            version,
+            error: true,
+            data: !revoked && previous?.key === key ? previous.data : undefined
+          }))
         }
       }
     )
@@ -172,6 +232,9 @@ export function useLensRead<T>(key: string, version: number, load: () => Promise
       active = false
     }
   }, [key, version])
+  if (key && retainPage && result?.version === version && result.data && !result.error) {
+    return result
+  }
   return key && key === result?.key ? result : undefined
 }
 
@@ -195,7 +258,9 @@ export function lensLinkResolver<T extends LensRow>(pages: T[]) {
 }
 
 async function loadLensPreview(request: LensCall, id: string) {
-  const { page } = detailSchema.parse(await request({ action: 'page.show', id }))
+  const { page } = z
+    .object({ page: lensPage })
+    .parse(await request({ action: 'page.show', id, input: { excerptOnly: true } }))
   return page.body
     .slice(0, 1024)
     .replace(/^#+\s*/gm, '')
@@ -203,7 +268,8 @@ async function loadLensPreview(request: LensCall, id: string) {
     .replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, '$1')
 }
 
-export function useLensVersion(workspace: string) {
+export function useLensVersion(workspace: string, cancel: () => void) {
+  const cancelPending = useEffectEvent(cancel)
   const [version, refresh] = useReducer((n) => n + 1, 0)
   const [epoch, reset] = useReducer((n) => n + 1, 0)
   useEffect(
@@ -212,7 +278,11 @@ export function useLensVersion(workspace: string) {
         if (notice.workspace !== workspace || notice.domain !== 'knowledge') {
           return
         }
+        if (notice.chatKnowledge && !notice.revoked) {
+          return
+        }
         if (notice.revoked) {
+          cancelPending()
           reset()
         }
         refresh()

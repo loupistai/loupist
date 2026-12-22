@@ -22,7 +22,7 @@ const history = lazyZodSchema(() =>
             archivedAt: z.int().nonnegative()
           })
       )
-      .max(64)
+      .max(512)
   })
 )
 const scripts = lazyZodSchema(() =>
@@ -32,7 +32,7 @@ const scripts = lazyZodSchema(() =>
         .required({ source: true })
         .extend({ author: z.enum(['agent', 'user']) })
     )
-    .max(64)
+    .max(512)
 )
 
 export function scriptHash(source: string) {
@@ -131,7 +131,7 @@ export function readScripts(db: Database, scope: string) {
         next.unshift(script)
       }
       const body = Buffer.from(JSON.stringify(next))
-      requireThat(next.length <= 64 && body.length <= 4 * 1024 * 1024, 'Script limit reached')
+      requireThat(next.length <= 512 && body.length <= 32 * 1024 * 1024, 'Script limit reached')
       const version = Number(row?.version ?? 0) + 1
       if (prior) {
         const { manifest, ...record } = prior
@@ -143,7 +143,7 @@ export function readScripts(db: Database, scope: string) {
           family,
           historyScope,
           version,
-          Buffer.from(JSON.stringify({ version: 1, entries: entries.slice(0, 64) }))
+          Buffer.from(JSON.stringify({ version: 1, entries: entries.slice(0, 512) }))
         )
       }
       db.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?,?)').run(

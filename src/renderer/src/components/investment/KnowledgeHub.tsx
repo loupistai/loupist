@@ -93,8 +93,13 @@ export function KnowledgeHub({
     if (!tabId) {
       return undefined
     }
-    if (tab === 'lens' && initialPageId) {
-      return onWorkspaceObjectReopen(tabId, reopen)
+    if (tab === 'lens') {
+      return onWorkspaceObjectReopen(tabId, () => {
+        queueMicrotask(() => {
+          setLensSeed(knowledgeNavigation(scope, tabId)?.seed ?? null)
+          reopen()
+        })
+      })
     }
     if (tab === 'world') {
       return onWorkspaceObjectReopen(tabId, () => {
@@ -106,7 +111,7 @@ export function KnowledgeHub({
       })
     }
     return undefined
-  }, [tab, tabId, initialPageId, initialEntityId])
+  }, [tab, tabId, scope, initialEntityId])
   useLayoutEffect(() => {
     if (tab === 'world' && tabId) {
       rememberKnowledgeTab(scope, tabId, { world: worldState, forceGraph })
@@ -245,6 +250,7 @@ export function KnowledgeHub({
               request={request}
               seed={lensSeed}
               initialPageId={initialPageId}
+              reopened={reopened > 0}
               clearSeed={() => {
                 if (tabId && lensSeed) {
                   rememberKnowledgeTab(scope, tabId, { seed: undefined })

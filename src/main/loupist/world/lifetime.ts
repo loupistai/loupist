@@ -7,6 +7,7 @@ import type { Scope } from '../knowledge-operations'
 type Lifetime = {
   configuration: AbortController
   visibility: AbortController
+  revocation: AbortController
   published: WeakMap<WorldContext['client'], string>
 }
 
@@ -21,6 +22,7 @@ export function lifetime(owner: string) {
     active = {
       configuration: new AbortController(),
       visibility: new AbortController(),
+      revocation: new AbortController(),
       published: new WeakMap()
     }
     lifetimes.set(owner, active)
@@ -68,6 +70,15 @@ export function notifyKnowledgeCommit(scope: WorldContext['scope'], cause?: Publ
 
 export function withdraw(owner: string) {
   const active = lifetime(owner)
+  const previous = active.revocation
+  active.revocation = new AbortController()
+  advanceWorld(owner)
+  previous.abort()
+}
+
+// A single snapshot stays authorized across additions. Replacements revoke both kinds of reads.
+export function advanceWorld(owner: string) {
+  const active = lifetime(owner)
   const previous = active.visibility
   active.visibility = new AbortController()
   previous.abort()
@@ -77,13 +88,14 @@ export function configurationLifetime(owner: string) {
   return lifetime(owner).configuration.signal
 }
 
-export function readLifetime(signal: AbortSignal, owner: string) {
-  const { visibility, configuration } = lifetime(owner)
-  return AbortSignal.any([signal, visibility.signal, configuration.signal])
+export function snapshotLifetime(signal: AbortSignal, owner: string) {
+  const { revocation, configuration } = lifetime(owner)
+  return AbortSignal.any([signal, revocation.signal, configuration.signal])
 }
 
 export function worldReadLifetime(signal: AbortSignal, projectId: string) {
-  return readLifetime(signal, JSON.stringify(['project', projectId]))
+  const { visibility, configuration } = lifetime(JSON.stringify(['project', projectId]))
+  return AbortSignal.any([signal, visibility.signal, configuration.signal])
 }
 
 export function invalidateWorldConfiguration(heads: Set<string>) {

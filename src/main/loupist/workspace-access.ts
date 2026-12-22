@@ -16,7 +16,7 @@ import type { RpcContext } from '../runtime/rpc/core'
 
 type ResolvedAccess = Awaited<ReturnType<typeof workspaceAccess>>
 export type Access = Omit<ResolvedAccess, 'direct' | 'coordinator'> &
-  Pick<MarketReader, 'direct' | 'coordinator'>
+  Pick<MarketReader, 'direct' | 'coordinator'> & { readerEpoch?: string }
 
 async function resolveWorkspaceBinding(
   state: typeof mainProcessState,
@@ -146,7 +146,9 @@ export function desktopReader(access: Access, signal: AbortSignal) {
   const owner = JSON.stringify(['project', projectId])
   const sessionId = key('knowledge.desktop', access.scope)
   const viewerId = key('knowledge.local.viewer', profile.id, profile.createdAt, installation)
-  const epoch = randomUUID()
+  const epoch = access.readerEpoch
+    ? key('knowledge.reader', access.readerEpoch, access.scope, access.session ?? null)
+    : randomUUID()
   return async function read<T>(view: 'world', run: (context: WorldContext) => Promise<T>) {
     const client = workspaceKnowledgeClient()
     requireThat(client, 'missing-binary')

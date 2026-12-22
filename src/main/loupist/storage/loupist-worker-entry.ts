@@ -53,6 +53,10 @@ port?.on('message', (request: Request) => {
           const { createKnowledgeWorker } = await import('../knowledge-worker')
           knowledge ??= createKnowledgeWorker(workerData.directory, request.provision)
           reply.knowledge = await knowledge.run({ ...request.turn, revoked: request.cancelled })
+        } else if (request.op === 'chartSignals') {
+          const { computeSignals } = await import('../chart-signals')
+          authorize()
+          reply.computed = computeSignals(request.scope, request.snapshot)
         } else if (request.op === 'lens') {
           const { runLens } = await import('../lens-wiki/worker')
           closeLens ??= (await import('../lens-wiki/store')).closeLens

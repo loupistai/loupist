@@ -1,5 +1,5 @@
 import type { ChartView } from '../../../../shared/chart'
-import { studyLag, studyLead, type StudyInstance } from '../../../../shared/chart-compute'
+import type { StudyInstance } from '../../../../shared/chart-compute'
 import { barChange, studyKey, type BarChange, type StudyValues } from './chart-viewport'
 import type { StudyErrors, StudyReply, StudyRequest } from './chart-compute.worker'
 
@@ -11,7 +11,7 @@ type Frame = {
 const empty: StudyValues = {}
 const noErrors: StudyErrors = {}
 
-export class ChartStudyClient {
+class StudyWorker {
   private worker?: Worker
   private failed = false
   private ready?: Frame
@@ -106,6 +106,8 @@ export class ChartStudyClient {
     const { data, keys } = frame
     const studies = frame.studies.filter((s) => keys.has(s.id))
     const change = barChange(this.ready?.data, data)
+    const roll =
+      data.roll && data.roll.baseRevision === this.ready?.data.revision ? data.roll : undefined
     const previous = this.ready?.keys ?? new Map<string, string>()
     const added = studies.filter((s) => previous.get(s.id) !== keys.get(s.id))
     const removed = Array.from(previous.keys()).filter((id) => !keys.has(id))
@@ -122,31 +124,15 @@ export class ChartStudyClient {
           continue
         }
         const rows = this.rows[study.id]
-        if (typeof change === 'number') {
-          const end = change + studyLead(study)
-          if (rows.length > end) {
-            rows.length = end
-          }
-          for (let i = change; i < Math.min(rows.length, data.bars.length); i++) {
-            rows[i] = undefined
-          }
-          const lag = studyLag(study)
-          // The incoming close may also replace an earlier, displaced sample.
-          for (
-            let i = Math.max(0, change - lag);
-            i < Math.min(rows.length, data.bars.length - lag);
-            i++
-          ) {
-            rows[i] = undefined
-          }
-        }
         available[study.id] = rows
         if (this.errors[study.id]) {
           errors[study.id] = this.errors[study.id]
         }
       }
     }
-    this.display(available, true, errors)
+    if ((!roll && change === 'reset') || added.length || removed.length) {
+      this.display(available, true, errors)
+    }
     // Keep only one in-flight request and the newest desired view during bursts.
     if (this.active) {
       this.pending = frame
@@ -154,9 +140,15 @@ export class ChartStudyClient {
     }
     this.active = frame
     const request: StudyRequest = {
-      reset: change === 'reset',
-      bars:
-        change === 'reset' ? data.bars : typeof change === 'number' ? data.bars.slice(change) : [],
+      roll,
+      reset: !!roll || change === 'reset',
+      bars: roll
+        ? data.bars.slice(roll.from)
+        : change === 'reset'
+          ? data.bars
+          : typeof change === 'number'
+            ? data.bars.slice(change)
+            : [],
       added,
       removed
     }
@@ -169,7 +161,7 @@ export class ChartStudyClient {
         this.worker.onerror = this.worker.onmessageerror = () => this.error()
       }
       if (studies.some((study) => study.origin.kind === 'script')) {
-        this.watchdog = setTimeout(() => this.error(), 12_000)
+        this.watchdog = setTimeout(() => this.error(), 30_000)
       }
       this.worker.postMessage(request)
     } catch {
@@ -185,6 +177,10 @@ export class ChartStudyClient {
     const next: StudyValues = {}
     for (const id of this.active.keys.keys()) {
       const rows = replacements[id] ?? this.rows[id]
+      const roll = this.active.data.roll
+      if (!replacements[id] && roll && roll.baseRevision === this.ready?.data.revision) {
+        rows.splice(0, roll.drop)
+      }
       for (const { index, row } of patches[id] ?? []) {
         rows[index] = row
       }
@@ -216,6 +212,7 @@ export class ChartStudyClient {
         }
       }
       if (previous !== this.suspended.size) {
+        this.fail()
         this.update(desired.data, 'same', desired.studies, false)
         return
       }
@@ -223,6 +220,17 @@ export class ChartStudyClient {
     this.failed = true
     this.display(empty, false, {})
     this.fail()
+  }
+
+  restart(clear = false) {
+    this.stop()
+    this.failed = false
+    this.suspended.clear()
+    if (clear) {
+      this.rows = empty
+      this.errors = noErrors
+      this.show(empty, false, noErrors)
+    }
   }
 
   stop() {
@@ -233,5 +241,62 @@ export class ChartStudyClient {
       this.worker = undefined
     }
     this.active = this.pending = this.ready = undefined
+  }
+}
+
+export class ChartStudyClient {
+  private readonly workers: StudyWorker[]
+  private readonly rows = [empty, empty]
+  private readonly diagnostics = [noErrors, noErrors]
+  private hasScripts = false
+
+  constructor(
+    show: (rows: StudyValues, pending: boolean, errors: StudyErrors, changed: StudyValues) => void,
+    fail: () => void
+  ) {
+    this.workers = [0, 1].map(
+      (index) =>
+        new StudyWorker((rows, pending, errors) => {
+          this.rows[index] = rows
+          this.diagnostics[index] = errors
+          show(
+            { ...this.rows[0], ...this.rows[1] },
+            pending,
+            { ...this.diagnostics[0], ...this.diagnostics[1] },
+            rows
+          )
+        }, fail)
+    )
+  }
+
+  update(data: ChartView, change: BarChange, studies: StudyInstance[], pinned: boolean) {
+    const scripts =
+      pinned || data.studyValues || data.studyErrors
+        ? []
+        : studies.filter((s) => s.origin.kind === 'script')
+    if (!scripts.length && this.hasScripts) {
+      this.workers[1].restart(true)
+    }
+    this.hasScripts = !!scripts.length
+    this.workers[0].update(
+      data,
+      change,
+      this.hasScripts ? studies.filter((s) => s.origin.kind === 'builtin') : studies,
+      pinned
+    )
+    if (this.hasScripts) {
+      this.workers[1].update(data, change, scripts, false)
+    }
+  }
+
+  restart() {
+    for (const worker of this.workers) {
+      worker.restart()
+    }
+  }
+  stop() {
+    for (const worker of this.workers) {
+      worker.stop()
+    }
   }
 }

@@ -1,4 +1,5 @@
 import { LoupistDomainError } from '../../shared/loupist/domain-error'
+import { BoundedMap } from '../../shared/collections/bounded-map'
 import Database from '../sqlite/sync-database'
 import { chartAndRecordTables, citationViews } from './storage/table-schema'
 import {
@@ -21,7 +22,13 @@ import { scriptCommand } from './chart-script'
 import { retainScriptVersions, scriptHash, scriptVersion } from './chart-script-store'
 import { chartStream } from './chart-receipt'
 import { chartTail } from './chart-feed'
-import { advanceChartSignals } from './chart-signals'
+import {
+  advanceChartSignals,
+  computeSignals,
+  needsSnapshot,
+  type SignalRequest,
+  type SignalReply
+} from './chart-signals'
 import { requireThat } from './contract'
 import { chartSummary } from './chart-summary'
 import { update, view } from './chart-commands'
@@ -30,7 +37,7 @@ import { saveChart, deleteChart, listCharts, readChart, chartSummaries } from '.
 
 export class ChartStore {
   private db: Database
-  private hot?: { scope: string; state: StoredChart; version: unknown }
+  private hot = new BoundedMap<string, { state: StoredChart; version: unknown }>({ maxEntries: 32 })
   constructor(path: string | Database) {
     this.db = typeof path === 'string' ? new Database(path) : path
     if (typeof path !== 'string') {
@@ -54,12 +61,15 @@ export class ChartStore {
   }
   run(
     scope: string,
-    { objectId: id, command: c }: ChartRequest,
+    { objectId: id, command: c, signalWork }: ChartRequest & SignalRequest,
     author: Actor,
     check?: () => void
-  ): ChartResult {
+  ): SignalReply {
+    if (signalWork && signalWork !== 'prepare' && 'compute' in signalWork) {
+      return { objects: [], computed: computeSignals(scope, signalWork.compute) }
+    }
     if (c.action === 'list') {
-      return listCharts(this.db, scope)
+      return listCharts(this.db, scope, author === 'user')
     }
     if (c.action === 'study-catalog') {
       return { objects: [] }
@@ -77,12 +87,9 @@ export class ChartStore {
     this.db.exec(read ? 'BEGIN' : 'BEGIN IMMEDIATE')
     try {
       const version = this.db.pragma('data_version', { simple: true })
-      let state =
-        this.hot?.scope === scope &&
-        this.hot.version === version &&
-        this.hot.state.objectRef.id === id
-          ? this.hot.state
-          : undefined
+      const cacheKey = JSON.stringify([scope, id])
+      const cached = this.hot.get(cacheKey)
+      let state = cached && cached.version === version ? cached.state : undefined
       let isNew = false
       const citation = (revision: string) => {
         const row = this.db
@@ -116,6 +123,9 @@ export class ChartStore {
           return { objects: [], state: { ...selection, selection } }
         }
         requireThat(valid, 'Invalid script version')
+        if (!isNew) {
+          this.hot.set(cacheKey, { state, version })
+        }
         if (isNew && state.cursor && c.action === 'stream') {
           throw new LoupistDomainError('Load a new snapshot before streaming to a deleted chart')
         }
@@ -181,7 +191,7 @@ export class ChartStore {
         const deleted = deleteChart(this.db, scope, state)
         check?.()
         this.db.exec('COMMIT')
-        this.hot = undefined
+        this.hot.delete(cacheKey)
         return { objects: [], deleted }
       }
       checkLayout(state, c)
@@ -220,7 +230,17 @@ export class ChartStore {
         changed = update(state, command, author, saved?.templates ?? [])
       }
       const next = changed === state && isNew ? { ...state } : changed
-      const signals = advanceChartSignals(scope, state, next, c)
+      let signals: ChartResult['signals']
+      if (signalWork === 'prepare' && needsSnapshot(state, next, c)) {
+        return { objects: [], snapshot: { previous: state, next, command: c } }
+      }
+      if (signalWork && signalWork !== 'prepare') {
+        requireThat(state.cursor === signalWork.commit.cursor, 'Chart changed before signal commit')
+        next.signalLinks = signalWork.commit.links
+        signals = signalWork.commit.signals
+      } else {
+        signals = advanceChartSignals(scope, state, next, c)
+      }
       if (next !== state) {
         next.cursor = state.cursor + 1
         next.updatedAt = Date.now()
@@ -237,28 +257,18 @@ export class ChartStore {
       const result = view(next, next.tf, author)
       const summary = chartSummary(result)
       if (next !== state) {
-        saveChart(
-          this.db,
-          scope,
-          next,
-          summary,
-          !isNew &&
-            c.action === 'stream' &&
-            state.mode === next.mode &&
-            state.resolution === next.resolution &&
-            state.bars.at(-1)?.timestamp === next.bars.at(-1)?.timestamp &&
-            !c.frames.some((f) => f.type === 'correct')
-        )
+        saveChart(this.db, scope, next, summary, state, c)
         check?.()
       }
       this.db.exec('COMMIT')
-      this.hot = { scope, state: next, version }
+      this.hot.set(cacheKey, { state: next, version })
       if (c.action === 'stream') {
-        const coverage = chartCoverage(result.bars)
-        const tail =
-          state.resolution === next.resolution
-            ? chartTail(view(state, result.tf), result, c, coverage)
-            : undefined
+        const before = state.resolution === next.resolution ? view(state, result.tf) : undefined
+        const coverage = chartCoverage(
+          result.bars,
+          c.frames.some((f) => f.type === 'correct') ? undefined : before?.bars
+        )
+        const tail = before && chartTail(before, result, c, coverage)
         return {
           objects: [],
           state: result,

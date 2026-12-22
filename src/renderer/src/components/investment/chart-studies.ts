@@ -1,3 +1,4 @@
+import { barIndex } from './use-chart-selection'
 import { useLayoutEffect, useState } from 'react'
 import { createStore } from 'zustand/vanilla'
 import type { Translate } from '@/i18n/use-translate'
@@ -40,9 +41,7 @@ export function useChartReadout(data?: ChartView) {
     }
     // A rolling feed can drop the first bar while the data window holds its last hover.
     const next =
-      bars?.[index - 1]?.timestamp === timestamp
-        ? index - 1
-        : (bars?.findIndex((bar) => bar.timestamp === timestamp) ?? -1)
+      bars?.[index - 1]?.timestamp === timestamp ? index - 1 : barIndex(bars ?? [], timestamp)
     store.setState({ bars, index: next, timestamp: bars?.[next]?.timestamp })
   }, [bars, store])
   return {

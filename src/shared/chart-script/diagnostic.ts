@@ -32,5 +32,5 @@ export function scriptDiagnostic(error: unknown): ScriptDiagnostic {
     : { ...start, code: 'RUNTIME_ERROR', message: 'Unable to run Chart Script.' }
 }
 
-export const maxLookback = 2000
+export const maxLookback = 10_000
 export const maxDepth = 48

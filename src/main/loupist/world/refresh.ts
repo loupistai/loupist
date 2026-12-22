@@ -41,14 +41,14 @@ export async function readWorldPage(
   const read = () =>
     authorized(context, { scope, purpose: 'graph', retrieval, ...(passive && { passive }) }, signal)
   for (let attempt = 0; ; attempt++) {
-    const { visibility } = lifetime(scope.owner)
+    const { revocation } = lifetime(scope.owner)
     configuration.signal.throwIfAborted()
     try {
       return (await read()).page
     } catch (error) {
       if (
         attempt >= 3 ||
-        !visibility.signal.aborted ||
+        !revocation.signal.aborted ||
         configuration.signal.aborted ||
         signal.aborted
       ) {

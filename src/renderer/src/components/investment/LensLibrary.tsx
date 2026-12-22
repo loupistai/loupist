@@ -1,3 +1,4 @@
+import { VirtualRows } from './VirtualRows'
 import { useState } from 'react'
 import {
   BookOpen,
@@ -181,40 +182,44 @@ export function LensLibrary({
   const { pages } = library
   const attention = pages.filter((p) => library.attention.has(p.id))
   function rows(list: typeof pages) {
-    return list.map((p) => (
-      <div
-        key={p.id}
-        data-current={p.id === current}
-        className="rounded-md data-[current=true]:bg-accent"
-      >
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost-inset"
-              size="toolbar"
-              data-current={p.id === current}
-              aria-current={p.id === current ? 'page' : undefined}
-              className="w-full justify-start"
-              onClick={() => select(p.id)}
-            >
-              {drafts.has(p.id) ? (
-                <NotebookPen className="size-3.5" />
-              ) : (
-                <FileText className="size-3.5 text-muted-foreground" />
-              )}
-              <bdi className={p.id === current ? 'truncate' : 'truncate font-normal'}>
-                {p.title}
-              </bdi>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="right" sideOffset={4} className="max-w-72 wrap-anywhere">
-            <bdi>{p.title}</bdi>
-            {p.ambiguous && <span className="block font-mono">{p.id}</span>}
-          </TooltipContent>
-        </Tooltip>
-      </div>
-    ))
+    return (
+      <VirtualRows items={list}>
+        {(p) => (
+          <div
+            key={p.id}
+            data-current={p.id === current}
+            className="rounded-md data-[current=true]:bg-accent"
+          >
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost-inset"
+                  size="toolbar"
+                  data-current={p.id === current}
+                  aria-current={p.id === current ? 'page' : undefined}
+                  className="w-full justify-start"
+                  onClick={() => select(p.id)}
+                >
+                  {drafts.has(p.id) ? (
+                    <NotebookPen className="size-3.5" />
+                  ) : (
+                    <FileText className="size-3.5 text-muted-foreground" />
+                  )}
+                  <bdi className={p.id === current ? 'truncate' : 'truncate font-normal'}>
+                    {p.title}
+                  </bdi>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={4} className="max-w-72 wrap-anywhere">
+                <bdi>{p.title}</bdi>
+                {p.ambiguous && <span className="block font-mono">{p.id}</span>}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        )}
+      </VirtualRows>
+    )
   }
   return (
     <nav

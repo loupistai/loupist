@@ -1,3 +1,13 @@
+import { publishChart, clearChartNotices } from './chart-notices'
+export { publishChart }
+import { ProjectQueue } from './project-queue'
+import type { SignalRequest, SignalReply } from './chart-signals'
+import { StorageWorker } from './storage/storage-worker-client'
+import {
+  currentWorkerEntryLayout,
+  resolveWorkerThreadEntryPath
+} from '../worker-threads/worker-thread-entry-path'
+import { spawnWorkerThread } from '../worker-threads/worker-thread-spawn'
 import type { MarketReader } from './bot-market-read'
 import { rendererRequest } from './renderer-request'
 import { admitOperation } from './write-barrier'
@@ -19,11 +29,8 @@ import { workspaceIdentityFor } from '../runtime/window-ownership/workspace-iden
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
 import type { mainProcessState } from '../startup/main-process-state'
-import { ownerWindow, sendToAllFullWindows } from '../window/app-window-routing'
+import { ownerWindow } from '../window/app-window-routing'
 
-export function publishChart(notice: ChartNotice) {
-  sendToAllFullWindows('assets:chartChanged', notice)
-}
 export function bindDesktopCharts(
   state: typeof mainProcessState,
   quotes: LiveQuotes,
@@ -38,6 +45,19 @@ export function bindDesktopCharts(
   const { profile, profileDirectory: directory } = active
   const charts = profileStorage(directory)
   const signals = createChartSignals(state)
+  const turns = new ProjectQueue(1024)
+  const lifetime = new AbortController()
+  const worker = new StorageWorker(
+    () =>
+      spawnWorkerThread(
+        resolveWorkerThreadEntryPath(
+          currentWorkerEntryLayout(__dirname),
+          'loupist-worker-entry.js'
+        ),
+        { name: 'loupist-storage', workerData: { directory } }
+      ),
+    lifetime.signal
+  )
   const pending = new Map<
     string,
     { frame: Electron.WebFrameMain; finish(result: ChartPlacement): void }
@@ -60,7 +80,7 @@ export function bindDesktopCharts(
   function reveal(notice: ChartNotice, sessionId?: string, revision?: string) {
     return new Promise<ChartPlacement>((resolve) => {
       const requestId = randomUUID()
-      const expiresAt = Date.now() + 1500
+      const expiresAt = Date.now() + 10_000
       const finish = (result: ChartPlacement) => {
         clearTimeout(timeout)
         pending.delete(requestId)
@@ -68,7 +88,7 @@ export function bindDesktopCharts(
       }
       const timeout = setTimeout(
         () => finish({ status: 'unavailable', reason: 'no-response' }),
-        1500
+        10_000
       )
       try {
         const owner = ownerWindow(workspaceIdentityFor(notice.workspace, 'local'))
@@ -111,7 +131,36 @@ export function bindDesktopCharts(
     const current = () => valid() && binding.current()
     const data = await projectData(directory, installation, profile, { ...binding, current })
     signals.check(request, binding.workspace, scope)
-    const result = await charts.chart(data.chart, request, author, current, signal)
+    const result = await turns.run(
+      JSON.stringify([data.chart, request.objectId]),
+      signal,
+      async () => {
+        const prepare: ChartRequest & SignalRequest = { ...request, signalWork: 'prepare' }
+        const prepared: SignalReply = await charts.chart(
+          data.chart,
+          prepare,
+          author,
+          current,
+          signal
+        )
+        const { snapshot } = prepared
+        if (!snapshot) {
+          return prepared
+        }
+        const { computed } = await worker.call(
+          { op: 'chartSignals', scope: data.chart, snapshot },
+          current,
+          signal
+        )
+        requireThat(computed, 'Chart signals unavailable')
+        const commit: ChartRequest & SignalRequest = {
+          ...request,
+          signalWork: { commit: computed }
+        }
+        return charts.chart(data.chart, commit, author, current, signal)
+      },
+      undefined
+    )
     requireThat(current(), 'Workspace unavailable')
     const { command } = request
     signals.publish(result, binding.workspace, request.objectId, current)
@@ -133,13 +182,7 @@ export function bindDesktopCharts(
         deleted: true
       })
     }
-    if (
-      result.summaries?.length ||
-      (author === 'user' &&
-        command.action === 'read-selection' &&
-        !command.revision &&
-        result.state)
-    ) {
+    if (result.summaries?.length) {
       const programs = await listPrograms(binding.workspace, scope).catch(() => [])
       requireThat(current(), 'Workspace unavailable')
       const targets = new Map<string, Program>()
@@ -210,11 +253,14 @@ export function bindDesktopCharts(
   })
 
   return () => {
+    clearChartNotices()
+    lifetime.abort()
     removeCharts()
     ipcMain.removeHandler('assets:chart')
     ipcMain.removeHandler('assets:chartPlacement')
     for (const { finish } of pending.values()) {
       finish({ status: 'unavailable', reason: 'no-renderer' })
     }
+    return worker.release('close').finally(() => worker.dispose())
   }
 }

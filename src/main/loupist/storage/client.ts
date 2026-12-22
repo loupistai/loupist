@@ -272,10 +272,18 @@ export class StorageClient {
   private async drain() {
     this.lifetime.abort()
     await Promise.allSettled(this.pending)
-    await Promise.all(
+    await awaitRetirements(
       [this.profile, this.knowledgeWorker, this.chartsWorker, ...this.lensWorkers].map((worker) =>
         worker.release('close').finally(() => worker.dispose())
       )
     )
+  }
+}
+
+export async function awaitRetirements(tasks: Promise<unknown>[]) {
+  const retired = await Promise.allSettled(tasks)
+  const failed = retired.find((result) => result.status === 'rejected')
+  if (failed) {
+    throw failed.reason
   }
 }

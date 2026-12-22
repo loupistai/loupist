@@ -5,6 +5,7 @@ import type { ScriptDiagnostic } from '../../../../shared/chart-script/contracts
 import type { ChartBar } from '../../../../shared/rpc-contract/chart-params'
 
 export type StudyRequest = {
+  roll?: { drop: number; from: number; first?: ChartBar }
   reset: boolean
   bars: ChartBar[]
   added: StudyInstance[]
@@ -20,6 +21,7 @@ export type StudyReply = {
 type Job = {
   study: StudyInstance
   kernel?: Pick<TaKernel, 'reset' | 'update' | 'rows'> & { readonly retryTimestamp?: number }
+  offset?: number
   error?: ScriptDiagnostic
 }
 
@@ -36,6 +38,35 @@ function createKernel(study: StudyInstance) {
   return createScriptKernel(study.origin.source, study.params)
 }
 
+function rebase(job: Job, roll: NonNullable<StudyRequest['roll']>) {
+  const { study, kernel } = job
+  if (!kernel || job.error || study.origin.kind !== 'builtin' || study.params.offset) {
+    return
+  }
+  const { type } = study.origin
+  if (!['SMA', 'WMA', 'VOL', 'ROC', 'MOM'].includes(type)) {
+    return
+  }
+  const window =
+    1 +
+    Math.max(
+      ...[study.params.length, study.params.length2, study.params.length3].map((n) =>
+        Number(n ?? 0)
+      )
+    )
+  if (!Number.isSafeInteger(window) || window < 2 || roll.from <= 2 * window) {
+    return
+  }
+  // Only finite windows can be reseeded at the two changed ends.
+  const head = createKernel(study).reset(bars.slice(0, window))
+  job.offset = roll.from - window
+  const end = kernel.reset(bars.slice(job.offset))
+  return [
+    ...head.map((row, index) => ({ row, index })),
+    ...end.slice(window).map((row, i) => ({ row, index: i + roll.from }))
+  ]
+}
+
 self.onmessage = ({ data }: MessageEvent<StudyRequest>) => {
   for (const id of data.removed) {
     jobs.delete(id)
@@ -43,7 +74,15 @@ self.onmessage = ({ data }: MessageEvent<StudyRequest>) => {
   for (const study of data.added) {
     jobs.set(study.id, { study })
   }
-  if (data.reset) {
+  if (data.roll) {
+    // History-sensitive kernels (including bar_index) must match a fresh calculation.
+    bars.splice(0, data.roll.drop)
+    bars.length = data.roll.from
+    bars.push(...data.bars)
+    if (data.roll.first) {
+      bars[0] = data.roll.first
+    }
+  } else if (data.reset) {
     bars = data.bars
   } else {
     for (const bar of data.bars) {
@@ -66,13 +105,19 @@ self.onmessage = ({ data }: MessageEvent<StudyRequest>) => {
       continue
     }
     try {
-      if (data.reset || !job.kernel) {
+      const rebased = data.roll && rebase(job, data.roll)
+      if (rebased) {
+        result.patches[id] = rebased
+      } else if (data.reset || !job.kernel) {
+        job.offset = 0
         job.kernel ??= createKernel(job.study)
         result.replacements[id] = job.kernel.reset(bars)
       } else if (data.bars.length) {
         result.patches[id] = []
         for (const bar of data.bars) {
-          result.patches[id].push(...job.kernel.update(bar))
+          for (const { index, row } of job.kernel.update(bar)) {
+            result.patches[id].push({ index: index + (job.offset ?? 0), row })
+          }
         }
       }
       job.error = undefined

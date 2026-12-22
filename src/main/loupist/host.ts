@@ -28,7 +28,7 @@ import { createWorkspaceRoom } from './desktop-room'
 import type { LiveQuotes } from './live-quotes'
 import { desktopKnowledgeSignal, ownDesktopAssets } from './lifetime'
 import { registerWorkspaceService } from './rpc'
-import { profileStorage, retireStorage } from './storage/client'
+import { awaitRetirements, profileStorage, retireStorage } from './storage/client'
 import {
   desktopReader,
   workspaceAccess,
@@ -286,7 +286,7 @@ function bind(
     unsubscribeQueue()
     bindInvestmentAudience()
     removeBotRules()
-    removeCharts()
+    const chartShutdown = removeCharts()
     chatKnowledgeHost.dispose()
     signOut()
     reset()
@@ -301,7 +301,7 @@ function bind(
       'worldQueue'
     ].forEach((k) => ipcMain.removeHandler(`loupist:${k}`))
     try {
-      await programs.retire()
+      await awaitRetirements([chartShutdown, programs.retire()])
     } finally {
       await retireStorage(directory)
     }

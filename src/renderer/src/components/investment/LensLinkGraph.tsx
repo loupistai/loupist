@@ -28,7 +28,14 @@ export function LensLinkGraph({
   }
   const incoming = backlinks.filter((p) => p.id !== page.id)
   const neighbors = [...new Map([...incoming, ...links.values()].map((p) => [p.id, p])).values()]
-  const positions = neighbors.slice(0, 6).map((p, index, nodes) => {
+  const positions = neighbors.slice(0, 24).map((p, index, nodes) => {
+    if (nodes.length > 6) {
+      return {
+        page: p,
+        x: index % 2 ? 78 : 22,
+        y: ((Math.floor(index / 2) + 0.5) * 100) / Math.ceil(nodes.length / 2)
+      }
+    }
     const angle = (2 * Math.PI * index) / nodes.length + (nodes.length === 4 ? Math.PI / 4 : 0)
     return { page: p, x: 50 + 32 * Math.sin(angle), y: 50 - 35 * Math.cos(angle) }
   })
@@ -41,7 +48,10 @@ export function LensLinkGraph({
   }
   return (
     <>
-      <div className="relative h-44 rounded-md bg-muted/40">
+      <div
+        style={positions.length > 6 ? { height: Math.ceil(positions.length / 2) * 36 } : undefined}
+        className="relative h-44 rounded-md bg-muted/40"
+      >
         <svg className="size-full text-muted-foreground/50" aria-hidden="true">
           {positions.map(({ page: target, x, y }) => (
             <line
@@ -70,6 +80,13 @@ export function LensLinkGraph({
           </Button>
         ))}
       </div>
+      {neighbors.length > positions.length && (
+        <p>
+          {t('investment.programs.more', '+{{count}} more', {
+            count: neighbors.length - positions.length
+          })}
+        </p>
+      )}
       {(
         [
           [t('investment.wiki.backlinks', 'Backlinks'), ArrowDownLeft, incoming],

@@ -1,3 +1,4 @@
+import { SpatialGrid } from './world-spatial'
 import type { Translate } from '@/i18n/use-translate'
 import type { WorldEdge, WorldNode } from '../../../../../shared/loupist/world-query'
 import type { WorldRole } from './world-canvas-roles'
@@ -6,6 +7,7 @@ import type { WorldLayoutPositions } from './world-canvas-layout-protocol'
 import {
   roundedRectPath,
   truncateCanvasText,
+  measureLabel,
   type WorldCanvasContext
 } from './world-canvas-primitives'
 import type { WorldCanvasTheme } from './world-canvas-theme'
@@ -63,23 +65,30 @@ export function drawWorldCanvas(
     }
   }
   const hits: WorldLabelHit[] = []
-  const placed: LabelBounds[] = []
+  const placed = new SpatialGrid<LabelBounds>(96 / camera.zoom)
+  const visible: WorldNode[] = []
   for (const node of nodes) {
     const pos = positions[node.id]
-    if (pos) {
+    if (
+      pos &&
+      Math.abs(pos.x - camera.x) <= width / 2 / camera.zoom + 64 &&
+      Math.abs(pos.y - camera.y) <= height / 2 / camera.zoom + 64
+    ) {
+      visible.push(node)
       const r = nodeOrbRadius(sizes.get(node.id) ?? measureWorldCard(node))
-      placed.push({ x: pos.x - r, y: pos.y - r, w: r * 2, h: r * 2 })
+      const box = { x: pos.x - r, y: pos.y - r, w: r * 2, h: r * 2 }
+      placed.add(box, box)
     }
   }
   const priority = (n: WorldNode) =>
     n.id === focusNodeId ? 3 : connectedNodes.has(n.id) ? 2 : n.evidenceCount > 2 ? 1 : 0
-  for (const node of [...nodes].sort((a, b) => priority(b) - priority(a))) {
+  for (const node of visible.sort((a, b) => priority(b) - priority(a))) {
     const pos = positions[node.id]
     if (!pos) {
       continue
     }
     const dimmed = hasNeighbors && !connectedNodes.has(node.id)
-    const index = placed.length
+    const index = placed.items.length
     drawWorldNodeCard(
       ctx,
       node,
@@ -89,8 +98,8 @@ export function drawWorldCanvas(
       dimmed,
       placed
     )
-    if (placed[index]) {
-      hits.push({ ...placed[index], kind: 'node', id: node.id })
+    if (placed.items[index]) {
+      hits.push({ ...placed.items[index], kind: 'node', id: node.id })
     }
   }
   drawEdgePills(ctx, edgePills, input, placed, hits)
@@ -153,6 +162,17 @@ function drawWorldEdge(
   const fromSize = input.sizes.get(edge.from) ?? { width: 32, height: 32, radius: 16 }
   const toSize = input.sizes.get(edge.to) ?? { width: 32, height: 32, radius: 16 }
   const ctrl = edgeControlPoint(fromPos, toPos, input.curveOffsets.get(edge.id) ?? 0)
+  const { camera, width, height } = input
+  const dx = (width / 2 + 116) / camera.zoom + 48,
+    dy = (height / 2 + 16) / camera.zoom + 48
+  if (
+    Math.max(fromPos.x, toPos.x, ctrl.x) < camera.x - dx ||
+    Math.min(fromPos.x, toPos.x, ctrl.x) > camera.x + dx ||
+    Math.max(fromPos.y, toPos.y, ctrl.y) < camera.y - dy ||
+    Math.min(fromPos.y, toPos.y, ctrl.y) > camera.y + dy
+  ) {
+    return null
+  }
   const start = clipLineToCardRect(
     fromPos.x,
     fromPos.y,
@@ -206,7 +226,7 @@ function drawEdgePills(
   ctx: WorldCanvasContext,
   pills: EdgePillDescriptor[],
   input: WorldCanvasDrawInput,
-  placed: LabelBounds[],
+  placed: SpatialGrid<LabelBounds>,
   hits: WorldLabelHit[]
 ): void {
   const { theme, camera } = input
@@ -221,7 +241,7 @@ function drawEdgePills(
     const relation = edge.label.replaceAll('_', ' ')
     const title = edge.kind === 'meta' ? `${relation} · ${edge.evidenceCount}` : relation
     const label = truncateCanvasText(ctx, title, direct ? 210 : 120)
-    const w = Math.ceil(ctx.measureText(label).width) + 14
+    const w = Math.ceil(measureLabel(ctx, label)) + 14
     const h = 20
     for (const t of [0.5, 0.38, 0.62, 0.26, 0.74]) {
       const point = quadPoint(start, ctrl, end, t)
@@ -234,7 +254,7 @@ function drawEdgePills(
       if (collides(rect, placed)) {
         continue
       }
-      placed.push(rect)
+      placed.add(rect, rect)
       hits.push({ ...rect, kind: 'edge', id: edge.id })
       const x = Math.round(rect.x / scale) + 0.5
       const y = Math.round(rect.y / scale) + 0.5

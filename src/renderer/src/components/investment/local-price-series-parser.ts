@@ -1,4 +1,3 @@
-import { translate } from '@/i18n/i18n'
 import { sha256 } from '@noble/hashes/sha256'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils'
 import { parseCsv } from '../editor/csv/document/csv-parse'
@@ -11,7 +10,7 @@ import {
 export type LocalPriceSeries = { objectId: string; source: string; bars: ChartBar[] }
 export type ParsedPriceSeriesResult =
   | ({ ok: true } & LocalPriceSeries)
-  | { ok: false; error: string }
+  | { ok: false; code: 'expected' | 'invalid' | 'bad'; row?: number }
 
 function csv(text: string) {
   const { rows } = parseCsv(text, ',', {
@@ -55,10 +54,7 @@ export function parseLocalPriceSeries(fileName: string, text: string): ParsedPri
     if (!Array.isArray(rows) || !rows.length || rows.length > maxBars) {
       return {
         ok: false,
-        error: translate(
-          'investment.chart.expected',
-          'Expected 1–10,000 daily rows with date and close.'
-        )
+        code: 'expected'
       }
     }
     const bars: ChartBar[] = []
@@ -91,11 +87,8 @@ export function parseLocalPriceSeries(fileName: string, text: string): ParsedPri
       ) {
         return {
           ok: false,
-          error: translate(
-            'investment.chart.invalidPriceRow',
-            'Check row {{row}}. Use ascending YYYY-MM-DD dates, a closing price and valid price bounds.',
-            { row: bars.length + 1 }
-          )
+          code: 'invalid',
+          row: bars.length + 1
         }
       }
       bars.push(result.data)
@@ -109,6 +102,6 @@ export function parseLocalPriceSeries(fileName: string, text: string): ParsedPri
     }
     return { ok: true, objectId: chartFileId(source), source, bars }
   } catch {
-    return { ok: false, error: translate('investment.chart.badFile', 'Invalid daily CSV or JSON.') }
+    return { ok: false, code: 'bad' }
   }
 }

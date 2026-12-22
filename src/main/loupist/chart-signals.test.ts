@@ -10,13 +10,21 @@ it('commits one wake per new signal edge across retries, rollback, restart and r
   const root = mkdtempSync(join(tmpdir(), 'chart-signals-'))
   const db = join(root, 'charts.sqlite')
   let store = new ChartStore(db)
-  const run = (command: ChartCommand, actor: 'user' | 'agent' = 'agent', check?: () => void) =>
-    store.run(
+  const run = (command: ChartCommand, actor: 'user' | 'agent' = 'agent', check?: () => void) => {
+    const request = ChartParams.parse({ selector: 'id:workspace', objectId: 'one', command })
+    const prepared = store.run('workspace', { ...request, signalWork: 'prepare' }, actor, check)
+    if (!prepared.snapshot) {
+      return prepared
+    }
+    const compute = structuredClone(prepared.snapshot)
+    const { computed } = store.run('workspace', { ...request, signalWork: { compute } }, actor)
+    return store.run(
       'workspace',
-      ChartParams.parse({ selector: 'id:workspace', objectId: 'one', command }),
+      { ...request, signalWork: { commit: structuredClone(computed!) } },
       actor,
       check
     )
+  }
   const tick = (seq: number, price: number) =>
     ({
       action: 'stream',

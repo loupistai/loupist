@@ -11,7 +11,7 @@ import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { requireThat } from '../contract'
 import { lensSource } from './source'
 import { profileStorage } from '../storage/client'
-import { configurationLifetime, worldReadLifetime } from '../world/publisher'
+import { configurationLifetime, snapshotLifetime, worldReadLifetime } from '../world/lifetime'
 import type { LensWork } from './worker'
 
 export type LensHost = {
@@ -74,7 +74,9 @@ async function dispatch(host: LensHost, request: LensWork['request']) {
       const refs = entityRef.array().parse(await send({ ...work, bindingRefsOnly: true }))
       const reading = isLensLookup(request)
       for (let attempt = 0; ; attempt++) {
-        const signal = worldReadLifetime(lifetime, projectId)
+        const signal = reading
+          ? snapshotLifetime(lifetime, owner)
+          : worldReadLifetime(lifetime, projectId)
         let dispatched = false
         try {
           const { world, worldBindingStatus } = await openWorldBinding(

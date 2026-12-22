@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import type { DesktopAssets } from '../../../../shared/desktop-assets'
 import { Button } from '../ui/button'
@@ -12,7 +12,23 @@ import {
 } from '../ui/dialog'
 import { DialogCancel } from '../ui/dialog-parts'
 import type { InvestmentModel } from './investment-context'
-import { parseLocalPriceSeries, type LocalPriceSeries } from './local-price-series-parser'
+import type { ParsedPriceSeriesResult, LocalPriceSeries } from './local-price-series-parser'
+
+async function parseFile(file: File, signal: AbortSignal) {
+  const worker = new Worker(new URL('./chart-import.worker.ts', import.meta.url), {
+    type: 'module'
+  })
+  try {
+    return await new Promise<ParsedPriceSeriesResult>((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('Import canceled')), { once: true })
+      worker.onmessage = ({ data }) => resolve(data)
+      worker.onmessageerror = worker.onerror = reject
+      worker.postMessage(file)
+    })
+  } finally {
+    worker.terminate()
+  }
+}
 
 type Conflict = {
   scopeKey: string
@@ -30,6 +46,14 @@ export function useChartImport(
   const t = useTranslate()
   const [conflict, setConflict] = useState<Conflict>()
   const [busy, setBusy] = useState(false)
+  const active = useRef<AbortController | null>(null)
+  useLayoutEffect(
+    () => () => {
+      active.current?.abort()
+      active.current = null
+    },
+    [selector, model.scope.chartDirectory]
+  )
   const failed = () =>
     setError(
       t(
@@ -44,7 +68,8 @@ export function useChartImport(
     expectedCursor: number,
     expectedScope: string
   ) {
-    if (!api) {
+    const owner = active.current
+    if (!api || !owner || owner.signal.aborted) {
       return
     }
     setBusy(true)
@@ -63,7 +88,9 @@ export function useChartImport(
           replace: true
         }
       })
-      model.openObject({ kind: 'chart', objectId })
+      if (!owner.signal.aborted) {
+        model.openObject({ kind: 'chart', objectId })
+      }
     } catch (error) {
       if (error instanceof Error && error.message.includes('Chart changed before import')) {
         setError(
@@ -84,23 +111,37 @@ export function useChartImport(
     if (!api || busy) {
       return
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setError(t('investment.chart.large', 'File exceeds 2 MiB.'))
+    if (file.size > 32 * 1024 * 1024) {
+      setError(t('investment.chart.large', 'File exceeds 32 MiB.'))
       return
     }
     setError('')
+    active.current?.abort()
+    const owner = new AbortController()
+    active.current = owner
     try {
-      const series = parseLocalPriceSeries(file.name, await file.text())
+      const [series, { objects, scopeKey }] = await Promise.all([
+        parseFile(file, owner.signal),
+        api.chart({ selector, objectId: 'list', command: { action: 'list' } })
+      ])
+      if (owner.signal.aborted) {
+        return
+      }
       if (!series.ok) {
-        setError(series.error)
+        setError(
+          series.code === 'expected'
+            ? t('investment.chart.expected', 'Expected 1–100,000 daily rows with date and close.')
+            : series.code === 'invalid'
+              ? t(
+                  'investment.chart.invalidPriceRow',
+                  'Check row {{row}}. Use ascending YYYY-MM-DD dates, a closing price and valid price bounds.',
+                  { row: series.row }
+                )
+              : t('investment.chart.badFile', 'Invalid daily CSV or JSON.')
+        )
         return
       }
       const { objectId } = series
-      const { objects, scopeKey } = await api.chart({
-        selector,
-        objectId,
-        command: { action: 'list' }
-      })
       if (!objects.includes(objectId)) {
         await save(series, objectId, 0, scopeKey)
         return
@@ -111,6 +152,9 @@ export function useChartImport(
         expectedScope: scopeKey,
         command: { action: 'read-selection' }
       })
+      if (owner.signal.aborted) {
+        return
+      }
       if (!state) {
         failed()
         return
@@ -122,7 +166,10 @@ export function useChartImport(
       }
       setConflict({ scopeKey, series, cursor: state.cursor, copyId: `${objectId} (${index})` })
     } catch {
-      failed()
+      if (!owner.signal.aborted) {
+        owner.abort()
+        failed()
+      }
     }
   }
 

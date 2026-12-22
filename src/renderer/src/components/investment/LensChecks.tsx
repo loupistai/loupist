@@ -69,6 +69,7 @@ function predicateLabel(predicate: DecimalPredicate, t: Translate) {
 }
 
 function CheckRow({
+  unavailable,
   botWorkspace,
   check,
   reading,
@@ -76,6 +77,7 @@ function CheckRow({
   request,
   refresh
 }: Pick<Props, 'botWorkspace' | 'request' | 'refresh' | 'readOnly'> & {
+  unavailable: boolean
   check: LensCheck
   reading?: LensDetail['readings'][number]
 }) {
@@ -93,7 +95,9 @@ function CheckRow({
     triggered: reading?.imported
       ? t('investment.lens.conditionMet', 'Condition met')
       : t('investment.lens.triggered', 'Triggered'),
-    unbound: t('investment.lens.unbound', 'Unbound')
+    unbound: unavailable
+      ? t('investment.processor.unavailable', 'Unavailable')
+      : t('investment.lens.unbound', 'Unbound')
   }
   const operands = target.kind === 'metric' ? [target] : [target.left, target.right]
   const operations = { diff: '−', ratio: '÷', pct_change: 'Δ%' }
@@ -288,6 +292,7 @@ export function LensChecks({ botWorkspace, detail, request, refresh, readOnly, o
         <div className="divide-y divide-border">
           {detail.checks.map((check) => (
             <CheckRow
+              unavailable={!!detail.worldBindingStatus && detail.worldBindingStatus.status !== 'ok'}
               botWorkspace={botsEnabled && window.api?.loupist?.botRules ? botWorkspace : undefined}
               key={check.id}
               check={check}

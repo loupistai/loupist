@@ -1,6 +1,6 @@
 import {
-  WORLD_CANVAS_MAX_NODES,
-  WORLD_CANVAS_MAX_EDGES,
+  WORLD_CANVAS_PAGE_MAX_NODES,
+  WORLD_CANVAS_PAGE_MAX_EDGES,
   type WorldNode,
   type WorldPage,
   type WorldQuery
@@ -18,8 +18,8 @@ export function appendWorldPage(window: WorldWindow, next: WorldPage, cursor: nu
   const edges = [...base.edges, ...next.edges.filter((e) => !seenEdges.has(e.id))]
   // Advance a whole window when the combined canvas would exceed its primitive budget.
   if (
-    nodes.length > WORLD_CANVAS_MAX_NODES ||
-    edges.length > WORLD_CANVAS_MAX_EDGES ||
+    nodes.length > WORLD_CANVAS_PAGE_MAX_NODES ||
+    edges.length > WORLD_CANVAS_PAGE_MAX_EDGES ||
     base.collapsed !== next.collapsed
   ) {
     return { page: next, start: cursor, depth: 1 }

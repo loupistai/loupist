@@ -30,6 +30,7 @@ import {
 } from './workspace-access'
 
 export type ChatKnowledgeRoom = {
+  readerEpoch?: string
   current: () => boolean
   close: () => void
   dispatch: (
@@ -240,7 +241,10 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
     const stop = new AbortController()
     active.set(stop, enabled)
     if (extract && session) {
-      const reader = desktopReader(access, AbortSignal.any([lifetime, stop.signal]))
+      const reader = desktopReader(
+        access.direct && !cross ? { ...access, readerEpoch: target.readerEpoch } : access,
+        AbortSignal.any([lifetime, stop.signal])
+      )
       const result = await enqueueArticle(reader, req, session, () => active.delete(stop))
       accepted = true
       return result

@@ -31,7 +31,7 @@ export function LensWikiLink({ node }: NodeViewProps) {
   const page = links?.resolve(target)
   return (
     <NodeViewWrapper as="span" contentEditable={false}>
-      <HoverCard>
+      <HoverCard openDelay={0}>
         <HoverCardTrigger asChild>
           <span
             data-doc-link-target={target}

@@ -71,7 +71,7 @@ describe('world explorer state & query construction', () => {
     const now = new Date('2026-12-14T12:00:00Z')
     expect(buildWorldQueryRequest(INITIAL_WORLD_EXPLORER_STATE, { now })).toEqual({
       limit: 150,
-      canvasLimit: 500,
+      canvasLimit: 2000,
       mode: 'neighborhood'
     })
 
@@ -90,7 +90,7 @@ describe('world explorer state & query construction', () => {
     expect(exited.community).toBeNull()
     expect(buildWorldQueryRequest(exited, { now })).toEqual({
       limit: 150,
-      canvasLimit: 500,
+      canvasLimit: 2000,
       mode: 'neighborhood'
     })
 

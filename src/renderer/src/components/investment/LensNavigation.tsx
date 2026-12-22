@@ -1,3 +1,4 @@
+import { useFrontTab } from '@/hooks/use-front-tab'
 import {
   ChevronLeft,
   ChevronRight,
@@ -52,6 +53,7 @@ export function LensNavigation({
   onLibrary: () => void
   onInspector: () => void
 }) {
+  const active = useFrontTab()
   const t = useTranslate()
   return (
     <header className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
@@ -74,7 +76,7 @@ export function LensNavigation({
         onClick={() => select(nextPages.at(-1)!, false, 'forward')}
       />
       <LensSwitcher
-        active={model.active?.id === model.tabId && !!model.tabId}
+        active={active?.id === model.tabId && !!model.tabId}
         pages={pages}
         {...{ request, version, select }}
       />

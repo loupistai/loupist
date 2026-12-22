@@ -219,14 +219,18 @@ it('merges a capped aggregate delta including both changed edge buckets and reje
       action: 'load',
       source: 'fixture',
       tf: '1m',
-      bars: Array.from({ length: 10000 }, (_, i) => ({ timestamp: i * 60000, close: i, volume: 1 }))
+      bars: Array.from({ length: 100_000 }, (_, i) => ({
+        timestamp: i * 60000,
+        close: i,
+        volume: 1
+      }))
     })
     const before = run({ action: 'timeframe', tf: '5m' }).state!
     const result = run({
       action: 'stream',
       streamId: 's',
       seq: 1,
-      frames: [{ type: 'bar', bar: { timestamp: 600000000, close: 42, volume: 3 } }]
+      frames: [{ type: 'bar', bar: { timestamp: 6_000_000_000, close: 42, volume: 3 } }]
     })
     const tail = result.stream!.tail!
     expect(tail.bars).toHaveLength(2)
@@ -240,7 +244,7 @@ it('merges a capped aggregate delta including both changed edge buckets and reje
     }
     const merged = applyChartTail(loaded, notice)!
     expect(merged.bars[0]).toMatchObject({ timestamp: 0, volume: 4 })
-    expect(merged.bars.at(-1)).toMatchObject({ timestamp: 600000000, close: 42, volume: 3 })
+    expect(merged.bars.at(-1)).toMatchObject({ timestamp: 6_000_000_000, close: 42, volume: 3 })
     expect(merged.bars).toEqual(result.state!.bars)
     expect(applyChartTail(loaded, { ...notice, scopeKey: 'different-folder' })).toBeUndefined()
     expect(applyChartTail(loaded, { ...notice, cursor: notice.cursor + 1 })).toBeUndefined()

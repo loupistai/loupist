@@ -1,3 +1,5 @@
+import type { ChartCoverage } from './chart-coverage'
+export type { ChartCoverage }
 import type { ChartSignalLink } from './chart-signal'
 export type { ChartSignalLink } from './chart-signal'
 import type { ChartPlacement } from './chart-placement'
@@ -75,6 +77,7 @@ export type ChartView = {
   studyValues?: Record<string, PlotRow[]>
   studyErrors?: Record<string, ScriptDiagnostic>
   coverage?: ChartCoverage
+  roll?: { drop: number; from: number; baseRevision: number; first?: ChartBar }
   delta?: { from: number; baseRevision: number; previous: { from: number; baseRevision: number }[] }
   drawings: Drawing[]
   events: ChartEvent[]
@@ -102,6 +105,7 @@ export type ChartState = ChartView & {
   templateVersion?: number
 }
 export type ChartTail = {
+  coalesced?: boolean
   signalLinks?: ChartSignalLink[]
   baseCursor: number
   baseRevision: number
@@ -157,6 +161,7 @@ export type ChartResult = {
   placement?: ChartPlacement
   signals?: { automationId: string; signalId: string }[]
   summaries?: ChartSummary[]
+  tombstones?: { id: string; cursor: number }[]
   summary?: ChartSummary
   deleted?: { id: string; cursor: number }
   script?: ScriptResult
@@ -211,14 +216,7 @@ export function supports(resolution: Timeframe, tf: Timeframe) {
   )
 }
 
-export type ChartCoverage = { candles: boolean; volume: boolean }
-export function chartCoverage(bars: ChartBar[]): ChartCoverage {
-  return {
-    candles:
-      bars.length > 0 && bars.every((b) => b.open != null && b.high != null && b.low != null),
-    volume: bars.length > 0 && bars.every((b) => b.volume != null)
-  }
-}
+export { chartCoverage } from './chart-coverage'
 
 export function priceChangePercent(close: number, previous?: number | null) {
   if (!previous) {

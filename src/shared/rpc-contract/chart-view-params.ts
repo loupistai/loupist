@@ -31,6 +31,8 @@ export function validDrawingSteps(kind: (typeof shapes)[number], count: number) 
   return count === drawingSteps(kind) || (kind === 'ray' && count === 1)
 }
 
+export const maxChartStudies = 64
+
 export const ChartLayoutSchema = lazyZodSchema(() => {
   const pane = z.string().min(1).max(128)
   const placement = z.strictObject({
@@ -41,7 +43,10 @@ export const ChartLayoutSchema = lazyZodSchema(() => {
   return z.strictObject({
     scale: z.enum(['normal', 'logarithm', 'percentage']).optional(),
     series: z.enum(['candles', 'hollow', 'ohlc', 'area', 'heikin']).optional(),
-    panes: z.array(placement).max(25).optional(),
+    panes: z
+      .array(placement)
+      .max(maxChartStudies + 1)
+      .optional(),
     maximized: pane.optional(),
     leftAxis: pane.optional()
   })

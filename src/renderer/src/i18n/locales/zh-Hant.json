@@ -35896,7 +35896,7 @@
       "utc": "UTC",
       "local": "圖表需要本地專案或資料夾工作區。",
       "loading": "正在載入圖表…",
-      "large": "檔案大小超過 2 MiB。",
+      "large": "檔案大小超過 32 MiB。",
       "keys": "圖表。按住 Shift 並使用方向鍵可選擇 K 線。",
       "openCsv": "開啟 CSV",
       "prices": "價格",
@@ -35927,7 +35927,7 @@
       "chat": "開啟工作區聊天以附加此區間",
       "copy": "複製引用和問題",
       "unavailable": "此聊天已不可用。",
-      "expected": "應包含 1 至 10,000 行日線資料，每行均需提供日期和收盤價。",
+      "expected": "應包含 1 至 100,000 行日線資料，每行均需提供日期和收盤價。",
       "badFile": "日線 CSV 或 JSON 無效。",
       "paneTitle": "{{symbol}} · 圖表",
       "status": {
@@ -35981,7 +35981,7 @@
       "limit": "繪圖數量已達上限。請移除一個繪圖後重試。",
       "selectAgain": "圖表已更改。請重新選擇 K 線。",
       "updateFailed": "無法更新此圖表。請重試。",
-      "studyError": "無法計算指標。請重新開啟圖表重試。",
+      "studyError": "指標值可能已過時。",
       "compareUnavailable": "此週期暫無最新價格。",
       "compareHistory": "價格歷史現從 {{date}} 開始。更早的價格可能會影響指標值。",
       "seriesFailed": "平均 K 線圖不可用。請選擇其他圖表型別。",
@@ -36334,6 +36334,8 @@
       "importAlertsOff": "提醒不可用"
     },
     "worldCanvas": {
+      "omitted": "已略過 {{count}} 個連結。請縮小搜尋範圍以查看更多。",
+      "partial": "部分連結已隱藏。請縮小搜尋範圍以查看更多。",
       "legacyPrivate": "私人 · 對聊天隱藏",
       "citedSource": "已註明來源",
       "shareFact": "與專案聊天分享",
@@ -36695,7 +36697,7 @@
     "watchInvalidQuery": "最多輸入 256 個字元，不得包含控制字元或不可見的格式字元。",
     "script": {
       "changed": "此指令碼已更改或刪除。請在“我的指令碼”中檢視最新版本，或用新名稱儲存副本。",
-      "chartLimit": "每張圖表最多可有 8 個指令碼和 48 個指令碼輸出。",
+      "chartLimit": "每張圖表最多可有 24 個指令碼和 128 個指令碼輸出。",
       "confirm": "從“我的指令碼”中移除此指令碼？你可以從近期指令碼歷史記錄中恢復它。圖表、模板和引用中的副本將保留。",
       "delete": "刪除“{{name}}”",
       "drawer": {
@@ -36792,7 +36794,7 @@
       "noTemplates": "將此圖表上的指標儲存為模板。",
       "noResults": "無匹配項",
       "saveTemplate": "儲存模板",
-      "limit": "此圖表已有 24 個指標。請先移除一個再新增。",
+      "limit": "此圖表已有 64 個指標。請先移除一個再新增。",
       "integerRange": "{{label}}必須是 {{min}} 至 {{max}} 之間的整數。",
       "range": "{{label}}必須介於 {{min}} 和 {{max}} 之間。",
       "fastSlow": "快線週期必須小於慢線週期。",
@@ -37043,6 +37045,10 @@
       "signalIncomplete": "無法驗證截至 {{time}} 的訊號。"
     },
     "wiki": {
+      "bindingDisabled": "World 已關閉。請開啟以重新整理連結。",
+      "bindingSetup": "請設定 World 以重新整理連結。",
+      "bindingUnavailable": "World 連結無法使用。你仍可繼續閱讀此頁。",
+      "partial": "部分頁面資訊無法重新整理。",
       "alert": "有一項 Lens 檢查需要處理。",
       "local": "請在專案所在的本地主機上開啟該專案以使用 Lens。",
       "entity": "實體",

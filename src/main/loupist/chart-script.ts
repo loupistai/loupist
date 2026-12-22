@@ -1,3 +1,4 @@
+import { maxChartStudies } from '../../shared/rpc-contract/chart-params'
 import { randomUUID } from 'node:crypto'
 import type { ChartState } from '../../shared/chart'
 import { createStudy, patchStudy, type StudyInstance } from '../../shared/chart-compute'
@@ -77,7 +78,7 @@ function editScript(db: Database, scope: string, state: ChartState, c: Edit, act
     )
   } else {
     requireThat(!copyId || !c.source, 'Invalid study: choose source or an attached script')
-    requireThat(state.studies.length < 24, 'Study limit reached')
+    requireThat(state.studies.length < maxChartStudies, 'Study limit reached')
   }
   let record: ScriptRecord
   if (c.source !== undefined) {
@@ -108,7 +109,7 @@ function editScript(db: Database, scope: string, state: ChartState, c: Edit, act
     : [...state.studies, study]
   const custom = studies.flatMap((s) => (s.origin.kind === 'script' ? [s.origin.manifest] : []))
   requireThat(
-    custom.length <= 8 && custom.reduce((sum, m) => sum + m.plots.length, 0) <= 48,
+    custom.length <= 24 && custom.reduce((sum, m) => sum + m.plots.length, 0) <= 128,
     'Script chart limit reached'
   )
   const display = view(state, state.tf)

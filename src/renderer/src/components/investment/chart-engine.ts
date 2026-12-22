@@ -52,6 +52,9 @@ export function mountChart(
   const plots = studyPlots(chart, node)
   const panes = chartPanes(chart, node, onPanes, gestures.resize)
   const marks = chartMarks(chart, node, gestures, panes.axisId)
+  let offset = 0
+  let revision: number | undefined
+  const barColor = (index: number) => plots.barColor(index - offset)
   let tf: Timeframe | undefined
   let line: boolean | undefined
   let projection = 0
@@ -61,7 +64,11 @@ export function mountChart(
   let fittedSpace = chart.getBarSpace().bar
   let push: ((bar: KLineData) => void) | undefined
   chart.setDataLoader({
-    getBars: ({ callback }) => callback(bars.map(candle), false),
+    getBars: ({ callback }) =>
+      callback(
+        bars.map((bar, i) => candle(bar, i + offset)),
+        false
+      ),
     subscribeBar: ({ callback }) => {
       push = callback
     },
@@ -114,7 +121,7 @@ export function mountChart(
   })
   resize.observe(node)
   const theme = new MutationObserver(() => {
-    style(chart, node, layout.series ?? 'candles', plots.barColor)
+    style(chart, node, layout.series ?? 'candles', barColor)
     marks.refreshTheme()
     plots.update(studies, true, layout.leftAxis)
   })
@@ -135,6 +142,16 @@ export function mountChart(
       const format = line !== nextLine
       const timeframe = tf !== data.tf
       const countChanged = bars.length !== display.length
+      const roll =
+        data.roll &&
+        data.roll.baseRevision === revision &&
+        !switching &&
+        !timeframe &&
+        series !== 'heikin' &&
+        change === 'reset'
+          ? data.roll
+          : undefined
+      revision = data.revision
       bars = display
       if (timeframe || format) {
         clearCrosshair()
@@ -142,17 +159,21 @@ export function mountChart(
       if (format || switching) {
         line = nextLine
         chart.setLayoutOptions({ barSpaceLimit: { max: line ? 1024 : 50 } })
-        style(chart, node, series, plots.barColor)
+        style(chart, node, series, barColor)
       }
       const symbol = chart.getSymbol()
       const precision =
         typeof change === 'number'
           ? pricePrecision(data.bars, change, symbol?.pricePrecision)
-          : change === 'same' && symbol
-            ? symbol.pricePrecision
-            : pricePrecision(data.bars)
-      const symbolChanged =
-        symbol?.ticker !== data.objectRef.id || symbol.pricePrecision !== precision
+          : roll
+            ? pricePrecision(data.bars, roll.from, symbol?.pricePrecision)
+            : change === 'same' && symbol
+              ? symbol.pricePrecision
+              : pricePrecision(data.bars)
+      const symbolChanged = symbol?.ticker !== data.objectRef.id
+      if (!symbolChanged && symbol && precision !== symbol.pricePrecision) {
+        symbol.pricePrecision = precision
+      }
       if (symbolChanged) {
         chart.setSymbol({ ticker: data.objectRef.id, pricePrecision: precision })
       }
@@ -162,9 +183,35 @@ export function mountChart(
       } else if (!symbolChanged && change !== 'same') {
         if (typeof change === 'number' && push) {
           for (let i = change; i < bars.length; i++) {
-            push(candle(bars[i], i))
+            push(candle(bars[i], i + offset))
+          }
+        } else if (
+          roll &&
+          push &&
+          roll.from > 0 &&
+          chart.getDataList().length === roll.drop + roll.from + 1 &&
+          chart.getDataList()[roll.drop]?.timestamp === bars[0].timestamp &&
+          chart.getDataList().at(-1)?.timestamp === bars[roll.from]?.timestamp
+        ) {
+          // KLineChart exposes its live array. Rebase before its normal subscription update.
+          const list = chart.getDataList()
+          list.splice(0, roll.drop)
+          offset += roll.drop
+          if (roll.first) {
+            list[0] = candle(bars[0], offset)
+          }
+          for (let i = roll.from; i < bars.length; i++) {
+            push(candle(bars[i], offset + i))
+          }
+          if (
+            chart.getDataList().length !== bars.length ||
+            chart.getDataList()[0]?.timestamp !== bars[0].timestamp
+          ) {
+            offset = 0
+            chart.resetData()
           }
         } else {
+          offset = 0
           chart.resetData()
         }
       }
@@ -185,6 +232,15 @@ export function mountChart(
       studies = nextStudies
       plots.update(studies, symbolChanged, layout.leftAxis, data.bars)
       panes.update(studies, layout)
+    },
+    visible(value: boolean) {
+      if (value) {
+        resize.observe(node)
+        panes.observe(true)
+      } else {
+        resize.disconnect()
+        panes.observe(false)
+      }
     },
     setValues: plots.setValues,
     paint: marks.paint,

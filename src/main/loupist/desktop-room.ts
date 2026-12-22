@@ -35,6 +35,7 @@ export function createWorkspaceRoom(
     onKnowledgeChanged: (workspace: string) => void
   }
 ) {
+  const readerEpoch = randomUUID()
   const { scope, workspace, project } = access
   const { storage, signal } = deps
   const changed = (domain: Domain, revoked = false) => {
@@ -88,11 +89,13 @@ export function createWorkspaceRoom(
     live: () => boolean,
     lifetime: AbortSignal,
     desktop: boolean,
-    session: string | undefined,
+    session: Access['session'],
     cross: boolean,
     direct: boolean
   ) {
-    const guarded = desktopReader({ ...access, current: live }, lifetime)
+    const epoch = desktop || (direct && session && !cross) ? readerEpoch : undefined
+    const caller = { ...access, current: live, session, readerEpoch: epoch }
+    const guarded = desktopReader(caller, lifetime)
     const chat = !!session
     if (req.action === 'ingest') {
       requireThat(!desktop, 'denied')
@@ -131,13 +134,14 @@ export function createWorkspaceRoom(
     const valid = () => !live.aborted && a.current() && access.current()
     requireThat(valid(), 'denied')
     if ('lens' in req) {
+      const lensAccess = !ctx || (a.direct && a.session && !cross) ? { ...a, readerEpoch } : a
       const { executeLens, collectLensAlerts } = await import('./lens-wiki/service')
       requireThat(valid(), 'denied')
       const { action } = req.lens
       const id = req.lens.input?.observeCheck
       if (action === 'check.evaluate' && id !== undefined) {
         requireThat(!ctx && req.lens.id && typeof id === 'string', 'denied')
-        const result = await collectLensAlerts(lensHost(a, live, 'user', valid), {
+        const result = await collectLensAlerts(lensHost(lensAccess, live, 'user', valid), {
           pageId: req.lens.id,
           id
         })
@@ -151,7 +155,7 @@ export function createWorkspaceRoom(
         ['status', 'rules.get', 'suggestion.list', 'world.imports'].includes(action)
       const result = await executeLens(
         {
-          ...lensHost(a, live, ctx ? 'agent' : 'user', valid),
+          ...lensHost(lensAccess, live, ctx ? 'agent' : 'user', valid),
           legacyHistory:
             !ctx &&
             action === 'page.show' &&
@@ -256,6 +260,7 @@ export function createWorkspaceRoom(
 
   return {
     workspace,
+    readerEpoch,
     worldOwner: JSON.stringify(['project', access.projectId]),
     project,
     manage,
@@ -281,7 +286,7 @@ export function createWorkspaceRoom(
       if (!active()) {
         return false
       }
-      const host = lensHost(access, signal, 'user')
+      const host = lensHost({ ...access, readerEpoch }, signal, 'user')
       if (!cause || !hasBotEvent(workspace, 'lens', access.owner.id)) {
         return onWorldCommit(host)
       }

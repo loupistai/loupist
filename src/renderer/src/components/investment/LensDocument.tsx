@@ -31,6 +31,8 @@ export function LensDocument({
   stale,
   discard,
   save,
+  cancelRef,
+  flushRef,
   change,
   write,
   mode,
@@ -58,13 +60,15 @@ export function LensDocument({
   draft?: LensDraft
   stale: boolean
   discard: () => void
+  cancelRef: React.RefObject<(() => void) | null>
+  flushRef: React.RefObject<(() => void) | null>
   save: () => void
   change: (body: string) => void
   write: (req: LensRequest, after?: () => void) => Promise<void>
   mode: string
   setMode: (mode: string) => void
   revision?: number
-  setRevision: (revision: number) => void
+  setRevision: (revision?: number) => void
   reset: number
   request: LensCall
   refresh: () => void
@@ -203,6 +207,8 @@ export function LensDocument({
                   />
                 ))}
               <LensPageEditor
+                cancelRef={cancelRef}
+                flushRef={flushRef}
                 key={JSON.stringify([key, draft?.revision ?? head.revision, reset])}
                 body={draft?.body ?? head.body}
                 pages={pages}
@@ -215,6 +221,8 @@ export function LensDocument({
             </>
           ) : mode === 'history' ? (
             <LensHistory
+              key={page.revision}
+              request={request}
               detail={detail}
               selected={revision}
               onSelect={setRevision}

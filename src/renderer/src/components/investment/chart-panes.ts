@@ -86,8 +86,11 @@ export function chartPanes(
   let layout: ChartLayout = {}
   let scale: ChartLayout['scale']
   let tickBase: number | undefined
+  let previousStudies: StudyInstance[] | undefined
+  let previousLayout: ChartLayout | undefined
   let geometry = ''
   let measured = ''
+  let refresh: ReturnType<typeof setTimeout> | undefined
   let frame = 0
   let dragging = false
   let generation = 0
@@ -102,7 +105,12 @@ export function chartPanes(
       frame = 0
       // 10.1.1 reuses stale percentage ticks if the price extrema haven't changed.
       if (scale === 'percentage' && firstClose(chart) !== tickBase) {
-        chart.resize()
+        clearTimeout(refresh)
+        refresh = setTimeout(() => {
+          if (node.clientWidth && scale === 'percentage' && firstClose(chart) !== tickBase) {
+            chart.resize()
+          }
+        }, 120)
       }
       const bounds: Record<string, PaneBounds> = {}
       for (const id of active) {
@@ -171,6 +179,14 @@ export function chartPanes(
 
   return {
     measure,
+    observe(value: boolean) {
+      if (value && main) {
+        observer.observe(main)
+        measure()
+      } else {
+        observer.disconnect()
+      }
+    },
     ids: () => active,
     axisId,
     update(studies: StudyInstance[], next: ChartLayout) {
@@ -211,6 +227,11 @@ export function chartPanes(
         })
         measure()
       }
+      if (previousStudies === studies && previousLayout === next) {
+        return
+      }
+      previousStudies = studies
+      previousLayout = next
       const panes = paneRows(studies, layout)
       const key = JSON.stringify([panes, layout.maximized])
       if (geometry === key) {
@@ -253,6 +274,7 @@ export function chartPanes(
       win.removeEventListener('pointercancel', commit, true)
       win.removeEventListener('blur', commit)
       observer.disconnect()
+      clearTimeout(refresh)
       cancelAnimationFrame(frame)
     }
   }

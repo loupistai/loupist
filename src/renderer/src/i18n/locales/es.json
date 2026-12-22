@@ -36532,7 +36532,7 @@
       "utc": "UTC",
       "local": "Los gráficos requieren un espacio de trabajo local de proyecto o carpeta.",
       "loading": "Cargando gráfico…",
-      "large": "El archivo supera los 2 MiB.",
+      "large": "El archivo supera los 32 MiB.",
       "keys": "Gráfico. Usa Mayús y las flechas para seleccionar barras.",
       "openCsv": "Abrir CSV",
       "prices": "Precios",
@@ -36563,7 +36563,7 @@
       "chat": "Abre un chat del espacio de trabajo para adjuntar este intervalo",
       "copy": "Copiar cita y pregunta",
       "unavailable": "El chat ya no está disponible.",
-      "expected": "Se esperan entre 1 y 10 000 filas diarias con fecha y precio de cierre.",
+      "expected": "Se esperan entre 1 y 100 000 filas diarias con fecha y precio de cierre.",
       "badFile": "El archivo CSV o JSON de datos diarios no es válido.",
       "paneTitle": "{{symbol}} · Gráfico",
       "status": {
@@ -36617,7 +36617,7 @@
       "limit": "Se alcanzó el límite de dibujos. Elimina uno e inténtalo de nuevo.",
       "selectAgain": "El gráfico cambió. Vuelve a seleccionar las barras.",
       "updateFailed": "No se pudo actualizar el gráfico. Inténtalo de nuevo.",
-      "studyError": "No se pudieron calcular los indicadores. Vuelve a abrir el gráfico para intentarlo de nuevo.",
+      "studyError": "Los valores de los indicadores podrían estar desactualizados.",
       "compareUnavailable": "Los últimos precios no están disponibles para este intervalo.",
       "compareHistory": "El historial de precios ahora comienza el {{date}}. Los precios anteriores pueden afectar a los valores de los indicadores.",
       "seriesFailed": "Heikin Ashi no está disponible. Elige otro tipo de gráfico.",
@@ -36970,6 +36970,8 @@
       "importAlertsOff": "Alertas no disponibles"
     },
     "worldCanvas": {
+      "omitted": "Se omitieron {{count}} enlaces. Acota la búsqueda para ver más.",
+      "partial": "Algunos enlaces están ocultos. Acota la búsqueda para ver más.",
       "legacyPrivate": "Privado · oculto en los chats",
       "citedSource": "Fuente citada",
       "shareFact": "Compartir con los chats del proyecto",
@@ -37331,7 +37333,7 @@
     "watchInvalidQuery": "Introduce hasta 256 caracteres sin incluir caracteres de control ni de formato invisibles.",
     "script": {
       "changed": "Este script cambió o se eliminó. Busca la versión más reciente en Mis scripts o guarda una copia con otro nombre.",
-      "chartLimit": "Un gráfico admite hasta 8 scripts y 48 salidas de scripts.",
+      "chartLimit": "Un gráfico admite hasta 24 scripts y 128 salidas de scripts.",
       "confirm": "¿Quitar este script de Mis scripts? Podrás recuperarlo del historial reciente de scripts. Los gráficos, las plantillas y las citas conservarán sus copias.",
       "delete": "Eliminar {{name}}",
       "drawer": {
@@ -37428,7 +37430,7 @@
       "noTemplates": "Guarda los indicadores de este gráfico como plantilla.",
       "noResults": "Sin coincidencias",
       "saveTemplate": "Guardar plantilla",
-      "limit": "Elimina un indicador antes de añadir otro. Este gráfico tiene 24 indicadores.",
+      "limit": "Elimina un indicador antes de añadir otro. Este gráfico tiene 64 indicadores.",
       "integerRange": "{{label}} debe ser un número entero entre {{min}} y {{max}}.",
       "range": "{{label}} debe estar entre {{min}} y {{max}}.",
       "fastSlow": "El período rápido debe ser menor que el lento.",
@@ -37679,6 +37681,10 @@
       "signalIncomplete": "No se pudieron verificar las señales hasta las {{time}}."
     },
     "wiki": {
+      "bindingDisabled": "World está desactivado. Actívalo para actualizar los enlaces.",
+      "bindingSetup": "Configura World para actualizar los enlaces.",
+      "bindingUnavailable": "Los enlaces de World no están disponibles. Puedes seguir leyendo esta página.",
+      "partial": "No se pudieron actualizar algunos detalles de la página.",
       "alert": "Una comprobación de Lens requiere atención.",
       "local": "Abre este proyecto en el equipo local para usar Lens.",
       "entity": "Entidad",

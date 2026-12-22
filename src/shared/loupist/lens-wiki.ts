@@ -183,7 +183,13 @@ export type BoundObservation = {
   restricted: boolean
   imported?: boolean
 }
-export type WorldBindingStatus = { status: 'ok' } | { status: 'degraded' | 'error'; reason: string }
+export const worldBindingStatus = lazyZodSchema(() =>
+  z.union([
+    z.object({ status: z.literal('ok') }),
+    z.object({ status: z.enum(['degraded', 'error']), reason: z.string() })
+  ])
+)
+export type WorldBindingStatus = z.infer<typeof worldBindingStatus>
 export type WorldBindingPort = {
   resolveEntity(ref: EntityRef): BoundEntity
   getObservations(localWorldId: string, dimension?: PortableDimension): BoundObservation[]

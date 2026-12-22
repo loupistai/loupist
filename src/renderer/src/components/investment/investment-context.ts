@@ -1,3 +1,4 @@
+import { useMemo, useCallback } from 'react'
 import { bookFor } from './investment-books'
 import { useAppStoreFields } from '@/store/use-app-store-keys'
 import { workspaceOwnerKeys } from '@/lib/workspace/ownership/worktree-runtime-owner-state'
@@ -86,17 +87,25 @@ export function resolveInvestmentContextSnapshot(
   return resolveContext(state, bot, includeAutomations)
 }
 
-export function useInvestmentContext(includeAutomations = false): Context | null {
-  const id = useAppStoreFields(['activeWorkspaceKey', 'activeWorktreeId'], selectActiveTabBucket)
-  const host = useAppStoreFields(activeHostKeys, activeHost)
+export function useInvestmentContext(
+  includeAutomations = false,
+  workspace?: string
+): Context | null {
+  const id = useAppStoreFields(
+    ['activeWorkspaceKey', 'activeWorktreeId'],
+    (state) => workspace ?? selectActiveTabBucket(state)
+  )
+  const host = useAppStoreFields(activeHostKeys, (state) =>
+    workspace ? recordedWorkspaceOwner(state, workspace) : activeHost(state)
+  )
   const bot = useWorkspaceAgent(id, host ?? undefined)
   const group = useBotGroupForWorkspace(id)
   return useAppStoreFields(
     contextKeys,
     useShallow((state) =>
-      group || selectActiveTabBucket(state) !== id || activeHost(state) !== host
+      group || (!workspace && (selectActiveTabBucket(state) !== id || activeHost(state) !== host))
         ? null
-        : resolveContext(state, bot, includeAutomations)
+        : resolveContext(state, bot, includeAutomations, workspace)
     )
   )
 }
@@ -124,14 +133,16 @@ function resolveContext(
   reference?: string
 ): Context | null {
   const id = reference ?? selectActiveTabBucket(state)
-  const host = activeHost(state)
+  const host = reference ? recordedWorkspaceOwner(state, reference) : activeHost(state)
   const profile = state.activeOrcaProfileId
   const auth = state.orcaProfileAuthStatus
   if (
     !id ||
+    !isOwnWorkspaceKey(id) ||
     !host ||
     !profile ||
-    (state.activeView !== 'terminal' &&
+    (!reference &&
+      state.activeView !== 'terminal' &&
       !(includeAutomations && state.activeView === 'automations')) ||
     state.orcaProfileSwitching ||
     (auth && auth.activeProfileId !== profile)
@@ -208,78 +219,88 @@ function matches(state: AppState, scope: Context) {
   const bot = readBotsEnabled()
     ? resolveWorkspaceAgent(
         readBots(),
-        selectActiveTabBucket(state),
-        activeHost(state) ?? undefined
+        scope.workspace,
+        recordedWorkspaceOwner(state, scope.workspace) ?? undefined
       )
     : null
-  const live = resolveContext(state, bot)
+  const live = resolveContext(state, bot, true, scope.workspace)
   return !!live && workspaceKey(live) === workspaceKey(scope)
 }
 
-export function useWorkspaceObjects(scope: Context) {
+function useObjects(scope: Context) {
   const book = bookFor(scope)
   const assets = useStore(book, (s) => s.assets)
-  const active = useFrontTab()
-  function openObject(
-    ref: WorkspaceObjectRef,
-    intent: WorkspaceObjectIntent = 'focus',
-    origin: WorkspaceObjectOrigin = { kind: 'user' }
-  ): OpenWorkspaceObjectResult {
-    return openWorkspaceObject(scope, ref, intent, origin, (latest) => matches(latest, scope))
-  }
-  return { book, active, assets, openObject }
+  const openObject = useCallback(
+    function openObject(
+      ref: WorkspaceObjectRef,
+      intent: WorkspaceObjectIntent = 'focus',
+      origin: WorkspaceObjectOrigin = { kind: 'user' }
+    ): OpenWorkspaceObjectResult {
+      return openWorkspaceObject(scope, ref, intent, origin, (latest) => matches(latest, scope))
+    },
+    [scope]
+  )
+  return { book, assets, openObject }
+}
+export function useWorkspaceObjects(scope: Context) {
+  return { ...useObjects(scope), active: useFrontTab() }
 }
 
 export function useInvestment(scope: Context, tabId?: string) {
-  const { book, active, assets, openObject } = useWorkspaceObjects(scope)
+  const { book, assets, openObject } = useObjects(scope)
   const key = workspaceKey(scope)
-  const workspace = useStore(book, (s) => s.workspaces.get(key) ?? emptyWorkspace)
+  const statements = useStore(
+    book,
+    (s) => s.workspaces.get(key)?.statements ?? emptyWorkspace.statements
+  )
+  const workspace = useMemo(() => ({ ...emptyWorkspace, statements }), [statements])
   const tabs = useAppStoreFields(
     [...workspaceOwnerKeys, 'unifiedTabsByWorktree'],
     useShallow((state) => investmentSessionTabs(state, scope))
   )
-  const sessions: Session[] = tabs.map((tab) => ({
-    id: tab.entityId,
-    label: [tab.customLabel ?? tab.label, tab.agentSessionAgent, tab.entityId.slice(-8)]
-      .filter(Boolean)
-      .join(' · ')
-  }))
-  const actions = workspaceActions(book, scope, tabId)
-  function open(view: InvestmentView, label: string, beside = false) {
-    openObject(
-      { kind: view === 'watch' ? 'watchlist' : view, objectId: view, label },
-      beside ? 'open-beside' : 'focus',
-      { kind: 'user' }
-    )
-  }
-  function target(session: string) {
-    const state = useAppStore.getState()
-    return matches(state, scope)
-      ? investmentSessionTabs(state, scope).find((item) => item.entityId === session)
-      : undefined
-  }
-  function returnTo(session: string) {
-    const tab = target(session)
-    if (tab) {
-      appStoreActions.activateTab(tab.id, { worktreeId: scope.workspace })
-      appStoreActions.focusGroup(scope.workspace, tab.groupId)
+  return useMemo(() => {
+    const sessions: Session[] = tabs.map((tab) => ({
+      id: tab.entityId,
+      label: [tab.customLabel ?? tab.label, tab.agentSessionAgent, tab.entityId.slice(-8)]
+        .filter(Boolean)
+        .join(' · ')
+    }))
+    const actions = workspaceActions(book, scope, tabId)
+    function open(view: InvestmentView, label: string, beside = false) {
+      openObject(
+        { kind: view === 'watch' ? 'watchlist' : view, objectId: view, label },
+        beside ? 'open-beside' : 'focus',
+        { kind: 'user' }
+      )
     }
-  }
-  function canUseSession(session: string) {
-    return !!target(session)
-  }
-  return {
-    scope,
-    tabId,
-    actions,
-    workspace,
-    sessions,
-    active,
-    assets,
-    open,
-    openObject,
-    returnTo,
-    canUseSession
-  }
+    function target(session: string) {
+      const state = useAppStore.getState()
+      return matches(state, scope)
+        ? investmentSessionTabs(state, scope).find((item) => item.entityId === session)
+        : undefined
+    }
+    function returnTo(session: string) {
+      const tab = target(session)
+      if (tab) {
+        appStoreActions.activateTab(tab.id, { worktreeId: scope.workspace })
+        appStoreActions.focusGroup(scope.workspace, tab.groupId)
+      }
+    }
+    function canUseSession(session: string) {
+      return !!target(session)
+    }
+    return {
+      scope,
+      tabId,
+      actions,
+      workspace,
+      sessions,
+      assets,
+      open,
+      openObject,
+      returnTo,
+      canUseSession
+    }
+  }, [scope, book, tabId, workspace, tabs, assets, openObject])
 }
 export type InvestmentModel = ReturnType<typeof useInvestment>

@@ -16,6 +16,7 @@ import { Input } from '../ui/input'
 import { Label } from '../ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { Switch } from '../ui/switch'
+import { LensStatus } from './LensStatus'
 import { describeDimension } from './LensChecks'
 import {
   metricName,
@@ -39,13 +40,14 @@ export function LensCompareMatrix({ detail, request, refresh, readOnly }: Compar
   const available = useMemo(() => peerList(detail), [detail])
   const peers = useMemo(() => {
     const selected = chosen?.flatMap((key) => available.get(key) ?? [])
-    return selected?.length ? selected : [...available.values()].slice(0, 8)
+    return selected?.length ? selected : [...available.values()].slice(0, 32)
   }, [available, chosen])
   const predicate = decimalPredicate.safeParse(
     op === 'contested' ? { op } : { op, decimal: threshold.trim() }
   )
   const state = useComparisons(request, detail, peers, latest, start)
   const result = state?.result
+  const binding = result?.worldBindingStatus ?? detail.worldBindingStatus
   async function addCheck(entity: EntityRef, dimension: PortableDimension) {
     if (!predicate.success) {
       return
@@ -75,7 +77,7 @@ export function LensCompareMatrix({ detail, request, refresh, readOnly }: Compar
     <section data-world-lens-compare="true" className="min-w-0 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">
-          {t('investment.lens.matrix', 'Compare peers')} · {peers.length}/8
+          {t('investment.lens.matrix', 'Compare peers')} · {peers.length}/32
         </h3>
         <Label variant="settings">
           {t('investment.lens.exact', 'Exact match')}
@@ -112,7 +114,7 @@ export function LensCompareMatrix({ detail, request, refresh, readOnly }: Compar
               size="xs"
               aria-pressed={selected}
               className="max-w-full"
-              disabled={selected ? peers.length === 1 : peers.length === 8}
+              disabled={selected ? peers.length === 1 : peers.length === 32}
               onClick={() => {
                 setStart(0)
                 setChosen(
@@ -128,6 +130,11 @@ export function LensCompareMatrix({ detail, request, refresh, readOnly }: Compar
         })}
         {!readOnly && <PeerEntry detail={detail} request={request} refresh={refresh} />}
       </div>
+      {binding &&
+        binding.status !== 'ok' &&
+        detail.worldBindingStatus?.status !== binding.status && (
+          <LensStatus degraded={binding} refresh={refresh} />
+        )}
       {!peers.length ? (
         <p className="text-muted-foreground">
           {t(
@@ -267,7 +274,11 @@ export function LensCompareMatrix({ detail, request, refresh, readOnly }: Compar
                             key={JSON.stringify(cell.entity)}
                             className="max-w-56 space-y-1 px-3 py-2 align-top wrap-anywhere"
                           >
-                            <Reading cell={cell} currency={dimension.currency} />
+                            <Reading
+                              unavailable={!!binding && binding.status !== 'ok'}
+                              cell={cell}
+                              currency={dimension.currency}
+                            />
                             {cell.imported && (
                               <p className="text-2xs text-muted-foreground">
                                 {t('investment.lens.importAlertsOff', 'Alerts unavailable')}

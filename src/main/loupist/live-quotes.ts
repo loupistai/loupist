@@ -78,11 +78,14 @@ export class LiveQuotes {
   private charts = new Map<string, TimedQuote>()
   private books = new Map<string, Map<string, HoldingQuote>>()
   private timer?: NodeJS.Timeout
+  private notification?: NodeJS.Timeout
   private version = 0
 
   constructor(private readonly changed: () => void) {}
 
   clear() {
+    clearTimeout(this.notification)
+    this.notification = undefined
     clearTimeout(this.timer)
     this.timer = undefined
     this.charts.clear()
@@ -115,7 +118,10 @@ export class LiveQuotes {
       this.timer = setTimeout(() => this.publish(), next - now)
       this.timer.unref()
     }
-    this.changed()
+    this.notification ??= setTimeout(() => {
+      this.notification = undefined
+      this.changed()
+    }, 60).unref()
   }
 
   chart(scope: string, state: Pick<ChartState, 'objectRef' | 'feed' | 'sample' | 'source'>) {

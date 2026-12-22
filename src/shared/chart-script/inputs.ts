@@ -122,8 +122,8 @@ export function input(graph: Graph, call: Call, name: string, read: Read): Cell 
   }
   const args = new Arguments(call, order, extras)
   const key = args.key(name)
-  if (inputs.length >= 32) {
-    fail(call.at, 'LIMIT_EXCEEDED', 'Use at most 32 inputs.')
+  if (inputs.length >= 64) {
+    fail(call.at, 'LIMIT_EXCEEDED', 'Use at most 64 inputs.')
   }
   if (inputs.some((d) => d.key === key)) {
     fail(call.at, 'INVALID_INPUT', `Duplicate input key ${key}.`)

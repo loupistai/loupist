@@ -40,7 +40,7 @@ it('bounds function expansion and rolling storage before allocating histories', 
     'LIMIT_EXCEEDED'
   )
   expect(rejected('f(x)=>f(x)\nplot(f(close))').code).toBe('UNSUPPORTED_FEATURE')
-  const windows = Array.from({ length: 16 }, () => 'plot(ta.correlation(close, open, 2000))')
+  const windows = Array.from({ length: 32 }, () => 'plot(ta.correlation(close, open, 10000))')
   expect(rejected(windows.join('\n')).code).toBe('LIMIT_EXCEEDED')
   expect(rejected('plot(close[-1])').code).toBe('INVALID_INPUT')
 })
@@ -165,4 +165,13 @@ plot(math.exp(close),key="exp")`)
       exp: 2.015346900376186
     }
   ])
+})
+
+it('scales the history budget for bounded studies spanning a hundred thousand bars', () => {
+  const kernel = createScriptKernel(
+    'study("History")\nx = 0\nwhile x < 40\n    x := x + 1\nplot(x, key="n")'
+  )
+  const rows = kernel.reset(Array.from({ length: 100_000 }, (_, i) => bar(1, i)))
+  expect(rows.at(-1)).toEqual({ n: 40 })
+  expect(kernel.opsUsed).toBeGreaterThan(20_000_000)
 })

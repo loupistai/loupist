@@ -86,7 +86,7 @@ export function lex(source: string): Token[] {
     source.length > scriptSourceBytes ||
     new TextEncoder().encode(source).length > scriptSourceBytes
   ) {
-    fail(start, 'LIMIT_EXCEEDED', 'Chart Script is limited to 32 KiB.')
+    fail(start, 'LIMIT_EXCEEDED', 'Chart Script is limited to 128 KiB.')
   }
   const result: Token[] = []
   const indents = [0]

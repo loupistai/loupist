@@ -4,6 +4,9 @@ import { checkDefinition, entityRef, portableDimension } from './lens-wiki'
 import { publicSourceUrl } from './public-source-url'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 
+export const lensListLimit = 2000
+export const lensHistoryLimit = 50
+
 export const lensRequest = lazyZodSchema(() =>
   z.strictObject({
     action: z.enum([
@@ -40,7 +43,7 @@ export const lensRequest = lazyZodSchema(() =>
     kind: z.enum(['entity', 'theme', 'thesis', 'method', 'comparison', 'note']).optional(),
     tag: z.string().max(256).optional(),
     offset: z.int().nonnegative().max(1000000).optional(),
-    limit: z.int().min(1).max(2000).optional(),
+    limit: z.int().min(1).max(lensListLimit).optional(),
     mode: z.enum(['exact', 'latest']).optional(),
     historyRevision: z.int().positive().optional(),
     historyBodies: z.boolean().optional(),

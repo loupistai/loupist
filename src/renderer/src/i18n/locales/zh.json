@@ -35896,7 +35896,7 @@
       "utc": "UTC",
       "local": "图表需要本地项目或文件夹工作区。",
       "loading": "正在加载图表…",
-      "large": "文件大小超过 2 MiB。",
+      "large": "文件大小超过 32 MiB。",
       "keys": "图表。按住 Shift 并使用方向键可选择 K 线。",
       "openCsv": "打开 CSV",
       "prices": "价格",
@@ -35927,7 +35927,7 @@
       "chat": "打开工作区聊天以附加此区间",
       "copy": "复制引用和问题",
       "unavailable": "此聊天已不可用。",
-      "expected": "应包含 1 至 10,000 行日线数据，每行均需提供日期和收盘价。",
+      "expected": "应包含 1 至 100,000 行日线数据，每行均需提供日期和收盘价。",
       "badFile": "日线 CSV 或 JSON 无效。",
       "paneTitle": "{{symbol}} · 图表",
       "status": {
@@ -35981,7 +35981,7 @@
       "limit": "绘图数量已达上限。请移除一个绘图后重试。",
       "selectAgain": "图表已更改。请重新选择 K 线。",
       "updateFailed": "无法更新此图表。请重试。",
-      "studyError": "无法计算指标。请重新打开图表重试。",
+      "studyError": "指标值可能已过时。",
       "compareUnavailable": "此周期暂无最新价格。",
       "compareHistory": "价格历史现从 {{date}} 开始。更早的价格可能会影响指标值。",
       "seriesFailed": "平均 K 线图不可用。请选择其他图表类型。",
@@ -36334,6 +36334,8 @@
       "importAlertsOff": "提醒不可用"
     },
     "worldCanvas": {
+      "omitted": "已省略 {{count}} 条链接。请缩小搜索范围以查看更多。",
+      "partial": "部分链接已隐藏。请缩小搜索范围以查看更多。",
       "legacyPrivate": "私密 · 对聊天隐藏",
       "citedSource": "已注明来源",
       "shareFact": "与项目聊天共享",
@@ -36695,7 +36697,7 @@
     "watchInvalidQuery": "最多输入 256 个字符，不得包含控制字符或不可见的格式字符。",
     "script": {
       "changed": "此脚本已更改或删除。请在“我的脚本”中查看最新版本，或用新名称保存副本。",
-      "chartLimit": "每张图表最多可有 8 个脚本和 48 个脚本输出。",
+      "chartLimit": "每张图表最多可有 24 个脚本和 128 个脚本输出。",
       "confirm": "从“我的脚本”中移除此脚本？你可以从近期脚本历史记录中恢复它。图表、模板和引用中的副本将保留。",
       "delete": "删除“{{name}}”",
       "drawer": {
@@ -36792,7 +36794,7 @@
       "noTemplates": "将此图表上的指标保存为模板。",
       "noResults": "无匹配项",
       "saveTemplate": "保存模板",
-      "limit": "此图表已有 24 个指标。请先移除一个再添加。",
+      "limit": "此图表已有 64 个指标。请先移除一个再添加。",
       "integerRange": "{{label}}必须是 {{min}} 至 {{max}} 之间的整数。",
       "range": "{{label}}必须介于 {{min}} 和 {{max}} 之间。",
       "fastSlow": "快线周期必须小于慢线周期。",
@@ -37043,6 +37045,10 @@
       "signalIncomplete": "无法验证截至 {{time}} 的信号。"
     },
     "wiki": {
+      "bindingDisabled": "World 已关闭。请开启以刷新链接。",
+      "bindingSetup": "请设置 World 以刷新链接。",
+      "bindingUnavailable": "World 链接不可用。你仍可继续阅读此页。",
+      "partial": "部分页面详情无法刷新。",
       "alert": "有一项 Lens 检查需要处理。",
       "local": "请在项目所在的本地主机上打开该项目以使用 Lens。",
       "entity": "实体",

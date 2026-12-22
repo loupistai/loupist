@@ -30,8 +30,12 @@ function listCharts(api: DesktopAssets, workspace: string, expectedScope?: strin
 
 // A CLI reveal needs main's workspace identity even when no chart list is mounted.
 export async function matchesChartScope(api: DesktopAssets, scope: Context, expectedScope: string) {
-  const directory = await (subscriptions.get(directoryKey(scope))?.current() ??
-    listCharts(api, scope.workspace, expectedScope))
+  const entry = subscriptions.get(directoryKey(scope))
+  const known = entry?.read().directory
+  if (known) {
+    return known.scopeKey === expectedScope
+  }
+  const directory = await (entry?.current() ?? listCharts(api, scope.workspace, expectedScope))
   return directory.scopeKey === expectedScope
 }
 
@@ -39,6 +43,7 @@ function connect(api: DesktopAssets, workspace: string) {
   const listeners = new Set<() => void>()
   let snapshot: Snapshot = {}
   let pending: ReturnType<typeof listCharts> | undefined
+  const latest = new Map<string, Pick<ChartNotice, 'cursor' | 'summary' | 'deleted'>>()
   const queued = new Map<string, ChartNotice>()
   function publish(next: Snapshot) {
     snapshot = next
@@ -53,10 +58,19 @@ function connect(api: DesktopAssets, workspace: string) {
       return
     }
     const { objectRef, deleted, summary } = notice
+    const last = latest.get(objectRef.id)
+    if (last && (last.cursor > notice.cursor || (last.cursor === notice.cursor && last.deleted))) {
+      return
+    }
     if (deleted || summary) {
       const charts = directory.charts.slice()
       const index = charts.findIndex((chart) => chart.id === objectRef.id)
-      if (index === -1 || charts[index].cursor < notice.cursor) {
+      if (
+        index === -1 ||
+        charts[index].cursor < notice.cursor ||
+        (deleted && charts[index].cursor === notice.cursor)
+      ) {
+        latest.set(objectRef.id, { cursor: notice.cursor, summary, deleted })
         if (deleted && index !== -1) {
           charts.splice(index, 1)
         } else if (summary) {
@@ -75,31 +89,59 @@ function connect(api: DesktopAssets, workspace: string) {
     try {
       pending = listCharts(api, workspace)
       const result = await pending
+      if (previous?.scopeKey !== result.scopeKey) {
+        latest.clear()
+      }
+      const charts = new Map((result.summaries ?? []).map((row) => [row.id, row]))
+      for (const { id, cursor } of result.tombstones ?? []) {
+        if ((latest.get(id)?.cursor ?? -1) <= cursor) {
+          latest.set(id, { cursor, deleted: true })
+        }
+      }
+      for (const [id, notice] of latest) {
+        const row = charts.get(id)
+        if (row && row.cursor > notice.cursor) {
+          latest.delete(id)
+        } else if (notice.deleted) {
+          charts.delete(id)
+        } else if (notice.summary && (!row || row.cursor < notice.cursor)) {
+          charts.set(id, notice.summary)
+        }
+      }
       publish({
         directory: {
           scopeKey: result.scopeKey,
-          charts: result.summaries ?? []
+          charts: [...charts.values()]
         }
       })
     } catch {
       publish({ directory: previous, failed: !previous })
     } finally {
       pending = undefined
-      for (const notice of queued.values()) {
-        update(notice)
+      if (snapshot.directory) {
+        for (const notice of queued.values()) {
+          update(notice)
+        }
+        queued.clear()
       }
-      queued.clear()
     }
   }
   const stop = api.onChartChanged((notice) => {
     if (notice.workspace !== workspace || notice.templateVersion !== undefined) {
       return
     }
-    if (!pending) {
+    if (!pending && snapshot.directory) {
       update(notice)
       return
     }
-    queued.set(JSON.stringify([notice.scopeKey, notice.objectRef.id]), notice)
+    if (!notice.summary && !notice.deleted) {
+      return
+    }
+    const key = JSON.stringify([notice.scopeKey, notice.objectRef.id])
+    const last = queued.get(key)
+    if (!last || notice.cursor > last.cursor || (notice.deleted && notice.cursor === last.cursor)) {
+      queued.set(key, { ...notice, tail: undefined })
+    }
   })
   const retry = () => void load()
   retry()

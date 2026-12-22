@@ -3,7 +3,12 @@ import { z } from 'zod'
 import { ScriptOriginSchema } from '../chart-script/schema'
 import type { ScriptOrigin } from '../chart-script/contracts'
 import type { ChartCoverage } from '../chart'
-import { StudyPatchSchema, studies, type Timeframe } from '../rpc-contract/chart-params'
+import {
+  StudyPatchSchema,
+  maxChartStudies,
+  studies,
+  type Timeframe
+} from '../rpc-contract/chart-params'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { studySpec, plotStyle } from './catalog'
 import {
@@ -191,7 +196,7 @@ const persisted = lazyZodSchema(() =>
         })
       ])
     )
-    .max(24)
+    .max(maxChartStudies)
 )
 
 export function savedStudies(input: unknown): StudyInstance[] {

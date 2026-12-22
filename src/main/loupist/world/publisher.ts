@@ -14,7 +14,8 @@ import {
   notifyKnowledgeCommit,
   onKnowledgeCommit,
   publicSave,
-  readLifetime,
+  advanceWorld,
+  snapshotLifetime,
   withdraw,
   worldReadLifetime
 } from './lifetime'
@@ -36,7 +37,7 @@ async function authorizeTurn(
 ) {
   const { identity, scope, profileId, client, check } = context
   if (input.purpose === 'graph' && input.retrieval) {
-    signal = readLifetime(signal, scope.owner)
+    signal = snapshotLifetime(signal, scope.owner)
   }
   const value = freeze(structuredClone(input))
   const writing =
@@ -109,7 +110,7 @@ async function authorizeTurn(
       return answer
     }
     if (additive) {
-      withdraw(scope.owner)
+      advanceWorld(scope.owner)
     }
     publish(scope, publicSave(value, answer))
     if (requestId) {

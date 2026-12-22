@@ -1,4 +1,4 @@
-import type { LensRequest } from '../../../shared/loupist/lens-request'
+import { lensHistoryLimit, type LensRequest } from '../../../shared/loupist/lens-request'
 import type { LensPage } from '../../../shared/loupist/lens-page'
 import type { LensLibrary } from './store'
 import { pickDraft } from './page-input'
@@ -29,7 +29,7 @@ export function pageHistory(
   }
   const start = request.offset ?? 0
   if (request.historyBodies && !desktop) {
-    return rows.slice(start, start + Math.min(50, request.limit ?? 10)).map((p) => ({
+    return rows.slice(start, start + Math.min(lensHistoryLimit, request.limit ?? 10)).map((p) => ({
       ...pickDraft(p, false),
       revision: p.revision,
       updatedBy: p.updatedBy,
@@ -38,7 +38,7 @@ export function pageHistory(
   }
   return rows
     .toReversed()
-    .slice(start, start + Math.min(50, request.limit ?? 50))
+    .slice(start, start + Math.min(lensHistoryLimit, request.limit ?? lensHistoryLimit))
     .map(({ id, revision, updatedBy, updatedAt, title, archived }) => ({
       id,
       revision,

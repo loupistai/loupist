@@ -7,6 +7,7 @@ import type { WorldHit } from '../../../shared/loupist/world-query'
 import { restricted } from '../../../shared/loupist/world-disclosure'
 import { lookupTerms } from './world-binding-adapter'
 import { marketMic } from '../asset-cache/entity-ref'
+import { KnowledgeFailure } from '../knowledge-boundary'
 import { requireThat } from '../contract'
 import type { Access, desktopReader } from '../workspace-access'
 import { authorized } from '../world/publisher'
@@ -30,6 +31,9 @@ export async function worldHits(
     await lstat(join(access.directory, 'loupist', 'knowledge-v1.sqlite'))
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      if (refs?.length) {
+        throw new KnowledgeFailure('setup-required')
+      }
       return []
     }
     throw error

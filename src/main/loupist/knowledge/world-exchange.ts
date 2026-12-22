@@ -14,7 +14,7 @@ import { requireThat } from '../contract'
 import { ProjectQueue } from '../project-queue'
 import { profileStorage } from '../storage/client'
 import type { Access } from '../workspace-access'
-import { worldReadLifetime } from '../world/publisher'
+import { snapshotLifetime, worldReadLifetime } from '../world/lifetime'
 import { label, source } from '../../../shared/loupist/world-fields'
 import { WorldBindingAdapter } from './world-binding-adapter'
 import { projectWorld, worldHits } from './world-binding-snapshot'
@@ -194,7 +194,7 @@ export async function openWorldBinding(
   desktop: boolean,
   refs: EntityRef[]
 ) {
-  const signal = worldReadLifetime(upstream, access.projectId)
+  const signal = snapshotLifetime(upstream, JSON.stringify(['project', access.projectId]))
   const imports = desktop ? await listWorldImports(access, signal) : []
   const chat = !desktop && access.sessionAuthenticated()
   let worldBindingStatus: WorldBindingStatus = { status: 'ok' }

@@ -158,11 +158,11 @@ it('refreshes assembled pages atomically without mixing generations', async () =
 it('reloads a bounded later window at a fresh generation and falls back if it vanished', async () => {
   const first = page(4)
   const seed = first.nodes[0]
-  first.nodes = Array.from({ length: 500 }, (_, i) => ({ ...seed, id: String(i) }))
-  const last = appendWorldPage({ page: first, start: 0, depth: 1 }, page(4, 501), 500)
+  first.nodes = Array.from({ length: 2000 }, (_, i) => ({ ...seed, id: String(i) }))
+  const last = appendWorldPage({ page: first, start: 0, depth: 1 }, page(4, 2001), 2000)
   const read = async ({ cursor = 0 }) => page(5, cursor + 1)
   const fresh = await readWorldWindow(read, () => true, last)
-  expect(fresh.page).toEqual(page(5, 501))
+  expect(fresh.page).toEqual(page(5, 2001))
   const shrunk = await readWorldWindow(
     async ({ cursor }) => (cursor ? { ...page(6), nodes: [] } : page(6)),
     () => true,
@@ -177,4 +177,15 @@ it('clears a denied cursor without leaving earlier evidence on display', async (
   await act(async () => requests[1].reject(new Error('denied')))
   expect(result.current.displayPage).toBeNull()
   expect(result.current.errorMessage).toBeTruthy()
+})
+
+it('keeps authorized results on a temporary cursor failure and clears them after a withdrawal', async () => {
+  const { result, requests } = await open()
+  act(result.current.handleLoadMore)
+  await act(async () => requests[1].reject(new Error('timeout')))
+  expect(result.current.displayPage?.generation).toBe(4)
+  act(result.current.refreshAfterEdit)
+  expect(result.current.displayPage).toBeNull()
+  await act(async () => requests[2].reject(new Error('timeout')))
+  expect(result.current.displayPage).toBeNull()
 })

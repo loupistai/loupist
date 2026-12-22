@@ -56,7 +56,7 @@ export function registerChartRevealIpcBridge(unsubs: (() => void)[]): void {
               ? { kind: 'agent', sessionId, sourceGroupId }
               : { kind: 'local-cli', sourceGroupId },
             (latest) => {
-              const live = activeProject(latest)
+              const live = activeProject(latest, true)
               return (
                 !!live &&
                 workspaceKey(live) === workspaceKey(scope) &&

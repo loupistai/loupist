@@ -1,5 +1,5 @@
 import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1.json'
-import type { LensRequest } from '../../../shared/loupist/lens-request'
+import { lensListLimit, type LensRequest } from '../../../shared/loupist/lens-request'
 import { requireThat } from '../contract'
 import type { DatabaseSync } from 'node:sqlite'
 import type { LensPage, LensSuggestion } from '../../../shared/loupist/lens-page'
@@ -216,7 +216,7 @@ export function listPages(
   head: LensPage | undefined,
   suggestions?: LensSuggestion[]
 ) {
-  const { action, limit = 2000 } = request
+  const { action, limit = lensListLimit } = request
   const desktop = !!suggestions
   let rows = active
   if (action === 'search') {

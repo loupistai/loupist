@@ -10,7 +10,9 @@ import {
   warmNativeChatDiffHighlighter
 } from '../native-chat/tools/diffs/native-chat-diff-worker-pool'
 import { Button } from '../ui/button'
-import type { LensDetail } from './lens-api'
+import { lensHistoryLimit } from '../../../../shared/loupist/lens-request'
+import { loadHistory, loadRevision, useLensRead, type LensCall, type LensDetail } from './lens-api'
+import { LensLoading, LensUnavailable } from './LensStatus'
 
 function content({ title, body, aliases, tags, entities, peers }: PageDraft) {
   return { title, aliases, tags, entities, peers, body }
@@ -129,38 +131,92 @@ export function LensSuggestionBanner({
 }
 
 export function LensHistory({
+  request,
   detail,
   selected,
   onSelect,
   busy,
   restore
 }: {
+  request: LensCall
   detail: LensDetail
   selected?: number
-  onSelect: (revision: number) => void
+  onSelect: (revision?: number) => void
   busy: boolean
   restore: (draft: Omit<PageDraft, 'id' | 'kind'>) => void
 }) {
   const t = useTranslate()
   const locale = useIntlLocale()
-  const { page, revisions } = detail
-  const target = revisions.find((r) => r.revision === selected) ?? revisions.at(-2)
+  const { page } = detail
+  const [offset, setOffset] = useState(() =>
+    selected
+      ? Math.floor(Math.max(0, page.revision - selected) / lensHistoryLimit) * lensHistoryLimit
+      : 0
+  )
+  const [attempt, setAttempt] = useState(0)
+  const history = useLensRead(JSON.stringify([page.id, offset]), attempt, () =>
+    loadHistory(request, page.id, offset)
+  )
+  const revisions = history?.data?.rows ?? []
+  const revision = selected ?? revisions.find((r) => r.revision !== page.revision)?.revision
+  const body = useLensRead(
+    revision && revision !== page.revision ? JSON.stringify([page.id, revision]) : '',
+    attempt,
+    () => loadRevision(request, page.id, revision!)
+  )
+  const target = revision === page.revision ? page : body?.data
+  function move(next: number) {
+    onSelect(undefined)
+    setOffset(next)
+  }
+  const retry = () => setAttempt((n) => n + 1)
+  if (history?.error) {
+    return <LensUnavailable refresh={retry} />
+  }
+  if (!history?.data) {
+    return <LensLoading />
+  }
   return (
     <div className="space-y-3 text-xs">
       <div className="scrollbar-sleek flex gap-1 overflow-x-auto py-1">
-        {revisions.toReversed().map((r) => (
+        {revisions.map((r) => (
           <Button
             key={r.revision}
             size="xs"
-            variant={target === r ? 'secondary' : 'ghost'}
-            aria-pressed={target === r}
+            variant={revision === r.revision ? 'secondary' : 'ghost'}
+            aria-pressed={revision === r.revision}
             onClick={() => onSelect(r.revision)}
           >
             v{r.revision} · {new Date(r.updatedAt).toLocaleDateString(locale)}
           </Button>
         ))}
       </div>
-      {target ? (
+      {history.data.count > lensHistoryLimit && (
+        <div className="flex items-center gap-2">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!offset}
+            onClick={() => move(offset - lensHistoryLimit)}
+          >
+            {t('investment.lens.previous', 'Previous')}
+          </Button>
+          <span>
+            {offset + 1}–{offset + revisions.length} / {history.data.count}
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={offset + revisions.length >= history.data.count}
+            onClick={() => move(offset + lensHistoryLimit)}
+          >
+            {t('investment.lens.next', 'Next')}
+          </Button>
+        </div>
+      )}
+      {body?.error ? (
+        <LensUnavailable refresh={retry} />
+      ) : target ? (
         <>
           <p className="text-muted-foreground">
             {t(
@@ -184,6 +240,8 @@ export function LensHistory({
             </Button>
           )}
         </>
+      ) : revision ? (
+        <LensLoading />
       ) : (
         <p>{t('investment.wiki.noHistory', 'No earlier revisions.')}</p>
       )}
