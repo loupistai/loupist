@@ -5,7 +5,7 @@ import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { admitOperation } from '../write-barrier'
 import type { Draft } from './builtin-processing'
 
-const mutations = new ProjectQueue(128)
+const mutations = new ProjectQueue(512)
 const approving = new Set<string>()
 lifecycle.register({
   inspect: () => (approving.size ? [{ severity: 'hard-safety', code: 'draft-commit' }] : [])
@@ -38,7 +38,7 @@ export function draftStore(
   }
 
   async function save(version: number, drafts: Draft[]) {
-    requireThat(drafts.length <= 16, 'too_many_pending')
+    requireThat(drafts.length <= 256, 'too_many_pending')
     await storage.write(record, version, Buffer.from(JSON.stringify(drafts)), current, { signal })
     notify()
   }

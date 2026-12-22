@@ -39,7 +39,7 @@ unsafe extern "C" fn knowledge_dispatch(
             .and_then(|bytes| serde_json::from_slice(bytes).map_err(|_| Failure::Invalid))
             .and_then(|msg| bridge::dispatch(owner, msg, revoked));
         let mut encoded = serde_json::to_vec(&result).ok()?;
-        if encoded.len() > 8 * 1024 * 1024 {
+        if encoded.len() > 128 * 1024 * 1024 {
             return None;
         }
         if revoked.is_some_and(|word| word.load(Ordering::SeqCst) != 0) {
@@ -72,7 +72,8 @@ fn unpack(input: &[u8]) -> Result<Vec<u8>, Failure> {
     }
     let size = u32::from_be_bytes(input[4..8].try_into().unwrap()) as usize;
     const CHUNK: usize = 65536;
-    if size == 0 || size > 16 * 1024 * 1024 || input.len() != 40 + size + 4 * size.div_ceil(CHUNK) {
+    if size == 0 || size > 128 * 1024 * 1024 || input.len() != 40 + size + 4 * size.div_ceil(CHUNK)
+    {
         return Err(invalid);
     }
     let mut output = Vec::with_capacity(size);

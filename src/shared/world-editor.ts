@@ -1,5 +1,5 @@
-export const WORLD_SOURCE_BYTES = 1024
-export const WORLD_LABEL_BYTES = 256
+export const WORLD_SOURCE_BYTES = 4096
+export const WORLD_LABEL_BYTES = 512
 
 export type WorldFact = {
   title: string

@@ -64,7 +64,7 @@ export function recordDuplicateChatEdge(
   authorize: () => void,
   retain: () => void
 ): AuthorResult | undefined {
-  const duplicateId = findDuplicateChatEdge(history.records, edit)
+  const duplicateId = findDuplicateChatEdge(history, edit)
   if (!duplicateId) {
     return undefined
   }

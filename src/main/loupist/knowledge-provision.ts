@@ -48,7 +48,7 @@ export function requireLayout(db: Database) {
 function readLayout(path: string) {
   const db = new Database(path, { fileMustExist: true, readonly: true })
   try {
-    db.exec('PRAGMA trusted_schema=OFF; BEGIN')
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000; BEGIN')
     return requireLayout(db)
   } finally {
     db.close()

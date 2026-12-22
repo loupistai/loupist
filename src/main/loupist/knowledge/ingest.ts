@@ -64,13 +64,18 @@ export function importQueue(
     const existing = completed.get(id)
     if (existing) {
       requireThat(existing.digest === requestDigest, 'request_conflict')
+      completed.delete(id)
+      completed.set(id, existing)
       return existing.receipt
     }
-    requireThat(completed.size < 1024 && active.size < 8, 'queue_unavailable')
+    requireThat(active.size < 32, 'queue_unavailable')
     requireThat(!active.has(id), 'busy')
     active.add(id)
     const check = () => requireThat(current() && active.has(id), 'denied')
     const finish = (receipt: object, replayed?: true) => {
+      if (completed.size >= 4096) {
+        completed.delete(completed.keys().next().value!)
+      }
       completed.set(id, { digest: requestDigest, receipt, expires: Date.now() + 900000 })
       if (!replayed) {
         notify()

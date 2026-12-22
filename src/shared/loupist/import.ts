@@ -51,7 +51,7 @@ export const importPreview = lazyZodSchema(() => {
       digest: hash,
       authorityRank: z.union([z.literal(10), z.literal(15), z.literal(30), z.literal(40)]),
       originTaintJson: z.literal('["custom_connection"]'),
-      figures: z.array(figure).max(2048),
+      figures: z.array(figure).max(100_000),
       identityReview: z.array(z.string()),
       issues: z
         .array(

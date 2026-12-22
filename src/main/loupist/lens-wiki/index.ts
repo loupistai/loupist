@@ -216,7 +216,7 @@ export function listPages(
   head: LensPage | undefined,
   suggestions?: LensSuggestion[]
 ) {
-  const { action, limit = 50 } = request
+  const { action, limit = 2000 } = request
   const desktop = !!suggestions
   let rows = active
   if (action === 'search') {

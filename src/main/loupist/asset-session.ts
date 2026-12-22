@@ -47,7 +47,7 @@ export function createAssetProfile(
     function remember(choice: Choice) {
       const token = randomUUID()
       choices.set(token, choice)
-      if (choices.size > 128) {
+      if (choices.size > 2048) {
         choices.delete(choices.keys().next().value!)
       }
       return token
@@ -265,7 +265,7 @@ export function createAssetProfile(
         close()
         return Promise.resolve(null)
       }
-      if (pending.size >= 8) {
+      if (pending.size >= 128) {
         return Promise.resolve(null)
       }
       const work =

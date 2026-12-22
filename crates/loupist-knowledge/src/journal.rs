@@ -18,8 +18,17 @@ use serde_json::{json, Value};
 )]
 pub enum Operation {
     Manifest {},
+    HasContent {
+        chat: bool,
+    },
     Transition {
         review: String,
+    },
+    ResolveBindings {
+        request: Request,
+        desktop: bool,
+        chat: bool,
+        terms: Vec<String>,
     },
     Query {
         request: Request,
@@ -56,6 +65,11 @@ pub enum Operation {
         source: String,
         digest: String,
     },
+    CommitBatch {
+        generation: i64,
+        stamp: String,
+        items: Vec<CommitItem>,
+    },
     Commit {
         generation: i64,
         desktop: bool,
@@ -71,6 +85,13 @@ pub enum Operation {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommitItem {
+    pub change: Value,
+    pub fingerprint: String,
+    pub capture: Option<Capture>,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capture {
@@ -157,7 +178,9 @@ impl Store {
         let mut cache = std::mem::take(&mut self.retrieval);
         let mode = match operation {
             Operation::Manifest {}
+            | Operation::HasContent { .. }
             | Operation::Page { .. }
+            | Operation::ResolveBindings { .. }
             | Operation::Query { .. }
             | Operation::Receipt { .. }
             | Operation::Structured { approval: None, .. } => Deferred,
@@ -279,10 +302,45 @@ fn transact(
     };
     let committing = matches!(
         operation,
-        Operation::Commit { .. } | Operation::Deduplicate { .. }
+        Operation::Commit { .. } | Operation::CommitBatch { .. } | Operation::Deduplicate { .. }
     );
     match operation {
         Operation::Manifest {} => return manifest(s, d, generation, seq),
+        Operation::HasContent { chat } if view == "world" => {
+            let mut statement=db.prepare(
+                "SELECT seq,body,checksum,origin_taint_json,authority_rank FROM world_revision w
+                 WHERE destination=? AND withdrawn=0 AND NOT EXISTS(
+                   SELECT 1 FROM world_revision n WHERE n.destination=w.destination AND n.predecessor=w.revision)
+                 ORDER BY seq DESC"
+            )?;
+            let mut rows = statement.query([d])?;
+            while let Some(row) = rows.next()? {
+                if !live() {
+                    return Err(Error::Denied);
+                }
+                let stored =
+                    Trust::stored(row.get::<_, Option<String>>(3)?.as_deref(), row.get(4)?);
+                let (change, access) = access::read(
+                    s,
+                    d,
+                    row.get(0)?,
+                    &row.get::<_, String>(1)?,
+                    &row.get::<_, String>(2)?,
+                    stored,
+                )?;
+                if change["edit"]["available"] != true
+                    || (chat && access.audience == Audience::Desktop)
+                {
+                    continue;
+                }
+                match s.verify_author_pin(&parse_pin(&change["pin"])?) {
+                    Ok(()) => return Ok(Value::Bool(true)),
+                    Err(Error::Denied | Error::Missing | Error::Unavailable) => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            return Ok(Value::Bool(false));
+        }
         Operation::Receipt { request } => {
             if request.is_empty() || request.len() > 128 {
                 return Err(Error::Invalid);
@@ -365,6 +423,25 @@ fn transact(
             )
             .map_err(|_| Error::RequestConflict)?;
         }
+        Operation::ResolveBindings {
+            mut request,
+            desktop,
+            chat,
+            terms,
+        } if view == "world" => {
+            if terms.len() > 200_000 || terms.iter().any(|term| term.len() > 2048) {
+                return Err(Error::Invalid);
+            }
+            request.binding_terms = Some(terms);
+            return cache.query(
+                s,
+                d,
+                (head, seq, generation),
+                Reader::new(desktop, chat)?,
+                request,
+                live,
+            );
+        }
         Operation::Query {
             request,
             desktop,
@@ -392,7 +469,7 @@ fn transact(
             }
             let mut stmt = db.prepare(
                 "SELECT seq,body,checksum,origin_taint_json,authority_rank
-                 FROM world_revision WHERE destination=? AND seq>? ORDER BY seq LIMIT 16",
+                 FROM world_revision WHERE destination=? AND seq>? ORDER BY seq LIMIT 512",
             )?;
             let mut rows = stmt.query(params![d, after])?;
             let mut changes = vec![];
@@ -549,10 +626,10 @@ fn transact(
                 }
             }
             if let Some(publisher) = &input.publisher {
-                crate::records::text(publisher)?;
+                world_label(publisher)?;
             }
             if let Some(title) = &input.title {
-                crate::records::text(title)?;
+                world_label(title)?;
             }
             let raw_digest = digest(input.raw.as_bytes());
             if let Some(req_id) = request_id.as_deref() {
@@ -762,100 +839,63 @@ fn transact(
             desktop,
             chat,
             stamp: checked,
-            mut change,
+            change,
             fingerprint,
             capture,
             restricted,
             promote,
         } if generation == expected && stamp(s)? == checked => {
-            let reader = Reader::new(desktop, chat)?;
-            let edit = &change["edit"];
-            let request = field(edit, "requestId")?;
-            if !desktop && (!restricted || promote) {
-                return Err(Error::Denied);
-            }
-            if fingerprint.len() != 64
-                || invalid_author_fields(&change)
-                || change.get("object").is_some()
-            {
-                return Err(Error::Invalid);
-            }
-            if (chat || promote)
-                && (view != "world"
-                    || !restricted
-                    || (edit["op"] != "remove" && !chat_save(&change)))
-            {
-                return Err(Error::Invalid);
-            }
-            let mut promoted_figure = None;
-            let prior = if promote {
-                if edit["op"] != "save" {
-                    return Err(Error::Denied);
-                }
-                promoted_figure =
-                    promote_reviewed(s, d, edit, capture.as_ref().ok_or(Error::Invalid)?)?;
-                Some(Trust::restricted())
-            } else if let Some(id) = predecessor(edit)? {
-                let required = match reader {
-                    Reader::Desktop => restricted.then_some(Audience::Desktop),
-                    Reader::Chat => Some(Audience::Project),
-                    Reader::Public => return Err(Error::Denied),
-                };
-                Some(revision_trust(
-                    s,
-                    d,
-                    id,
-                    required.as_ref(),
-                    edit["op"] == "save",
-                )?)
-            } else {
-                None
-            };
-            if let Some(capture) = capture {
-                if edit["op"] != "save" {
-                    return Err(Error::Invalid);
-                }
-                // Pre-atomic receipts may already own evidence. Only the same intent can finish one.
-                let pending = db.query_row(
-                    "SELECT fingerprint,seq FROM world_receipt WHERE destination=? AND request=?",
-                    params![d,request], |r| Ok((r.get::<_,Option<String>>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?;
-                match pending {
-                    Some((Some(hash), None)) if hash == fingerprint => (),
-                    Some(_) => return Err(Error::RequestConflict),
-                    None => reserve(s, d, request, &fingerprint)?,
-                }
-                let trust = if restricted {
-                    Trust::restricted()
-                } else {
-                    Trust::paste()
-                };
-                let pin = s.retain_author(
-                    capture.object,
-                    field(edit, "source")?,
-                    capture.selection,
-                    &trust,
-                )?;
-                change["pin"] = json!(pin);
-                change["pin"]["grantEpoch"] = json!(pin.grant_epoch.to_string());
-                if promote {
-                    change["promoted"] = json!(true);
-                }
-                if let Some(figure) = promoted_figure {
-                    change["figure"] = figure;
-                }
-            } else if edit["op"] != "remove" {
-                return Err(Error::Invalid);
-            }
-            seq += 1;
-            append(
+            commit(
                 s,
                 d,
                 view,
-                seq,
-                &change,
-                Some((&fingerprint, chat || promote)),
-                prior,
+                seq + 1,
+                CommitItem {
+                    change,
+                    fingerprint,
+                    capture,
+                },
+                CommitMode {
+                    desktop,
+                    chat,
+                    restricted,
+                    promote,
+                },
             )?;
+            seq += 1;
+        }
+        Operation::CommitBatch {
+            generation: expected,
+            stamp: checked,
+            items,
+        } if view == "world" && generation == expected && stamp(s)? == checked => {
+            if items.is_empty() || items.len() > 512 {
+                return Err(Error::Invalid);
+            }
+            for item in items {
+                if !live() {
+                    return Err(Error::Denied);
+                }
+                if item.change["edit"]["op"] != "save"
+                    || predecessor(&item.change["edit"])?.is_some()
+                {
+                    return Err(Error::Invalid);
+                }
+                seq += 1;
+                commit(
+                    s,
+                    d,
+                    view,
+                    seq,
+                    item,
+                    CommitMode {
+                        desktop: false,
+                        chat: true,
+                        restricted: true,
+                        promote: false,
+                    },
+                )?;
+            }
         }
         _ => return Err(Error::HeadConflict),
     }
@@ -1225,6 +1265,13 @@ fn source_claims(
     Ok(registry)
 }
 
+fn world_label(value: &str) -> Result<()> {
+    if value.trim().is_empty() || value.len() > 512 || value.chars().any(char::is_control) {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+
 fn figure_title(base: &str, source_title: Option<&str>) -> String {
     let Some(extra) = source_title else {
         return base.to_owned();
@@ -1232,7 +1279,7 @@ fn figure_title(base: &str, source_title: Option<&str>) -> String {
     let combined = format!("{base} · {extra}");
     let mut end = 0;
     for (idx, ch) in combined.char_indices() {
-        if idx + ch.len_utf8() > 256 {
+        if idx + ch.len_utf8() > 512 {
             break;
         }
         end = idx + ch.len_utf8();
@@ -1653,6 +1700,119 @@ fn conflicts(
         conflicts: out,
         existing: matched_revisions,
     })
+}
+
+struct CommitMode {
+    desktop: bool,
+    chat: bool,
+    restricted: bool,
+    promote: bool,
+}
+fn commit(
+    s: &Session<'_>,
+    d: &str,
+    view: &str,
+    seq: i64,
+    CommitItem {
+        mut change,
+        fingerprint,
+        capture,
+    }: CommitItem,
+    CommitMode {
+        desktop,
+        chat,
+        restricted,
+        promote,
+    }: CommitMode,
+) -> Result<()> {
+    let db = s.db;
+    let reader = Reader::new(desktop, chat)?;
+    let edit = &change["edit"];
+    let request = field(edit, "requestId")?;
+    if !desktop && (!restricted || promote) {
+        return Err(Error::Denied);
+    }
+    if fingerprint.len() != 64 || invalid_author_fields(&change) || change.get("object").is_some() {
+        return Err(Error::Invalid);
+    }
+    if (chat || promote)
+        && (view != "world" || !restricted || (edit["op"] != "remove" && !chat_save(&change)))
+    {
+        return Err(Error::Invalid);
+    }
+    let mut promoted_figure = None;
+    let prior = if promote {
+        if edit["op"] != "save" {
+            return Err(Error::Denied);
+        }
+        promoted_figure = promote_reviewed(s, d, edit, capture.as_ref().ok_or(Error::Invalid)?)?;
+        Some(Trust::restricted())
+    } else if let Some(id) = predecessor(edit)? {
+        let required = match reader {
+            Reader::Desktop => restricted.then_some(Audience::Desktop),
+            Reader::Chat => Some(Audience::Project),
+            Reader::Public => return Err(Error::Denied),
+        };
+        Some(revision_trust(
+            s,
+            d,
+            id,
+            required.as_ref(),
+            edit["op"] == "save",
+        )?)
+    } else {
+        None
+    };
+    if let Some(capture) = capture {
+        if edit["op"] != "save" {
+            return Err(Error::Invalid);
+        }
+        // Pre-atomic receipts may already own evidence. Only the same intent can finish one.
+        let pending = db
+            .query_row(
+                "SELECT fingerprint,seq FROM world_receipt WHERE destination=? AND request=?",
+                params![d, request],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+            .optional()?;
+        match pending {
+            Some((Some(hash), None)) if hash == fingerprint => (),
+            Some(_) => return Err(Error::RequestConflict),
+            None => reserve(s, d, request, &fingerprint)?,
+        }
+        let trust = if restricted {
+            Trust::restricted()
+        } else {
+            Trust::paste()
+        };
+        let pin = s.retain_author(
+            capture.object,
+            field(edit, "source")?,
+            capture.selection,
+            &trust,
+        )?;
+        change["pin"] = json!(pin);
+        change["pin"]["grantEpoch"] = json!(pin.grant_epoch.to_string());
+        if promote {
+            change["promoted"] = json!(true);
+        }
+        if let Some(figure) = promoted_figure {
+            change["figure"] = figure;
+        }
+    } else if edit["op"] != "remove" {
+        return Err(Error::Invalid);
+    }
+
+    append(
+        s,
+        d,
+        view,
+        seq,
+        &change,
+        Some((&fingerprint, chat || promote)),
+        prior,
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

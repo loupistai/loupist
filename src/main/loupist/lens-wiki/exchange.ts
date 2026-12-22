@@ -1,5 +1,6 @@
 import { isReservedLensId } from '../../../shared/loupist/lens-id'
-import { parseBundleJson, portableText } from '../portable-bundle'
+import { portableText } from '../portable-bundle'
+import { maxBytes, maxRecords, parseBundleJson } from '../knowledge/exchange-json'
 import { isPublicSourceUrl } from '../../../shared/loupist/public-source-url'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
@@ -19,7 +20,6 @@ import { citationRefs } from './guards'
 import { omitUserSections } from './markdown'
 import type { LensLibrary } from './store'
 
-const maxBytes = 8 * 1024 * 1024
 const invalid = 'invalid_lens_bundle'
 const envelope = lazyZodSchema(() =>
   z.strictObject({
@@ -40,7 +40,8 @@ type Payload = z.infer<typeof envelope>['payload']
 function validate(data: Payload) {
   const { pages, citations, checks, revisions = [], evolution = [] } = data
   requireThat(
-    pages.length + citations.length + checks.length + revisions.length + evolution.length <= 10000,
+    pages.length + citations.length + checks.length + revisions.length + evolution.length <=
+      maxRecords,
     invalid
   )
   for (const group of [pages, checks, citations, evolution]) {
@@ -156,7 +157,6 @@ export function exportLens(
 }
 
 export function importLens(lib: LensLibrary, text: string, desktop: boolean, previewOnly = false) {
-  requireThat(Buffer.byteLength(text) <= maxBytes, 'frame_too_large')
   const parsed = envelope.safeParse(parseBundleJson(text))
   requireThat(parsed.success && JSON.stringify(parsed.data) === text.trim(), invalid)
   const { payload, sha256 } = parsed.data

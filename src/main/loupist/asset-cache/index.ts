@@ -147,7 +147,7 @@ export class AssetCache {
   }
 
   async lookupBatch(grant: AssetGrant, inputs: readonly NormalizedQuery[]) {
-    if (inputs.length > 256) {
+    if (inputs.length > 2048) {
       throw new Error('Too many asset lookups')
     }
     const queries = inputs.map(normalizeAssetQuery)
@@ -181,8 +181,8 @@ export class AssetCache {
     if (!isLookupMode(mode) && mode !== 'refresh-snapshot') {
       throw new Error('Invalid mapping mode')
     }
-    if (!Array.isArray(inputs) || !inputs.length || inputs.length > 5) {
-      throw new Error('Expected one to five mapping jobs')
+    if (!Array.isArray(inputs) || !inputs.length || inputs.length > 10) {
+      throw new Error('Expected one to ten mapping jobs')
     }
     const queries = Array.from(inputs, normalizeAssetQuery)
     if (queries.some((q) => q.kind === 'english-name')) {

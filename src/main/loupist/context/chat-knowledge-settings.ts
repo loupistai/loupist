@@ -9,7 +9,7 @@ import {
 } from './chat-knowledge-record'
 import type { StorageClient } from '../storage/client'
 
-const MAX_SESSION_OVERRIDES = 500
+const MAX_SESSION_OVERRIDES = 4096
 const MAX_WRITE_RETRIES = 3
 
 export type ChatKnowledgeSettingsPort = {

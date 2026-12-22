@@ -8,6 +8,13 @@ use rusqlite::{
 };
 use std::path::Path;
 
+impl Drop for Store {
+    fn drop(&mut self) {
+        // SQLite checkpoints the WAL on last close.
+        let _ = self.db.execute_batch("PRAGMA synchronous=FULL");
+    }
+}
+
 enum RevisionUse {
     SharedHead,
     Rollback,
@@ -15,10 +22,11 @@ enum RevisionUse {
 
 pub struct Store {
     db: Connection,
+    schema_version: i64,
     pub(crate) retrieval: crate::world::retrieval::Cache,
 }
 
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 const APPLICATION_ID: i64 = 0x41494531;
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001.sql")),
@@ -27,6 +35,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, include_str!("../migrations/0004.sql")),
     (5, include_str!("../migrations/0005.sql")),
     (6, include_str!("../migrations/0006.sql")),
+    (7, include_str!("../migrations/0007.sql")),
 ];
 
 fn execute_migration(db: &Connection, sql: &str) -> rusqlite::Result<()> {
@@ -104,7 +113,7 @@ impl Store {
         let mut db = Connection::open_with_flags(path, flags)?;
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;
-             PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON;",
+             PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000;",
         )?;
         let tx = db.transaction_with_behavior(Immediate)?;
         let (app, version) = header(&tx)?;
@@ -142,8 +151,17 @@ impl Store {
                 }
             }
         }
+        let schema_version = tx.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?;
         tx.commit()?;
+        let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+        if mode != "wal" && mode != "memory" {
+            return Err(Error::Storage);
+        }
+        if !upgrading {
+            db.execute_batch("PRAGMA synchronous=NORMAL")?;
+        }
         Ok(Self {
+            schema_version,
             db,
             retrieval: Default::default(),
         })
@@ -153,10 +171,15 @@ impl Store {
         let tx = self.db.transaction_with_behavior(mode)?;
         // A newer owner may have migrated the file since this handle opened.
         let (app, version) = header(&tx)?;
-        if version != VERSION {
+        if app != APPLICATION_ID || version != VERSION {
             return Err(Error::Unsupported);
         }
-        require_compatible(&tx, (app, version))?;
+        let version_cookie =
+            tx.query_row("PRAGMA main.schema_version", [], |r| r.get::<_, i64>(0))?;
+        if self.schema_version != version_cookie {
+            require_compatible(&tx, (app, version))?;
+            self.schema_version = version_cookie;
+        }
         Ok(tx)
     }
 

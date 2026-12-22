@@ -21,11 +21,10 @@ export function watchRoomCommits(
     for (const target of rooms.values()) {
       if (target.current() && target.worldOwner === scope.owner) {
         const { workspace } = target
-        notify({ workspace, domain: 'knowledge' })
         refresh ??= target.refreshChecks().catch(() => false)
         void refresh.then((alert) => {
-          if (alert && target.current()) {
-            notify({ workspace, domain: 'knowledge', lensAlert: true })
+          if (target.current()) {
+            notify({ workspace, domain: 'knowledge', ...(alert && { lensAlert: true }) })
           }
         })
       }
@@ -55,12 +54,12 @@ export function watchWorldContent() {
     const entry = { owner: JSON.stringify(['project', a.projectId]), scope: a.scope }
     worldContentCache.set(a.workspace, entry)
     const has = await desktopReader(a, liveSignal)('world', async (context) => {
-      const { revisions } = await authorized(
+      const { hasContent } = await authorized(
         context,
-        { scope: context.scope, purpose: 'editor', passive: true },
+        { scope: context.scope, purpose: 'editor', passive: true, includeRevisions: false },
         context.signal
       )
-      return revisions.some((row) => row.available && row.current)
+      return hasContent === true
     })
     if (worldContentCache.get(a.workspace) === entry) {
       worldContentCache.set(a.workspace, { ...entry, value: has })

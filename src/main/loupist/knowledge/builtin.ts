@@ -150,7 +150,8 @@ export function builtin(
               (!approve ||
                 draft?.head === reviewHead ||
                 (verb === 'extract' && !draft?.trace && req.expectedRevision === undefined)) &&
-              (req.expectedRevision === undefined ||
+              (verb === 'propose' ||
+                req.expectedRevision === undefined ||
                 req.expectedRevision === snapshot.revisions.length)),
           'stale'
         )

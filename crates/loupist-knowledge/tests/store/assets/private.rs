@@ -78,6 +78,7 @@ fn populated_v2_upgrade_is_atomic_and_never_promotes_a_legacy_claim() {
     db.execute_batch("DROP INDEX asset_lookup; ANALYZE;")
         .unwrap();
 
+    db.execute_batch("PRAGMA journal_mode=DELETE").unwrap();
     // A shared reader allows the valid migration to run but prevents commit.
     db.execute_batch("BEGIN; SELECT * FROM asset_identity;")
         .unwrap();
@@ -96,7 +97,7 @@ fn populated_v2_upgrade_is_atomic_and_never_promotes_a_legacy_claim() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        6
+        7
     );
     assert_eq!(snapshot(), before);
     assert_eq!(

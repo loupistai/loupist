@@ -45,7 +45,7 @@ function sourceText(limit: number) {
   )
 }
 export const source = lazyZodSchema(() => sourceText(WORLD_SOURCE_BYTES))
-export const article = lazyZodSchema(() => sourceText(16384).refine((value) => !!value.trim()))
+export const article = lazyZodSchema(() => sourceText(512 * 1024).refine((value) => !!value.trim()))
 
 export function exactPassage({
   source: text,

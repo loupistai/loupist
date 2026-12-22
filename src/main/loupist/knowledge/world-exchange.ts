@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto'
 import { worldSourceUrl } from '../../../shared/loupist/public-source-url'
 import { z } from 'zod'
-import { decimalLiteral, entityRef, portableDimension } from '../../../shared/loupist/lens-wiki'
+import {
+  decimalLiteral,
+  entityRef,
+  portableDimension,
+  type WorldBindingStatus,
+  type EntityRef
+} from '../../../shared/loupist/lens-wiki'
 import type { WorldHit } from '../../../shared/loupist/world-query'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { requireThat } from '../contract'
@@ -12,10 +18,8 @@ import { worldReadLifetime } from '../world/publisher'
 import { label, source } from '../../../shared/loupist/world-fields'
 import { WorldBindingAdapter } from './world-binding-adapter'
 import { projectWorld, worldHits } from './world-binding-snapshot'
-import { parseBundleJson, portableText } from '../portable-bundle'
-
-const maxBytes = 8 * 1024 * 1024
-const maxRecords = 10000
+import { portableText } from '../portable-bundle'
+import { maxBytes, maxRecords, parseBundleJson } from './exchange-json'
 
 function period(s: string) {
   return /^\d{4}(?:-Q[1-4]|-(?:0[1-9]|1[0-2]))?$/.test(s) || z.iso.date().safeParse(s).success
@@ -148,7 +152,7 @@ async function collections(access: Owner, signal: AbortSignal) {
     worlds,
     async add(text: string) {
       const data = Buffer.from(JSON.stringify([...texts, text]))
-      requireThat(data.byteLength <= 32 * 1024 * 1024, 'frame_too_large')
+      requireThat(data.byteLength <= 128 * 1024 * 1024, 'frame_too_large')
       await storage.write(key, version, data, current, { signal })
     }
   }
@@ -158,7 +162,7 @@ export async function listWorldImports(access: Owner, signal: AbortSignal) {
   return (await collections(access, signal)).worlds
 }
 
-const imports = new ProjectQueue(8)
+const imports = new ProjectQueue(64)
 
 export async function importWorldBundle(access: Owner, signal: AbortSignal, text: string) {
   const { sha256 } = decodeWorldBundle(text)
@@ -184,16 +188,34 @@ export async function importWorldBundle(access: Owner, signal: AbortSignal, text
   })
 }
 
-export async function openWorldBinding(access: Access, upstream: AbortSignal, desktop: boolean) {
+export async function openWorldBinding(
+  access: Access,
+  upstream: AbortSignal,
+  desktop: boolean,
+  refs: EntityRef[]
+) {
   const signal = worldReadLifetime(upstream, access.projectId)
   const imports = desktop ? await listWorldImports(access, signal) : []
   const chat = !desktop && access.sessionAuthenticated()
-  const hits = await worldHits(access, signal, desktop, chat).catch((error) => {
-    if (error instanceof Error && ['missing-binary', 'setup-required'].includes(error.message)) {
-      return []
+  let worldBindingStatus: WorldBindingStatus = { status: 'ok' }
+  let native: ReturnType<typeof projectWorld>['subjects'] = []
+  try {
+    if (refs.length) {
+      native = projectWorld(await worldHits(access, signal, desktop, chat, refs), true).subjects
     }
-    throw error
-  })
+  } catch (error) {
+    signal.throwIfAborted()
+    requireThat(access.current(), 'denied')
+    if (error instanceof Error && error.message === 'denied') {
+      throw error
+    }
+    const reason =
+      error instanceof Error &&
+      ['missing-binary', 'setup-required', 'disabled', 'stale'].includes(error.message)
+        ? error.message
+        : 'unavailable'
+    worldBindingStatus = { status: 'degraded', reason }
+  }
   requireThat(!signal.aborted && access.current(), 'denied')
-  return new WorldBindingAdapter(projectWorld(hits, true).subjects, imports)
+  return { world: new WorldBindingAdapter(native, imports).toSnapshot(), worldBindingStatus }
 }

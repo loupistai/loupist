@@ -29,7 +29,7 @@ impl Row {
             .filter(|v| !v.trim().is_empty() && v.trim() == *v)
     }
 }
-const MAX_ROWS: usize = 10_000;
+const MAX_ROWS: usize = 100_000;
 fn csv(input: &str, offset: usize) -> Result<Vec<Row>> {
     let mut reader = Reader::new();
     let mut pos = offset;
@@ -249,7 +249,7 @@ impl Walker<'_> {
     }
 }
 pub(super) fn parse(input: &str) -> Result<Vec<Row>> {
-    if input.len() > 1048576 || input.contains('\0') {
+    if input.len() > 16 * 1024 * 1024 || input.contains('\0') {
         return Err(Error::Invalid);
     }
     let data = input.strip_prefix('\u{feff}').unwrap_or(input);
@@ -258,7 +258,7 @@ pub(super) fn parse(input: &str) -> Result<Vec<Row>> {
         let mut walker = Walker {
             input,
             rows: vec![],
-            budget: 4 * 1024 * 1024,
+            budget: 64 * 1024 * 1024,
         };
         walker.walk(raw, String::new(), Row::default(), 0)?;
         walker.rows

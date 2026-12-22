@@ -85,7 +85,7 @@ static napi_value dispatch(napi_env env, napi_callback_info info) {
     bool ordinary;
     if (argc != 2 ||
         napi_get_typedarray_info(env, args[0], &type, &length, &data, &backing, &offset) != napi_ok ||
-        type != napi_uint8_array || !data || length < 44 || length > 17 * 1024 * 1024 ||
+        type != napi_uint8_array || !data || length < 44 || length > 129 * 1024 * 1024 ||
         napi_is_arraybuffer(env, backing, &ordinary) != napi_ok || !ordinary)
       return unavailable(env);
   } else if (napi_get_value_string_utf8(env, args[0], NULL, 0, &length) != napi_ok ||

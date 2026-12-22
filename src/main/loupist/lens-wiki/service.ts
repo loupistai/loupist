@@ -1,5 +1,5 @@
 import { parseInput } from '../../../shared/loupist/input-issue'
-import { lensCheck } from '../../../shared/loupist/lens-wiki'
+import { entityRef, lensCheck } from '../../../shared/loupist/lens-wiki'
 import {
   lensRequest,
   validateLensInput,
@@ -7,6 +7,7 @@ import {
 } from '../../../shared/loupist/lens-request'
 import type { Access } from '../workspace-access'
 import { isLensLookup } from '../context/knowledge-access-policy'
+import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { requireThat } from '../contract'
 import { lensSource } from './source'
 import { profileStorage } from '../storage/client'
@@ -20,6 +21,7 @@ export type LensHost = {
   signal: AbortSignal
   actor: 'user' | 'agent'
   passive?: true
+  legacyHistory?: boolean
   current: () => boolean
 }
 
@@ -43,6 +45,7 @@ async function dispatch(host: LensHost, request: LensWork['request']) {
     scopeKey,
     actor,
     passive,
+    legacyHistory: host.legacyHistory,
     direct: actor === 'agent' && access.direct === true && !passive,
     source: actor === 'user' ? lensSource(installation, profile, projectId, scopeKey) : undefined,
     request
@@ -54,33 +57,62 @@ async function dispatch(host: LensHost, request: LensWork['request']) {
   ) {
     return storage.lens(work, host.current, host.signal)
   }
-  return storage.lensTurn(scopeKey, host.current, host.signal, async (send, lifetime) => {
-    check(host)
-    if (
-      request.action === 'worldCommit' &&
-      !(await send({ ...work, request: { action: 'hasEnabledChecks' } }))
-    ) {
-      return false
-    }
-    const { openWorldBinding } = await import('../knowledge/world-exchange')
-    const configuration = configurationLifetime(owner)
-    for (let attempt = 0; ; attempt++) {
-      const signal = worldReadLifetime(lifetime, projectId)
-      let world: LensWork['world']
-      try {
-        world = (await openWorldBinding(access, signal, actor === 'user')).toSnapshot()
-      } catch {
-        check(host)
-      }
-      // A simultaneous World save can invalidate preparation. Never retry a dispatched write.
-      if (signal.aborted && !attempt && !lifetime.aborted && !configuration.aborted) {
-        continue
-      }
-      signal.throwIfAborted()
+  return storage.lensTurn(
+    scopeKey,
+    host.current,
+    host.signal,
+    async (send, lifetime) => {
       check(host)
-      return send({ ...work, world }, signal)
-    }
-  })
+      if (
+        request.action === 'worldCommit' &&
+        !(await send({ ...work, request: { action: 'hasEnabledChecks' } }))
+      ) {
+        return false
+      }
+      const { openWorldBinding } = await import('../knowledge/world-exchange')
+      const configuration = configurationLifetime(owner)
+      const refs = entityRef.array().parse(await send({ ...work, bindingRefsOnly: true }))
+      const reading = isLensLookup(request)
+      for (let attempt = 0; ; attempt++) {
+        const signal = worldReadLifetime(lifetime, projectId)
+        let dispatched = false
+        try {
+          const { world, worldBindingStatus } = await openWorldBinding(
+            access,
+            signal,
+            actor === 'user',
+            refs
+          )
+          if (worldBindingStatus.status !== 'ok') {
+            const { reason } = worldBindingStatus
+            const absent = ['missing-binary', 'setup-required', 'disabled'].includes(reason)
+            if (!absent) {
+              console.warn('[Loupist] World binding unavailable', reason)
+              if (request.action === 'worldCommit') {
+                throw new LoupistDomainError('world_binding_unavailable')
+              }
+            }
+          }
+          signal.throwIfAborted()
+          check(host)
+          dispatched = true
+          return await send({ ...work, world, worldBindingStatus }, signal)
+        } catch (error) {
+          if (
+            !signal.aborted ||
+            attempt >= 3 ||
+            lifetime.aborted ||
+            configuration.aborted ||
+            (dispatched && !reading)
+          ) {
+            throw error
+          }
+          check(host)
+        }
+      }
+    },
+    isLensLookup(request)
+  )
 }
 
 export async function readLensRules(host: LensHost) {

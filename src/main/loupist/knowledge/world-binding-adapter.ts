@@ -59,6 +59,22 @@ function aliases(ref: EntityRef) {
     .filter((name) => name && name !== ticker && name !== symbol)
 }
 
+function identifiers(ref: EntityRef) {
+  const ids = ref.identifiers
+  const listing = ids?.listing && listingIdentity(ids.listing)
+  return {
+    figi: ids?.figi?.value,
+    isin: ids?.isin?.toUpperCase(),
+    lei: ids?.lei?.toUpperCase(),
+    listing: listing?.ticker,
+    instrument: ids?.instrument?.symbol
+  }
+}
+
+export function lookupTerms(ref: EntityRef) {
+  return [...aliases(ref), ...Object.values(identifiers(ref)).filter((v): v is string => !!v)]
+}
+
 function importedSubjects(world: ImportedWorld) {
   const index = new Map<string, WorldSubject>()
   for (const ref of world.entities) {
@@ -89,12 +105,31 @@ function importedSubjects(world: ImportedWorld) {
   return [...index.values()]
 }
 
+function observationKey(id: string, d: PortableDimension) {
+  return JSON.stringify([id, d.metric, d.unit, d.currency])
+}
+
 export class WorldBindingAdapter implements WorldBindingPort {
+  private readonly observations = new Map<string, BoundObservation[]>()
+  private readonly index = new Map<string, WorldSubject[]>()
   private readonly subjects: Map<string, WorldSubject>
 
   constructor(native: WorldSubject[], imports: ImportedWorld[] = []) {
     const subjects = [...native, ...imports.flatMap(importedSubjects)]
     this.subjects = new Map(subjects.map((row) => [row.localWorldId, row]))
+    for (const row of subjects) {
+      for (const observation of row.observations) {
+        const key = observationKey(row.localWorldId, observation.dimension)
+        const bucket = this.observations.get(key) ?? []
+        bucket.push(observation)
+        this.observations.set(key, bucket)
+      }
+      for (const term of new Set(lookupTerms(row.ref))) {
+        const bucket = this.index.get(term) ?? []
+        bucket.push(row)
+        this.index.set(term, bucket)
+      }
+    }
     if (this.subjects.size !== subjects.length) {
       throw new LoupistDomainError('duplicate_world_id')
     }
@@ -106,13 +141,15 @@ export class WorldBindingAdapter implements WorldBindingPort {
 
   resolveEntity(ref: EntityRef): BoundEntity {
     const ids = ref.identifiers ?? {}
-    const rows = [...this.subjects.values()]
     const keys = precedence.filter((k) => ids[k])
     const display = ({ localWorldId, ref }: WorldSubject) => ({
       localWorldId,
       displayLabel: ref.name
     })
     const names = new Set(aliases(ref))
+    const primary = identifiers(ref)[keys[0]]
+    const terms = keys.length ? (primary ? [primary] : []) : [...names]
+    const rows = [...new Set(terms.flatMap((term) => this.index.get(term) ?? []))]
     const matches = rows.filter(({ ref }) =>
       keys.length
         ? keys.every((method) => exact(ids, ref.identifiers ?? {}, method))
@@ -128,10 +165,10 @@ export class WorldBindingAdapter implements WorldBindingPort {
   }
 
   getObservations(localWorldId: string, d?: PortableDimension): BoundObservation[] {
-    const rows = this.subjects.get(localWorldId)?.observations ?? []
     if (!d) {
-      return rows
+      return this.subjects.get(localWorldId)?.observations ?? []
     }
+    const rows = this.observations.get(observationKey(localWorldId, d)) ?? []
     return rows.filter(
       ({ dimension: m, period }) =>
         d.metric === m.metric &&

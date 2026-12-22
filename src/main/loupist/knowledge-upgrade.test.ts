@@ -59,7 +59,7 @@ nativeTest(
       const rows = db.prepare('SELECT seq,body FROM world_revision ORDER BY seq').all()
       try {
         expect(rows).toHaveLength(2)
-        db.exec('DROP TABLE revision_access; PRAGMA user_version=5')
+        db.exec('DROP INDEX world_predecessor; DROP TABLE revision_access; PRAGMA user_version=5')
         db.prepare('DELETE FROM world_receipt WHERE request=?').run(table.requestId)
         for (const row of rows) {
           const value = JSON.parse(String(row.body))

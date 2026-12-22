@@ -49,7 +49,7 @@ export function withLensKnowledge<T>(path: string, fn: (db: Database) => T): T {
   try {
     const db = new Database(path, { readonly: true, fileMustExist: true })
     try {
-      db.exec('PRAGMA trusted_schema=OFF; BEGIN')
+      db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000; BEGIN')
       requireThat(requireLayout(db) === formats.knowledge, 'upgrade_required')
       const result = fn(db)
       lease.check()

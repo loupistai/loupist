@@ -32,11 +32,11 @@ export const pageDraft = lazyZodSchema(() => {
       id: pageId,
       kind: z.enum(kinds),
       title: label(512),
-      body: utf8(128 * 1024),
+      body: utf8(512 * 1024),
       aliases: names,
       tags: names,
-      entities: z.array(entityRef).max(128).default([]),
-      peers: z.array(entityRef).max(128).default([])
+      entities: z.array(entityRef).max(512).default([]),
+      peers: z.array(entityRef).max(512).default([])
     })
     .refine((page) => page.id.startsWith(`${page.kind}/`))
 })
@@ -75,7 +75,7 @@ export const citationSnapshot = lazyZodSchema(() =>
       .optional(),
     publishedAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
     capturedAt: z.iso.datetime(),
-    quote: utf8(4096).refine((s) => s.trim().length > 0),
+    quote: utf8(16 * 1024).refine((s) => s.trim().length > 0),
     origin: z.enum(['user', 'external_source', 'imported_bundle', 'legacy'])
   })
 )
@@ -142,7 +142,7 @@ export const lensSuggestion = lazyZodSchema(() =>
 
 export const lensRules = lazyZodSchema(() =>
   z.strictObject({
-    body: utf8(16 * 1024),
+    body: utf8(128 * 1024),
     enabled: z.boolean(),
     revision: z.int().nonnegative()
   })

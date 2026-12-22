@@ -44,6 +44,7 @@ async function authorizeTurn(
     (!!value.transition ||
       !!value.initialize ||
       !!value.edit ||
+      !!value.article ||
       !!value.structured?.review ||
       !!value.structured?.immediate)
   const current = () => {
@@ -94,13 +95,14 @@ async function authorizeTurn(
   if (
     writing &&
     (answer.receipt ||
+      answer.added ||
       answer.preview?.revisionIds ||
       answer.replayedImport ||
       value.initialize ||
       typeof value.transition === 'object')
   ) {
     const requestId = value.edit?.requestId ?? value.structured?.requestId
-    const additive = value.edit ? !supersedes(value.edit) : !!value.structured
+    const additive = value.edit ? !supersedes(value.edit) : !!value.structured || !!value.article
     // An unacknowledged commit may still need its first refresh after a lost reply.
     const { published } = lifetime(scope.owner)
     if (additive && answer.replayed && requestId && published.get(client) === requestId) {
@@ -192,7 +194,7 @@ export async function importWorld(
 export async function inspectWorld(context: WorldContext) {
   const { reviewHead } = await authorized(
     context,
-    { scope: context.scope, purpose: 'editor' },
+    { scope: context.scope, purpose: 'editor', includeRevisions: false },
     context.signal
   )
   requireThat(reviewHead, 'unavailable')

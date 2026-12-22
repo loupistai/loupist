@@ -326,7 +326,7 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
       const prior = new Database(store)
       try {
         prior.exec(
-          'DELETE FROM journal_import; DELETE FROM world_head; DROP TABLE revision_access; PRAGMA user_version=5'
+          'DELETE FROM journal_import; DELETE FROM world_head; DROP INDEX world_predecessor; DROP TABLE revision_access; PRAGMA user_version=5'
         )
       } finally {
         prior.close()
@@ -528,7 +528,9 @@ nativeTest(
           ...JSON.parse(String(row?.body)),
           provenance: { origin: 'user-entered', unitBasis: 'user-declared-literal' }
         })
-        predecessor.exec('DROP TABLE revision_access; PRAGMA user_version=5')
+        predecessor.exec(
+          'DROP INDEX world_predecessor; DROP TABLE revision_access; PRAGMA user_version=5'
+        )
         predecessor
           .prepare('UPDATE world_revision SET body=?, checksum=? WHERE destination=?')
           .run(body, createHash('sha256').update(body).digest('hex'), destination)

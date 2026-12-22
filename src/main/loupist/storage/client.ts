@@ -1,4 +1,6 @@
+import { PrioritySemaphore } from '../../../shared/concurrency/priority-semaphore'
 import { StorageWorker } from './storage-worker-client'
+import { isLensLookup } from '../context/knowledge-access-policy'
 import { ProjectQueue } from '../project-queue'
 import type { Operation as AssetOperation } from '../asset-cache/store'
 import type { Begin, Provision } from '../knowledge-operations'
@@ -52,9 +54,13 @@ type LensSend = (work: Omit<LensWork, 'scopeKey'>, signal?: AbortSignal) => Prom
 export class StorageClient {
   private readonly lifetime = new AbortController()
   private readonly profile: StorageWorker
-  private readonly projects = new ProjectQueue(128)
+  private readonly projects = new ProjectQueue(1024)
+  private readonly processingSlots = new PrioritySemaphore(64)
+  private readonly knowledgeWorker: StorageWorker
+  private readonly chartsWorker: StorageWorker
   private readonly pending = new Set<Promise<unknown>>()
   private readonly lensWorkers: StorageWorker[]
+  private readonly readers = new Map<string, number>()
   private closing?: Promise<void>
 
   constructor(factory: WorkerThreadFactory) {
@@ -63,6 +69,8 @@ export class StorageClient {
       () => new StorageWorker(factory, this.lifetime.signal)
     )
     this.profile = new StorageWorker(factory, this.lifetime.signal)
+    this.knowledgeWorker = new StorageWorker(factory, this.lifetime.signal)
+    this.chartsWorker = new StorageWorker(factory, this.lifetime.signal)
   }
 
   async assets(input: AssetOperation, signal: AbortSignal) {
@@ -83,47 +91,95 @@ export class StorageClient {
     signal: AbortSignal,
     check: () => boolean
   ) {
-    const { knowledge } = await this.profile.call(
-      { op: 'knowledge', provision, turn },
-      check,
-      signal
-    )
-    if (!knowledge) {
-      throw new Error('unavailable')
+    // Bulk receipt closure must leave room in the same worker for interactive reads and writes.
+    const { value } = turn.operation
+    const release =
+      value.purpose === 'processing'
+        ? await this.processingSlots.acquire(
+            value.command.op === 'finish' ? 0 : 1,
+            AbortSignal.any([signal, this.lifetime.signal])
+          )
+        : undefined
+    try {
+      const { knowledge } = await this.knowledgeWorker.call(
+        { op: 'knowledge', provision, turn },
+        check,
+        signal
+      )
+      if (!knowledge) {
+        throw new Error('unavailable')
+      }
+      return knowledge
+    } finally {
+      release?.()
     }
-    return knowledge
   }
 
   async releaseKnowledge() {
     if (!this.lifetime.signal.aborted) {
-      await this.profile.release('releaseKnowledge')
+      await this.knowledgeWorker.release('releaseKnowledge')
     }
   }
 
   lens(work: LensWork, current: () => boolean, signal: AbortSignal) {
-    return this.lensTurn(work.scopeKey, current, signal, (send) => send(work))
+    return this.lensTurn(
+      work.scopeKey,
+      current,
+      signal,
+      (send) => send(work),
+      isLensLookup(work.request) ||
+        ['activeRules', 'hasContent', 'hasEnabledChecks', 'export'].includes(work.request.action)
+    )
   }
 
   async lensTurn<T>(
     scopeKey: string,
     current: () => boolean,
     signal: AbortSignal,
-    run: (send: LensSend, signal: AbortSignal) => Promise<T>
+    run: (send: LensSend, signal: AbortSignal) => Promise<T>,
+    readOnly = false
   ): Promise<T> {
     const stop = AbortSignal.any([signal, this.lifetime.signal])
-    const result = this.projects.run(scopeKey, stop, async () => {
-      if (!current()) {
-        throw new Error('denied')
-      }
-      const worker = this.lensWorkers[Number.parseInt(scopeKey.slice(0, 8), 16) % maxLensWorkers]
-      if (!worker) {
-        throw new Error('denied')
-      }
-      return await run(async (work, live = stop) => {
-        const reply = await worker.call({ op: 'lens', work: { ...work, scopeKey } }, current, live)
-        return reply.lens
-      }, stop)
-    })
+    const result = this.projects.run(
+      scopeKey,
+      stop,
+      async () => {
+        if (!current()) {
+          throw new Error('denied')
+        }
+        const readers = this.readers.get(scopeKey) ?? 0
+        const worker =
+          this.lensWorkers[(Number.parseInt(scopeKey.slice(0, 8), 16) + readers) % maxLensWorkers]
+        if (!worker) {
+          throw new Error('denied')
+        }
+        if (readOnly) {
+          this.readers.set(scopeKey, readers + 1)
+        }
+        try {
+          return await run(async (work, live = stop) => {
+            const reply = await worker.call(
+              { op: 'lens', work: { ...work, scopeKey } },
+              current,
+              live
+            )
+            return reply.lens
+          }, stop)
+        } finally {
+          if (readOnly) {
+            const left = this.readers.get(scopeKey)! - 1
+            if (left) {
+              this.readers.set(scopeKey, left)
+            } else {
+              this.readers.delete(scopeKey)
+            }
+          }
+        }
+      },
+      undefined,
+      undefined,
+      readOnly
+    )
     this.pending.add(result)
     try {
       return await result
@@ -160,7 +216,7 @@ export class StorageClient {
     return books
   }
   async watchCharts(scope: string, ids: string[], current: () => boolean) {
-    const { chart } = await this.profile.call({ op: 'watchCharts', scope, ids }, current)
+    const { chart } = await this.chartsWorker.call({ op: 'watchCharts', scope, ids }, current)
     if (!chart?.summaries) {
       throw new Error('Chart unavailable')
     }
@@ -173,7 +229,7 @@ export class StorageClient {
     current: () => boolean,
     signal?: AbortSignal
   ) {
-    const { chart } = await this.profile.call(
+    const { chart } = await this.chartsWorker.call(
       { op: 'chart', scope, request, author },
       current,
       signal
@@ -216,9 +272,10 @@ export class StorageClient {
   private async drain() {
     this.lifetime.abort()
     await Promise.allSettled(this.pending)
-    await Promise.all([
-      this.profile.release('close').finally(() => this.profile.dispose()),
-      ...this.lensWorkers.map((worker) => worker.dispose())
-    ])
+    await Promise.all(
+      [this.profile, this.knowledgeWorker, this.chartsWorker, ...this.lensWorkers].map((worker) =>
+        worker.release('close').finally(() => worker.dispose())
+      )
+    )
   }
 }

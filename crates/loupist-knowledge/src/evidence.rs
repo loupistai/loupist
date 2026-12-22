@@ -68,6 +68,7 @@ pub struct Pin {
 impl Store {
     /// The host verifies source equivalence before binding. None unlinks just this route.
     pub fn bind_route(&mut self, scope: &Scope, route: &str, source: Option<&str>) -> Result<()> {
+        self.retrieval = Default::default();
         id(route)?;
         if let Some(source) = source {
             id(source)?;
@@ -91,6 +92,7 @@ impl Store {
         source: &str,
         enabled: bool,
     ) -> Result<()> {
+        self.retrieval = Default::default();
         id(route)?;
         id(source)?;
         self.transaction(ctx, Immediate, |s| {
@@ -142,6 +144,7 @@ impl Store {
         selection: Selection,
         trust: crate::belief::Trust,
     ) -> Result<Pin> {
+        self.retrieval = Default::default();
         if trust.origins.is_empty()
             || (trust
                 .origins
@@ -194,6 +197,7 @@ impl Store {
 
     /// Owner deletion affects every route to this immutable representation on the host.
     pub fn remove_passage(&mut self, host: &str, object: &ObjectRef) -> Result<()> {
+        self.retrieval = Default::default();
         let tx = self.begin(Immediate)?;
         tx.execute(
             "INSERT INTO passage (object_key,digest,payload) VALUES (?, '', NULL)

@@ -39,7 +39,7 @@ test.skipIf(process.platform !== 'darwin')(
           'PRAGMA application_id=0x41494531; PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0'
         )
         const inspect = () => inspectKnowledgeFiles(path, process.getuid!())
-        for (const version of ['0001', '0002', '0003', '0004', '0005', '0006']) {
+        for (const version of ['0001', '0002', '0003', '0004', '0005', '0006', '0007']) {
           const script = new URL(
             `../../../crates/loupist-knowledge/migrations/${version}.sql`,
             import.meta.url

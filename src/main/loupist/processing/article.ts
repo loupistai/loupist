@@ -70,7 +70,7 @@ export function articlePrompt({ metadata, sentences }: Article) {
     'Inspect each numbered sentence independently. Copy both names exactly from that sentence in order. Only we/당사 can mean publisher. For each pair copy the shortest meaningful action verb phrase or relationship noun from that sentence, preserving status, tense, language and direction. No paraphrases or generic verbs. Keep will for future actions. For lists of collaborators include all pairs.',
     'If a sentence reports only a standalone number, financial result, rate, metric or single-subject announcement without an explicit relationship to a second named subject, emit nothing for that sentence. For an acquisition, agreement, ruling, integration, collaboration or partnership use that exact term from the source.',
     '한국어 원문에서도 두 고유 주체(기업·제품·기술·기관·규제당국·펀드·프로토콜 등) 사이에 명시된 관계만 추출하세요. 당사는 발행사(publisher)로 대체하세요. 조사 없이 두 이름을 쓰고 관계는 원문 그대로의 핵심 용어로 쓰며, 단독 수치·실적 발표에는 억지로 관계를 만들지 마세요.',
-    'Return compact JSON only. Use 1-based sentence IDs, at most 12 entries. Include only named subjects, never locations, prices, quantities or generic descriptions. For no supported pairs return {"result":[]}.',
+    'Return compact JSON only. Use 1-based sentence IDs, at most 64 entries. Include only named subjects, never locations, prices, quantities or generic descriptions. For no supported pairs return {"result":[]}.',
     JSON.stringify({
       result: [
         { sentence: 1, from: '<subject name>', relation: '<exact action>', to: '<object name>' }
@@ -246,9 +246,6 @@ export function articleFacts(text: string, { metadata, sentences }: Article) {
   const facts: WorldFact[] = []
   const seen = new Set<string>()
   for (const { sentence, ...edge } of articleCandidates(text)) {
-    if (facts.length === 12) {
-      break
-    }
     const source = sentences[sentence - 1]
     if (metadata.publisher && /^(?:we|our|당사|당사는|저희|当社|弊社|本公司)$/iu.test(edge.from)) {
       edge.from = metadata.publisher

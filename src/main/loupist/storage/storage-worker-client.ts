@@ -13,9 +13,9 @@ export class StorageWorker {
   ) {
     this.queue = new WorkerThreadRequestQueue({
       factory,
-      idleTeardownMs: 60000,
+      idleTeardownMs: 600_000,
       maxConsecutiveDeaths: 2,
-      queueCap: { maxQueuedCalls: 128, describeFull: () => 'Storage busy' },
+      queueCap: { maxQueuedCalls: 1024, describeFull: () => 'Storage busy' },
       awaitRetirement: true,
       onUnavailable: () => {},
       createUnavailableError: () => new Error('Storage unavailable'),
@@ -43,7 +43,7 @@ export class StorageWorker {
     try {
       const result = await this.queue.dispatch(
         (id) => ({ ...operation, id, cancelled }),
-        30000,
+        60_000,
         stop,
         undefined,
         true,
@@ -77,7 +77,7 @@ export class StorageWorker {
     try {
       const result = await this.queue.dispatch(
         (id) => ({ id, op }),
-        30000,
+        60_000,
         undefined,
         undefined,
         false,

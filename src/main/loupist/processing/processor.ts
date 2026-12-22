@@ -1,5 +1,7 @@
 import { runExtraction, type CatalogRead, type Resolve, type ExtractionPlan } from './run'
+import { articleWindows } from './article-windows'
 import { type Article, articlePrompt, articleFacts } from './article'
+import { edgeKey } from '../world/history'
 import { inspectWorld } from '../world/publisher'
 import type { WorldFact } from '../../../shared/world-editor'
 import { randomUUID } from 'node:crypto'
@@ -15,6 +17,7 @@ import { createExtractionQueue, type Extraction, type Background } from './extra
 import { binding } from './binding'
 import {
   processingPrompt,
+  processingDigest,
   processingRevision,
   proposal,
   route,
@@ -188,15 +191,30 @@ export function createWorldProcessor(
     requireThat(snapshot.preference, snapshot.mode)
     requireThat(snapshot.backgroundGrant, 'unavailable')
     const { source, metadata } = article
+    const windows = articleWindows(article)
+    const facts: WorldFact[] = []
+    const seen = new Set<string>()
     return schedule<WorldFact[]>(
       context,
       { requestId, source, start: 0, end: source.length, revision: snapshot.revision },
       {
         background,
         preview: metadata.title,
-        prompt: () => articlePrompt(article),
-        parse(_runId, text) {
-          const facts = articleFacts(text, article)
+        admissionRoute: snapshot.preference.route,
+        windows: windows.length,
+        prompt: (_runId, index) => articlePrompt(windows[index]),
+        parse(_runId, text, _signal, index) {
+          for (const fact of articleFacts(text, windows[index])) {
+            const edge = edgeKey(fact)
+            if (!seen.has(edge)) {
+              seen.add(edge)
+              facts.push(fact)
+            }
+          }
+          requireThat(facts.length <= 512, 'too_many_facts')
+          if (index + 1 < windows.length) {
+            return
+          }
           if (!facts.length) {
             return
           }
@@ -224,10 +242,50 @@ export function createWorldProcessor(
     const runId = randomUUID()
     const stop = new AbortController()
     const lifetime = AbortSignal.any([bound.signal, stop.signal])
-    const turn = { requestId, runId, stop, lifetime, background }
+    const turn = {
+      requestId,
+      runId,
+      stop,
+      lifetime,
+      background,
+      bytes: Buffer.byteLength(request.source)
+    }
+    const { revision } = request
+    const route = plan.admissionRoute
+    let reserved = false
+    const admission =
+      background && route
+        ? {
+            async prepare() {
+              lifetime.throwIfAborted()
+              const digest = processingDigest(context.identity, request, route, runId)
+              await bound.access({ op: 'reserve', requestId, runId, digest, revision })
+              reserved = true
+              background.accepted(runId)
+            },
+            async failed() {
+              if (!reserved || bound.signal.aborted) {
+                return
+              }
+              const { selected } = await bound.access({ op: 'read', runId })
+              if (selected && !selected.closed) {
+                await bound.access({
+                  op: 'finish',
+                  revision,
+                  runId,
+                  status: stop.signal.aborted ? 'cancelled' : 'unknown'
+                })
+              }
+            }
+          }
+        : undefined
     try {
-      return await queue.run(bound, plan.preview, turn, (beginCommit) =>
-        runExtraction(context, bound, resolve, request, plan, turn, beginCommit)
+      return await queue.run(
+        bound,
+        plan.preview,
+        turn,
+        (beginCommit) => runExtraction(context, bound, resolve, request, plan, turn, beginCommit),
+        admission
       )
     } catch (error) {
       bound.check()

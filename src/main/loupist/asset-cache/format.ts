@@ -56,7 +56,7 @@ function verify(db: Database, present: ReadonlySet<string>) {
     revision(parsed, decode(row))
   }
   const excess = db.prepare(
-    "SELECT 1 FROM observations WHERE kind='miss' GROUP BY scope HAVING count(*)>256 LIMIT 1"
+    "SELECT 1 FROM observations WHERE kind='miss' GROUP BY scope HAVING count(*)>2048 LIMIT 1"
   )
   checkFormat(!excess.get())
   if (present.has('evicted_heads')) {

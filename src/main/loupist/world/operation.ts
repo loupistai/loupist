@@ -1,4 +1,4 @@
-import type { WorldPage, WorldQuery } from '../../../shared/loupist/world-query'
+import type { WorldPage, WorldQuery, WorldHit } from '../../../shared/loupist/world-query'
 import type { StructuredInput, ImportPreview, ReplayedImport } from '../../../shared/loupist/import'
 import type { Change, PassagePin } from './history'
 import type { WorldEdit, WorldRevision } from '../../../shared/world-editor'
@@ -12,7 +12,15 @@ export type RetrievalRequest = WorldQuery & { workspaceAliases?: string[][] }
 
 export type JournalOperation =
   | { kind: 'manifest' }
+  | { kind: 'hasContent'; chat: boolean }
   | { kind: 'transition'; review: string }
+  | {
+      kind: 'resolveBindings'
+      request: RetrievalRequest
+      desktop: boolean
+      chat: boolean
+      terms: string[]
+    }
   | { kind: 'query'; request: RetrievalRequest; desktop: boolean; chat?: boolean }
   | { kind: 'receipt'; request: string }
   | {
@@ -43,6 +51,16 @@ export type JournalOperation =
   | { kind: 'page'; after: number; generation?: number }
   | { kind: 'create' }
   | {
+      kind: 'commitBatch'
+      generation: number
+      stamp: string
+      items: {
+        change: Pick<Change, 'author' | 'edit' | 'recordedAt'>
+        fingerprint: string
+        capture: Pick<PassagePin, 'object' | 'selection'>
+      }[]
+    }
+  | {
       kind: 'commit'
       desktop: boolean
       chat: boolean
@@ -72,6 +90,7 @@ export type AuthorCommand = { scope: GraphDestination } & (
       passive?: true
       initialize?: true
       transition?: 'inspect' | { review: string }
+      bindingTerms?: string[]
       retrieval?: { request: RetrievalRequest; desktop: boolean; chat?: boolean }
       structured?: {
         input: StructuredInput
@@ -81,6 +100,9 @@ export type AuthorCommand = { scope: GraphDestination } & (
         chat: boolean
         immediate?: true
       }
+      includeRevisions?: boolean
+      manifestOnly?: { chat: boolean }
+      article?: Extract<WorldEdit, { op: 'save' }>[]
       expectedRevision?: number
       deduplicate?: true
       freshExtraction?: true
@@ -94,8 +116,11 @@ export type AuthorCommand = { scope: GraphDestination } & (
   | { purpose: 'processing'; edit?: never; command: ProcessingCommand }
 )
 export type AuthorResult = {
+  added?: number
+  hasContent?: boolean
   replayed?: true
   transition?: Header & { review: string; seq: number }
+  hits?: WorldHit[]
   page?: WorldPage
   preview?: ImportPreview & { revisionIds?: string[] }
   replayedImport?: ReplayedImport

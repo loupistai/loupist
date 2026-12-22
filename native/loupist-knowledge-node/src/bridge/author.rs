@@ -25,7 +25,7 @@ pub(super) enum Request {
         scope_epoch: i64,
         #[serde(deserialize_with = "decimal")]
         config_revision: i64,
-        request: loupist_knowledge::journal::Journal,
+        request: Box<loupist_knowledge::journal::Journal>,
     },
     Capture {
         version: u32,
@@ -73,12 +73,15 @@ impl Request {
                 identity,
                 ..
             } => {
-                if let loupist_knowledge::journal::Operation::Query { request: query, .. } =
-                    &mut request.operation
+                if let loupist_knowledge::journal::Operation::Query { request: query, .. }
+                | loupist_knowledge::journal::Operation::ResolveBindings {
+                    request: query,
+                    ..
+                } = &mut request.operation
                 {
                     query.grant_epoch = identity.epoch;
                 }
-                return Ok(store.journal(&ctx, (scope_epoch, config_revision), request, live)?);
+                return Ok(store.journal(&ctx, (scope_epoch, config_revision), *request, live)?);
             }
             Self::Inspect { .. } => (store.author_head(&ctx, live)?, None),
             Self::Capture {

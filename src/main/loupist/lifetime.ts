@@ -9,9 +9,6 @@ const pending = new Map<string, Set<Promise<unknown>>>()
 export async function runDesktopKnowledge<T>(owner: string, start: () => Promise<T>) {
   desktopKnowledgeSignal.throwIfAborted()
   const turns = pending.get(owner) ?? new Set<Promise<unknown>>()
-  if (turns.size >= 32) {
-    throw new Error('unavailable')
-  }
   const work = admitOperation(() => Promise.resolve().then(start))
   turns.add(work)
   pending.set(owner, turns)

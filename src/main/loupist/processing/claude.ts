@@ -113,7 +113,10 @@ export async function executeClaude(
             if (block.type === 'thinking' || block.type === 'redacted_thinking') {
               continue
             }
-            requireThat(block.type === 'text' && Buffer.byteLength(block.text) <= 16384, 'invalid')
+            requireThat(
+              block.type === 'text' && Buffer.byteLength(block.text) <= 128 * 1024,
+              'invalid'
+            )
             answer = block.text
           }
         }

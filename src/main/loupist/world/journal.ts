@@ -1,5 +1,6 @@
 import { restricted } from '../../../shared/loupist/world-disclosure'
 import { completedImport, journalManifest } from './transition'
+import { commitArticle } from './article-batch'
 import { checkedHistory } from './checkpoint'
 import { worldPage } from '../../../shared/loupist/world-query'
 import { recordDuplicateChatEdge, resolveDurableReceipt } from './journal-receipts'
@@ -104,22 +105,46 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   }
   if (purpose === 'graph' || value.retrieval) {
     requireThat(purpose === 'graph' && value.retrieval && !value.structured, 'denied')
+    if (value.bindingTerms) {
+      const rows = journal({
+        kind: 'resolveBindings',
+        ...value.retrieval,
+        chat: !!value.retrieval.chat,
+        terms: value.bindingTerms
+      })
+      const hits = worldPage.shape.hits.element.array().parse(rows)
+      live()
+      return { revisions: [], hits }
+    }
     const page = worldPage.parse(journal({ kind: 'query', ...value.retrieval }))
     live()
     return { revisions: [], page }
   }
   const head = manifest ?? completedImport.parse(journal({ kind: 'manifest' }))
+  if (value.manifestOnly) {
+    const hasContent =
+      head.seq > 0 && journal({ kind: 'hasContent', chat: value.manifestOnly.chat })
+    requireThat(typeof hasContent === 'boolean', 'unavailable')
+    return { revisions: [], hasContent }
+  }
   const { generation, stamp } = head
-  const { history, ids, origins, verify, extend, retain } = checkedHistory(
-    turn,
-    destination,
-    head,
-    journal
-  )
+  const checkpoint = checkedHistory(turn, destination, head, journal)
+  const { history, ids, origins, verify, extend, retain } = checkpoint
   const reviewHead = () => key('world.review.head', destination, config, ids)
   const approvalInput = value.review === undefined ? undefined : review.parse(value.review)
   requireThat(!approvalInput || edit?.op === 'save', 'denied')
 
+  if (value.article) {
+    requireThat(
+      purpose === 'editor' &&
+        !edit &&
+        !value.structured &&
+        !approvalInput &&
+        value.article.length <= 512,
+      'invalid'
+    )
+    return commitArticle(value.article, author, destination, checkpoint, head, journal)
+  }
   if (value.structured) {
     requireThat(!edit && !approvalInput, 'denied')
     return executeStructured(
@@ -165,13 +190,15 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
         return durable
       }
       requireThat(
-        value.expectedRevision === undefined || value.expectedRevision === history.records.size,
+        (edit.op === 'save' && !edit.previousRevisionId) ||
+          value.expectedRevision === undefined ||
+          value.expectedRevision === history.records.size,
         'stale'
       )
       if (
         value.deduplicate &&
         edit.op === 'save' &&
-        hasDuplicateEdge(history.records, origins, edit, restricted)
+        hasDuplicateEdge(history, origins, edit, restricted)
       ) {
         retain()
         return { revisions: [] }
@@ -262,6 +289,9 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   }
   live()
   retain()
+  if (value.includeRevisions === false) {
+    return { revisions: [], hasContent: history.hasContent(), reviewHead: reviewHead(), receipt }
+  }
   return {
     origins,
     reviewHead: reviewHead(),

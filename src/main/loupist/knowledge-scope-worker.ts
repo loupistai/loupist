@@ -34,6 +34,7 @@ export async function prepareScope(
     const { scope, edit, structured, review } = operation.value
     requireThat(
       !edit &&
+        !operation.value.article &&
         !structured &&
         !review &&
         actor.actor === 'user' &&
@@ -60,7 +61,7 @@ export function explainDeniedScope(directory: string, actor: Identity) {
   try {
     const db = new Database(path, { fileMustExist: true, readonly: true })
     try {
-      db.exec('PRAGMA trusted_schema=OFF; BEGIN')
+      db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000; BEGIN')
       requireThat(requireLayout(db) === knowledgeVersion, 'unsupported')
       const { hostId, projectId, viewerId } = actor.principal
       const scope = JSON.stringify({ hostId, owner: { [actor.ownerKind]: projectId } })

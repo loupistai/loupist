@@ -7,10 +7,9 @@ use std::{
     collections::{BTreeSet, HashSet},
 };
 
-const COLLAPSE: usize = 500;
-const MAX_OVERVIEW_EDGES: usize = 500;
-const MAX_NODES: usize = 150;
-const MAX: usize = 350;
+const COLLAPSE: usize = 1000;
+const MAX_EDGES: usize = 4000;
+const MAX_NODES: usize = 1000;
 
 pub(super) struct Group {
     id: String,
@@ -138,7 +137,7 @@ impl WorldCsr {
             nodes.extend(self.canvas_node(q, row.from));
             nodes.extend(row.to.and_then(|n| self.canvas_node(q, n)));
             if nodes.len() > MAX_NODES {
-                return count;
+                return count.max(1);
             }
         }
         limit
@@ -254,11 +253,7 @@ impl WorldCsr {
             )
         };
         let included: HashSet<_> = visible.iter().copied().collect();
-        let edge_limit = if canvas_limit.is_some() {
-            MAX_OVERVIEW_EDGES
-        } else {
-            MAX - visible.len()
-        };
+        let edge_limit = MAX_EDGES;
         if collapsed {
             for &g in &visible {
                 let group = &groups.groups[g];

@@ -22,9 +22,9 @@ export class ReceiptClient {
   ) {
     this.queue = new WorkerThreadRequestQueue({
       factory,
-      idleTeardownMs: 60_000,
+      idleTeardownMs: 600_000,
       maxConsecutiveDeaths: 2,
-      queueCap: { maxQueuedCalls: 258, describeFull: () => 'unavailable' },
+      queueCap: { maxQueuedCalls: 1024, describeFull: () => 'unavailable' },
       awaitRetirement: true,
       onUnavailable: () => {},
       createUnavailableError: () => new Error('unavailable'),
@@ -49,7 +49,7 @@ export class ReceiptClient {
     const reply = await this.admit(() =>
       this.queue.dispatch(
         (id) => ({ ...input, id }),
-        30_000,
+        60_000,
         active,
         undefined,
         true,
@@ -65,7 +65,7 @@ export class ReceiptClient {
   }
 
   private async admit<T>(run: () => Promise<T>) {
-    requireThat(this.calls < 257, 'unavailable')
+    requireThat(this.calls < 1023, 'unavailable')
     this.calls++
     try {
       return await admitWork(run)
@@ -109,7 +109,7 @@ export class ReceiptClient {
       // Invalidation drops queued turns. Let the active transaction settle before closing its handle.
       await this.queue.dispatch(
         (id) => ({ id, close: true }),
-        30_000,
+        60_000,
         undefined,
         undefined,
         false,

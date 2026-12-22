@@ -152,6 +152,13 @@ export function createWorkspaceRoom(
       const result = await executeLens(
         {
           ...lensHost(a, live, ctx ? 'agent' : 'user', valid),
+          legacyHistory:
+            !ctx &&
+            action === 'page.show' &&
+            req.lens.includeHistory &&
+            req.lens.historyRevision === undefined &&
+            req.lens.offset === undefined &&
+            req.lens.limit === undefined,
           passive: (cross && read) || undefined
         },
         req.lens

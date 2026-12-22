@@ -48,7 +48,7 @@ const fields = () => {
           })
         ])
       )
-      .max(32)
+      .max(128)
       .refine((rows) => new Set(rows.map((row) => JSON.stringify(row))).size === rows.length)
       .optional()
   })

@@ -21,10 +21,10 @@ async function bundleText(file: string) {
     if (!(await lstat(file)).isFile()) {
       invalid('Choose a regular file.')
     }
-    const bytes = await rawInput(createReadStream(file), 8 * 1024 * 1024)
+    const bytes = await rawInput(createReadStream(file), 64 * 1024 * 1024)
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   } catch {
-    invalid('Choose a readable UTF-8 Loupist bundle of at most 8 MiB.')
+    invalid('Choose a readable UTF-8 Loupist bundle of at most 64 MiB.')
   }
 }
 
@@ -101,6 +101,7 @@ export async function runWikiCommand(
       tag: flag('tag'),
       kind: flag('kind'),
       includeHistory: flags.has('history') || undefined,
+      historyBodies: (action === 'page.show' && flags.has('history')) || undefined,
       offset: flags.has('offset') ? Number(flag('offset')) : undefined,
       limit: flags.has('limit') ? Number(flag('limit')) : undefined,
       mode: flag('mode'),

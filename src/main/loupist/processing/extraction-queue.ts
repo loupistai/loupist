@@ -21,13 +21,15 @@ export type Extraction = {
   runId: string
   stop: AbortController
   lifetime: AbortSignal
+  bytes: number
   background?: Background
 }
 type Job = Extraction & { caller: string; grant: AbortSignal; preview: string; committing: boolean }
 
 export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
-  const queue = new ProjectQueue<Job>(32)
-  const history = new BoundedMap<string, WorldProcessingOutcome[]>({ maxEntries: 64 })
+  const queue = new ProjectQueue<Job>(2048)
+  const resident = new Map<string, number>()
+  const history = new BoundedMap<string, WorldProcessingOutcome[]>({ maxEntries: 256 })
   const listeners = new Set<(worldOwner: string) => void>()
 
   function onQueueChanged(listener: (worldOwner: string) => void) {
@@ -66,11 +68,14 @@ export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
   }
 
   async function run<T>(
-    { owner, worldOwner, caller, signal }: Bound,
+    { profileId, owner, worldOwner, caller, signal }: Bound,
     selected: string,
     turn: Extraction,
-    extract: (beginCommit: () => void) => Promise<WorldProcessingResult<T>>
+    extract: (beginCommit: () => void) => Promise<WorldProcessingResult<T>>,
+    admission?: { prepare(): Promise<void>; failed(): Promise<void> }
   ) {
+    const size = (resident.get(profileId) ?? 0) + turn.bytes
+    requireThat(size <= 32 * 1024 * 1024 && queue.entries(owner).length < 2048, 'busy')
     const preview = Array.from(selected.trim().replace(/\s+/gu, ' ')).slice(0, 96).join('')
     const job = { ...turn, caller, grant: signal, preview, committing: false }
     const changed = () => {
@@ -84,7 +89,7 @@ export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
     }
     const beginCommit = () => {
       lifecycle.assertOpen()
-      turn.stop.signal.throwIfAborted()
+      turn.lifetime.throwIfAborted()
       job.committing = true
       changed()
     }
@@ -111,12 +116,10 @@ export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
         }
       }
     })
+    resident.set(profileId, size)
     try {
-      const result = queue.run(owner, lifetime, () => extract(beginCommit), job)
+      const result = queue.run(owner, lifetime, () => extract(beginCommit), job, admission)
       admitted = queue.entries(owner).some((entry) => entry.meta === job)
-      if (admitted) {
-        background?.accepted(runId)
-      }
       changed()
       const outcome = await result
       const state = outcome.state.status
@@ -138,12 +141,18 @@ export function createExtractionQueue(bind: (context: WorldContext) => Bound) {
       }
       throw error
     } finally {
+      const remaining = resident.get(profileId)! - turn.bytes
+      if (remaining) {
+        resident.set(profileId, remaining)
+      } else {
+        resident.delete(profileId)
+      }
       release()
       if (admitted && background && !signal.aborted) {
         const recent = history.get(caller) ?? []
         history.set(caller, [
           { runId, preview, status, added: background.added },
-          ...recent.slice(0, 7)
+          ...recent.slice(0, 99)
         ])
       }
       lifetime.removeEventListener('abort', changed)

@@ -3,6 +3,7 @@ import { runInvestmentRequest } from '../watchlist-control'
 import type { RetrievalRequest } from './operation'
 import type { WorldFact } from '../../../shared/world-editor'
 import type { WorldContext } from '../desktop-knowledge-graph'
+import { setTimeout as delay } from 'node:timers/promises'
 import { lifetime, notifyKnowledgeCommit } from './lifetime'
 import { authorized } from './publisher'
 import { journalRequestId } from './structured'
@@ -13,7 +14,7 @@ export async function readWorldPage(
   passive?: true
 ) {
   const { scope, signal } = context
-  const { configuration, visibility } = lifetime(scope.owner)
+  const { configuration } = lifetime(scope.owner)
   if (
     retrieval.desktop &&
     scope.kind === 'project' &&
@@ -39,20 +40,25 @@ export async function readWorldPage(
   }
   const read = () =>
     authorized(context, { scope, purpose: 'graph', retrieval, ...(passive && { passive }) }, signal)
-  try {
-    return (await read()).page
-  } catch (error) {
-    // A concurrent save can supersede a desktop refresh. Reauthorize once against the new graph.
-    if (
-      !retrieval.desktop ||
-      !visibility.signal.aborted ||
-      configuration.signal.aborted ||
-      signal.aborted
-    ) {
-      throw error
+  for (let attempt = 0; ; attempt++) {
+    const { visibility } = lifetime(scope.owner)
+    configuration.signal.throwIfAborted()
+    try {
+      return (await read()).page
+    } catch (error) {
+      if (
+        attempt >= 3 ||
+        !visibility.signal.aborted ||
+        configuration.signal.aborted ||
+        signal.aborted
+      ) {
+        throw error
+      }
+      context.check()
+      await delay(5 * 2 ** attempt, undefined, {
+        signal: AbortSignal.any([signal, configuration.signal])
+      })
     }
-    context.check()
-    return (await read()).page
   }
 }
 
@@ -63,41 +69,28 @@ export async function publishArticleFacts(
   progress: { added: number },
   check: () => void
 ) {
-  // Revoke stale reads per fact, but refresh views once, even after a partial commit.
-  let changed = false
-  const onCommit = () => {
-    changed = true
-  }
-  try {
-    for (const [index, fact] of facts.entries()) {
-      check()
-      const { receipt } = await authorized(
-        context,
-        {
-          scope: context.scope,
-          purpose: 'editor',
-          desktop: false,
-          chat: true,
-          restricted: true,
-          deduplicate: true,
-          edit: {
-            ...fact,
-            op: 'save',
-            available: true,
-            reviewed: true,
-            requestId: journalRequestId('article.fact', requestId, index)
-          }
-        },
-        context.signal,
-        onCommit
-      )
-      if (receipt) {
-        progress.added++
+  check()
+  const article = facts.map((fact, index) => ({
+    ...fact,
+    op: 'save' as const,
+    available: true,
+    reviewed: true as const,
+    requestId: journalRequestId('article.fact', requestId, index)
+  }))
+  const { added } = await authorized(
+    {
+      ...context,
+      check() {
+        context.check()
+        check()
       }
-    }
-  } finally {
-    if (changed) {
-      notifyKnowledgeCommit(context.scope)
-    }
+    },
+    { scope: context.scope, purpose: 'editor', article, includeRevisions: false },
+    context.signal,
+    () => {}
+  )
+  if (added) {
+    progress.added += added
+    notifyKnowledgeCommit(context.scope)
   }
 }

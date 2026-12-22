@@ -6,6 +6,7 @@ import type { WorldEdit, WorldRevision } from '../../../shared/world-editor'
 import { key, requireThat } from '../contract'
 import { resolution } from '../knowledge-boundary'
 import { proposalTrace, describeProposal, sourceRevision, type Trace } from './proposal'
+import { normalize } from '../../../shared/loupist/world-fields'
 import { editSchema } from './validation'
 
 export const header = lazyZodSchema(() => {
@@ -60,11 +61,11 @@ export const journalPage = lazyZodSchema(() =>
             promoted: z.literal(true).optional()
           })
         )
-        .max(16),
+        .max(512),
       pending: reservations,
       origins: z
         .array(z.array(z.enum(['clean', 'third_party_text', 'custom_connection'])).min(1))
-        .max(16)
+        .max(512)
     })
     .nullable()
 )
@@ -92,6 +93,10 @@ export function evidence(destination: string, edit: Save, trace?: Trace) {
   }
 }
 
+export function edgeKey({ from, relation, to }: Pick<Save, 'from' | 'relation' | 'to'>) {
+  return JSON.stringify([from, relation, to].map(normalize))
+}
+
 type RecordHead = {
   root: string
   revision: WorldRevision
@@ -99,6 +104,18 @@ type RecordHead = {
 }
 export function replay(destination: string, author: string, changes: Change[]) {
   const records = new Map<string, RecordHead>()
+  const edges = new Map<string, Set<RecordHead>>()
+  function unindex(row: RecordHead) {
+    const id = edgeKey(row.revision)
+    const rows = edges.get(id)
+    rows?.delete(row)
+    if (!rows?.size) {
+      edges.delete(id)
+    }
+  }
+  function candidates(edit: Save) {
+    return edges.get(edgeKey(edit)) ?? []
+  }
   const latest = new Map<string, RecordHead>()
   const visible = new Map<string, RecordHead>()
   const receipts = new Map<
@@ -139,6 +156,7 @@ export function replay(destination: string, author: string, changes: Change[]) {
     const included = visible.get(root)
     if (edit.op === 'remove') {
       requireThat(!pin && !trace && included, 'invalid')
+      unindex(included)
       included.revision.available = false
       delete included.revision.canReview
       visible.delete(root)
@@ -160,6 +178,7 @@ export function replay(destination: string, author: string, changes: Change[]) {
     const { source, title, start, end, from, relation, to, available, previousRevisionId } = edit
     const prior = latest.get(root)
     if (prior) {
+      unindex(prior)
       prior.revision.current = false
       delete prior.revision.canReview
     }
@@ -193,8 +212,20 @@ export function replay(destination: string, author: string, changes: Change[]) {
         included.revision.available = false
       }
       visible.set(root, row)
+      const id = edgeKey(edit)
+      const rows = edges.get(id) ?? new Set<RecordHead>()
+      rows.add(row)
+      edges.set(id, rows)
     }
   }
   changes.forEach(apply)
-  return { check, checkTrace, apply, receipts, records }
+  return {
+    check,
+    checkTrace,
+    apply,
+    receipts,
+    records,
+    candidates,
+    hasContent: () => edges.size > 0
+  }
 }

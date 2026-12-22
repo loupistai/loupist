@@ -11,7 +11,7 @@ function unavailable(): never {
 }
 
 export function binaryEnvelope(payload: Buffer) {
-  if (!payload.length || payload.length > 16 * 1024 * 1024) {
+  if (!payload.length || payload.length > 128 * 1024 * 1024) {
     return unavailable()
   }
   const header = Buffer.alloc(40)

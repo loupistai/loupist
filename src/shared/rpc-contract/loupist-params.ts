@@ -3,7 +3,7 @@ import { AGENT_EFFORT_LEVEL } from '../agent-launch/choices/agent-effort-level'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { portfolioContracts } from '../portfolio/contracts'
 import { lensRequest } from '../loupist/lens-request'
-import { WORLD_CANVAS_MAX_NODES } from '../loupist/world-query'
+import { WORLD_CANVAS_PAGE_MAX_NODES } from '../loupist/world-query'
 
 export const CHAT_KNOWLEDGE_DISABLED_ERROR = 'Knowledge is turned off for this chat.'
 
@@ -35,8 +35,8 @@ export const position = lazyZodSchema(() => {
     })
     .refine((row) => !row.isCash || !!row.currency)
 })
-export const maxPortfolioPositions = 4096
-export const maxPortfolioFrameBytes = 2 * 1024 * 1024
+export const maxPortfolioPositions = 16_384
+export const maxPortfolioFrameBytes = 8 * 1024 * 1024
 export const portfolioFrame = lazyZodSchema(() => {
   const header = {
     schema: z.literal('portfolio.v1'),
@@ -152,8 +152,8 @@ export const KnowledgeParams = lazyZodSchema(() => {
       input: z
         .string()
         .min(1)
-        .max(1048576)
-        .refine((s) => s.isWellFormed() && new TextEncoder().encode(s).length <= 1048576)
+        .max(16 * 1024 * 1024)
+        .refine((s) => s.isWellFormed() && new TextEncoder().encode(s).length <= 16 * 1024 * 1024)
     }),
     z.strictObject({
       ...base,
@@ -178,7 +178,11 @@ export const KnowledgeParams = lazyZodSchema(() => {
       ]),
       ref: id.optional(),
       expectedRevision: z.int().nonnegative().optional(),
-      input: z.string().min(1).max(16384).optional(),
+      input: z
+        .string()
+        .min(1)
+        .max(512 * 1024)
+        .optional(),
       title: text.optional(),
       publisher: text.optional(),
       url: z.string().min(1).max(2048).optional(),
@@ -188,7 +192,7 @@ export const KnowledgeParams = lazyZodSchema(() => {
       effort: z.string().regex(AGENT_EFFORT_LEVEL).optional(),
       mode: z.enum(['neighborhood', 'ppr', 'paths', 'compare']).optional(),
       viewMode: z.enum(['all', 'grouped']).optional(),
-      canvasLimit: z.int().min(1).max(WORLD_CANVAS_MAX_NODES).optional(),
+      canvasLimit: z.int().min(1).max(WORLD_CANVAS_PAGE_MAX_NODES).optional(),
       query: text.optional(),
       from: text.optional(),
       to: text.optional(),
@@ -201,7 +205,7 @@ export const KnowledgeParams = lazyZodSchema(() => {
       validAt: z.iso.datetime({ offset: true }).optional(),
       cursor: z.int().nonnegative().optional(),
       generation: z.int().positive().optional(),
-      limit: z.int().min(1).max(150).optional(),
+      limit: z.int().min(1).max(500).optional(),
       hops: z.int().min(1).max(8).optional()
     })
   ])

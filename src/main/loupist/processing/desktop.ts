@@ -263,7 +263,7 @@ export async function processingCapabilities(
   if (!owner) {
     return unavailable('host')
   }
-  const routes = await mapWithConcurrency(agents, 2, (agent) =>
+  const routes = await mapWithConcurrency(agents, 6, (agent) =>
     resolveAgent(context, owner, agent, refresh, preference)
   )
   context.check()

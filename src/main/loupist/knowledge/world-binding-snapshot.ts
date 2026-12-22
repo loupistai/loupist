@@ -5,6 +5,7 @@ import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1
 import { entityRef, type BoundObservation, type EntityRef } from '../../../shared/loupist/lens-wiki'
 import type { WorldHit } from '../../../shared/loupist/world-query'
 import { restricted } from '../../../shared/loupist/world-disclosure'
+import { lookupTerms } from './world-binding-adapter'
 import { marketMic } from '../asset-cache/entity-ref'
 import { requireThat } from '../contract'
 import type { Access, desktopReader } from '../workspace-access'
@@ -21,7 +22,8 @@ export async function worldHits(
   access: Access,
   signal: AbortSignal,
   desktop: boolean,
-  chat?: boolean
+  chat?: boolean,
+  refs?: EntityRef[]
 ) {
   requireThat(access.current() && !signal.aborted, 'denied')
   try {
@@ -33,7 +35,33 @@ export async function worldHits(
     throw error
   }
   const workspace = await import('../workspace-access')
-  return authorizedWorldHits(workspace.desktopReader(access, signal), signal, desktop, chat)
+  const reader = workspace.desktopReader(access, signal)
+  if (refs) {
+    const terms = new Set<string>()
+    for (const term of refs.flatMap(lookupTerms)) {
+      terms.add(term)
+      for (const id of catalogIdsByTerm.get(term) ?? []) {
+        terms.add(id)
+      }
+    }
+    return reader('world', async (ctx) => {
+      const { hits } = await authorized(
+        ctx,
+        {
+          scope: ctx.scope,
+          purpose: 'graph',
+          passive: true,
+          bindingTerms: [...terms],
+          retrieval: { request: { mode: 'neighborhood' }, desktop, chat }
+        },
+        signal
+      )
+      ctx.check()
+      requireThat(hits, 'unavailable')
+      return hits
+    })
+  }
+  return authorizedWorldHits(reader, signal, desktop, chat)
 }
 
 export async function authorizedWorldHits(
@@ -47,7 +75,7 @@ export async function authorizedWorldHits(
     let generation: number | undefined
     let cursor: number | undefined
     do {
-      const request = { mode: 'neighborhood' as const, limit: 150, cursor, generation }
+      const request = { mode: 'neighborhood' as const, limit: 500, cursor, generation }
       const { page } = await authorized(
         ctx,
         {
@@ -65,7 +93,7 @@ export async function authorizedWorldHits(
       const next = page.cursor
       requireThat(next === null || next > (cursor ?? 0), 'stale')
       cursor = next ?? undefined
-      requireThat(rows.length <= 32768 && (cursor ?? 0) <= 65536, 'too_many_figures')
+      requireThat(rows.length <= 200_000 && (cursor ?? 0) <= 400_000, 'too_many_figures')
     } while (cursor !== undefined)
     return rows
   })
@@ -93,6 +121,15 @@ for (const issuer of issuers) {
       aliases,
       identifiers: { listing: { mic: marketMic(venue), ticker, currency, shareClass: terms } }
     })
+  }
+}
+
+const catalogIdsByTerm = new Map<string, string[]>()
+for (const [id, ref] of catalog) {
+  for (const term of new Set(lookupTerms({ key: id, ...ref }))) {
+    const ids = catalogIdsByTerm.get(term) ?? []
+    ids.push(id)
+    catalogIdsByTerm.set(term, ids)
   }
 }
 

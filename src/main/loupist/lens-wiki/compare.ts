@@ -147,7 +147,7 @@ export function handleComparison(
   }
   const args = comparisonInput.parse(input ?? {})
   const peers = args.peers ?? (head ? [...comparisonPeers(head, selectedChecks).values()] : [])
-  requireThat(peers.length <= 50, 'invalid_lens_request')
+  requireThat(peers.length <= 128, 'invalid_lens_request')
   if (args.discover) {
     if (!peers.length) {
       return { total: 0, rows: [], hint: 'no_peers_configured' }
@@ -171,7 +171,7 @@ export function handleComparison(
   const dimensions =
     args.dimensions ??
     selectedChecks.flatMap((c) => (c.target.kind === 'metric' ? [c.target.dimension] : []))
-  requireThat(dimensions.length <= 64, 'invalid_lens_request')
+  requireThat(dimensions.length <= 128, 'invalid_lens_request')
   if (!peers.length || !dimensions.length) {
     return []
   }

@@ -60,7 +60,7 @@ export function programLibrary(body: Buffer | null, owner: Owner, bookkeeping: b
         stored.push(prior.original)
       }
     }
-    requireThat(stored.length <= 64, 'program_limit')
+    requireThat(stored.length <= 256, 'program_limit')
     return { schemaVersion: 2, ...binding, items: stored, bindings }
   }
   return { items, checkEdit, encode, priorLogin: all.some((p) => p.background && p.approvedDigest) }

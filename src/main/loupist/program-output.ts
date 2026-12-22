@@ -5,7 +5,7 @@ export function readData(
   input: Readable,
   accept: (packet: unknown, size: number) => void,
   prefix = 'LOUPIST_DATA ',
-  limit = 1024 * 1024
+  limit = 8 * 1024 * 1024 + 4096
 ) {
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   let line = ''

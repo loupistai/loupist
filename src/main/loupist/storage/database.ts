@@ -15,11 +15,14 @@ export async function connect(
 // The profile worker serializes turns for one profile and retires the handle after its last turn.
 let profile: { directory: string; connection: ReturnType<typeof openProfileDatabase> } | undefined
 
-export function profileConnection(directory: string): ReturnType<typeof openProfileDatabase> {
+export function profileConnection(
+  directory: string,
+  charts = false
+): ReturnType<typeof openProfileDatabase> {
   if (!profile) {
     profile = {
       directory,
-      connection: connect(directory, 'worker').catch((error) => {
+      connection: connect(directory, charts ? 'worker' : 'journal').catch((error) => {
         profile = undefined
         throw error
       })

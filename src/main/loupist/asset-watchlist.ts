@@ -5,8 +5,8 @@ import { profileStorage } from './storage/client'
 import { isAbsolute } from 'node:path'
 import * as z from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
-const updates = new ProjectQueue(128)
-const maxBytes = 1024 * 1024
+const updates = new ProjectQueue(512)
+const maxBytes = 8 * 1024 * 1024
 export const assetText = lazyZodSchema(() => z.string().refine(isValidWatchField))
 export const assetFields = lazyZodSchema(() =>
   z.strictObject({
@@ -37,7 +37,7 @@ export const watchlist = lazyZodSchema(() => {
     requestId: z.uuid().optional(),
     rows: z
       .array(row)
-      .max(256)
+      .max(2048)
       .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length)
   })
 })

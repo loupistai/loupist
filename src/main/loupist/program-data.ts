@@ -77,7 +77,7 @@ export function programWriters(account: AccountStream) {
           if (!lane || typeof target !== 'string' || closed) {
             return reply('', 'rejected')
           }
-          if (lane.pending >= 16 || bytes + size > 4 * 1024 * 1024) {
+          if (lane.pending >= 64 || bytes + size > 16 * 1024 * 1024) {
             return reply(target, 'busy')
           }
           const valid = () => live() && leases.get(lane.key) === token

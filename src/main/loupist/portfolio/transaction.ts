@@ -262,7 +262,7 @@ export function transact(state: Ledger, req: PortfolioRequest) {
     requireThat(marksOnly, 'holdings_changed')
   }
   if (action === 'propose') {
-    requireThat(state.pending.length < 32, 'too_many_pending')
+    requireThat(state.pending.length < 128, 'too_many_pending')
     receipt.proposalId = draft.id
     state.stage(draft)
     save('proposed')

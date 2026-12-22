@@ -128,7 +128,7 @@ function execute(
         const evicted = db
           .prepare(`
           DELETE FROM observations WHERE scope=? AND revision IN (
-            SELECT revision FROM observations WHERE scope=? AND kind='miss' ORDER BY revision DESC LIMIT -1 OFFSET 256
+            SELECT revision FROM observations WHERE scope=? AND kind='miss' ORDER BY revision DESC LIMIT -1 OFFSET 2048
           ) RETURNING query,revision,at
         `)
           .all(scope, scope)

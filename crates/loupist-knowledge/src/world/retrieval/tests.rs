@@ -51,7 +51,6 @@ fn entry(facts: Facts) -> Entry {
         stamp: Stamp {
             sequence: len,
             external: 1,
-            local: 0,
             generation: 1,
         },
         index,
@@ -113,7 +112,7 @@ fn script_runs_and_bm25_are_local_to_the_cut() {
 
 #[test]
 fn collapse_precedes_paging_and_dense_drilldown_is_bounded() {
-    for count in [131, 499, 500, 501] {
+    for count in [131, 999, 1000, 1001] {
         let facts = (1..=count * 4)
             .map(|i| (i as i64, assertion(i, 0, 1 + i % (count - 1))))
             .collect();
@@ -123,11 +122,11 @@ fn collapse_precedes_paging_and_dense_drilldown_is_bounded() {
         let size =
             |p: &Value| p["nodes"].as_array().unwrap().len() + p["edges"].as_array().unwrap().len();
         assert_eq!(page["entityCount"], count);
-        assert_eq!(page["collapsed"], count >= 500);
-        assert!(size(&page) <= 350);
-        if count < 500 {
+        assert_eq!(page["collapsed"], count >= 1000);
+        assert!(size(&page) <= 4120);
+        if count < 1000 {
             assert_eq!(nodes.len(), 120);
-            assert_eq!(size(&page), 350);
+            assert!(size(&page) > 350);
             assert_eq!(page["canvas"], json!({"cursor":120,"truncated":true}));
         } else {
             assert_eq!(nodes[0]["kind"], "supernode");
@@ -139,7 +138,7 @@ fn collapse_precedes_paging_and_dense_drilldown_is_bounded() {
             );
             assert_eq!(drill["collapsed"], false);
             assert_eq!(drill["nodes"][0]["kind"], "entity");
-            assert!(size(&drill) <= 350);
+            assert!(size(&drill) <= 4120);
             assert_eq!(read(&e, json!({"mode":"neighborhood"})), page);
         }
     }
@@ -201,7 +200,7 @@ fn search_resumes_before_a_hit_would_lose_its_endpoints() {
         }
     }
     let e = entry(facts);
-    let mut q = json!({"mode":"search","query":"bridge","limit":150});
+    let mut q = json!({"mode":"search","query":"bridge","limit":75});
     let first = read(&e, q.clone());
     assert_eq!(first["canvas"], json!({"cursor":75,"truncated":true}));
     assert_eq!(first["hits"].as_array().unwrap().len(), 75);
@@ -219,15 +218,15 @@ fn focused_pages_keep_the_origin_and_every_directed_edge_across_the_node_limit()
     let origin = read(&e, json!({"mode":"neighborhood"}))["hits"][0]["fromId"].clone();
     let mut request = json!({"mode":"neighborhood","from":origin,"limit":150});
     let first = read(&e, request.clone());
-    assert_eq!(first["nodes"].as_array().unwrap().len(), 150);
+    assert_eq!(first["nodes"].as_array().unwrap().len(), 151);
     assert_eq!(first["nodes"][0]["id"], origin);
-    assert_eq!(first["edges"].as_array().unwrap().len(), 149);
-    assert_eq!(first["cursor"], 149);
+    assert_eq!(first["edges"].as_array().unwrap().len(), 150);
+    assert_eq!(first["cursor"], 150);
     request["cursor"] = first["cursor"].clone();
     request["generation"] = first["generation"].clone();
     let next = read(&e, request);
     assert_eq!(next["nodes"][0]["id"], origin);
-    assert_eq!(next["edges"].as_array().unwrap().len(), 11);
+    assert_eq!(next["edges"].as_array().unwrap().len(), 10);
     assert!(next["cursor"].is_null());
     let path = read(&e, json!({"mode":"paths","from":origin,"to":"Issuer160"}));
     assert_eq!(path["edges"][0]["from"], origin);
@@ -237,9 +236,9 @@ fn focused_pages_keep_the_origin_and_every_directed_edge_across_the_node_limit()
         &e,
         json!({"mode":"compare","from":origin,"to":"Issuer160","limit":150}),
     );
-    assert_eq!(compare["nodes"].as_array().unwrap().len(), 150);
-    assert_eq!(compare["edges"].as_array().unwrap().len(), 148);
-    assert_eq!(compare["cursor"], 148);
+    assert_eq!(compare["nodes"].as_array().unwrap().len(), 152);
+    assert_eq!(compare["edges"].as_array().unwrap().len(), 150);
+    assert_eq!(compare["cursor"], 150);
 }
 
 #[test]

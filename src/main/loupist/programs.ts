@@ -109,7 +109,7 @@ export function localPrograms(
       return Promise.all(items.map((p) => view(p)))
     }
     if (req.program === 'register') {
-      requireThat(items.length < 64, 'program_limit')
+      requireThat(items.length < 256, 'program_limit')
       const p: Program = {
         ...req.definition,
         id: randomUUID(),

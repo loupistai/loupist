@@ -66,6 +66,7 @@ pub(super) struct WorldCsr {
     pub assertions: Vec<Assertion>,
     pub groups: Communities,
     lookup: HashMap<String, Option<usize>>,
+    binding_index: std::sync::OnceLock<HashMap<String, Vec<usize>>>,
     by_seq: HashMap<i64, usize>,
     offsets: Vec<usize>,
     targets: Vec<usize>,
@@ -129,9 +130,13 @@ struct AliasGroups {
 
 impl AliasGroups {
     fn new(workspace: &[Vec<String>], facts: &Facts) -> Result<Self> {
-        let mut groups: Vec<Vec<String>> =
-            serde_json::from_str(include_str!("../../../data/world_aliases.v1.json"))
-                .map_err(|_| Error::Storage)?;
+        static ALIASES: std::sync::OnceLock<Vec<Vec<String>>> = std::sync::OnceLock::new();
+        let mut groups = ALIASES
+            .get_or_init(|| {
+                serde_json::from_str(include_str!("../../../data/world_aliases.v1.json"))
+                    .expect("bundled aliases")
+            })
+            .clone();
         let mut by_name = HashMap::new();
         for (i, names) in groups.iter().enumerate() {
             for name in names {
@@ -413,6 +418,7 @@ impl WorldCsr {
             assertions,
             groups,
             lookup,
+            binding_index: Default::default(),
             by_seq,
             offsets,
             targets,
@@ -424,6 +430,62 @@ impl WorldCsr {
         self.by_seq.iter()
     }
 
+    pub fn bindings(&self, terms: Vec<String>, live: &impl Fn() -> bool) -> Result<Value> {
+        let normalize = |name: &str| key(name).split_whitespace().collect::<Vec<_>>().join(" ");
+        let index = self.binding_index.get_or_init(|| {
+            let mut index = HashMap::<String, Vec<usize>>::new();
+            for (i, e) in self.entities.iter().enumerate() {
+                let mut names = HashSet::from([normalize(&e.label)]);
+                names.extend(e.aliases.iter().map(|name| normalize(name)));
+                for &j in &e.facts {
+                    let a = &self.assertions[j];
+                    let f = &a.fact;
+                    if a.from == i {
+                        names.insert(normalize(&f.from));
+                        names.extend(f.aliases.iter().map(|name| normalize(name)));
+                        if let Some(ids) = &f.identifiers {
+                            for id in [
+                                &ids["figi"]["value"],
+                                &ids["isin"],
+                                &ids["lei"],
+                                &ids["listing"]["ticker"],
+                                &ids["instrument"]["symbol"],
+                            ] {
+                                if let Some(text) = id.as_str() {
+                                    names.insert(normalize(text));
+                                }
+                            }
+                        }
+                    } else {
+                        names.insert(normalize(&f.to));
+                    }
+                }
+                for name in names {
+                    index.entry(name).or_default().push(i);
+                }
+            }
+            index
+        });
+        let mut hits = BTreeSet::new();
+        for name in terms {
+            if !live() {
+                return Err(Error::Denied);
+            }
+            if let Some(nodes) = index.get(&normalize(&name)) {
+                for &node in nodes {
+                    hits.extend(self.entities[node].facts.iter().copied());
+                }
+            }
+        }
+        let mut rows = vec![];
+        for i in hits {
+            if !live() {
+                return Err(Error::Denied);
+            }
+            rows.push(self.hit(i, 0.0));
+        }
+        Ok(Value::Array(rows))
+    }
     pub fn hit(&self, i: usize, score: f64) -> Value {
         let a = &self.assertions[i];
         let f = &a.fact;
@@ -665,7 +727,7 @@ impl WorldCsr {
                 break;
             }
             for &target in &self.targets[self.offsets[node]..self.offsets[node + 1]] {
-                if arcs.len() >= 32768 {
+                if arcs.len() >= 131_072 {
                     result.truncated = true;
                     break 'expand;
                 }

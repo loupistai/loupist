@@ -46,7 +46,7 @@ function spawnProgram(p: Definition, cwd: string, workspace?: string, session?: 
   }
 }
 
-const LOG_BYTES = 16384
+const LOG_BYTES = 128 * 1024
 export function launch(
   p: Definition,
   cwd: string,

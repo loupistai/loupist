@@ -337,7 +337,7 @@ it('arms only reviewed versions, pins scheduled code and keeps bounded tails acr
   const owner = { scope, cwd, current: live, workspace: selector }
   let programs = localPrograms(open(cwd), notify, async () => true)
   const path = join(cwd, 'collector.cjs')
-  await writeFile(path, "console.log('한'.repeat(20000)+' API_KEY=synthetic-secret done')")
+  await writeFile(path, "console.log('한'.repeat(60000)+' API_KEY=synthetic-secret done')")
   try {
     const definition = {
       name: 'collector',
@@ -374,7 +374,7 @@ it('arms only reviewed versions, pins scheduled code and keeps bounded tails acr
     await programs.tick(armed.next)
     await vi.waitFor(async () => expect((await read()).last?.exitCode).toBe(0), { timeout: 5000 })
     const last = (await read()).last!
-    expect(Buffer.byteLength(last.log)).toBeLessThanOrEqual(16384)
+    expect(Buffer.byteLength(last.log)).toBeLessThanOrEqual(131072)
     expect(last.log.endsWith('API_KEY=[redacted] done\n')).toBe(true)
     await writeFile(path, 'process.exit(99)')
     await programs.tick((await read()).next)

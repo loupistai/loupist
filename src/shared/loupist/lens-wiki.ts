@@ -8,7 +8,7 @@ const label = lazyZodSchema(() =>
     .string()
     .trim()
     .min(1)
-    .max(256)
+    .max(512)
     .refine((s) => s.isWellFormed() && !/\p{Cc}/u.test(s))
 )
 const currency = lazyZodSchema(() => z.string().regex(/^[A-Z][A-Z0-9]{2,15}$/))
@@ -183,6 +183,7 @@ export type BoundObservation = {
   restricted: boolean
   imported?: boolean
 }
+export type WorldBindingStatus = { status: 'ok' } | { status: 'degraded' | 'error'; reason: string }
 export type WorldBindingPort = {
   resolveEntity(ref: EntityRef): BoundEntity
   getObservations(localWorldId: string, dimension?: PortableDimension): BoundObservation[]

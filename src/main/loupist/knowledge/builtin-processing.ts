@@ -136,19 +136,17 @@ export async function worldStorageState(
 ): Promise<WorldStorageState> {
   try {
     return await reader('world', async (context) => {
-      const { page } = await authorized(
+      const { hasContent } = await authorized(
         context,
         {
           scope: context.scope,
-          purpose: 'graph',
-          retrieval: { desktop: false, chat, request: { mode: 'neighborhood', limit: 1 } }
+          purpose: 'editor',
+          includeRevisions: false,
+          manifestOnly: { chat }
         },
         context.signal
       )
-      requireThat(page, 'unavailable')
-      return page.entityCount || page.nodes.length || page.restrictedRefs.length
-        ? ('ready' as const)
-        : ('empty' as const)
+      return hasContent ? ('ready' as const) : ('empty' as const)
     })
   } catch (error) {
     if (

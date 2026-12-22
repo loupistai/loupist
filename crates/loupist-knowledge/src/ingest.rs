@@ -346,15 +346,12 @@ pub(crate) fn build(
     if rows.iter().any(|r| r.cells.keys().any(|k| price_key(k))) {
         batch.chart = chart(&mut rows, &mut batch.issues);
     } else {
-        if rows.len() > 4096 {
-            return Err(Error::Invalid);
-        }
         figures(raw, &rows, session, &mut registry, &mut batch)?;
     }
     if !batch.issues.is_empty() {
         batch.figures.clear();
         batch.blocks = JsonBlockRenderer::render(&rows);
-        if batch.blocks.iter().map(String::len).sum::<usize>() > 4 * 1024 * 1024 {
+        if batch.blocks.iter().map(String::len).sum::<usize>() > 64 * 1024 * 1024 {
             return Err(Error::Invalid);
         }
     }
@@ -405,7 +402,7 @@ fn figures(
                 continue;
             }
         }
-        if batch.figures.len() + amounts.len() > 2048 {
+        if batch.figures.len() + amounts.len() > 100_000 {
             return Err(Error::Invalid);
         }
         let Some((period, times)) = period(row) else {

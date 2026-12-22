@@ -222,6 +222,12 @@ export function evaluateChecks(
   persist: boolean,
   onTriggered?: (check: LensCheck) => void
 ) {
+  if (!persist) {
+    return checks.map((check) => {
+      const { save: _, ...result } = evaluateCheck(check, world)
+      return { id: check.id, ...result, fresh: false }
+    })
+  }
   db.exec('CREATE TABLE IF NOT EXISTS lens_alerts(id TEXT PRIMARY KEY,state TEXT NOT NULL)')
   const get = db.prepare('SELECT state FROM lens_alerts WHERE id=?')
   const set = db.prepare('INSERT OR REPLACE INTO lens_alerts VALUES (?,?)')

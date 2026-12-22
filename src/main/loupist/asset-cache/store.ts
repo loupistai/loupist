@@ -27,9 +27,9 @@ export class AssetStore {
   constructor(factory: WorkerThreadFactory) {
     this.queue = new WorkerThreadRequestQueue({
       factory,
-      idleTeardownMs: 60_000,
+      idleTeardownMs: 600_000,
       maxConsecutiveDeaths: 2,
-      queueCap: { maxQueuedCalls: 256, describeFull: () => 'Asset cache busy' },
+      queueCap: { maxQueuedCalls: 1024, describeFull: () => 'Asset cache busy' },
       awaitRetirement: true,
       onUnavailable: () => {},
       createUnavailableError: () => new Error('Asset cache unavailable'),
@@ -50,7 +50,7 @@ export class AssetStore {
     try {
       const reply = await this.queue.dispatch(
         (id) => ({ id, ...input, cancelled }),
-        30_000,
+        60_000,
         signal,
         undefined,
         true
@@ -69,7 +69,7 @@ export class AssetStore {
     try {
       await this.queue.dispatch(
         (id) => ({ id, op: 'close' }),
-        30_000,
+        60_000,
         undefined,
         undefined,
         false,

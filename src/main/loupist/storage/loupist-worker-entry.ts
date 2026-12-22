@@ -9,6 +9,7 @@ import type { createKnowledgeWorker } from '../knowledge-worker'
 
 installWorkerSendLedger('loupist-storage')
 const port = parentPort
+let closeLens: (() => void) | undefined
 let assets: ReturnType<typeof assetDatabase> | undefined
 let knowledge: ReturnType<typeof createKnowledgeWorker> | undefined
 async function close() {
@@ -18,6 +19,7 @@ async function close() {
   } finally {
     try {
       assets?.close()
+      closeLens?.()
     } finally {
       await closeProfileConnection()
     }
@@ -53,9 +55,13 @@ port?.on('message', (request: Request) => {
           reply.knowledge = await knowledge.run({ ...request.turn, revoked: request.cancelled })
         } else if (request.op === 'lens') {
           const { runLens } = await import('../lens-wiki/worker')
+          closeLens ??= (await import('../lens-wiki/store')).closeLens
           reply.lens = runLens(workerData.directory, request.work, authorize)
         } else {
-          const db = await profileConnection(workerData.directory)
+          const db = await profileConnection(
+            workerData.directory,
+            request.op === 'chart' || request.op === 'watchCharts'
+          )
           reply = db.run(request, authorize)
         }
       }

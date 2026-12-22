@@ -4,8 +4,11 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import type { KnowledgeRequest } from '../rpc-contract/loupist-params'
 
+// The desktop draw budget is independent of how much a query can return.
 export const WORLD_CANVAS_MAX_NODES = 500
 export const WORLD_CANVAS_MAX_EDGES = 500
+export const WORLD_CANVAS_PAGE_MAX_NODES = 2000
+export const WORLD_CANVAS_PAGE_MAX_EDGES = 4000
 
 export type WorldQuery = Pick<
   Extract<KnowledgeRequest, { action: 'world' }>,
@@ -126,10 +129,10 @@ export const worldPage = lazyZodSchema(() => {
     // Overview nodes can end before their evidence does.
     canvas: z.strictObject({ cursor: count.nullable(), truncated: z.boolean() }).optional(),
     collapsed: z.boolean(),
-    restrictedRefs: z.array(ref).max(150),
-    hits: z.array(hit).max(150),
-    nodes: z.array(node).max(WORLD_CANVAS_MAX_NODES),
-    edges: z.array(edge).max(WORLD_CANVAS_MAX_EDGES),
+    restrictedRefs: z.array(ref).max(500),
+    hits: z.array(hit).max(500),
+    nodes: z.array(node).max(WORLD_CANVAS_PAGE_MAX_NODES),
+    edges: z.array(edge).max(WORLD_CANVAS_PAGE_MAX_EDGES),
     sharedNeighbors: z.array(hash),
     sharedRelations: z.array(z.string()),
     alignedMetrics: z.array(z.strictObject({ left: hash, right: hash }))

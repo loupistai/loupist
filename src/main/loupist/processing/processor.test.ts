@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { assert, expect, vi } from 'vitest'
+import { z } from 'zod'
 import type { WorldProcessingQueue } from '../../../shared/world-processing'
 import { fixture, nativeTest, openStorage } from '../cold-profile.test-fixture'
 import { key } from '../contract'
@@ -357,9 +358,9 @@ nativeTest(
       await entered
       const turns = Promise.allSettled([
         active,
-        ...Array.from({ length: 31 }, () => startRun('Beryl'))
+        ...Array.from({ length: 2047 }, () => startRun('Beryl'))
       ])
-      await expect(startRun('Coral')).rejects.toThrow('queue_unavailable')
+      await expect(startRun('Coral')).rejects.toThrow('busy')
       stop.abort(new Error('session closed'))
       const results = await turns
       expect(
@@ -456,6 +457,115 @@ nativeTest(
       ])
     } finally {
       release.resolve()
+      await close()
+    }
+  }
+)
+
+nativeTest(
+  'closes every durable receipt after cancelling a full backlog of accepted articles',
+  async () => {
+    const { prepare, start, close } = fixture()
+    const gate = Promise.withResolvers<void>()
+    try {
+      await prepare()
+      const ctx = session(start(), 'alpha')
+      const { capability } = model()
+      capability.execute = async ({ beforeSend, signal }) => {
+        await beforeSend()
+        gate.resolve()
+        await new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => resolve(), { once: true })
+          if (signal.aborted) {
+            resolve()
+          }
+        })
+        signal.throwIfAborted()
+        return '{"result":[]}'
+      }
+      await selectModel(ctx)
+      const submit = (i: number) =>
+        enqueueArticle(
+          (_view, read) => read(ctx),
+          {
+            selector: 'id:fixture',
+            requestId: `job-${i}`,
+            action: 'world',
+            verb: 'extract',
+            input: 'Aster supplies Beryl.'
+          },
+          'owner',
+          () => {}
+        )
+      const first = await submit(0)
+      await gate.promise
+      const receipts = [
+        first,
+        ...(await Promise.all(Array.from({ length: 2047 }, (_, i) => submit(i + 1))))
+      ]
+      expect((await processor.activity(ctx)).queued).toHaveLength(2047)
+      await expect(submit(2048)).rejects.toMatchObject({ code: 'busy' })
+      const ids = receipts.map((r) => r.runId)
+      const pending = await processor.reviews(ctx, [ids[0], ids[1024], ids[2047]])
+      expect([...pending.values()].every((r) => r.status === 'unknown')).toBe(true)
+      await Promise.all(ids.slice(1).map((id) => processor.cancelChat(ctx, 'owner', id)))
+      await processor.cancelChat(ctx, 'owner', first.runId)
+      const settled = await processor.reviews(ctx, ids)
+      expect([...settled.values()].filter((r) => r.status === 'cancelled')).toHaveLength(2048)
+      expect((await processor.activity(ctx)).recent).toHaveLength(100)
+    } finally {
+      await close()
+    }
+  },
+  60000
+)
+
+nativeTest(
+  'publishes grounded facts from every article window before marking the receipt completed',
+  async () => {
+    const { prepare, start, close } = fixture()
+    try {
+      await prepare()
+      const ctx = session(start(), 'alpha')
+      const { capability } = model()
+      capability.execute = async ({ beforeSend, prompt }) => {
+        await beforeSend()
+        const { sentences } = z
+          .object({ sentences: z.array(z.tuple([z.number(), z.string()])) })
+          .parse(JSON.parse(prompt.split('\n').at(-1)!))
+        return JSON.stringify({
+          result: sentences.map(([sentence, text]) => ({
+            sentence,
+            from: text.split(' ')[0],
+            relation: 'supplies',
+            to: 'Cedar'
+          }))
+        })
+      }
+      await selectModel(ctx)
+      const settled = Promise.withResolvers<void>()
+      const source = Array.from(
+        { length: 70 },
+        (_, i) => `Aster${i} supplies Cedar ${'today '.repeat(44).trimEnd()}.`
+      ).join('\n')
+      const { runId } = await enqueueArticle(
+        (_view, read) => read(ctx),
+        {
+          selector: 'id:fixture',
+          requestId: 'windows',
+          action: 'world',
+          verb: 'extract',
+          input: source
+        },
+        'owner',
+        settled.resolve
+      )
+      await settled.promise
+      expect((await processor.state(ctx, runId)).status).toBe('completed')
+      expect(
+        (await authorized(ctx, { scope: ctx.scope, purpose: 'editor' }, ctx.signal)).revisions
+      ).toHaveLength(70)
+    } finally {
       await close()
     }
   }

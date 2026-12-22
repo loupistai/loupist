@@ -13,28 +13,18 @@ import { key, requireThat } from '../contract'
 import { evidence, type replay } from './history'
 import type { AuthorResult, AuthorTurn, JournalOperation } from './operation'
 
-type ReplayRecords = ReturnType<typeof replay>['records']
-type SaveEdit = Extract<
-  ReplayRecords extends Map<string, { revision: infer _R }>
-    ? Parameters<ReturnType<typeof replay>['check']>[0]
-    : never,
-  { op: 'save' }
->
-
+type SaveEdit = Extract<Parameters<ReturnType<typeof replay>['check']>[0], { op: 'save' }>
 export function hasDuplicateEdge(
-  records: ReplayRecords,
+  history: ReturnType<typeof replay>,
   origins: Record<string, readonly string[] | undefined>,
   edit: SaveEdit,
   isRestricted: (origin: readonly string[] | undefined) => boolean
 ): boolean {
-  for (const { revision } of records.values()) {
+  for (const { revision } of history.candidates(edit)) {
     if (
       (revision.audience === 'project' || !isRestricted(origins[revision.revisionId])) &&
       revision.current &&
-      revision.available &&
-      normalize(revision.from) === normalize(edit.from) &&
-      normalize(revision.to) === normalize(edit.to) &&
-      normalize(revision.relation) === normalize(edit.relation)
+      revision.available
     ) {
       return true
     }
@@ -42,18 +32,18 @@ export function hasDuplicateEdge(
   return false
 }
 
-export function findDuplicateChatEdge(records: ReplayRecords, edit: SaveEdit): string | undefined {
+export function findDuplicateChatEdge(
+  history: ReturnType<typeof replay>,
+  edit: SaveEdit
+): string | undefined {
   const incomingUrl = edit.url ? canonicalSourceUrl(edit.url) : undefined
   const incomingExcerpt = normalize(edit.source.slice(edit.start, edit.end))
   const incomingPublisher = edit.publisher ?? ''
-  for (const { revision } of records.values()) {
+  for (const { revision } of history.candidates(edit)) {
     if (
       revision.audience === 'project' &&
       revision.current &&
       revision.available &&
-      normalize(revision.from) === normalize(edit.from) &&
-      normalize(revision.to) === normalize(edit.to) &&
-      normalize(revision.relation) === normalize(edit.relation) &&
       normalize(revision.publisher ?? '') === normalize(incomingPublisher) &&
       normalize(revision.source.slice(revision.start, revision.end)) === incomingExcerpt &&
       (incomingUrl && revision.url

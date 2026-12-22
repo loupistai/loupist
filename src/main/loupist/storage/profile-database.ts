@@ -210,7 +210,7 @@ class ProfileDatabase {
     checkFormat(family !== 'project_data')
     const { body, expected, guard } = request
     checkFormat(!guard || recordFamilies.includes(guard.family))
-    checkFormat(body.length <= 32 * 1024 * 1024)
+    checkFormat(body.length <= (family === 'world_imports' ? 128 : 32) * 1024 * 1024)
     db.exec('BEGIN IMMEDIATE')
     try {
       if (this.version(request) !== expected || (guard && this.version(guard) !== guard.version)) {

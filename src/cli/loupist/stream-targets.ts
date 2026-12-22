@@ -157,7 +157,7 @@ export async function streamTargets(context: HandlerContext, selector: string, i
         continue
       }
       const bytes = Buffer.byteLength(line)
-      if (lane.pending >= 16 || lane.bytes + bytes > 4 * 1024 * 1024) {
+      if (lane.pending >= 64 || lane.bytes + bytes > 16 * 1024 * 1024) {
         await output({ row, target, ok: false, code: 'busy', retry: true })
         continue
       }

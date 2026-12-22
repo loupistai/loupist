@@ -37,10 +37,10 @@ fn failed_commit_restores_confirmation_draft_and_head_then_retry_is_exact() {
         .unwrap();
     let request = review(&mut store, &user, "d");
     store.confirm(&user, &request).unwrap();
-    // A shared reader blocks commit after the receipt insert on a valid schema.
+    // Another writer holds the WAL write lock until rollback.
     let reader = sql(&dir);
     reader
-        .execute_batch("BEGIN; SELECT * FROM receipt;")
+        .execute_batch("BEGIN IMMEDIATE; SELECT * FROM receipt;")
         .unwrap();
     assert_eq!(store.apply(&user, &request), Err(Error::Storage));
     reader.execute_batch("ROLLBACK;").unwrap();
@@ -190,7 +190,7 @@ fn rollback_and_off_are_reviewed_successors_even_after_an_additive_migration() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(retained, (6, "future metadata".into()));
+    assert_eq!(retained, (7, "future metadata".into()));
 }
 
 #[test]
@@ -263,11 +263,11 @@ fn an_unrecognized_upgrade_fences_existing_and_new_handles_without_rewriting_the
     assert_eq!(std::fs::read(&path).unwrap(), before);
 
     db.execute_batch(
-        "PRAGMA user_version=6;
+        "PRAGMA user_version=7;
          ALTER TABLE config ADD COLUMN private_data BLOB;
          UPDATE config SET private_data=x'00ff';
          CREATE TABLE future_policy (writer INTEGER NOT NULL);
-         INSERT INTO future_policy VALUES (9);",
+         INSERT INTO future_policy VALUES (9); PRAGMA wal_checkpoint(TRUNCATE);",
     )
     .unwrap();
     let before = std::fs::read(&path).unwrap();

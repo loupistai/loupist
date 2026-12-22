@@ -262,8 +262,10 @@ fn project_saves_are_shared_but_historical_workspace_saves_require_review() {
     );
     let path = dir.path().join("world.db");
     drop(store);
-    db.execute_batch("DROP TABLE revision_access; PRAGMA user_version=5")
-        .unwrap();
+    db.execute_batch(
+        "DROP INDEX world_predecessor; DROP TABLE revision_access; PRAGMA user_version=5",
+    )
+    .unwrap();
     assert!(matches!(
         loupist_knowledge::Store::open(&path),
         Err(loupist_knowledge::Error::UpgradeRequired)
@@ -444,7 +446,7 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
                         let combined = format!("{base_title} · {extra}");
                         let mut end = 0;
                         for (idx, ch) in combined.char_indices() {
-                            if idx + ch.len_utf8() > 256 {
+                            if idx + ch.len_utf8() > 512 {
                                 break;
                             }
                             end = idx + ch.len_utf8();

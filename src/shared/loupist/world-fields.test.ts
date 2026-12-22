@@ -61,13 +61,13 @@ it('distinguishes a fab identifier from a multiple when validating an edge', () 
 })
 
 it('bounds World labels in UTF-8 bytes including the last CJK scalar', () => {
-  const cjk = '가'.repeat(85)
+  const cjk = `${'가'.repeat(170)}a`
   expect(label.parse(cjk)).toBe(cjk)
   expect(label.parse(`${cjk}x`)).toBe(`${cjk}x`)
   const result = label.safeParse(`${cjk}xy`)
   expect(formatInputIssue(result.error).details).toMatchObject({
     reason: 'too_many_bytes',
-    actualBytes: 257,
-    maxBytes: 256
+    actualBytes: 513,
+    maxBytes: 512
   })
 })

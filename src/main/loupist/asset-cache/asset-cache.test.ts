@@ -323,12 +323,12 @@ it('keeps an evicted decision newer than late lookups, atomic snapshots after re
     { status: 'miss' },
     { status: 'miss' }
   ])
-  const fill = Array.from({ length: 256 }, (_, n): MappingQuery => ({
+  const fill = Array.from({ length: 2048 }, (_, n): MappingQuery => ({
     kind: 'ticker',
     value: `ZZMISS${n}`
   }))
-  for (let i = 0; i < fill.length; i += 5) {
-    await cache.map(grant, fill.slice(i, i + 5), 'public')
+  for (let i = 0; i < fill.length; i += 10) {
+    await cache.map(grant, fill.slice(i, i + 10), 'public')
   }
   expect(await cache.history(grant, query)).toEqual([])
   expect(await cache.history(grant, seed)).toEqual([])

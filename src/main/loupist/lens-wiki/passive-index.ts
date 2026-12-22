@@ -18,7 +18,7 @@ export function passiveIndex(root: string, library: LensLibrary, search: boolean
     db.close()
     throw error
   }
-  if (passiveIndexes.size >= 2) {
+  if (passiveIndexes.size >= 16) {
     const oldest = passiveIndexes.keys().next().value!
     passiveIndexes.get(oldest)?.close()
     passiveIndexes.delete(oldest)

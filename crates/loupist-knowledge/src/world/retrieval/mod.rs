@@ -45,6 +45,8 @@ enum ViewMode {
 pub struct Request {
     #[serde(skip)]
     pub grant_epoch: String,
+    #[serde(skip)]
+    pub(crate) binding_terms: Option<Vec<String>>,
     #[serde(default)]
     workspace_aliases: Vec<Vec<String>>,
     mode: Mode,
@@ -71,8 +73,8 @@ impl Request {
         if self.generation.is_some_and(|g| g != generation) {
             return Err(Error::HeadConflict);
         }
-        if self.limit.is_some_and(|n| !(1..=150).contains(&n))
-            || self.canvas_limit.is_some_and(|n| !(1..=500).contains(&n))
+        if self.limit.is_some_and(|n| !(1..=500).contains(&n))
+            || self.canvas_limit.is_some_and(|n| !(1..=2000).contains(&n))
             || self.hops.is_some_and(|n| !(1..=8).contains(&n))
             || self.cursor.unwrap_or(0) > 1_000_000
             || [&self.query, &self.from, &self.to, &self.community_id]
@@ -168,7 +170,6 @@ struct Stamp {
     generation: i64,
     sequence: i64,
     external: i64,
-    local: u64,
 }
 
 struct Entry {
@@ -200,9 +201,9 @@ impl Cache {
     ) -> Result<Value> {
         request.validate(generation)?;
         if (!request.workspace_aliases.is_empty() && reader != Reader::Desktop)
-            || request.workspace_aliases.len() > 256
+            || request.workspace_aliases.len() > 2048
             || request.workspace_aliases.iter().any(|group| {
-                group.len() > 12
+                group.len() > 32
                     || group
                         .iter()
                         .any(|item| item.trim().is_empty() || item.len() > 2048)
@@ -227,7 +228,6 @@ impl Cache {
             external: session
                 .db
                 .query_row("PRAGMA main.data_version", [], |r| r.get(0))?,
-            local: session.db.total_changes(),
         };
         let old = self
             .0
@@ -255,9 +255,12 @@ impl Cache {
             }
         };
         self.0.push_front(entry);
-        self.0.truncate(2);
+        self.0.truncate(16);
         if !live() {
             return Err(Error::Denied);
+        }
+        if let Some(terms) = request.binding_terms {
+            return self.0[0].graph.bindings(terms, live);
         }
         self.0[0].page(&request)
     }
@@ -490,7 +493,7 @@ impl Entry {
                 if q.mode == Mode::Search {
                     self.graph.assertions.len()
                 } else {
-                    32
+                    128
                 },
             )?,
             None => vec![],

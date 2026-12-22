@@ -9,6 +9,7 @@ import { validateWorldFact } from '../../../shared/loupist/world-relationship'
 import { WORLD_LABEL_BYTES } from '../../../shared/world-editor'
 import type { ProcessingSnapshot } from './settings'
 
+export const extractionTimeoutMs = 180_000
 const effortLevel = lazyZodSchema(() => z.string().regex(AGENT_EFFORT_LEVEL))
 const effortOption = lazyZodSchema(() =>
   z.strictObject({
@@ -129,7 +130,7 @@ export function processingPrompt(runId: string, selected: string) {
 }
 
 function memberCount(text: string) {
-  requireThat(Buffer.byteLength(text) <= 16384, 'invalid')
+  requireThat(Buffer.byteLength(text) <= 128 * 1024, 'invalid')
   // Count members before JSON.parse collapses duplicate keys, including escaped ones.
   let quoted = false
   let count = 0
@@ -149,7 +150,7 @@ const articleCandidate = lazyZodSchema(() => labels.extend({ sentence: z.int().p
 
 // A malformed item can be dropped only if the envelope and item boundaries are unambiguous.
 export function articleCandidates(text: string) {
-  requireThat(Buffer.byteLength(text) <= 16384, 'invalid')
+  requireThat(Buffer.byteLength(text) <= 128 * 1024, 'invalid')
   if (/^\s*\{\s*\}\s*$/u.test(text)) {
     return []
   }
@@ -190,6 +191,7 @@ export function articleCandidates(text: string) {
     }
   }
   requireThat(!stack.length && !quoted, 'invalid')
+  requireThat(candidates.length <= 64, 'too_many_facts')
   return candidates
 }
 

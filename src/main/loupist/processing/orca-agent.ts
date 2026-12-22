@@ -14,10 +14,22 @@ import { environmentForStructuredOpenCodeAccountHome } from '../../opencode/acco
 import { scrubOpenCodeAcpEnvironment } from '../../opencode/acp/opencode-acp-environment'
 import { parsePiModelOptionId } from '../../pi/rpc/options/rpc-model-options'
 import type { ProviderProcessLaunch } from '../../provider-process/provider-process-launch'
-import { runGenerationRequest } from '../../text-generation/agent-generation-request'
+import { commandBackslashMode } from '../../text-generation/agent-generation-request'
+import { planCommitMessageGeneration } from '../../../shared/source-control/ai/generation/commit-message-plan'
+import { mergeCommandEnvironment } from '../../../shared/shell/launch/command-environment'
+import { openCodeVariantRetryPlan } from '../../../shared/text-generation/launch/opencode-generation-command'
+import { runOwnedOpenCodeTextTask } from '../../opencode/text-tasks/opencode-owned-text-task'
+import { killSourceControlAgentProcess } from '../../text-generation/execution/source-control-agent-termination'
+import { cleanAgentAnswer } from '../../text-generation/failures/source-control-agent-failure'
+import { cursorUnsupportedTrustRetryPlan } from '../../text-generation/failures/cursor-unsupported-trust-retry'
+import { runLocalPlanForAgent } from '../../text-generation/execution/source-control-local-generation'
+import { managedGenerationBinary } from '../../text-generation/execution/managed-generation-binary'
 import { spawnSourceControlAgent } from '../../text-generation/execution/source-control-agent-launch'
-import { cancelLocalGeneration } from '../../text-generation/execution/source-control-generation-lanes'
-import { SOURCE_CONTROL_GENERATION_TIMEOUT_MS } from '../../text-generation/execution/source-control-generation-limits'
+import {
+  cancelLocalGeneration,
+  runCancelableLocalGeneration
+} from '../../text-generation/execution/source-control-generation-lanes'
+import { extractionTimeoutMs } from './contract'
 import { key, requireThat } from '../contract'
 import type { Execution } from './processor'
 
@@ -142,19 +154,86 @@ export async function executeOrcaCliExtraction(
   try {
     await input.beforeSend()
     input.signal.throwIfAborted()
-    const result = await runGenerationRequest({
-      params: {
+    const target = { kind: 'local' as const, cwd, env, laneId }
+    const operation = 'world-extraction'
+    const deadline = Date.now() + extractionTimeoutMs
+    const planned = planCommitMessageGeneration(
+      {
         agentId,
         model: input.route.model,
+        toolFree: true,
+        backslash: commandBackslashMode(target),
         ...(input.route.effort ? { thinkingLevel: input.route.effort } : {}),
         ...(agentCommandOverride ? { agentCommandOverride } : {})
       },
-      prompt: input.prompt,
-      target: { kind: 'local', cwd, env, laneId },
-      operation: 'world-extraction',
-      spawnAgent: spawnSourceControlAgent,
-      shouldExecute: () => !input.signal.aborted
-    })
+      input.prompt
+    )
+    requireThat(planned.ok, 'unavailable')
+    const managed = agentCommandOverride
+      ? null
+      : await runCancelableLocalGeneration(
+          operation,
+          cwd,
+          (_cancel, signal) => managedGenerationBinary(agentId, planned.plan, target, true, signal),
+          laneId,
+          extractionTimeoutMs
+        )
+    requireThat(managed === null || typeof managed === 'string', 'unavailable')
+    const initial = {
+      ...planned.plan,
+      args: planned.localArgs,
+      binary: managed ?? planned.plan.binary
+    }
+    const remaining = () => {
+      input.signal.throwIfAborted()
+      const timeoutMs = deadline - Date.now()
+      requireThat(timeoutMs > 0, 'failed')
+      return timeoutMs
+    }
+    const shouldExecute = () => !input.signal.aborted
+    if (initial.openCodeTask) {
+      // Extraction always owns a local temporary directory, independent of the workspace host.
+      requireThat(initial.stdinPayload !== null, 'unavailable')
+      const raw = await runOwnedOpenCodeTextTask({
+        ...initial.openCodeTask,
+        binary: initial.binary,
+        cwd,
+        env: mergeCommandEnvironment(env, initial.env, process.platform) ?? env,
+        prompt: initial.stdinPayload,
+        legacyVariantFlag: agentId === 'opencode',
+        operation,
+        signal: AbortSignal.any([input.signal, AbortSignal.timeout(remaining())]),
+        spawn: spawnSourceControlAgent,
+        stop: killSourceControlAgentProcess,
+        shouldExecute
+      })
+      input.signal.throwIfAborted()
+      const cleaned = cleanAgentAnswer(raw, operation)
+      requireThat(cleaned, 'failed')
+      return cleaned
+    }
+    const execute = (plan: typeof initial) =>
+      runLocalPlanForAgent({
+        target,
+        operation,
+        spawnAgent: spawnSourceControlAgent,
+        shouldExecute,
+        timeoutMs: remaining(),
+        agentId,
+        plan
+      })
+    let result = await execute(initial)
+    if (!result.success) {
+      const retry =
+        agentId === 'opencode'
+          ? openCodeVariantRetryPlan(initial, result.failureOutput?.stderr ?? '')
+          : agentId === 'cursor'
+            ? cursorUnsupportedTrustRetryPlan(initial, result.failureOutput)
+            : undefined
+      if (retry) {
+        result = await execute(retry)
+      }
+    }
     input.signal.throwIfAborted()
     requireThat(result.success, 'failed')
     return result.rawOutput
@@ -188,7 +267,7 @@ export async function executeGrokExtraction(
       sessionId: randomUUID(),
       operation: 'world-extraction',
       signal: input.signal,
-      timeoutMs: SOURCE_CONTROL_GENERATION_TIMEOUT_MS
+      timeoutMs: extractionTimeoutMs
     })
   } finally {
     await rm(cwd, { recursive: true, force: true })

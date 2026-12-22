@@ -40,12 +40,17 @@ export const lensRequest = lazyZodSchema(() =>
     kind: z.enum(['entity', 'theme', 'thesis', 'method', 'comparison', 'note']).optional(),
     tag: z.string().max(256).optional(),
     offset: z.int().nonnegative().max(1000000).optional(),
-    limit: z.int().min(1).max(50).optional(),
+    limit: z.int().min(1).max(2000).optional(),
     mode: z.enum(['exact', 'latest']).optional(),
+    historyRevision: z.int().positive().optional(),
+    historyBodies: z.boolean().optional(),
     includeHistory: z.boolean().optional(),
     includeUserNotes: z.boolean().optional(),
     includeRules: z.boolean().optional(),
-    bundle: z.string().max(8388608).optional()
+    bundle: z
+      .string()
+      .max(64 * 1024 * 1024)
+      .optional()
   })
 )
 export type LensRequest = z.infer<typeof lensRequest>
@@ -79,7 +84,10 @@ export const sectionInput = lazyZodSchema(() =>
             .string()
             .max(256)
             .regex(/^[^\r\n]+$/),
-          markdown: z.string().max(131072).optional()
+          markdown: z
+            .string()
+            .max(512 * 1024)
+            .optional()
         })
         .refine((s) => s.op === 'remove' || !!s.markdown?.trim(), {
           path: ['markdown'],
@@ -116,8 +124,8 @@ export const forecastInput = lazyZodSchema(() =>
 )
 export const comparisonInput = lazyZodSchema(() =>
   z.strictObject({
-    peers: z.array(entityRef).min(1).max(50).optional(),
-    dimensions: z.array(portableDimension).min(1).max(64).optional(),
+    peers: z.array(entityRef).min(1).max(128).optional(),
+    dimensions: z.array(portableDimension).min(1).max(128).optional(),
     discover: z.boolean().optional(),
     start: z.int().nonnegative().optional()
   })

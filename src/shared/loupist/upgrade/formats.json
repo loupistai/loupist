@@ -9,7 +9,7 @@
   "processing": 3,
   "execution": 2,
   "assetCache": 1,
-  "knowledge": 6,
-  "knowledgeInputs": [1, 2, 3, 4, 5],
+  "knowledge": 7,
+  "knowledgeInputs": [1, 2, 3, 4, 5, 6],
   "lens": 2
 }
