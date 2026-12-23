@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../../../shared/filesystem/sqlite-path'
 import { DatabaseSync } from 'node:sqlite'
 import { browserCookieImportFailure } from '../../../../shared/browser/cookies/browser-cookie-import-failure-copy'
 import type { BrowserCookieImportResult } from '../../../../shared/browser/workspaces/browser-workspace-types'
@@ -40,7 +41,7 @@ export async function prepareChromiumCookieImport(
   let ownershipTransferred = false
   try {
     // Chromium’s microsecond timestamps can exceed safe JavaScript integers.
-    sourceDb = new DatabaseSync(sourceSnapshot.databasePath, {
+    sourceDb = new DatabaseSync(sqlitePath(sourceSnapshot.databasePath), {
       readOnly: true,
       readBigInts: true,
       timeout: 250,

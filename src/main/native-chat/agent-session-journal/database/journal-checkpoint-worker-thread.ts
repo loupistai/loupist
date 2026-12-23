@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../../../shared/filesystem/sqlite-path'
 import { setTimeout, clearTimeout } from 'node:timers'
 import { spawnWorkerThread } from '../../../worker-threads/worker-thread-spawn'
 import type { WorkerRequestTransport } from '../../../worker-threads/worker-thread-transport'
@@ -21,7 +22,7 @@ export function spawnJournalCheckpointWorker(filename: string): WorkerRequestTra
     name: 'orca-journal-checkpoint',
     eval: true,
     workerData: {
-      filename,
+      filename: sqlitePath(filename),
       frames: JOURNAL_CHECKPOINT_FRAMES,
       retryMs: CHECKPOINT_RETRY_MS,
       pinnedRetryMs: CHECKPOINT_PINNED_RETRY_MS,

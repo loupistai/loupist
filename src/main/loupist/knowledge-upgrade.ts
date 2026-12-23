@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../shared/filesystem/sqlite-path'
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import { verify } from '../../shared/loupist/upgrade/compatibility'
@@ -29,7 +30,7 @@ export async function upgradeKnowledgeStage(
   try {
     verify(original.ino === lease.ino)
     try {
-      verify(invoke({ op: 'upgrade', path }).Ok === 1)
+      verify(invoke({ op: 'upgrade', path: sqlitePath(path) }).Ok === 1)
       const word = new Int32Array(new SharedArrayBuffer(4))
       adoptJournals(path, directory, profileId, (data) => {
         const bytes = Buffer.from(JSON.stringify({ session, command: { op: 'adopt', ...data } }))

@@ -1,10 +1,23 @@
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, symlink, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import Database from '../../sqlite/sync-database'
 import { readPrograms } from '../program-view'
 import { connect } from './database'
+
+it('refuses a linked profile before database creation without misreporting schema damage', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'profile-')))
+  try {
+    const directory = await mkdtemp(join(root, 'private-'))
+    const alias = join(root, 'alias')
+    await symlink(directory, alias, 'junction')
+    await expect(connect(alias, 'journal')).rejects.toMatchObject({ code: 'storage_unavailable' })
+    expect(await readdir(directory)).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it('rejects a profile write after a peer upgrades the open database', async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'upgrade-')))

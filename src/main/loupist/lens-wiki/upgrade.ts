@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../../shared/filesystem/sqlite-path'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -255,7 +256,7 @@ export function upgradeLens(
     staging?.scope
   )
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
-  const db = new DatabaseSync(path)
+  const db = new DatabaseSync(sqlitePath(path))
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; BEGIN IMMEDIATE')
     verify(db.prepare('PRAGMA application_id').get()?.application_id === 0)

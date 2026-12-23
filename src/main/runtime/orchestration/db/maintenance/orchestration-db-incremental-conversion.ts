@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../../../../shared/filesystem/sqlite-path'
 import { readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { nodeModeEnv } from '../../../../../shared/runtime/install-sibling-require'
@@ -167,7 +168,7 @@ async function runConversionChild(
       env: nodeModeEnv({
         ...process.env,
         ORCA_ORCHESTRATION_CONVERSION: JSON.stringify({
-          filename,
+          filename: sqlitePath(filename),
           budgetMs: CONVERSION_BUDGET_MS
         })
       }),

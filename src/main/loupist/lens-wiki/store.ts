@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../../shared/filesystem/sqlite-path'
 import { lstatSync } from 'node:fs'
 import { isMainThread } from 'node:worker_threads'
 import { join } from 'node:path'
@@ -120,7 +121,7 @@ function writer(path: string) {
     connections.delete(oldest)
   }
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
-  const db = new DatabaseSync(path)
+  const db = new DatabaseSync(sqlitePath(path))
   const { ino, dev } = lstatSync(path, { bigint: true })
   if (!isMainThread) {
     connections.set(path, { db, ino, dev })

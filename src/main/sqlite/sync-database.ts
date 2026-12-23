@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../shared/filesystem/sqlite-path'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { backup, BackupOptions, DatabaseSync, SQLInputValue } from 'node:sqlite'
@@ -99,7 +100,7 @@ class SyncDatabase {
     const DatabaseSync = loadDatabaseSync()
     const openDb = (openReadOnly: boolean | undefined): DatabaseSync =>
       new DatabaseSync(
-        path,
+        sqlitePath(path),
         options.foreignReadOnly
           ? {
               readOnly: openReadOnly,
@@ -275,7 +276,7 @@ class SyncDatabase {
     if (!hasBackup(sqlite)) {
       throw new Error('Asynchronous SQLite backup is unavailable in this Node.js runtime')
     }
-    await sqlite.backup(this.db, path, options ?? {})
+    await sqlite.backup(this.db, sqlitePath(path), options ?? {})
   }
 
   close(): void {

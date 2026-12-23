@@ -1,3 +1,4 @@
+import { profileWorkerData } from './profile-path'
 import { publishChart, clearChartNotices } from './chart-notices'
 export { publishChart }
 import { ProjectQueue } from './project-queue'
@@ -54,7 +55,7 @@ export function bindDesktopCharts(
           currentWorkerEntryLayout(__dirname),
           'loupist-worker-entry.js'
         ),
-        { name: 'loupist-storage', workerData: { directory } }
+        { name: 'loupist-storage', workerData: profileWorkerData(directory) }
       ),
     lifetime.signal
   )

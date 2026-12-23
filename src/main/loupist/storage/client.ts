@@ -1,3 +1,4 @@
+import { profileWorkerData } from '../profile-path'
 import { PrioritySemaphore } from '../../../shared/concurrency/priority-semaphore'
 import { StorageWorker } from './storage-worker-client'
 import { isLensLookup } from '../context/knowledge-access-policy'
@@ -28,7 +29,7 @@ export function profileStorage(directory: string, factory?: WorkerThreadFactory)
             currentWorkerEntryLayout(__dirname),
             'loupist-worker-entry.js'
           ),
-          { name: 'loupist-storage', workerData: { directory } }
+          { name: 'loupist-storage', workerData: profileWorkerData(directory) }
         ))
   )
   stores.set(directory, client)

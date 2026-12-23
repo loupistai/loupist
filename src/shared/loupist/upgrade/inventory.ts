@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../filesystem/sqlite-path'
 import { closeSync, lstatSync, openSync, readSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
@@ -48,7 +49,7 @@ export function databaseVersion(path: string, kind: Store) {
     if (!sqlite) {
       throw new UpgradeError('upgrade_required')
     }
-    const db = new sqlite.DatabaseSync(path, { readOnly: true })
+    const db = new sqlite.DatabaseSync(sqlitePath(path), { readOnly: true })
     try {
       db.exec('PRAGMA busy_timeout=500; PRAGMA trusted_schema=OFF; BEGIN')
       version = Number(db.prepare('PRAGMA user_version').get()?.user_version)

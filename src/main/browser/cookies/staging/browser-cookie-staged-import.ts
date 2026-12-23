@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../../../shared/filesystem/sqlite-path'
 import { DatabaseSync } from 'node:sqlite'
 import type { ImportedDomainScope } from '../policy/cookie-import-scope'
 import { domainIsInImportedScope, importedDomainScope } from '../policy/cookie-import-scope'
@@ -94,7 +95,7 @@ function readImportedScope(
 }
 
 export function isScopedStagedCookieImport(stagedCookiesPath: string): boolean {
-  const database = new DatabaseSync(stagedCookiesPath, { readOnly: true })
+  const database = new DatabaseSync(sqlitePath(stagedCookiesPath), { readOnly: true })
   try {
     return readImportedScope(database, 'main') !== null
   } finally {
@@ -103,7 +104,7 @@ export function isScopedStagedCookieImport(stagedCookiesPath: string): boolean {
 }
 
 export function removeCookieImportScopeMarker(liveCookiesPath: string): void {
-  const database = new DatabaseSync(liveCookiesPath, { timeout: 1_000 })
+  const database = new DatabaseSync(sqlitePath(liveCookiesPath), { timeout: 1_000 })
   try {
     database.exec(`DROP TABLE IF EXISTS ${quotedIdentifier(IMPORT_SCOPE_TABLE)}`)
   } finally {
@@ -116,11 +117,11 @@ export function applyScopedStagedCookieImport(
   liveCookiesPath: string,
   stagedCookiesPath: string
 ): boolean {
-  const database = new DatabaseSync(liveCookiesPath, { timeout: 1_000 })
+  const database = new DatabaseSync(sqlitePath(liveCookiesPath), { timeout: 1_000 })
   let attached = false
   let transactionOpen = false
   try {
-    database.prepare('ATTACH DATABASE ? AS staged_import').run(stagedCookiesPath)
+    database.prepare('ATTACH DATABASE ? AS staged_import').run(sqlitePath(stagedCookiesPath))
     attached = true
     const scope = readImportedScope(database, 'staged_import')
     if (!scope) {

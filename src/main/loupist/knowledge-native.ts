@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../shared/filesystem/sqlite-path'
 import { pinKnowledgeFile } from './knowledge-files'
 import { randomUUID } from 'node:crypto'
 import { binaryEnvelope, loadKnowledgeAddon } from './knowledge-addon'
@@ -138,7 +139,7 @@ export async function openKnowledgeNative(options: Options) {
   }
 
   try {
-    if (send({ op: 'open', path: storePath }) !== 1) {
+    if (send({ op: 'open', path: sqlitePath(storePath) }) !== 1) {
       return unavailable()
     }
   } catch (error) {

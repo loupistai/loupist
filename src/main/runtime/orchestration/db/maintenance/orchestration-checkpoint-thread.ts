@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../../../../shared/filesystem/sqlite-path'
 import { stat } from 'node:fs/promises'
 import { spawnWorkerThread } from '../../../../worker-threads/worker-thread-spawn'
 import type { OrchestrationDb } from '../orchestration-db'
@@ -115,7 +116,7 @@ export function checkpointOffMainThread(
         name: 'orca-orchestration-checkpoint',
         eval: true,
         workerData: {
-          filename,
+          filename: sqlitePath(filename),
           busyMs: CHECKPOINT_BUSY_INTERVAL_MS,
           idleMs: CHECKPOINT_IDLE_INTERVAL_MS,
           batchFrames: CHECKPOINT_BATCH_FRAMES,

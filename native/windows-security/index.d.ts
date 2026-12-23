@@ -1,6 +1,12 @@
 /** True only if GetCurrentPackageFullName returned APPMODEL_ERROR_NO_PACKAGE in this process. */
 export declare function hasNoPackageIdentity(): boolean
 
+export declare function currentPackageAppData(): {
+  family: string
+  roaming: string
+  local: string
+} | null
+
 export type GrantAccessOptions = {
   /** Children inherit the grant (OI|CI). Only meaningful on a directory. */
   inheritable: boolean

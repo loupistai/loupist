@@ -1,8 +1,9 @@
+import { profilePathMatches } from './profile-path'
 import { createHash, randomUUID } from 'node:crypto'
 import { pinKnowledgeFile } from './knowledge-files'
 import { createWindowsCredentialStage } from '../../shared/secure-storage/windows-credential-file-io'
 import { constants, lstatSync } from 'node:fs'
-import { link, lstat, open, realpath, unlink } from 'node:fs/promises'
+import { link, lstat, open, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isMainThread } from 'node:worker_threads'
 import { KnowledgeFailure, type Identity } from './knowledge-boundary'
@@ -177,7 +178,7 @@ export async function provisionKnowledgeScope(
     base.isDirectory() &&
       (process.platform === 'win32' ||
         (uid !== undefined && base.uid === uid && (base.mode & 0o7777) === 0o700)) &&
-      (await realpath(folder)) === folder,
+      (await profilePathMatches(folder, 'knowledge-provision')),
     'unavailable'
   )
   const path = join(folder, 'knowledge-v1.sqlite')

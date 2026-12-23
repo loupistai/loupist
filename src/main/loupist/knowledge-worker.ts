@@ -1,4 +1,5 @@
-import { lstat, realpath } from 'node:fs/promises'
+import { profilePathMatches } from './profile-path'
+import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ensureProfileFolder } from './profile-folders'
 import { isMainThread } from 'node:worker_threads'
@@ -19,7 +20,10 @@ async function knowledgePath(directory: string) {
     throw error
   })
   requireThat(
-    file.isFile() && file.nlink === 1 && file.size > 0 && (await realpath(path)) === path,
+    file.isFile() &&
+      file.nlink === 1 &&
+      file.size > 0 &&
+      (await profilePathMatches(path, 'knowledge-worker')),
     'unavailable'
   )
   return path

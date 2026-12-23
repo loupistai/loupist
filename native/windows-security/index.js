@@ -17,6 +17,7 @@ module.exports = {
       return false
     }
   },
+  currentPackageAppData: () => getAddon().currentPackageAppData(),
   currentUserSid: () => getAddon().currentUserSid(),
   pinPath: (path, directory, readOnly) => getAddon().pinPath(path, directory, readOnly),
   getDaclAces: (path) => getAddon().getDaclAces(path),

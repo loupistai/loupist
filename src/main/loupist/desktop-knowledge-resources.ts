@@ -1,3 +1,4 @@
+import { profilePathMatches } from './profile-path'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app } from 'electron'
@@ -20,7 +21,7 @@ export async function desktopKnowledgeResources(state: typeof mainProcessState) 
       active.index.activeProfileId === profileId &&
       active.profileDirectory === directory &&
       directory === join(getCanonicalUserDataPath(), 'profiles', profileId) &&
-      (await realpath(directory)) === directory,
+      (await profilePathMatches(directory, 'desktop-knowledge')),
     'denied'
   )
   return { profileId, directory, ...(await desktopKnowledgeAddon()) }

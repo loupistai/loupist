@@ -9,9 +9,11 @@ import { isBunCompiledExecutable } from '../runtime/bun-compiled-executable'
 
 export type WindowsSecurityAddon = Omit<
   typeof WindowsSecurityModule,
-  'pinPath' | 'hasNoPackageIdentity'
+  'pinPath' | 'hasNoPackageIdentity' | 'currentPackageAppData'
 > &
-  Partial<Pick<typeof WindowsSecurityModule, 'pinPath' | 'hasNoPackageIdentity'>>
+  Partial<
+    Pick<typeof WindowsSecurityModule, 'pinPath' | 'hasNoPackageIdentity' | 'currentPackageAppData'>
+  >
 /** Raw staged `.node` binaries omit `index.js`'s `hasNativeExport` wrapper, and stale builds may lack newer exports. */
 export type RawWindowsSecurityBinding = Omit<
   WindowsSecurityAddon,
@@ -190,6 +192,7 @@ function prepare(raw: RawWindowsSecurityBinding): WindowsSecurity {
   return {
     userSid: raw.currentUserSid(),
     addon: {
+      currentPackageAppData: () => raw.currentPackageAppData?.() ?? null,
       hasNoPackageIdentity: () => raw.hasNoPackageIdentity?.() === true,
       pinPath: (path, directory, readOnly) => {
         if (!raw.pinPath || raw.hasNativeExport?.('pinPath') === false) {

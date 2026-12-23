@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -34,6 +34,22 @@ afterEach(() => {
 })
 
 describe('SQLite runtime contract', () => {
+  it('shares committed WAL rows through a database path longer than MAX_PATH', () => {
+    const directory = join(fixture(), 'a'.repeat(120), 'b'.repeat(120))
+    mkdirSync(directory, { recursive: true })
+    const path = join(directory, 'profile.sqlite')
+    expect(path.length).toBeGreaterThan(260)
+    const writer = open(path)
+    writer.exec(
+      'PRAGMA journal_mode=WAL; CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (7)'
+    )
+    const reader = new SyncDatabase(path, { readonly: true, fileMustExist: true })
+    databases.push(reader)
+    expect(reader.prepare('SELECT id FROM items').get()).toEqual({ id: 7 })
+    expect(existsSync(`${path}-wal`)).toBe(true)
+    expect(existsSync(`${path}-shm`)).toBe(true)
+  })
+
   it('restarts an interrupted cached iterator without skipping its failed row', () => {
     const db = open(':memory:')
     db.exec('CREATE TABLE rows(value INTEGER); INSERT INTO rows VALUES(1),(2),(3)')

@@ -1,3 +1,4 @@
+import { profilePathMatches } from '../profile-path'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import formats from '../../../shared/loupist/upgrade/formats.json'
 import {
@@ -7,7 +8,7 @@ import {
   verifyInvestmentFormat
 } from './investment-schema'
 import { runBooks } from '../portfolio/ledger'
-import { open, realpath } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { secure, present } from './profile-files'
@@ -44,9 +45,10 @@ export async function openProfileDatabase(
   purpose: { ChartStore: typeof ChartStore } | 'journal',
   pin: boolean
 ) {
-  checkFormat(
-    isSqliteAvailable() && isAbsolute(directory) && (await realpath(directory)) === directory
-  )
+  checkFormat(isSqliteAvailable())
+  if (!isAbsolute(directory) || !(await profilePathMatches(directory, 'profile-database'))) {
+    throw new LoupistDomainError('Storage unavailable', 'storage_unavailable')
+  }
   await secure(directory, 'directory')
   const path = join(directory, 'loupist.sqlite')
   await openAfterCreation(path, () => checkDatabasePath(path), { wal: true })

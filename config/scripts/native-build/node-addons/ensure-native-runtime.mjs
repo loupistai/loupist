@@ -347,6 +347,7 @@ function loadNativeModule(moduleName) {
     if (
       !security.currentUserSid() ||
       !security.hasNativeExport('hasNoPackageIdentity') ||
+      !security.hasNativeExport('currentPackageAppData') ||
       !security.hasNativeExport('tcpClientOwnerAsync') ||
       !security.hasNativeExport('compareAndWriteGenericCredential') ||
       !security.hasNativeExport('dpapiUnprotectData')

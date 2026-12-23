@@ -1,3 +1,4 @@
+import { sqlitePath } from '../../../../../shared/filesystem/sqlite-path'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -81,7 +82,7 @@ function openReadOnlySqlite(databasePath: string): DatabaseSync {
   if (!hasDatabaseSync(sqlite)) {
     throw new Error('node:sqlite is unavailable in this Node.js runtime')
   }
-  return new sqlite.DatabaseSync(databasePath, { readOnly: true, readBigInts: true })
+  return new sqlite.DatabaseSync(sqlitePath(databasePath), { readOnly: true, readBigInts: true })
 }
 
 function readChromiumHosts(sourcePath: string): SourceHost[] {

@@ -7,6 +7,7 @@
 #include <appmodel.h>
 #include <dpapi.h>
 #include <sddl.h>
+#include <shlobj.h>
 #include <wincred.h>
 
 #include "connection-owner.h"
@@ -24,6 +25,30 @@ Napi::Value HasNoPackageIdentity(const Napi::CallbackInfo& info) {
   UINT32 length = 0;
   const LONG status = GetCurrentPackageFullName(&length, nullptr);
   return Napi::Boolean::New(info.Env(), status == APPMODEL_ERROR_NO_PACKAGE);
+}
+
+Napi::Value CurrentPackageAppData(const Napi::CallbackInfo& info) {
+  auto env = info.Env();
+  WCHAR family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1]{};
+  UINT32 length = ARRAYSIZE(family);
+  if (GetCurrentPackageFamilyName(&length, family) != ERROR_SUCCESS) return env.Null();
+
+  auto roots = Napi::Object::New(env);
+  roots.Set("family", Napi::String::New(env, reinterpret_cast<const char16_t*>(family)));
+  auto folder = [&](const char* key, REFKNOWNFOLDERID id) {
+    PWSTR path = nullptr;
+    // Use the KF_FLAG_NO_PACKAGE_REDIRECTION alias available to older SDK targets.
+    HRESULT hr = SHGetKnownFolderPath(id, KF_FLAG_NO_APPCONTAINER_REDIRECTION, nullptr, &path);
+    if (SUCCEEDED(hr)) {
+      roots.Set(key, Napi::String::New(env, reinterpret_cast<const char16_t*>(path)));
+    }
+    CoTaskMemFree(path);
+    return SUCCEEDED(hr);
+  };
+  if (!folder("roaming", FOLDERID_RoamingAppData) || !folder("local", FOLDERID_LocalAppData)) {
+    return env.Null();
+  }
+  return roots;
 }
 
 struct Win32Result {
@@ -725,6 +750,7 @@ Napi::Value DpapiProtectData(const Napi::CallbackInfo& info) {
 }  // namespace
 
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
+  exports.Set("currentPackageAppData", Napi::Function::New(env, CurrentPackageAppData));
   exports.Set("hasNoPackageIdentity", Napi::Function::New(env, HasNoPackageIdentity));
   exports.Set("currentUserSid", Napi::Function::New(env, CurrentUserSid));
   exports.Set("pinPath", Napi::Function::New(env, PinPath));
