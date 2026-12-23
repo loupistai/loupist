@@ -211,11 +211,20 @@ it('refuses a terminal agent before anything is woken or written', async () => {
   )
 })
 
-it('two same-text sends behind a live turn each end with their own turn', async () => {
-  const { send, agentWait, rig: current } = await start()
+it('same-text sends keep their own turn and caller through host queue admission', async () => {
+  const { dispatch, send, agentWait, rig: current } = await start()
   const person = await liveTurn(current, 'person-turn')
   const first = receiptOf(await send(REQUEST_A, 'same text'))
-  const second = receiptOf(await send(REQUEST_B, 'same text'))
+  const other = {
+    orchestrationRequestId: REQUEST_B,
+    orchestrationCompatibilityEvidence: { structuredSession: true }
+  }
+  const second = receiptOf(await dispatch('agent.send', { id: ADDRESS, text: 'same text' }, other))
+  const author = async (id: string) => {
+    const { items } = await readTestHostJournal(current.host, CHAT)
+    const body = items.find((item) => item.itemId === agentJournalSubmissionKey(id))?.body
+    return body?.kind === 'message' ? body.typedBy : null
+  }
   expect([first.delivery, second.delivery]).toEqual(['admitted_queued', 'admitted_queued'])
   expect(first.chat.fingerprint).toBe(second.chat.fingerprint)
 
@@ -223,6 +232,7 @@ it('two same-text sends behind a live turn each end with their own turn', async 
   // The turn running when they were sent ends: neither message's turn has.
   await writeTurn(current, person, 'person-turn', 'completed', 'success')
   const firstHandoff = await handoffOf(current, first.chat.operationId)
+  expect(await author(firstHandoff)).toEqual({ by: 'agent', localOwner: true })
   expect((await agentWait(REQUEST_A)).status).toBe('timed_out')
   expect((await agentWait(REQUEST_B)).status).toBe('timed_out')
 
@@ -236,6 +246,7 @@ it('two same-text sends behind a live turn each end with their own turn', async 
   expect((await agentWait(REQUEST_B)).status).toBe('timed_out')
 
   const secondHandoff = await handoffOf(current, second.chat.operationId)
+  expect(await author(secondHandoff)).toEqual({ by: 'agent' })
   await current.settleAccepted(secondHandoff, 'second-turn')
   await writeTurn(current, secondHandoff, 'second-turn', 'completed', 'failure')
   expect(await agentWait(REQUEST_B)).toMatchObject({

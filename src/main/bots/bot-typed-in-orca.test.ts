@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { journalSubmission, ORCA_SEND, PERSON_SEND } from './bot-journal-submission.test-fixture'
-import { personSendsOf } from './bot-typed-in-orca'
+import { personSendsOf, queueBatchTypist } from './bot-typed-in-orca'
 
 // Hardcoded: `orca:q` is the journal item a send with client id `q` echoes as.
 describe('a send read for the item it became', () => {
@@ -56,5 +56,22 @@ describe('a send read for the item it became', () => {
       journalSubmission({ clientMessageId: 'b', providerItemId: '', ...ORCA_SEND })
     ])
     expect(sends('')).toBe(true)
+  })
+})
+
+it('keeps host attribution only for a wholly local queue batch', () => {
+  const msg = { kind: 'message' as const, role: 'user' as const, blocks: [] }
+  const host = { body: { ...msg, typedBy: { by: 'host' as const } } }
+  const cli = { body: { ...msg, typedBy: { by: 'agent', localOwner: true } as const } }
+  const paired = {
+    body: { ...msg, typedBy: { by: 'device', deviceId: 'phone', own: true } as const }
+  }
+  expect(queueBatchTypist([host, host])).toEqual({ by: 'host' })
+  expect(queueBatchTypist([cli, host])).toEqual({ by: 'agent', localOwner: true })
+  expect(queueBatchTypist([host, paired])).toBeUndefined()
+  expect(queueBatchTypist([host, { body: msg }])).toBeUndefined()
+  expect(queueBatchTypist([paired, cli])).toEqual({ by: 'agent' })
+  expect(queueBatchTypist([cli, { body: { ...msg, typedBy: { by: 'agent' } } }])).toEqual({
+    by: 'agent'
   })
 })

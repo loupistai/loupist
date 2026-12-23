@@ -17,6 +17,7 @@ import { requestTextOf } from './bot-request-text'
 import { carriedAskersOf, stampedPerson } from './bot-stamped-askers'
 import {
   botMessageTypist,
+  localOwnerMessage,
   typedInOrcaByOwner,
   typedInOrcaByPerson,
   typedOnAnotherDevice,
@@ -196,6 +197,8 @@ export function readTurnWindow(
         : undefined
     // Only the newest turn: one a worker's report reads back to is not the turn now running.
     const typedByOwner = index === 0 && window.every((item) => typedInOrcaByOwner(item, sends))
+    const localOwnerSend =
+      !typedByOwner && index === 0 && window.every((item) => localOwnerMessage(item, sends))
     const typedByPerson =
       typedByOwner || (index === 0 && window.every((item) => typedInOrcaByPerson(item, sends)))
     // An unstamped message is the owner's own; a paired device Orca can't place as the owner asked
@@ -225,6 +228,7 @@ export function readTurnWindow(
       requestIds: [],
       wokenAt: opener.reading.wokenAt ?? null,
       ...(index === 0 ? originOf(openers.map((entry) => entry.reading.wokenAt ?? undefined)) : {}),
+      ...(localOwnerSend ? { localOwnerSend: true as const } : {}),
       ...(typedByOwner ? { typedByOwner: true as const } : {}),
       ...(typedByPerson ? { typedByPerson: true as const } : {}),
       ...(typedByAnother ? { typedByAnother: true as const } : {}),

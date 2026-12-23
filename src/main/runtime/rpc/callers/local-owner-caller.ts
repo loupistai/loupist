@@ -22,6 +22,27 @@ function check(value: unknown, message: string): asserts value {
   }
 }
 
+export function isStandaloneOwnerSend(ctx: RpcContext): boolean {
+  return (
+    !!ctx.authenticatedCallerFingerprint &&
+    !ctx.orchestrationCaller &&
+    !ctx.structuredAgentCliSourceEvidence &&
+    !getActiveRpcAgentSessionId() &&
+    !ctx.orchestrationCompatibilityEvidence &&
+    validLocalOwner(ctx)
+  )
+}
+
+function validLocalOwner(ctx: RpcContext) {
+  return (
+    !ctx.plugin &&
+    !ctx.signal?.aborted &&
+    ctx.caller?.kind === 'local-cli' &&
+    (!ctx.callerScope || ctx.callerScope.kind === 'owner') &&
+    ctx.pairedDeviceId === undefined
+  )
+}
+
 export function localOwnerIdentity(ctx: RpcContext, denial = 'denied') {
   const caller = ctx.orchestrationCaller
   const claims =
@@ -30,11 +51,7 @@ export function localOwnerIdentity(ctx: RpcContext, denial = 'denied') {
     ctx.orchestrationCompatibilityEvidence?.structuredSession ||
     ctx.orchestrationCompatibilityEvidence?.sessionCallerToken
   check(
-    !ctx.plugin &&
-      !ctx.signal?.aborted &&
-      ctx.caller?.kind === 'local-cli' &&
-      (!ctx.callerScope || ctx.callerScope.kind === 'owner') &&
-      ctx.pairedDeviceId === undefined &&
+    validLocalOwner(ctx) &&
       caller?.kind !== 'peer' &&
       (!claims || caller?.sessionId) &&
       (!caller || caller.verifiedLaunch),
@@ -115,7 +132,11 @@ export async function resolveLocalOwnerCaller(
   const work = await host?.currentWork(session)
   check(
     !conversation &&
-      (question || runId || group || turn.typedByOwner) &&
+      (question ||
+        runId ||
+        group ||
+        turn.typedByOwner ||
+        (options.linked && turn.localOwnerSend && directOwner(turn))) &&
       (!turn.automationRun || (turn.singleMessage && runId)),
     denied
   )
@@ -136,6 +157,7 @@ export async function resolveLocalOwnerCaller(
   check(current(), denied)
   return {
     kind: 'bot' as const,
+    workspaceId,
     session,
     bot,
     turn,

@@ -19,7 +19,7 @@ function directoryKey(scope: Context) {
   return JSON.stringify([workspaceKey(scope), scope.chartDirectory])
 }
 
-function listCharts(api: DesktopAssets, workspace: string, expectedScope?: string) {
+function listCharts(api: Pick<DesktopAssets, 'chart'>, workspace: string, expectedScope?: string) {
   return api.chart({
     selector: `id:${workspace}`,
     objectId: 'list',
@@ -29,7 +29,11 @@ function listCharts(api: DesktopAssets, workspace: string, expectedScope?: strin
 }
 
 // A CLI reveal needs main's workspace identity even when no chart list is mounted.
-export async function matchesChartScope(api: DesktopAssets, scope: Context, expectedScope: string) {
+export async function matchesChartScope(
+  api: Pick<DesktopAssets, 'chart'>,
+  scope: Context,
+  expectedScope: string
+) {
   const entry = subscriptions.get(directoryKey(scope))
   const known = entry?.read().directory
   if (known) {

@@ -23,6 +23,7 @@ export type MarketReader = {
   direct?: boolean
   workspaceId?: string
   projectId?: string
+  botChat?: { workspace: string; session: string; botId: string }
   source?: Bot['investmentSource']
   current: () => boolean
   afterSelection?: (saved: Bot) => boolean
@@ -222,6 +223,7 @@ export async function marketReader(
     coordinator,
     direct,
     projectId: bot.projectId,
+    botChat: saved && direct ? { workspace: owner.workspaceId, session, botId: bot.id } : undefined,
     source: saved ? source : undefined,
     current: () => authorized(),
     afterSelection: 'action' in request && request.action === 'source-set' ? authorized : undefined

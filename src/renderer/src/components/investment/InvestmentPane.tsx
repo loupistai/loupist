@@ -2,7 +2,13 @@ import { InvestmentVisibility } from './investment-visibility'
 import { memo, useLayoutEffect, useRef } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 
-import { useInvestment, useInvestmentContext, type Context } from './investment-context'
+import { linkedChartView } from './linked-chart'
+import {
+  useInvestment,
+  useInvestmentContext,
+  useReferencedProject,
+  type Context
+} from './investment-context'
 import { workspaceKey, type InvestmentView } from './investment-state'
 import { viewLabels } from './investment-labels'
 import {
@@ -41,7 +47,14 @@ function InvestmentPane({
     parsed.ownerKind === scope.kind &&
     parsed.owner === scope.owner &&
     (parsed.instance ?? undefined) === (scope.instance ?? undefined)
-  if (!scope || !matchesScope || !parsed) {
+  const linked = parsed?.ref.kind === 'chart' && parsed.ref.viewId?.startsWith('source:')
+  const source =
+    linked && scope && linkedChartView(scope) === parsed?.ref.viewId
+      ? scope.agent?.investmentSource
+      : null
+  const project = useReferencedProject(source?.workspace ?? '')
+  const dataScope = linked ? project : scope
+  if (!dataScope || !matchesScope || !parsed) {
     return (
       <p className="p-5 text-sm text-muted-foreground">
         {t('investment.unavailable', 'This view is unavailable in the current workspace.')}
@@ -52,11 +65,11 @@ function InvestmentPane({
     <InvestmentVisibility.Provider value={visible}>
       <Surface
         key={JSON.stringify([
-          workspaceKey(scope),
+          workspaceKey(dataScope),
           isPortfolioDestination(parsed.ref) ? tabId : entityId
         ])}
         tabId={tabId}
-        scope={scope}
+        scope={dataScope}
         objectRef={parsed.ref}
         isFocused={isFocused}
       />

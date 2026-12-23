@@ -2,6 +2,7 @@
 // send: never Orca's own message (a continue after a restart or a usage limit), an agent's, an
 // automation's or a connector delivery's.
 import type {
+  AgentJournalMessageItem,
   AgentJournalRenderItem,
   AgentJournalSubmission
 } from '../../shared/agent-session/journal/agent-session-journal-types'
@@ -13,15 +14,24 @@ import { botHomeOpenable, botShareAskerOf } from '../../shared/bots/bot-home-of'
 
 /** Whether a person sent a journal item, by Orca's record of the send. Made for one read of a chat's
  *  journal and dropped with it, so it never answers from submissions another read holds. */
-export type PersonSends = (itemId: string) => boolean
+export type PersonSends = (itemId: string, localStamp?: boolean) => boolean
 
 /** Orca's sends by the journal item each became, indexed on the first lookup: one pass over the
  *  submissions however many messages a turn took. */
 export function personSendsOf(submissions: readonly AgentJournalSubmission[]): PersonSends {
   let byItem: Map<string, AgentJournalSubmission> | undefined
-  return (itemId) => {
+  return (itemId, localStamp) => {
     byItem ??= sendsByItem(submissions)
     const sent = byItem.get(itemId)
+    if (sent?.queuedMessageId !== undefined) {
+      // The host delivers a card automatically, or a client steers it. Only the saved stamp proves its author.
+      return (
+        !!localStamp &&
+        !sent.usageLimitContinuation &&
+        (sent.origin === 'host' || sent.origin === 'client') &&
+        (!sent.source || sent.source.kind === 'user')
+      )
+    }
     return sent !== undefined && isPersonSend(sent)
   }
 }
@@ -48,11 +58,52 @@ function sendsByItem(
 
 function isPersonSend(sent: AgentJournalSubmission): boolean {
   // As the journal reads a personal send; Orca's continues name no sender and come from the host.
-  // A queued card handed over says nothing of who queued it here, so it fails safe.
+  return sent.source?.kind === 'user' || (sent.source === undefined && sent.origin === 'client')
+}
+
+function plainUserMessage(body: AgentJournalMessageItem): boolean {
   return (
-    sent.queuedMessageId === undefined &&
-    (sent.source?.kind === 'user' || (sent.source === undefined && sent.origin === 'client'))
+    body.role === 'user' &&
+    !body.from &&
+    body.origin === undefined &&
+    !body.asker &&
+    !body.memorySource &&
+    !body.automationRun &&
+    !body.connectorDelivery &&
+    !body.connectorConversation &&
+    !body.carriedAskers?.length &&
+    !body.carriedCards?.length
   )
+}
+
+function localOwnerBody(body: AgentJournalMessageItem): boolean {
+  const stamp = body.typedBy
+  return (
+    plainUserMessage(body) &&
+    (stamp?.by === 'host' ||
+      (stamp?.by === 'agent' &&
+        stamp.localOwner === true &&
+        stamp.deviceId === undefined &&
+        stamp.own === undefined))
+  )
+}
+
+export function queueBatchTypist(
+  cards: readonly { body: AgentJournalMessageItem }[]
+): AgentJournalTypedBy | undefined {
+  const other = cards.find(typedOnAnotherDevice)?.body.typedBy
+  if (other?.by === 'device') {
+    return { by: 'device', deviceId: other.deviceId, own: other.own }
+  }
+  const agent = other ?? cards.find(({ body }) => body.typedBy?.by === 'agent')?.body.typedBy
+  if (cards.every(({ body }) => localOwnerBody(body))) {
+    return agent ?? cards[0]?.body.typedBy
+  }
+  return agent?.by === 'agent' && agent.localOwner ? { by: 'agent' } : agent
+}
+
+export function localOwnerMessage(item: AgentJournalRenderItem, sends: PersonSends): boolean {
+  return item.body.kind === 'message' && localOwnerBody(item.body) && sends(item.itemId, true)
 }
 
 /** A person typed it in Orca: an automation's run or event, agent mail and deliveries are marked. */
@@ -60,14 +111,10 @@ export function typedInOrcaByPerson(item: AgentJournalRenderItem, sends: PersonS
   const body = item.body
   return (
     body.kind === 'message' &&
-    !body.from &&
-    body.origin === undefined &&
-    !body.asker &&
-    !body.memorySource &&
-    !body.automationRun &&
+    plainUserMessage(body) &&
     // Sent by an agent through Orca (its CLI stamps it): never a person, whatever its source says.
     body.typedBy?.by !== 'agent' &&
-    sends(item.itemId)
+    sends(item.itemId, body.typedBy?.by === 'host')
   )
 }
 

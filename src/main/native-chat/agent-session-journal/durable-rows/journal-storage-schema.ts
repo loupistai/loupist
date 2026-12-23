@@ -218,6 +218,7 @@ export const storedMessageBody = lazyZodSchema(() =>
         }),
         z.object({
           by: z.literal('agent'),
+          localOwner: z.literal(true).optional(),
           deviceId: z.string().optional(),
           own: z.boolean().optional()
         })

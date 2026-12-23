@@ -120,7 +120,7 @@ export function roomOwnerTurn(
 
 export function directOwner(turn: BotActingTurn) {
   return (
-    !!turn.typedByPerson &&
+    !!(turn.typedByPerson || turn.localOwnerSend) &&
     !turn.typedByAnother &&
     !turn.readBack &&
     !turn.automationRun &&

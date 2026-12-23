@@ -132,6 +132,14 @@ export class OrchestrationRequestEvidence {
     method: string,
     request: { remote: boolean; mutation: boolean; requestId: string | undefined }
   ): RuntimeOrchestrationEnvelope {
+    if (method === 'agent.send' && !request.remote) {
+      // Retain terminal and partial chat evidence so an agent never looks like a standalone send.
+      const evidence = {
+        ...this.orchestration.orchestrationCompatibilityEvidence,
+        ...this.workspaceSessionEvidence
+      }
+      return Object.keys(evidence).length ? { orchestrationCompatibilityEvidence: evidence } : {}
+    }
     if (WORKSPACE_SESSION_METHODS.has(method)) {
       if (request.remote) {
         return {}

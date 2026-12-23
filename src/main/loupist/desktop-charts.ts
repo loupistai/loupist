@@ -73,15 +73,30 @@ export function bindDesktopCharts(
       return
     }
     const parsed = workspaceObjectPlacement.safeParse(input)
-    if (parsed.success) {
-      pending.get(id)?.finish(parsed.data)
-    }
+    pending
+      .get(id)
+      ?.finish(parsed.success ? parsed.data : { status: 'rejected', reason: 'invalid-origin' })
   })
 
-  function reveal(notice: ChartNotice, sessionId?: string, revision?: string) {
+  function reveal(
+    notice: ChartNotice,
+    sessionId?: string,
+    revision?: string,
+    reader?: MarketReader
+  ) {
+    const chat = reader?.botChat
+    const linked =
+      chat && reader.source
+        ? {
+            botId: chat.botId,
+            selectedAt: reader.source.selectedAt,
+            fingerprint: reader.source.fingerprint
+          }
+        : undefined
+    const deadline = 1500
     return new Promise<ChartPlacement>((resolve) => {
       const requestId = randomUUID()
-      const expiresAt = Date.now() + 10_000
+      const expiresAt = Date.now() + deadline
       const finish = (result: ChartPlacement) => {
         clearTimeout(timeout)
         pending.delete(requestId)
@@ -89,10 +104,12 @@ export function bindDesktopCharts(
       }
       const timeout = setTimeout(
         () => finish({ status: 'unavailable', reason: 'no-response' }),
-        10_000
+        deadline
       )
       try {
-        const owner = ownerWindow(workspaceIdentityFor(notice.workspace, 'local'))
+        const owner = ownerWindow(
+          workspaceIdentityFor(chat?.workspace ?? notice.workspace, 'local')
+        )
         const sender = owner?.trust === 'full' ? owner.window.webContents : undefined
         if (!sender || sender.isDestroyed()) {
           finish({ status: 'unavailable', reason: 'no-renderer' })
@@ -102,7 +119,12 @@ export function bindDesktopCharts(
         pending.set(requestId, { frame, finish })
         frame.send('assets:chartChanged', {
           ...notice,
-          reveal: { reply: { requestId, expiresAt }, sessionId, revision }
+          reveal: {
+            reply: { requestId, expiresAt },
+            linked,
+            sessionId: chat?.session ?? sessionId,
+            revision
+          }
         })
       } catch {
         finish({ status: 'unavailable', reason: 'no-renderer' })
@@ -247,7 +269,7 @@ export function bindDesktopCharts(
       }
       publishChart(notice)
       if (command.action === 'open' && author === 'agent') {
-        result.placement = await reveal(notice, command.sessionId, command.revision)
+        result.placement = await reveal(notice, command.sessionId, command.revision, reader)
         requireThat(current(), 'Workspace unavailable')
       }
     }

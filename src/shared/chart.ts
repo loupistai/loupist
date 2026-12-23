@@ -152,6 +152,7 @@ export type ChartNotice = {
   tail?: ChartTail
   templateVersion?: number
   reveal?: {
+    linked?: { botId: string; selectedAt: number; fingerprint: string }
     reply?: { requestId: string; expiresAt: number }
     sessionId?: string
     revision?: string

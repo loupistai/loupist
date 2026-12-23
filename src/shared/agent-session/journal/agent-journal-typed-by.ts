@@ -16,7 +16,8 @@ export type AgentJournalTypedBy =
       computer?: string
       phone?: string
     }
-  | { by: 'agent'; deviceId?: string; own?: boolean }
+  /** A standalone owner-token CLI send can act for a private linked project, never as a host window. */
+  | { by: 'agent'; deviceId?: string; own?: boolean; localOwner?: true }
 
 /** A person's message typed on a paired computer, as its sender line draws it: `accountId` is whose,
  *  `own` the host's comparison of it with the host's account (see `AgentJournalTypedBy`). */

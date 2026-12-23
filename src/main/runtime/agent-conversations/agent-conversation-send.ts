@@ -16,6 +16,8 @@ import {
 } from '../../../shared/agent-session/view/structured-agent-session-composer'
 import { structuredAgentSessionCompactBody } from '../../native-chat/agent-session-wire/operations/structured-agent-session-command-turn'
 import type { RpcContext } from '../rpc/core'
+import { isStandaloneOwnerSend } from '../rpc/callers/local-owner-caller'
+import { typedByOf } from '../rpc/callers/rpc-caller-typed-by'
 import {
   requireInstalledStructuredHost,
   requireStructuredAgentAudience
@@ -62,6 +64,9 @@ export async function sendToAgentConversation(
   if (!resumed) {
     checkpoint(target)
   }
+  const typedBy = isStandaloneOwnerSend(ctx)
+    ? ({ by: 'agent', localOwner: true } as const)
+    : typedByOf(ctx)
   ctx.markMutationEffectPossible?.()
   const outcome = await sendAgentTurn({
     kind: 'structured-session',
@@ -70,7 +75,7 @@ export async function sendToAgentConversation(
     callerKey: agentSendCallerKey(mutation.callerFingerprint),
     admissionOnly: true,
     turn: {
-      body,
+      body: typedBy ? { ...body, typedBy } : body,
       operationId: target.chat.operationId,
       expectedRuntimeFence: target.chat.fence,
       expectedEpoch: target.chat.epoch,

@@ -1,5 +1,5 @@
 import type Database from '../../sqlite/sync-database'
-import { typedOnAnotherDevice } from '../../bots/bot-typed-in-orca'
+import { queueBatchTypist } from '../../bots/bot-typed-in-orca'
 import { isBotGroupMemberSession } from '../../../shared/bots/bot-group'
 import {
   personTypistOf,
@@ -121,13 +121,7 @@ function combinedQueueBody(cards: readonly QueuedMessageRow[]): AgentJournalMess
   if (!parsed.success) {
     refuseBatch('limits')
   }
-  const typedBy =
-    cards.find(typedOnAnotherDevice)?.body.typedBy ??
-    cards.find(({ body }) => body.typedBy?.by === 'agent')?.body.typedBy
-  const normalizedTypedBy =
-    typedBy?.by === 'device'
-      ? { by: 'device' as const, deviceId: typedBy.deviceId, own: typedBy.own }
-      : typedBy
+  const normalizedTypedBy = queueBatchTypist(cards)
   return { ...parsed.data, ...(normalizedTypedBy ? { typedBy: normalizedTypedBy } : {}) }
 }
 

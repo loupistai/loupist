@@ -171,6 +171,43 @@ function readChat(conversationActsFor: readonly BotRequestAsker[], first: unknow
   return readBotActingTurn(items, { ...lookups, conversationActsFor }, submissions)
 }
 
+it('keeps the sender of queued and steered inputs, never promoting a mixed turn', () => {
+  const queued = { origin: 'host', queuedMessageId: 'q' } as const
+  function read(opener: unknown, steer: unknown, sent: Sent = queued) {
+    const items = [
+      journalRow('u1', opener),
+      journalRow('t1', { kind: 'turn', turnId: 'p1', state: 'running', userItemId: 'u1' }),
+      journalRow('u2', steer, { turnScope: { kind: 'turn', turnItemId: 't1' } })
+    ]
+    return readBotActingTurn(items, { ...lookups, conversationActsFor: OWNER_ACTS_FOR }, [
+      journalSubmission({ clientMessageId: 'c1', providerItemId: 'u1', ...sent }),
+      journalSubmission({
+        clientMessageId: 'c2',
+        providerItemId: 'u2',
+        ...OWNER_SEND,
+        queuedMessageId: 'q2'
+      })
+    ])
+  }
+  expect(read(typed, typed)).toMatchObject({ typedByOwner: true, typedByPerson: true })
+  const cli = { ...message, typedBy: { by: 'agent', localOwner: true } }
+  expect(read(cli, typed).localOwnerSend).toBe(true)
+  expect(read(cli, typed).typedByOwner).toBeUndefined()
+  for (const other of [
+    fromDana,
+    workerMail,
+    sameAccountDevice,
+    message,
+    { ...message, typedBy: { by: 'agent' } },
+    { ...message, typedBy: { by: 'device', deviceId: 'd2', own: false } }
+  ]) {
+    for (const turn of [read(typed, other), read(other, typed), read(cli, other)]) {
+      expect(turn.typedByOwner || turn.localOwnerSend).toBeFalsy()
+    }
+  }
+  expect(read(typed, typed, { ...queued, source: { kind: 'agent' } }).typedByOwner).toBeUndefined()
+})
+
 /** Home Chat's turn holding a bot request (`record` as Orca keeps it): opened by the request, or
  *  by the owner's own message typed at the host when `ownerOpened`, with a paired device's message
  *  Orca can't place as the owner steered in when `steered`. */
