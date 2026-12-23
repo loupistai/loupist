@@ -36,7 +36,7 @@ export function ChartModeTag({
   return (
     <Badge
       data-chart-mode={mode}
-      className={compact ? 'text-2xs' : undefined}
+      compact={compact}
       variant={
         mode === 'live'
           ? detail
