@@ -64,7 +64,7 @@ export function InvestmentToolRow({
                 ? t('bots.toolApp.unconfirmed', 'Not confirmed')
                 : null
   const reconnect = {
-    label: t('investment.apps.reconnect', 'Reconnect'),
+    label: missing ? t('investment.apps.reconnect', 'Reconnect') : t('settings.bots.edit', 'Edit'),
     onClick: () => setSetup(true),
     disabled: busy
   }
@@ -107,7 +107,6 @@ export function InvestmentToolRow({
         wrapDescription
         status={null}
         defaultOpen={defaultOpen || signIn.started}
-        checking={!tool.keyMissing && problem?.kind === 'unconfirmed' && !problem.detail}
         fix={
           !canManage
             ? null

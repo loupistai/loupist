@@ -1,12 +1,10 @@
 import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { protection } from './transport'
 import { afterEach, expect, it } from 'vitest'
-import type { AgentJournalRenderItem } from '../../../shared/agent-session/journal/agent-session-journal-types'
 import { INVESTMENT_APPS, investmentApps } from '../../../shared/loupist/investment-apps'
-import { journalSubmission, PERSON_SEND } from '../../bots/bot-journal-submission.test-fixture'
 import { setMainHttpClient } from '../../network/http-client'
 import { connection, type Connection } from './index'
-import { OrderDenied, ownerTurn, submitOrder } from './orders'
+import { OrderDenied, submitOrder } from './orders'
 import { serveInvestment } from './server'
 import type { Context, Order } from './types'
 
@@ -94,37 +92,7 @@ it.each(['kis', 'kiwoom', 'toss', 'upbit', 'bithumb'])(
   }
 )
 
-it('rejects missing identity, automation runs, a shared device and a mixed turn', () => {
-  const sent = journalSubmission({ clientMessageId: 'c', providerItemId: 'u', ...PERSON_SEND })
-  const message = { kind: 'message', role: 'user', blocks: [], typedBy: { by: 'host' } } as const
-  const row = (itemId: string, sequence: number, body: unknown): AgentJournalRenderItem =>
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: journal projection with only fields used in attribution.
-    ({ itemId, body, sequence, observedAt: sequence, revision: 1 }) as AgentJournalRenderItem
-  const turn = row('t', 2, { kind: 'turn', turnId: 'p', state: 'running', userItemId: 'u' })
-  const items = [row('u', 1, message), turn]
-  expect(ownerTurn(items, [sent])).toBe('t')
-  expect(ownerTurn(items, [])).toBeNull()
-  const shared = {
-    ...message,
-    typedBy: { by: 'device', deviceId: 'share', accountId: 'other', own: false }
-  }
-  for (const body of [
-    shared,
-    { ...message, automationRun: { id: 'run' } },
-    { ...message, typedBy: { by: 'agent' } },
-    { ...message, typedBy: undefined }
-  ]) {
-    expect(ownerTurn([row('u', 1, body), turn], [sent])).toBeNull()
-  }
-  expect(
-    ownerTurn(
-      [...items, { ...row('s', 3, shared), turnScope: { kind: 'turn', turnItemId: 't' } }],
-      [sent]
-    )
-  ).toBeNull()
-})
-
-it('submits only on a current owner turn and protects in-flight orders during shutdown', async () => {
+it('submits only on a current owner grant and protects in-flight orders during shutdown', async () => {
   const submitted: string[] = []
   const ctx: Context = {
     id: 'upbit',

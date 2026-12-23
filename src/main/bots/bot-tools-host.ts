@@ -141,12 +141,22 @@ export async function botToolProblems(
   const reader = await readBotToolCredentialsReader(cli.folder, scoped)
   const lost = lostBotToolLoginProblems(scoped, await lostBotToolLogins(reader, scoped, signal))
   signal?.throwIfAborted()
-  const taken = { ...lost, ...codexTakenToolProblems(scoped, ownerStdioNames) }
+  // The connectors pane can read the verified adapter's last result without starting an agent CLI.
+  const managed = remote ? scoped.filter((server) => managedTool(server)) : []
+  const taken = {
+    ...withRelayProblems(cli, managed, {}),
+    ...lost,
+    ...codexTakenToolProblems(scoped, ownerStdioNames)
+  }
   const skipCred = (id: string | undefined) =>
     Boolean(id && (reader.oauth(id) || reader.unreadable(id)))
   const profiles = await readManagedProfiles(scoped, reader)
   const servers = scoped.filter((server) => {
-    if (Object.hasOwn(taken, server.name) || ('url' in server && skipCred(server.credential))) {
+    if (
+      managed.includes(server) ||
+      Object.hasOwn(taken, server.name) ||
+      ('url' in server && skipCred(server.credential))
+    ) {
       return false
     }
     const linked = managedOwnTool(server, reader, profiles)

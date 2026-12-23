@@ -312,7 +312,11 @@ export class BotToolRelay {
     }
     if (provider && upstream.managedProblem) {
       this.problems.set(key, investmentProblems[upstream.managedProblem])
-      console.warn('[bot-tool-relay] Managed connector', upstream.managedProblem)
+      console.warn('[bot-tool-relay] Managed connector', {
+        problem: upstream.managedProblem,
+        reason: upstream.managedDenial,
+        scope
+      })
     } else if (upstream.status === 401 || upstream.status === 403) {
       this.problems.set(key, upstreamClient.refusalProblem(upstream, answer))
       console.warn(`[bot-tool-relay] ${owner} ${credentialId} ${req.method} ${upstream.status}`)

@@ -61,7 +61,14 @@ export function useInvestmentGrid({
             line={badge ?? appLine(app, t)}
             action={
               tool ? (
-                <ManageButton name={app.name} onClick={() => onManage(app.id)} />
+                <>
+                  {profiles && app.fields.length > 0 ? (
+                    <BotAppRowButton onClick={() => onSetup(app.id)}>
+                      {t('settings.bots.edit', 'Edit')}
+                    </BotAppRowButton>
+                  ) : null}
+                  <ManageButton name={app.name} onClick={() => onManage(app.id)} />
+                </>
               ) : !visible.includes(app) ? (
                 <BotAppRowButton onClick={() => setPrefs({ korea: true })}>
                   {t('investment.apps.enableKorea', 'Enable Korea')}

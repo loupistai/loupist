@@ -223,13 +223,15 @@ export function dataTools(ctx: Context): AdapterTool[] {
       return [
         tool(
           'daily_stocks',
-          'KRX daily stock data for KOSPI or KOSDAQ on YYYYMMDD. Optional six-digit symbol.',
+          'KRX daily stock data for KOSPI or KOSDAQ on YYYYMMDD. Optional six-character symbol.',
           z.strictObject({
             market: z.enum(['KOSPI', 'KOSDAQ']),
             date: day,
             symbol: z
               .string()
-              .regex(/^\d{6}$/)
+              .trim()
+              .toUpperCase()
+              .regex(/^[0-9A-Z]{6}$/)
               .optional(),
             limit,
             offset: z.number().int().nonnegative().default(0)
@@ -243,7 +245,7 @@ export function dataTools(ctx: Context): AdapterTool[] {
               )
             )
             if (!Array.isArray(data.OutBlock_1)) {
-              throw new Error('Stocks unavailable.')
+              throw new VerificationError('ACCESS')
             }
             const rows = data.OutBlock_1.filter(
               (row) => !p.symbol || record(row).ISU_CD === p.symbol
@@ -274,5 +276,20 @@ export async function verifyData(ctx: Context) {
     },
     krx: { date: '20240102', market: 'KOSPI', limit: 1 }
   }
-  await dataTools(ctx)[0]!.run(samples[ctx.id])
+  const probe = dataTools(ctx)[0]!
+  try {
+    await probe.run(samples[ctx.id])
+  } catch (error) {
+    // KRX approves access to each market separately.
+    if (
+      ctx.id !== 'krx' ||
+      !(
+        (error instanceof VerificationError && error.reason === 'ACCESS') ||
+        (error instanceof Error && error.message === 'Unauthorized')
+      )
+    ) {
+      throw error
+    }
+    await probe.run({ ...samples.krx, market: 'KOSDAQ' })
+  }
 }

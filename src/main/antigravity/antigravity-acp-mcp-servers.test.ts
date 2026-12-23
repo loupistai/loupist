@@ -47,10 +47,10 @@ describe('Antigravity ACP MCP server isolation scoping', () => {
       }
       const backend = AGY_CONVERSATION_BACKEND
       try {
-        bindInvestmentAudience(async (owner) => owner)
+        bindInvestmentAudience(() => 'allowed')
         const first = await launch('chat')
         const cursor = backend.record(first, {})
-        bindInvestmentAudience(async (owner) => owner)
+        bindInvestmentAudience(() => 'allowed')
         const next = await launch('chat')
         expect(next.mcpServers).toHaveLength(1)
         const [before] = first.mcpServers

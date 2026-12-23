@@ -21,8 +21,9 @@ export function appLine(app: InvestmentApp, t: Translate): string {
     case 'binance':
       return t('investment.apps.binance', 'Crypto markets · Regional restrictions apply')
     case 'defillama-public':
-    case 'defillama':
       return t('investment.apps.defillama', 'DeFi protocols and liquidity')
+    case 'defillama':
+      return t('investment.apps.defillamaPlan', 'DeFi data · API plan required')
     case 'eodhd':
       return t('investment.apps.eodhd', 'Market history · Sign in or use an API key')
     case 'alphavantage':
@@ -164,6 +165,9 @@ export function investmentReadError(issue: string, t: Translate) {
 }
 
 function investmentErrorMessage(message: string, t: Translate) {
+  if (message.includes('INVESTMENT_STALE')) {
+    return t('investment.apps.refresh', 'Reload to check which changes were saved.')
+  }
   if (message.includes('INVESTMENT_ACCOUNT')) {
     return t(
       'investment.apps.accountRequired',

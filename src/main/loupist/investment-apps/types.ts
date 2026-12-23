@@ -1,10 +1,20 @@
+import type { AudienceDecision } from './audience'
 import {
   investmentProblems,
   type InvestmentProblem
 } from '../../../shared/loupist/investment-problems'
 
-export function denied(reason: InvestmentProblem) {
+export type InvestmentDenial =
+  | Exclude<AudienceDecision, 'allowed'>
+  | 'missing-credential'
+  | 'invalid-grant'
+  | 'workspace-disabled'
+  | 'probe-only'
+  | 'recipient-unavailable'
+
+export function denied(reason: InvestmentProblem, managedDenial: InvestmentDenial) {
   return Object.assign(new Response(investmentProblems[reason], { status: 403 }), {
+    managedDenial,
     managedProblem: reason
   })
 }

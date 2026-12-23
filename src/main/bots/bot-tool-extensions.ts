@@ -1,3 +1,4 @@
+import type { InvestmentDenial } from '../loupist/investment-apps/types'
 import type { InvestmentProblem } from '../../shared/loupist/investment-problems'
 import { MCP_BRIDGE_ENV } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import type { TerminalMcpLaunchInput } from '../mcp-servers/terminal/terminal-mcp-launch'
@@ -20,6 +21,7 @@ import { investmentTools } from '../loupist/investment-apps'
 export type ManagedResponse = Response & {
   managedProblem?: InvestmentProblem
   managedCall?: boolean
+  managedDenial?: InvestmentDenial
 }
 
 export type ManagedToolCall = {
@@ -44,7 +46,7 @@ export type BotManagedToolProvider = {
     workspaces?: McpServerWorkspaces,
     signal?: AbortSignal
   ) => Promise<McpServer>
-  describeServer: (url: string) => BotOwnTool['managed']
+  describeServer: (url: string, credential?: string) => BotOwnTool['managed']
   addFromRequest: (
     home: BotToolsHome,
     input: ManagedBotToolInput,
@@ -143,7 +145,7 @@ export async function fileAgentBridge(
 
 export function managedTool(server: BotToolServer) {
   return 'url' in server && server.credential
-    ? managedToolProvider(server.credential)?.describeServer(server.url)
+    ? managedToolProvider(server.credential)?.describeServer(server.url, server.credential)
     : undefined
 }
 

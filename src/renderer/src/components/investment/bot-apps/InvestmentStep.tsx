@@ -1,3 +1,4 @@
+// @protected-copy
 import { useMcpServers } from '@/components/settings/mcp-servers/use-mcp-servers'
 import { openMcpServersSettings } from '@/components/settings/navigation/open-mcp-servers-settings'
 import { showMcpServerChangeToast } from '@/components/settings/mcp-servers/mcp-server-change-toast'
@@ -8,7 +9,7 @@ import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/h
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import { getRuntimeTargetHostId } from '@/runtime/rpc/targets/runtime-client-target'
 import { emitMcpServersChangedWindowEvent } from '@/lib/mcp-servers-changed-window-event'
-import React, { useEffect, useId, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import { BotAppStepHeader, BotAppStepHeading } from '@/components/bots/apps/BotAppStepParts'
@@ -16,15 +17,7 @@ import { CustomAppStep } from '@/components/bots/apps/BotAppUrlStep'
 import type { CatalogStepProps } from '@/components/bots/apps/bot-app-catalog-plugins'
 import { changed } from '@/components/bots/bot-tools-revision'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
+import { TradingAccess, TradingEnvironment } from './InvestmentTrading'
 import { botTarget, callBotRpc } from '@/lib/bot-hosts'
 import { useTranslate } from '@/i18n/use-translate'
 import type { BotOwnTool } from '../../../../../shared/bot-tools'
@@ -32,15 +25,9 @@ import { LOCAL_EXECUTION_HOST_ID } from '../../../../../shared/execution-host/ex
 import { privateBot } from '../../../../../shared/loupist/private-bot'
 import { investmentProfile } from '../../../../../shared/loupist/investment-profiles'
 import { INVESTMENT_APPS } from '../../../../../shared/loupist/investment-apps'
-import {
-  setupError,
-  AppMark,
-  accessBadge,
-  appLine,
-  hasTradingEnvironment
-} from './investment-app-presentation'
+import { setupError, AppMark, appLine, hasTradingEnvironment } from './investment-app-presentation'
 import { ReadGrants, type GrantSelection } from './ReadGrants'
-import { InvestmentFields, fieldsValid, type FieldValues } from './InvestmentFields'
+import { InvestmentFields, fieldsValid, useInvestmentFields, SavedFields } from './InvestmentFields'
 
 type BotSetup = CatalogStepProps & { previous?: BotOwnTool }
 type Profile = McpServer & Pick<BotOwnTool, 'managed'>
@@ -49,7 +36,7 @@ type ProfileSetup = {
   id: string
   previous?: Profile
   target: RuntimeClientTarget
-  onBack: () => void
+  onBack?: () => void
   onClose: () => void
   onManage: (server: McpServer) => void
 }
@@ -82,19 +69,27 @@ export function InvestmentSetup(
   const { bot, id, onBack, onClose, previous } = props
   const target = bot ? botTarget(bot) : props.target
   const [profile] = useState(bot ? props.profile : undefined)
+  const [editingProfile, setEditingProfile] = useState(false)
   const reuse = Boolean(profile)
   const priorEnvironment = (profile ?? previous)?.managed?.meta?.environment
   const app = INVESTMENT_APPS.find((entry) => entry.id === id)
   const t = useTranslate()
-  const environmentId = useId()
-  const ordersId = useId()
-  const [fields, setFields] = useState<FieldValues>({})
+  const edit = useInvestmentFields(app, bot ? undefined : props.previous)
+  const fields = edit.input
+  const allowOrders = getRuntimeTargetHostId(target) === LOCAL_EXECUTION_HOST_ID
+  const priorOrders = previous?.managed?.meta?.orders === true && !previous.keyMissing
   const [environment, setEnvironment] = useState<'paper' | 'live'>(
     app?.id === 'alpaca' || (app?.paper && priorEnvironment !== 'live') ? 'paper' : 'live'
   )
   const [reviewVersion, setReviewVersion] = useState(0)
   const [grants, setGrants] = useState<GrantSelection>()
-  const [orders, setOrders] = useState(false)
+  const [orders, setOrders] = useState(
+    priorOrders &&
+      allowOrders &&
+      (!bot ||
+        (profile?.managed?.meta?.account === true &&
+          priorEnvironment === previous?.managed?.meta?.environment))
+  )
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(false)
@@ -109,6 +104,18 @@ export function InvestmentSetup(
   }, [busy])
   if (!app) {
     return null
+  }
+  if (editingProfile && profile) {
+    return (
+      <InvestmentSetup
+        id={id}
+        previous={profile}
+        target={target}
+        onClose={onClose}
+        onBack={() => setEditingProfile(false)}
+        onManage={onClose}
+      />
+    )
   }
   const logo = <AppMark app={app} size="lg" />
   const line = appLine(app, t)
@@ -127,17 +134,17 @@ export function InvestmentSetup(
   const eligible = !bot || privateBot({ ...bot, hostId: LOCAL_EXECUTION_HOST_ID })
   const canConfigureOrders = app.orders && (!profile || profile.managed?.meta?.account === true)
   const accountField = app.fields.find((field) => field.key.endsWith('_ACCOUNT'))
-  const canRotate =
-    !app.orders ||
-    Boolean(
-      accountField &&
-      (!accountField.optional ||
-        (previous?.managed?.meta?.account === true && fields[accountField.key]?.trim()))
-    )
-  const allowOrders = getRuntimeTargetHostId(target) === LOCAL_EXECUTION_HOST_ID
+  const canRotate = app.orders
+    ? edit.keepAccount && (id !== 'toss' || !!edit.keys?.checked)
+    : !app.alternate ||
+      (id === 'coingecko' ? !fields.COINGECKO_PRO : !!(edit.keys?.checked || fields.EODHD_API_KEY))
+  const formApp = { ...app, fields: edit.fields }
+  const editing = !bot && previous && !previous.keyMissing && app.fields.length > 0
+  const unchanged =
+    editing && !edit.changed && priorEnvironment === environment && priorOrders === orders
   const valid = profile
     ? !profile.keyMissing && (!orders || profile.managed?.meta?.account === true)
-    : fieldsValid(app, fields, orders)
+    : !unchanged && fieldsValid(formApp, fields, orders)
   const submit = async (): Promise<void> => {
     if (busy || !eligible || !valid || (orders && !allowOrders)) {
       return
@@ -148,10 +155,8 @@ export function InvestmentSetup(
       const managedApp = {
         provider: 'investment',
         id,
-        fields: profile
-          ? {}
-          : Object.fromEntries(Object.entries(fields).filter(([, value]) => value)),
-        options: { environment, orders, ...(profile ? { profileId: profile.id } : {}) },
+        fields: profile ? {} : fields,
+        options: { environment, orders, ...(profile ? { profileId: profile.id } : edit.options) },
         replace: Boolean(previous)
       }
       if (!bot && previous && grants && window.api?.loupist?.investmentGrants) {
@@ -189,7 +194,7 @@ export function InvestmentSetup(
         }
         changed()
         if (mounted.current) {
-          setFields({})
+          edit.setValues({})
           setSaved(tool)
         } else {
           toast.success(
@@ -225,7 +230,11 @@ export function InvestmentSetup(
           void submit()
         }}
       >
-        <BotAppStepHeading logo={logo} title={app.name} line={line} />
+        <BotAppStepHeading
+          logo={logo}
+          title={app.name}
+          line={editing ? t('investment.apps.editConnection', 'Edit connection') : line}
+        />
         <fieldset disabled={busy} className="min-w-0 space-y-3">
           <p className="text-xs text-muted-foreground">
             {reuse
@@ -277,11 +286,17 @@ export function InvestmentSetup(
                 variant="outline"
                 type="button"
                 onClick={() => {
-                  onClose()
-                  openMcpServersSettings(target)
+                  if (app.fields.length) {
+                    setEditingProfile(true)
+                  } else {
+                    onClose()
+                    openMcpServersSettings(target)
+                  }
                 }}
               >
-                {t('investment.apps.connections', 'Investment connections')}
+                {app.fields.length
+                  ? t('investment.apps.editConnection', 'Edit connection')
+                  : t('investment.apps.connections', 'Investment connections')}
               </Button>
             </>
           ) : null}
@@ -295,79 +310,56 @@ export function InvestmentSetup(
             </p>
           ) : null}
           {app.paper && !reuse ? (
-            <div className="flex items-center justify-between gap-3">
-              <Label htmlFor={environmentId}>
-                {t('investment.apps.environment', 'Environment')}
-              </Label>
-              <Select
-                value={environment}
-                disabled={busy}
-                onValueChange={(next) => {
-                  if (next === 'live' || next === 'paper') {
-                    setGrants(undefined)
-                    setEnvironment(next)
-                    setOrders(false)
-                    setError(null)
-                  }
-                }}
-              >
-                <SelectTrigger id={environmentId}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="paper">
-                    {t('investment.apps.paper', 'Paper trading')}
-                  </SelectItem>
-                  <SelectItem value="live">{t('investment.apps.live', 'Live trading')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          ) : null}
-          {!reuse ? (
-            <InvestmentFields
-              app={app}
-              fields={fields}
-              orders={orders}
-              onField={(key, value) => {
-                if (key === accountField?.key && accountField.optional && !value.trim()) {
-                  setGrants(undefined)
-                }
-                setFields((current) => ({ ...current, [key]: value }))
+            <TradingEnvironment
+              environment={environment}
+              busy={busy}
+              onChange={(next) => {
+                setGrants(undefined)
+                setEnvironment(next)
+                setOrders(false)
                 setError(null)
               }}
             />
           ) : null}
+          {!reuse ? (
+            <>
+              <SavedFields
+                edit={edit}
+                onChange={() => {
+                  setGrants(undefined)
+                  setOrders(false)
+                  setError(null)
+                }}
+              />
+              <InvestmentFields
+                app={formApp}
+                fields={fields}
+                orders={orders}
+                onField={(key, value) => {
+                  if (
+                    key === app.alternate?.field ||
+                    (key === accountField?.key && !value.trim())
+                  ) {
+                    setGrants(undefined)
+                  }
+                  edit.setValues((current) => ({ ...current, [key]: value }))
+                  setError(null)
+                }}
+              />
+            </>
+          ) : null}
           {hasTradingEnvironment(app) ? (
-            <div className="space-y-2 border-t pt-3">
-              {canConfigureOrders ? (
-                <div className="flex items-center justify-between gap-3">
-                  <Label htmlFor={ordersId}>{t('investment.apps.orders', 'Allow orders')}</Label>
-                  <Switch
-                    id={ordersId}
-                    disabled={!allowOrders || busy}
-                    checked={orders}
-                    onCheckedChange={(enabled) => {
-                      setOrders(enabled)
-                      setGrants(undefined)
-                    }}
-                  />
-                </div>
-              ) : null}
-              {accessBadge(environment, orders, t)}
-              {canConfigureOrders && environment === 'live' ? (
-                <p className="text-xs text-muted-foreground">
-                  {allowOrders
-                    ? t(
-                        'investment.apps.warning',
-                        'With orders enabled, live orders go directly to the broker without another confirmation.'
-                      )
-                    : t(
-                        'investment.apps.remote',
-                        'Enable orders on the computer running this connection.'
-                      )}
-                </p>
-              ) : null}
-            </div>
+            <TradingAccess
+              environment={environment}
+              busy={busy}
+              orders={orders}
+              allowOrders={allowOrders}
+              canConfigureOrders={!!canConfigureOrders}
+              onChange={(enabled) => {
+                setOrders(enabled)
+                setGrants(undefined)
+              }}
+            />
           ) : null}
         </fieldset>
         {error ? (
@@ -386,12 +378,16 @@ export function InvestmentSetup(
           </Button>
           <Button type="submit" size="sm" disabled={busy || !eligible || !valid}>
             {progress
-              ? t('bots.apps.mcp.adding', 'Adding {{app}}…', { app: app.name })
-              : previous
-                ? t('investment.apps.reconnect', 'Reconnect')
-                : profile
-                  ? t('investment.apps.use', 'Use saved connection')
-                  : t('bots.apps.add', 'Add')}
+              ? profile
+                ? t('bots.apps.mcp.adding', 'Adding {{app}}…', { app: app.name })
+                : t('investment.apps.checking', 'Checking connection…')
+              : editing || (bot && previous && !previous.keyMissing)
+                ? t('settings.bots.tools.details.save', 'Save changes')
+                : previous
+                  ? t('investment.apps.reconnect', 'Reconnect')
+                  : profile
+                    ? t('investment.apps.use', 'Use saved connection')
+                    : t('bots.apps.add', 'Add')}
           </Button>
         </div>
       </form>

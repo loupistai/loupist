@@ -1,5 +1,4 @@
-// Settings › MCP servers › one server: its sign-in or connection status, its own details, which
-// agents and workspaces get it, and Remove. A plugin's server keeps its details and stays; its switches still work.
+// Plugin servers keep their own configuration. Workspace and agent switches stay editable.
 import { SettingsBackButton, SettingsSubpageHeading } from '../navigation/SettingsBackButton'
 import React, { useEffect, useRef, useState } from 'react'
 import { Ellipsis, Loader2, LogOut, RefreshCw, Trash2 } from 'lucide-react'
@@ -15,6 +14,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useConfirmationDialog } from '@/components/dismiss/confirmation/confirmation-dialog-context'
 import { useTranslate } from '@/i18n/use-translate'
+import { botAppCatalogPlugin } from '@/components/bots/apps/bot-app-catalog-plugins'
 import { BotToolLogo } from '@/components/bots/apps/BotToolAppRow'
 import { botToolErrorMessage } from '@/components/bots/bot-tools-client'
 import type { BotToolProblem } from '../../../../../shared/bot-tools'
@@ -327,6 +327,7 @@ export function McpServerPage({
             {subtitle}
           </p>
         </div>
+        {server.managed && <botAppCatalogPlugin.EditProfile server={server} target={target} />}
       </div>
       {keyMissing ? (
         <McpKeyMissingRow

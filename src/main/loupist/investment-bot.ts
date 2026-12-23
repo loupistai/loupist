@@ -4,7 +4,6 @@ import { BOT_SHARED_SETUP_FILE } from '../../shared/bots/bot-shared-from'
 import type { Bot } from '../../shared/bot-types'
 import { UI_LANGUAGE_NATIVE_NAMES } from '../../shared/i18n/ui-language'
 import { normalizeSupportedUiLocale } from '../../shared/i18n/ui-locale'
-import { privateAutomation, privateRecipient } from './investment-apps/audience'
 import { ownerMessage } from '../bots/bot-turn-rows'
 import { isBotGroupMemberSession } from '../../shared/bots/bot-group'
 import { privateBot } from '../../shared/loupist/private-bot'
@@ -18,15 +17,6 @@ import { linkedKnowledge, readSessionKnowledgePolicy } from './context/chat-know
 import { botResearch, researchRules, worldSetupHint } from './context/session-instructions'
 
 export { privateBot } from '../../shared/loupist/private-bot'
-
-function connectorGuidance(bot: Bot, session: string, direct: boolean) {
-  if (!privateRecipient(bot, session)) {
-    return 'Managed connectors require a private owner chat.'
-  }
-  return direct
-    ? 'Use authorized connectors. Submit an order only on an explicit owner request through an order-enabled connector. Live orders are sent directly. Never retry an uncertain order.'
-    : 'Use authorized connectors for reads only.'
-}
 
 export async function investmentBotNote(
   bot: Bot | undefined,
@@ -117,10 +107,9 @@ export async function investmentBotNote(
     (peer && (await readSessionKnowledgePolicy(peer.workspace, peer.session, false)).enabled)
   const knowledge =
     label && permitted ? await linkedKnowledge(bot, sessionId, run?.runId) : undefined
-  const guidance =
-    direct || (run && privateAutomation(runtime, bot, sessionId, run.runId))
-      ? connectorGuidance(bot, sessionId, direct)
-      : 'Do not use managed connectors for this request.'
+  const guidance = direct
+    ? 'Submit an order only on an explicit owner request through an order-enabled connector. Live orders are sent directly. Never retry an uncertain order.'
+    : 'Use authorized connectors for reads only.'
   if (!current()) {
     return null
   }

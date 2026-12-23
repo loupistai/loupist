@@ -1,3 +1,4 @@
+import type { McpServer } from '../../../../../shared/mcp-servers/mcp-servers'
 import type { McpServerSubPage } from '@/components/settings/mcp-servers/mcp-server-sub-page'
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import type React from 'react'
@@ -27,7 +28,10 @@ export type CatalogProfilesProps = {
   onOpenServer: (page: McpServerSubPage) => void
 }
 
+export type CatalogEditProps = { server: McpServer; target: RuntimeClientTarget }
+
 export type CatalogPlugin = {
+  EditProfile: React.ComponentType<CatalogEditProps>
   Profiles: React.ComponentType<CatalogProfilesProps>
   title: (t: Translate) => string
   useSection: (props: CatalogSectionProps) => { content: React.ReactNode; count: number } | null

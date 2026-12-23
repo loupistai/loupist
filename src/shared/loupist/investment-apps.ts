@@ -255,7 +255,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     fields: [
       key('TOSS_CLIENT_ID'),
       key('TOSS_CLIENT_SECRET'),
-      visibleField('TOSS_ACCOUNT', /^[1-9]\d{0,15}$/)
+      { ...visibleField('TOSS_ACCOUNT', /^[1-9]\d{0,15}$/), optional: true }
     ]
   },
   {

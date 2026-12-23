@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { mainProcessState } from '../../startup/main-process-state'
-import { privateRecipient } from './audience'
+import { privateBot } from '../../../shared/loupist/private-bot'
 import { ManagedApp } from '../../../shared/rpc-contract/bots-tools-params'
 import type { ReadGrantPreview } from '../../../shared/loupist/bridge'
 import { botToolsEpoch } from '../../bots/bot-tools-revision'
@@ -20,7 +20,7 @@ import type { OrcaRuntimeService } from '../../runtime/orca-runtime'
 import { key, requireThat } from '../contract'
 import { resolveWatchOwner } from '../watchlist-owner'
 import { connections, eligibleInvestmentBot, investmentTools } from './index'
-import { addInvestmentApp, matchingReadAccount, parseSetup, registerProfile } from './setup'
+import { addInvestmentApp, registerProfile } from './setup'
 
 export async function investmentGrants(
   runtime: OrcaRuntimeService,
@@ -66,7 +66,7 @@ export async function investmentGrants(
                 b.createdAt === bot.createdAt &&
                 b.folder === bot.folder &&
                 b.agent === bot.agent &&
-                privateRecipient(b) &&
+                privateBot(b) &&
                 b.investmentSource?.fingerprint === bot.investmentSource?.fingerprint
             )
         const view: ReadGrantPreview['bots'][number] = {
@@ -228,13 +228,15 @@ export async function investmentGrants(
           saved.url === server.url &&
           apply.rotate.replace &&
           apply.rotate.id === source.app.id &&
-          matchingReadAccount(source, saved.headers, parseSetup(apply.rotate)) &&
+          saved.source === 'investment' &&
           selected.every((r) => r.view.linked) &&
           check(),
         'INVESTMENT_VERIFY'
       )
       const replacement = `investment_profile_${newBotToolCredentialId()}`
       await registerProfile(apply.rotate, undefined, signal, {
+        source,
+        previous: saved.headers,
         expected: credential,
         credential: replacement
       })

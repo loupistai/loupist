@@ -1,155 +1,69 @@
 import { LOCAL_EXECUTION_HOST_ID } from '../../../shared/execution-host/execution-host'
-import { mcpServerWorkspaceKeyOf } from '../../../shared/mcp-servers/mcp-servers'
-import { resolveBotMcpWorkspaceKey } from '../../bots/bot-project-session-context'
-import { MCP_HOST_LIST_RELAY_OWNER } from '../../bots/tool-relay/bot-tool-relay-grants'
-import { localRecipient } from '../../runtime/rpc/callers/local-owner-audience'
-import { currentOwnerTurn } from './orders'
-import { botOfSession } from '../../bots/bot-session-tabs'
-import { readBotTurn } from '../../runtime/rpc/methods/orchestration/messaging/bot-turn-read'
-import { turnActsForOwner } from '../../bots/bot-request-asker'
-import type { mainProcessState } from '../../startup/main-process-state'
-import type { Bot } from '../../../shared/bot-types'
-import type { OrcaRuntimeService } from '../../runtime/orca-runtime'
 import { isBotGroupMemberSession } from '../../../shared/bots/bot-group'
 import { privateBot } from '../../../shared/loupist/private-bot'
-import { isRootTurnRecord } from '../../bots/bot-turn-messages'
+import { botOfSession } from '../../bots/bot-session-tabs'
+import { MCP_HOST_LIST_RELAY_OWNER } from '../../bots/tool-relay/bot-tool-relay-grants'
+import { localRecipient, privateAudience } from '../../runtime/rpc/callers/local-owner-audience'
+import type { mainProcessState } from '../../startup/main-process-state'
 import { getStructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-registry'
-import {
-  runningAutomationRun,
-  automationPlace
-} from '../../runtime/rpc/methods/orchestration/messaging/bot-automation-place'
-import { matchesSignalOrigin } from '../bot-events'
-import { isSignalTrigger } from '../../../shared/automation-signals'
 
-export function privateRecipient(bot: Bot, session?: string) {
-  return privateBot(bot) && (!session || !isBotGroupMemberSession(session))
-}
+export type AudienceDecision =
+  | 'allowed'
+  | 'inactive-profile'
+  | 'nonlocal-session'
+  | 'external-recipient'
+  | 'nonowner-tab'
+  | 'wrong-bot'
+  | 'nonprivate-bot'
+  | 'nonprivate-group'
+  | 'inheritance-off'
 
-export function privateAutomation(
-  runtime: OrcaRuntimeService,
-  bot: Bot,
-  session: string,
-  runId?: string
-) {
-  const run = runningAutomationRun(runtime, session)
-  if (
-    !runId ||
-    !run ||
-    run.id !== runId ||
-    automationPlace(runtime, session, undefined, null) ||
-    (run.event && run.event.source !== 'loupist') ||
-    (run.trigger === 'event' && !run.event)
-  ) {
-    return false
-  }
-  const automation = runtime
-    .requireStore()
-    .listAutomations?.()
-    .find((a) => a.id === run.automationId)
-  const target = automation?.bot
-  if (
-    !target ||
-    target.botId !== bot.id ||
-    target.home ||
-    target.chat?.toConversation ||
-    (target.resultsTo !== 'chat' && target.resultsTo !== 'none')
-  ) {
-    return false
-  }
-  const trigger = automation?.on?.[0]
-  if (run.event) {
-    return (
-      !!trigger &&
-      isSignalTrigger(trigger) &&
-      trigger.id === run.event.triggerId &&
-      !!bot.investmentSource &&
-      run.createdAt >= bot.investmentSource.selectedAt &&
-      matchesSignalOrigin(bot, trigger.origin)
-    )
-  }
-  return run.trigger === 'manual' || run.trigger === 'scheduled'
-}
+export type InvestmentAudience = (
+  id: string,
+  session?: string,
+  inherited?: boolean
+) => AudienceDecision
 
-export function investmentAudience(state: typeof mainProcessState, current: () => boolean) {
-  return async (
-    id: string,
-    session: string | undefined,
-    calling: boolean,
-    workspaceKey?: string | null
-  ) => {
+// A relay grant belongs to a session, including its queued messages, resumes and automation runs.
+export function investmentAudience(
+  state: typeof mainProcessState,
+  current: () => boolean
+): InvestmentAudience {
+  return (id, session, inherited) => {
     const runtime = state.core.runtime
     if (!runtime || !current()) {
-      return
+      return 'inactive-profile'
     }
+    const bots = runtime.bots
     if (!session) {
-      const bot = runtime.bots.enabled() && runtime.bots.list().find((b) => b.id === id)
-      return !calling && bot && privateRecipient(bot) ? id : undefined
+      const bot = bots.enabled() && bots.list().find((b) => b.id === id)
+      return bot && privateBot(bot) ? 'allowed' : 'nonprivate-bot'
     }
-    const owner = () =>
-      current() &&
-      state.core.runtime === runtime &&
-      localRecipient(runtime, session) &&
-      runtime.chatTabPersonOf(session) === 'owner' &&
-      getStructuredAgentSessionHost()?.deps.store.getConversation(session)?.location
-        .executionHostId === LOCAL_EXECUTION_HOST_ID
-    if (id === MCP_HOST_LIST_RELAY_OWNER) {
-      const row = getStructuredAgentSessionHost()?.deps.store.getConversation(session)
-      if (
-        !row ||
-        !owner() ||
-        isBotGroupMemberSession(session) ||
-        mcpServerWorkspaceKeyOf(row.location.workspaceId) !== workspaceKey ||
-        (runtime.bots.enabled() && botOfSession(runtime.bots, session))
-      ) {
-        return
-      }
-      if (!calling) {
-        return session
-      }
-      const turn = await currentOwnerTurn(session)
-      return turn && owner() ? turn : undefined
+    const row = getStructuredAgentSessionHost()?.deps.store.getConversation(session)
+    if (row?.location.executionHostId !== LOCAL_EXECUTION_HOST_ID) {
+      return 'nonlocal-session'
     }
-    const local = () => {
-      const bot = runtime.bots.enabled() && botOfSession(runtime.bots, session)
-      return bot &&
-        bot.id === id &&
-        privateRecipient(bot, session) &&
-        owner() &&
-        (workspaceKey === undefined ||
-          (bot.hostMcpServers && resolveBotMcpWorkspaceKey(bot, runtime) === workspaceKey))
-        ? bot
-        : undefined
+    if (!localRecipient(runtime, session)) {
+      return 'external-recipient'
     }
-    const bot = local()
-    if (!bot || !calling) {
-      return bot && session
+    if (runtime.chatTabPersonOf(session) !== 'owner') {
+      return 'nonowner-tab'
     }
-    const { turn, conversation } = await readBotTurn(runtime, runtime.getOrchestrationDb(), session)
-    if (
-      conversation ||
-      !turnActsForOwner(turn) ||
-      turn.readBack ||
-      turn.wokenAt ||
-      turn.actingOnRequestId ||
-      !turn.turnItemId ||
-      (!turn.automationRun && !turn.typedByOwner)
-    ) {
-      return
+    const bot = bots.enabled() && botOfSession(bots, session)
+    if (!bot) {
+      return id === MCP_HOST_LIST_RELAY_OWNER && !isBotGroupMemberSession(session)
+        ? 'allowed'
+        : 'wrong-bot'
     }
-    const reads = await getStructuredAgentSessionHost()?.journalReads(session)
-    const page = await reads?.operationWindow({ latestTurns: 1, turnShape: true })
-    const newest = page?.snapshot.items.findLast(isRootTurnRecord)
-    const live = local()
-    if (
-      !live ||
-      live.createdAt !== bot.createdAt ||
-      newest?.itemId !== turn.turnItemId ||
-      newest.body.kind !== 'turn' ||
-      newest.body.state !== 'running' ||
-      (turn.automationRun && !privateAutomation(runtime, live, session, turn.privateRunId))
-    ) {
-      return
+    if (bot.id !== id) {
+      return 'wrong-bot'
     }
-    return newest.itemId
+    if (!privateBot(bot)) {
+      return 'nonprivate-bot'
+    }
+    if (isBotGroupMemberSession(session) && !privateAudience(runtime, bot, session)) {
+      return 'nonprivate-group'
+    }
+    return inherited && !bot.hostMcpServers ? 'inheritance-off' : 'allowed'
   }
 }

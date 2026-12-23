@@ -2,6 +2,7 @@ import { defineFixture } from '../../../component-fixtures/component-fixture'
 import { ConfirmationDialogProvider } from '@/components/dismiss/confirmation/confirmation-dialog'
 import type { Bot } from '../../../../../shared/bot-types'
 import type { BotOwnTool } from '../../../../../shared/bot-tools'
+import { useInvestmentGrid } from './InvestmentGrid'
 import { useInvestmentSection } from './InvestmentCatalog'
 import { createGlobalSettingsFixture } from '../../../../../shared/settings/global-settings-test-fixture'
 import { InvestmentSetup } from './InvestmentStep'
@@ -155,7 +156,7 @@ export const reuse = defineFixture({
         managed: {
           provider: 'investment',
           id: 'kis',
-          meta: { orders: false, environment: 'live', account: true }
+          meta: { orders: false, environment: 'live', account: true, revision: 'demo' }
         }
       }}
       onClose={() => {}}
@@ -190,3 +191,72 @@ function verificationFailure(message: string) {
 }
 export const retry = verificationFailure('EGW00133')
 export const quota = verificationFailure('INVESTMENT_QUOTA')
+
+function editFixture(account: boolean, ko: boolean) {
+  return defineFixture({
+    width: 460,
+    store: { settings: createGlobalSettingsFixture({ uiLanguage: ko ? 'ko' : 'en' }) },
+    render: () => (
+      <div className="rounded-xl border bg-card">
+        <InvestmentSetup
+          id="kis"
+          target={{ kind: 'local' }}
+          previous={{
+            ...tool,
+            id: 'demo-profile',
+            transport: 'http',
+            sharedProcess: false,
+            agentsOff: [],
+            workspaces: { later: true, on: [], off: [] },
+            managed: {
+              provider: 'investment',
+              id: 'kis',
+              meta: {
+                auth: 'broker',
+                orders: account,
+                environment: account ? 'live' : 'paper',
+                account,
+                revision: 'demo'
+              }
+            }
+          }}
+          onClose={() => {}}
+          onBack={() => {}}
+          onManage={() => {}}
+        />
+      </div>
+    )
+  })
+}
+
+export const editPaper = editFixture(false, false)
+export const editLive = editFixture(true, true)
+export const toss = defineFixture({ width: 460, store: english, render: () => setup('toss') })
+
+function ConnectedGrid() {
+  const { content } = useInvestmentGrid({
+    tools: [
+      tool,
+      {
+        ...tool,
+        name: 'kiwoom',
+        managed: {
+          provider: 'investment',
+          id: 'kiwoom',
+          meta: { environment: 'paper', orders: false }
+        }
+      }
+    ],
+    profiles: true,
+    query: 'Korean stocks',
+    onSetup: () => {},
+    onManage: () => {}
+  })
+  return <div className="@container rounded-xl border bg-card px-4 pb-4">{content}</div>
+}
+
+export const connected = defineFixture({
+  width: 920,
+  store: english,
+  render: () => <ConnectedGrid />
+})

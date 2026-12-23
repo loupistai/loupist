@@ -13,7 +13,7 @@ export async function toss(ctx: Context, operation: Operation): Promise<unknown>
     TOSS_CLIENT_SECRET: clientSecret,
     TOSS_ACCOUNT: account
   } = ctx.fields
-  if (!/^[1-9][0-9]*$/.test(account)) {
+  if (operation.kind !== 'quote' && !/^[1-9][0-9]{0,15}$/.test(account)) {
     throw new Error('Check the Toss account sequence number.')
   }
   const request = await authorize(ctx, `${origin}/oauth2/token`, clientId, clientSecret, {

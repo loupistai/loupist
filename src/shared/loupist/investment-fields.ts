@@ -12,8 +12,11 @@ export function investmentFieldValue(
   if (value.length > 4096) {
     return undefined
   }
-  const stock = key === 'KIS_ACCOUNT' || key === 'KIWOOM_ACCOUNT'
-  if (stock) {
+  value = value.trim()
+  if (key === 'FRED_API_KEY') {
+    value = value.toLowerCase()
+  }
+  if (key === 'KIS_ACCOUNT' || key === 'KIWOOM_ACCOUNT') {
     value = value.replace(/\s/g, '')
     if (key === 'KIS_ACCOUNT') {
       value = /^\d{8}$/.test(value) ? `${value}01` : value.replace(/^(\d{8})-(\d{2})$/, '$1$2')
@@ -22,7 +25,9 @@ export function investmentFieldValue(
     }
   }
   if (!value) {
-    const required = app.orders && (orders || (!stock && Object.values(fields).some(Boolean)))
+    const required =
+      app.orders &&
+      (orders || (!key.endsWith('_ACCOUNT') && Object.values(fields).some((v) => v.trim())))
     return field.optional && !required ? '' : undefined
   }
   return /^[!-~]+$/.test(value) && (!field.pattern || field.pattern.test(value)) ? value : undefined

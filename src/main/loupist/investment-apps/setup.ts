@@ -1,3 +1,4 @@
+import { profileEdit } from './profile-edit'
 import { randomUUID } from 'node:crypto'
 import type { McpServerWorkspaces } from '../../../shared/mcp-servers/mcp-servers'
 import {
@@ -98,13 +99,31 @@ export async function registerProfile(
   input: ManagedBotToolInput,
   workspaces?: McpServerWorkspaces,
   signal?: AbortSignal,
-  rotation?: { expected: string; credential: string }
+  rotation?: {
+    expected: string
+    credential: string
+    source: Connection
+    previous: Record<string, string>
+  }
 ) {
-  const { c, fields } = parseSetup(input)
+  const edit = await profileEdit(input)
+  const { c, fields } = parseSetup(edit.input)
+  if (
+    rotation &&
+    ((edit.expected && rotation.expected !== edit.expected) ||
+      !matchingReadAccount(rotation.source, rotation.previous, { c, fields }))
+  ) {
+    throw new Error('INVESTMENT_VERIFY')
+  }
   if (!c.oauth) {
+    const timeout = AbortSignal.timeout(c.app.kind === 'builtin' ? 15_000 : 25_000)
     try {
-      await verify(c, fields, signal ?? new AbortController().signal)
+      await verify(c, fields, signal ? AbortSignal.any([timeout, signal]) : timeout)
+      timeout.throwIfAborted()
     } catch (error) {
+      if (timeout.aborted) {
+        throw new VerificationError('NETWORK')
+      }
       if (error instanceof VerificationError) {
         throw error
       }
@@ -127,7 +146,7 @@ export async function registerProfile(
     ? { url: c.url, signIn: true }
     : { url: c.url, source: 'investment', headers: fields }
   let id: string = randomUUID()
-  const expected = rotation?.expected
+  const expected = rotation?.expected ?? edit.expected
   await changeHostEntries(
     folder,
     (entries) => {
@@ -137,6 +156,7 @@ export async function registerProfile(
         if (
           !previous ||
           managedTool(previous.server)?.id !== name ||
+          (edit.expected && previous.id !== input.options.editId) ||
           (expected && (!('url' in previous.server) || previous.server.credential !== expected))
         ) {
           throw new BotFailureError('toolGone')

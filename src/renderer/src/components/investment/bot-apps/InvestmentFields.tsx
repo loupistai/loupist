@@ -1,8 +1,9 @@
-import React, { useId } from 'react'
+import React, { useId, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useTranslate, type Translate } from '@/i18n/use-translate'
+import type { McpServer } from '../../../../../shared/mcp-servers/mcp-servers'
 import type { InvestmentApp } from '../../../../../shared/loupist/investment-apps'
 import { investmentFieldValue } from '../../../../../shared/loupist/investment-fields'
 
@@ -43,12 +44,14 @@ function fieldHint(key: string, t: Translate): string | null {
       return t('investment.apps.dartHint', '40 letters or digits')
     case 'FRED_API_KEY':
       return t('investment.apps.fredHint', '32 lowercase letters or digits')
+    case 'EODHD_API_KEY':
+      return t('investment.apps.signInInstead', 'Leave blank to sign in through your browser.')
     case 'SEC_CONTACT':
       return 'name@example.com'
     case 'TOSS_ACCOUNT':
       return t(
         'investment.apps.tossHint',
-        'Toss verifies holdings access using the account sequence (accountSeq), even for quotes.'
+        'Leave blank for quotes only. For holdings and orders, enter the account sequence (accountSeq).'
       )
     case 'KIS_ACCOUNT':
       return t(
@@ -66,6 +69,84 @@ function fieldHint(key: string, t: Translate): string | null {
 }
 
 export type FieldValues = Record<string, string>
+
+export function useInvestmentFields(app: InvestmentApp | undefined, previous?: McpServer) {
+  const meta = previous?.managed?.meta
+  const revision = meta?.revision
+  const editable = previous && typeof revision === 'string' && !previous.keyMissing
+  const account = app?.fields.find((field) => field.key.endsWith('_ACCOUNT'))
+  const savedAccount = !!(editable && account && meta?.account)
+  const savedKeys = !!(
+    editable &&
+    meta?.auth !== 'oauth' &&
+    app?.fields.some((f) => !f.visible && (!f.optional || meta?.account))
+  )
+  const [keepKeys, setKeepKeys] = useState(savedKeys)
+  const [keepAccount, setKeepAccount] = useState(savedAccount)
+  const pro = app?.id === 'coingecko' && meta?.auth === 'oauth'
+  const [values, setValues] = useState<FieldValues>(pro ? { COINGECKO_PRO: 'true' } : {})
+  const fields =
+    app?.fields.filter((f) => (f.visible ? !keepAccount || f !== account : !keepKeys)) ?? []
+  const input: FieldValues = Object.fromEntries(
+    fields.flatMap(({ key }) => (values[key] ? [[key, values[key]]] : []))
+  )
+  const options =
+    previous && typeof revision === 'string'
+      ? { editId: previous.id, revision, keepKeys, keepAccount }
+      : undefined
+  const changed =
+    savedKeys !== keepKeys ||
+    savedAccount !== keepAccount ||
+    (app?.id === 'coingecko' ? pro !== !!input.COINGECKO_PRO : Object.keys(input).length > 0)
+  return {
+    fields,
+    input,
+    setValues,
+    options,
+    changed,
+    keepAccount,
+    keys: savedKeys ? { checked: keepKeys, set: setKeepKeys } : undefined,
+    account: savedAccount ? { checked: keepAccount, set: setKeepAccount } : undefined
+  }
+}
+
+export function SavedFields({
+  edit,
+  onChange
+}: {
+  edit: ReturnType<typeof useInvestmentFields>
+  onChange: () => void
+}) {
+  const t = useTranslate()
+  const id = useId()
+  return (
+    <>
+      {(['keys', 'account'] as const).map((name) => {
+        const option = edit[name]
+        if (!option) {
+          return null
+        }
+        return (
+          <div key={name} className="flex items-center justify-between gap-3">
+            <Label htmlFor={id + name}>
+              {name === 'keys'
+                ? t('investment.apps.keepKeys', 'Use saved keys')
+                : t('investment.apps.keepAccount', 'Use saved account')}
+            </Label>
+            <Switch
+              id={id + name}
+              checked={option.checked}
+              onCheckedChange={(next) => {
+                option.set(next)
+                onChange()
+              }}
+            />
+          </div>
+        )
+      })}
+    </>
+  )
+}
 
 export function fieldsValid(app: InvestmentApp, fields: FieldValues, orders: boolean): boolean {
   return app.fields.every((field) => investmentFieldValue(app, field, fields, orders) !== undefined)

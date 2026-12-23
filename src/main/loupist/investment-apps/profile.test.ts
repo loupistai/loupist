@@ -1,7 +1,6 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import { MCP_BRIDGE_ENV } from '../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { investmentApps } from '../../../shared/loupist/investment-apps'
 import {
@@ -10,19 +9,13 @@ import {
 } from '../../../shared/loupist/investment-profiles'
 import type { McpServer } from '../../../shared/mcp-servers/mcp-servers'
 import { mcpServerConnection } from '../../mcp-servers/mcp-server-connection'
-import { setAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
 import type { BotToolServer } from '../../../shared/bot-tools'
-import { removeTreeSync } from '../../../shared/file-write/windows-transient-lock-removal'
 import {
   _resetSecretStoreForTests,
   getSecretStore,
   setSecretStore
 } from '../../../shared/secure-storage/secret-store'
-import {
-  botToolCredentialsPath,
-  readBotToolCredential,
-  useBotToolCredentialsRoot
-} from '../../bots/bot-tool-credentials'
+import { botToolCredentialsPath, readBotToolCredential } from '../../bots/bot-tool-credentials'
 import {
   listedBotOwnTools,
   readBotToolServers,
@@ -40,25 +33,24 @@ import {
 import { mcpHostListFolder } from '../../mcp-servers/mcp-host-list-folder'
 import { SessionMcpTools } from '../../mcp-servers/session-mcp-tools'
 import { setMainHttpClient } from '../../network/http-client'
-import { initOrcaProfilePaths } from '../../orca-profiles/profile-storage-paths'
 import { bindInvestmentAudience } from './index'
 import { asRuntime, asStub } from '../../bots/bot-finished-chat-close.test-fixture'
 import { botToolsPath } from '../../bots/bot-tools-path'
 import { investmentGrants } from './grants'
-import { privateRecipient, privateAutomation } from './audience'
+import { privateBot } from '../../../shared/loupist/private-bot'
 import { addInvestmentApp, parseSetup, matchingReadAccount, registerProfile } from './setup'
 
-let root: string
-const home = (botId: string) => ({
-  botId,
-  agent: 'pi' as const,
-  folder: join(root, botId),
-  signInFolder: join(root, botId, 'signin'),
-  otherBotFolders: []
-})
-const key = 'K'.repeat(40)
-const options = { environment: 'live', orders: false }
-const dart = { provider: 'investment', id: 'dart', fields: { DART_API_KEY: key }, options }
+import {
+  root,
+  home,
+  key,
+  options,
+  dart,
+  http,
+  installInvestmentProfileFixture
+} from './profile.test-fixture'
+
+installInvestmentProfileFixture()
 const post = (url: string, headers?: Record<string, string>, method = 'tools/call') =>
   call(url, {
     headers: { ...headers, 'content-type': 'application/json' },
@@ -69,12 +61,6 @@ const post = (url: string, headers?: Record<string, string>, method = 'tools/cal
       ...(method === 'tools/call' ? { params: { name: 'disclosures', arguments: {} } } : {})
     })
   })
-function http(server: BotToolServer) {
-  if (!('url' in server)) {
-    throw new Error('Unexpected transport')
-  }
-  return server
-}
 const launch = async (id: string) => {
   const bot = home(id)
   const tools = await SessionMcpTools.for(
@@ -84,39 +70,6 @@ const launch = async (id: string) => {
   )
   return http(tools.servers[0]!)
 }
-beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'investment-profile-'))
-  setAppEnvironment({
-    getPath: () => root,
-    getAppPath: () => root,
-    getVersion: () => '0',
-    isPackaged: () => true,
-    getCliLauncherPath: () => null,
-    onWillQuit: () => {},
-    exit: () => {},
-    getAppMetrics: () => []
-  })
-  initOrcaProfilePaths()
-  useBotToolCredentialsRoot(join(root, 'creds'))
-  installFakeSealingStore()
-  bindInvestmentAudience(async (bot, session) =>
-    !session ? bot : session === `private-${bot}` ? session : undefined
-  )
-  setMainHttpClient({
-    proxySession: () => null,
-    fetch: async (url) =>
-      Response.json({ status: '000', url, list: ['filing'], filings: { recent: { form: [] } } })
-  })
-})
-afterEach(() => {
-  bindInvestmentAudience()
-  botToolRelay.close()
-  setMainHttpClient(null)
-  useBotToolCredentialsRoot(null)
-  _resetSecretStoreForTests()
-  removeTreeSync(root)
-})
-
 it('reuses one sealed secret with independent project and bot revocation across real relay calls', async () => {
   const profile = await registerProfile(dart)
   const folder = mcpHostListFolder()
@@ -280,8 +233,8 @@ it('refuses unsealable values and uses the normal workspace defaults when saving
   _resetSecretStoreForTests()
   await expect(registerProfile(dart)).rejects.toMatchObject({ message: 'INVESTMENT_KEYRING' })
   installFakeSealingStore()
-  bindInvestmentAudience(async (bot, session) =>
-    !session ? bot : session === `private-${bot}` ? session : undefined
+  bindInvestmentAudience((bot, session) =>
+    !session || session === `private-${bot}` ? 'allowed' : 'nonprivate-bot'
   )
   await addInvestmentApp(home('first'), dart, true)
   const { listMcpServers } = await import('../../mcp-servers/mcp-host-list')
@@ -453,12 +406,9 @@ it('limits a reviewed rotation to the selected local private reads and rejects s
   const bots = ['first', 'second'].map((id) =>
     makeTestBot({ id, folder: id, agent: 'pi', chatSessionId: `private-${id}` })
   )
-  expect(privateRecipient(bots[0], 'private-first')).toBe(true)
-  expect(privateRecipient(asStub({ ...bots[0], hostId: 'runtime:other' }), 'private-first')).toBe(
-    false
-  )
-  expect(privateRecipient({ ...bots[0], telegramMirror: true }, 'private-first')).toBe(false)
-  expect(privateRecipient(bots[0], 'bot-group-member-first')).toBe(false)
+  expect(privateBot(bots[0])).toBe(true)
+  expect(privateBot(asStub({ ...bots[0], hostId: 'runtime:other' }))).toBe(false)
+  expect(privateBot({ ...bots[0], telegramMirror: true })).toBe(false)
   const kis = {
     ...dart,
     id: 'kis',
@@ -564,35 +514,6 @@ it('limits a reviewed rotation to the selected local private reads and rejects s
   ])
 })
 
-it('requires a matching nonexternal run and a still-private automation target', async () => {
-  const { makeTestBot } = await import('../../../shared/bots/bot.test-fixture')
-  const bot = makeTestBot()
-  const run = {
-    id: 'r',
-    trigger: 'scheduled',
-    automationId: 'a',
-    chatSessionId: 's',
-    status: 'dispatched'
-  }
-  const allowed = (extra = {}, resultsTo = 'chat') =>
-    privateAutomation(
-      asRuntime({
-        listAutomationRuns: () => [{ ...run, ...extra }],
-        requireStore: () => ({
-          listAutomations: () => [{ id: 'a', bot: { botId: bot.id, resultsTo } }]
-        })
-      }),
-      bot,
-      's',
-      'r'
-    )
-  expect(allowed()).toBe(true)
-  expect(allowed({ status: 'completed' })).toBe(false)
-  expect(allowed({ id: 'new' })).toBe(false)
-  expect(allowed({ trigger: 'event', event: { source: 'webhook' } })).toBe(false)
-  expect(allowed({}, 'channel')).toBe(false)
-})
-
 it('limits managed host candidates to private bots and respects both agent spellings', async () => {
   const { makeTestBot } = await import('../../../shared/bots/bot.test-fixture')
   const bot = makeTestBot({ agent: 'opencode2' })
@@ -616,11 +537,11 @@ it('limits managed host candidates to private bots and respects both agent spell
 
 it('separates local denials, expired launches and provider failures without exposing the request', async () => {
   const bot = home('denied')
-  bindInvestmentAudience(async () => undefined)
+  bindInvestmentAudience(() => 'nonprivate-bot')
   await expect(addInvestmentApp(bot, dart, true)).rejects.toThrow('INVESTMENT_AUDIENCE')
   expect(await readBotToolServers(mcpHostListFolder())).toEqual([])
   let allowed = true
-  bindInvestmentAudience(async (id, session) => (allowed ? (session ?? id) : undefined))
+  bindInvestmentAudience(() => (allowed ? 'allowed' : 'external-recipient'))
   await addInvestmentApp(bot, dart, true)
   const own = http((await readBotToolServers(bot.folder))[0]!)
   const server = await launch(bot.botId)
@@ -774,8 +695,8 @@ it('binds order-enabled profiles to owner sessions and lets direct read-only lin
       )
   })
   let privateChat = true
-  bindInvestmentAudience(async (owner, session) =>
-    !session ? owner : privateChat && session !== 'external' ? session : undefined
+  bindInvestmentAudience((_owner, session) =>
+    !session || (privateChat && session !== 'external') ? 'allowed' : 'external-recipient'
   )
   const profile = await registerProfile(toss)
   const folder = mcpHostListFolder()

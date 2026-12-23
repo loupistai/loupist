@@ -23,7 +23,7 @@ export function adapterTools(
   c: Connection,
   ctx: Context,
   signal: AbortSignal,
-  ownerStillActing?: () => Promise<boolean>
+  grantActive?: () => Promise<boolean>
 ): AdapterTool[] {
   if (!c.app.orders) {
     return dataTools(ctx)
@@ -31,7 +31,11 @@ export function adapterTools(
   const crypto = ctx.id === 'upbit' || ctx.id === 'bithumb'
   const symbol = z.string().regex(crypto ? /^KRW-[A-Z0-9]{1,16}$/ : /^\d{6}$/)
   const toss = ctx.id === 'toss'
-  const quoteSymbol = toss ? z.string().regex(/^[0-9A-Z]{6}$/) : symbol
+  const quoteSymbol = z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(crypto ? /^KRW-[A-Z0-9]{1,16}$/ : /^[0-9A-Z]{6}$/)
   const amount = z
     .string()
     .regex(crypto ? /^(?:0|[1-9]\d{0,14})(?:\.\d{1,8})?$/ : /^[1-9]\d{0,11}$/)
@@ -41,9 +45,7 @@ export function adapterTools(
       'quote',
       crypto
         ? 'KRW market quote, e.g. KRW-BTC.'
-        : toss
-          ? 'KRX quote for a six-character Korean symbol, e.g. 0101N0.'
-          : 'KRX quote for a six-digit stock symbol.',
+        : 'KRX quote for a six-character Korean symbol, e.g. 0101N0.',
       z.strictObject({ symbol: quoteSymbol }),
       (p) => brokers.quote(ctx, p.symbol)
     )
@@ -67,7 +69,7 @@ export function adapterTools(
         'limit_order',
         `Submit one ${c.environment} KRW limit order. Only submit an order on a direct owner request. Do not retry automatically.`,
         z.strictObject({ symbol, side: z.enum(['buy', 'sell']), quantity: amount, price: amount }),
-        (order) => submitOrder(c, ctx, order, signal, ownerStillActing),
+        (order) => submitOrder(c, ctx, order, signal, grantActive),
         true
       )
     )
@@ -94,7 +96,7 @@ function content(text: string, isError = false) {
 }
 function failure(error: unknown, order: boolean) {
   if (error instanceof OrderDenied) {
-    return 'Order refused. Only an active local owner turn can submit orders.'
+    return 'Order refused. An active local owner connection with orders enabled is required.'
   }
   if (order) {
     return 'Order status unknown. Check the account’s order history before submitting again.'
@@ -105,7 +107,7 @@ function failure(error: unknown, order: boolean) {
 export async function serveInvestment(
   call: ManagedToolCall,
   c: Connection,
-  ownerStillActing?: () => Promise<boolean>,
+  grantActive?: () => Promise<boolean>,
   probe = false
 ): Promise<Response> {
   if (call.method !== 'POST') {
@@ -181,7 +183,7 @@ export async function serveInvestment(
     }
     calling = method === 'tools/call'
     if (probe && calling) {
-      return denied('workspace')
+      return denied('workspace', 'probe-only')
     }
     const target = calling
       ? z
@@ -193,7 +195,7 @@ export async function serveInvestment(
       const { external } = await import('./external')
       return reply(scrub(await external(c, fields, call.answer.bearer, signal, protect, target)))
     }
-    const tools = adapterTools(c, context(c, fields, protect, signal), signal, ownerStillActing)
+    const tools = adapterTools(c, context(c, fields, protect, signal), signal, grantActive)
     if (!target) {
       return reply({
         tools: tools.map((t) => ({
@@ -208,7 +210,7 @@ export async function serveInvestment(
     if (!selected) {
       if (
         (target.name === 'account' || target.name === 'limit_order') &&
-        (c.app.id === 'kis' || c.app.id === 'kiwoom') &&
+        c.app.fields.some((field) => field.key.endsWith('_ACCOUNT')) &&
         !hasBrokerAccount(c.app, fields)
       ) {
         managedProblem = 'ACCOUNT'

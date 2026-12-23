@@ -7,7 +7,7 @@ import type {
 import { describeOwnTool } from './investment-app-presentation'
 import { InvestmentStep } from './InvestmentStep'
 import { InvestmentToolRow } from './InvestmentToolRow'
-import { InvestmentProfiles } from './InvestmentProfiles'
+import { EditInvestmentProfile, InvestmentProfiles } from './InvestmentProfiles'
 import { useInvestmentGrid, title } from './InvestmentGrid'
 
 export function useInvestmentSection({ bot, tools, ...props }: CatalogSectionProps) {
@@ -21,6 +21,7 @@ export const investmentCatalog: CatalogPlugin = {
   useSection: useInvestmentSection,
   Step: InvestmentStep,
   Profiles: InvestmentProfiles,
+  EditProfile: EditInvestmentProfile,
   describeOwnTool,
   OwnToolRow: InvestmentToolRow
 }

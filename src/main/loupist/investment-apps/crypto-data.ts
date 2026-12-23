@@ -3,8 +3,20 @@ import type { Context } from './types'
 import { tool, type AdapterTool } from './adapter-tool'
 
 export function cryptoDataTools(ctx: Context): AdapterTool[] {
-  const protocolSlug = z.strictObject({ protocol: z.string().regex(/^[a-z0-9-]{1,80}$/) })
-  const pair = z.strictObject({ symbol: z.string().regex(/^[A-Z0-9]{3,24}$/) })
+  const protocolSlug = z.strictObject({
+    protocol: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[a-z0-9-]{1,80}$/)
+  })
+  const pair = z.strictObject({
+    symbol: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9]{3,24}$/)
+  })
   switch (ctx.id) {
     case 'defillama-public':
       return [

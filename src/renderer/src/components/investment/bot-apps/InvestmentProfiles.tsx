@@ -4,7 +4,10 @@ import { toast } from 'sonner'
 import { isPairedWebClientWindow } from '@/app-shell/chrome/desktop-window-chrome'
 import { AppsCatalogFrame } from '@/components/bots/apps/AppsCatalogFrame'
 import { BotAppStepHeader, BotAppStepHeading } from '@/components/bots/apps/BotAppStepParts'
-import type { CatalogProfilesProps } from '@/components/bots/apps/bot-app-catalog-plugins'
+import type {
+  CatalogProfilesProps,
+  CatalogEditProps
+} from '@/components/bots/apps/bot-app-catalog-plugins'
 import { botToolErrorMessage } from '@/components/bots/bot-tools-client'
 import { changed } from '@/components/bots/bot-tools-revision'
 import { useConfirmationDialog } from '@/components/dismiss/confirmation/confirmation-dialog-context'
@@ -60,7 +63,8 @@ function ProfileDialog({
     tools,
     profiles: true,
     query,
-    onSetup: (id) => setStep({ id }),
+    onSetup: (id) =>
+      setStep({ id, previous: tools.find((server) => investmentAppOf(server)?.id === id) }),
     onManage: (id) =>
       setStep({
         id,
@@ -159,7 +163,9 @@ function ProfileDialog({
                   disabled={removing}
                   onClick={() => setStep({ ...step, manage: false })}
                 >
-                  {t('investment.apps.reconnect', 'Reconnect')}
+                  {app.fields.length && !previous.keyMissing
+                    ? t('investment.apps.editConnection', 'Edit connection')
+                    : t('investment.apps.reconnect', 'Reconnect')}
                 </Button>
                 <Button size="sm" disabled={removing} onClick={() => open(previous)}>
                   {previous.signIn && previous.signIn.state !== 'signed-in'
@@ -213,5 +219,50 @@ function ProfileDialog({
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+export function EditInvestmentProfile({ server, target }: CatalogEditProps) {
+  const app = investmentAppOf(server)
+  const [previous, setPrevious] = useState<McpServer>()
+  const t = useTranslate()
+  if (!app?.fields.length || isPairedWebClientWindow()) {
+    return null
+  }
+  const close = () => setPrevious(undefined)
+  const title = t('investment.apps.editConnection', 'Edit connection')
+  return (
+    <>
+      <Button variant="outline" size="sm" className="ml-auto" onClick={() => setPrevious(server)}>
+        {title}
+      </Button>
+      {previous ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              close()
+            }
+          }}
+        >
+          <DialogContent
+            size="flush"
+            surface="security"
+            showCloseButton={false}
+            aria-describedby={undefined}
+            className="flex max-h-[calc(100vh-4rem)] flex-col overflow-hidden sm:max-w-115"
+          >
+            <DialogTitle className="sr-only">{title}</DialogTitle>
+            <InvestmentSetup
+              id={app.id}
+              target={target}
+              previous={previous}
+              onClose={close}
+              onManage={close}
+            />
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </>
   )
 }
