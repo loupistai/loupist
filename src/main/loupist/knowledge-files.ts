@@ -5,6 +5,7 @@ import {
   type WindowsSecurity
 } from '../../shared/secure-storage/windows-security-addon'
 import {
+  BUILTIN_ADMINISTRATORS_SID,
   findPrivateDaclViolation,
   findSecureDaclViolation
 } from '../../shared/secure-storage/windows-secure-dacl'
@@ -23,6 +24,8 @@ export function pinWindowsDatabase(
     userSid,
     addon: { pinPath }
   } = security
+  // Elevated Windows tokens create paths owned by the already-trusted Administrators group.
+  const privateOwner = (owner: string) => owner === userSid || owner === BUILTIN_ADMINISTRATORS_SID
   requireThat(pinPath && /^[a-z]:\\/i.test(path) && !path.slice(2).includes(':'), 'unavailable')
   const held: Lease[] = []
   function close() {
@@ -38,7 +41,7 @@ export function pinWindowsDatabase(
       held.push(lease)
       if (privatePath) {
         requireThat(
-          lease.owner === userSid &&
+          privateOwner(lease.owner) &&
             !(directory
               ? findSecureDaclViolation(lease.dacl, userSid, true)
               : findPrivateDaclViolation(lease.dacl, userSid)),
@@ -67,7 +70,7 @@ export function pinWindowsDatabase(
         if (side) {
           try {
             requireThat(
-              main && side.owner === userSid && !findPrivateDaclViolation(side.dacl, userSid),
+              main && privateOwner(side.owner) && !findPrivateDaclViolation(side.dacl, userSid),
               'unavailable'
             )
           } finally {
