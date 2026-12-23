@@ -1,8 +1,11 @@
+import { denied } from './types'
+import { currentOwnerTurn } from './orders'
 import { mcpHostListFolder } from '../../mcp-servers/mcp-host-list-folder'
 import { createHmac, randomBytes } from 'node:crypto'
 import { BoundedMap } from '../../../shared/collections/bounded-map'
 import { INVESTMENT_APPS, type InvestmentApp } from '../../../shared/loupist/investment-apps'
-import type { BotManagedToolProvider } from '../../bots/bot-tool-extensions'
+import { MCP_HOST_LIST_RELAY_OWNER } from '../../bots/tool-relay/bot-tool-relay-grants'
+import type { BotManagedToolProvider, ManagedChat } from '../../bots/bot-tool-extensions'
 
 export type Connection = {
   app: InvestmentApp
@@ -49,16 +52,32 @@ const launches = new BoundedMap<
 >({ maxEntries: 4096 })
 const projects = new BoundedMap<
   string,
-  { credentialId: string; agent: string; workspaceKey: string | null | undefined }
+  {
+    credentialId: string
+    agent: string
+    workspaceKey: string | null | undefined
+    chat?: ManagedChat
+  }
 >({ maxEntries: 4096 })
 let privateAudience:
-  | ((botId: string, session: string | undefined, calling: boolean) => Promise<string | undefined>)
+  | ((
+      botId: string,
+      session: string | undefined,
+      calling: boolean,
+      workspaceKey?: string | null
+    ) => Promise<string | undefined>)
   | undefined
 export function bindInvestmentAudience(check?: typeof privateAudience) {
   privateAudience = check
   launches.clear()
   projects.clear()
+  secret = undefined
 }
+export async function eligibleInvestmentBot(botId: string) {
+  const check = privateAudience
+  return !!check && (await check(botId, undefined, false)) === botId && check === privateAudience
+}
+
 let secret: Buffer | undefined
 export const investmentTools: BotManagedToolProvider = {
   provider: 'investment',
@@ -69,9 +88,8 @@ export const investmentTools: BotManagedToolProvider = {
     return Boolean(
       source &&
       grant &&
-      !source.orders &&
       (profile === link ||
-        (grant.orders && grant.app === source.app && grant.environment === source.environment))
+        (grant.app.orders && grant.app === source.app && grant.environment === source.environment))
     )
   },
   linkedProfile(credential) {
@@ -127,15 +145,25 @@ export const investmentTools: BotManagedToolProvider = {
     target.searchParams.set('launch', key)
     return target.href
   },
-  bridgeGrant(credentialId, agent, workspaceKey) {
-    const scope = { credentialId, agent, workspaceKey }
+  async canInherit({ owner, sessionId }, workspaceKey) {
+    const check = privateAudience
+    return (
+      !!check &&
+      !!(await check(owner, sessionId, false, workspaceKey).catch(() => undefined)) &&
+      check === privateAudience
+    )
+  },
+  bridgeGrant(credentialId, agent, workspaceKey, chat) {
+    const scope = { credentialId, agent, workspaceKey, chat }
     return createHmac('sha256', (secret ??= randomBytes(32)))
       .update(JSON.stringify(scope))
       .digest('base64url')
   },
-  projectUrl(url, credentialId, agent, workspaceKey) {
-    const key = investmentTools.bridgeGrant(credentialId, agent, workspaceKey)
-    projects.set(key, { credentialId, agent, workspaceKey })
+  projectUrl(url, credentialId, agent, workspaceKey, chat) {
+    const key = investmentTools.bridgeGrant(credentialId, agent, workspaceKey, chat)
+    if (!projects.has(key)) {
+      projects.set(key, { credentialId, agent, workspaceKey, chat })
+    }
     const target = new URL(url)
     target.searchParams.set('project', key)
     return target.href
@@ -143,17 +171,23 @@ export const investmentTools: BotManagedToolProvider = {
   async handle(call) {
     const c = connections.get(call.answer.url)
     if (!c || (c.oauth ? !call.answer.bearer : !call.answer.managedFields)) {
-      return new Response(null, { status: 403 })
+      return denied('profile')
     }
     const params = new URLSearchParams(call.path.split('?')[1])
+    const { serveInvestment } = await import('./server')
+    const key = params.get(call.host ? 'project' : 'launch') ?? ''
+    const scope = call.host ? projects.get(key) : undefined
+    const entry = call.host ? undefined : launches.get(key)
     if (call.host) {
-      const scope = projects.get(params.get('project') ?? '')
-      if (!scope || scope.credentialId !== call.credentialId || c.orders) {
-        return new Response(null, { status: 403 })
+      if (
+        !scope ||
+        scope.credentialId !== call.credentialId ||
+        (scope.chat?.owner ?? MCP_HOST_LIST_RELAY_OWNER) !== call.owner
+      ) {
+        return denied('expired')
       }
       if (scope.workspaceKey === undefined) {
-        // Settings probes have no project. Never dispatch tool calls with a probe token.
-        return (await import('./server')).serveInvestment(call, c, undefined, true)
+        return serveInvestment(call, c, undefined, true)
       }
       const { mcpServersForLaunch } = await import('../../mcp-servers/mcp-host-list-launch')
       const list = await mcpServersForLaunch(scope.agent, { key: scope.workspaceKey })
@@ -162,43 +196,47 @@ export const investmentTools: BotManagedToolProvider = {
           (s) => 'url' in s && s.credential === scope.credentialId && s.url === c.url
         )
       ) {
-        return new Response(null, { status: 403 })
+        return denied('workspace')
       }
-    }
-    const key = params.get('launch')
-    const entry = key ? launches.get(key) : undefined
-    const { serveInvestment } = await import('./server')
-    if (call.host) {
-      return serveInvestment(call, c)
+      // A local terminal has no journal turn. Never offer it an order tool.
+      if (!scope.chat) {
+        return serveInvestment(call, c.orders ? { ...c, orders: false } : c)
+      }
+    } else if (!entry || entry.botId !== call.owner || entry.credentialId !== call.credentialId) {
+      return denied('expired')
     }
     const check = privateAudience
-    if (
-      !key ||
-      !entry ||
-      entry.botId !== call.owner ||
-      entry.credentialId !== call.credentialId ||
-      !check
-    ) {
-      return new Response(null, { status: 403 })
+    if (!check) {
+      return denied('expired')
     }
-    const session = entry.sessionId
+    const session = scope?.chat?.sessionId ?? entry?.sessionId
     let calling: boolean
     try {
-      calling = JSON.parse(call.body?.toString() ?? '{}').method === 'tools/call'
+      const request = JSON.parse(call.body?.toString() ?? '{}')
+      calling = request.method === 'tools/call'
     } catch {
       return new Response(null, { status: 400 })
     }
     const active = () =>
       check === privateAudience &&
-      launches.get(key) === entry &&
-      (session || (!calling && entry.probeUntil && Date.now() < entry.probeUntil))
+      (scope ? projects.get(key) === scope : launches.get(key) === entry) &&
+      (session || (entry?.probeUntil && Date.now() < entry.probeUntil))
     const allowed = () =>
-      active() ? check(call.owner, session, calling).catch(() => undefined) : undefined
+      active() && (session || !calling)
+        ? check(call.owner, session, calling, scope?.workspaceKey).catch(() => undefined)
+        : undefined
     const turn = await allowed()
     if (!turn || !active()) {
-      return new Response(null, { status: 403 })
+      return denied(active() ? 'audience' : 'expired')
     }
-    const result = await serveInvestment(call, c, session, !session)
-    return (await allowed()) === turn && active() ? result : new Response(null, { status: 403 })
+    const ownerStillActing = async () =>
+      !!session &&
+      (await allowed()) === turn &&
+      (await currentOwnerTurn(session)) === turn &&
+      !!active()
+    const result = await serveInvestment(call, c, ownerStillActing, !session)
+    return (await allowed()) === turn && active()
+      ? result
+      : denied(active() ? 'audience' : 'expired')
   }
 }

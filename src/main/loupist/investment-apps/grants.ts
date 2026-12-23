@@ -3,6 +3,8 @@ import type { mainProcessState } from '../../startup/main-process-state'
 import { privateRecipient } from './audience'
 import { ManagedApp } from '../../../shared/rpc-contract/bots-tools-params'
 import type { ReadGrantPreview } from '../../../shared/loupist/bridge'
+import { botToolsEpoch } from '../../bots/bot-tools-revision'
+import { botToolNameTaken } from '../../bots/bot-tools-host'
 import {
   isMcpServerOnInWorkspace,
   mcpServerWorkspaceKeyOf,
@@ -17,7 +19,7 @@ import { mcpHostListFolder } from '../../mcp-servers/mcp-host-list-folder'
 import type { OrcaRuntimeService } from '../../runtime/orca-runtime'
 import { key, requireThat } from '../contract'
 import { resolveWatchOwner } from '../watchlist-owner'
-import { connections } from './index'
+import { connections, eligibleInvestmentBot, investmentTools } from './index'
 import { addInvestmentApp, matchingReadAccount, parseSetup, registerProfile } from './setup'
 
 export async function investmentGrants(
@@ -35,6 +37,7 @@ export async function investmentGrants(
           review: z.string(),
           bots: z.array(z.string()).max(128),
           workspaces: z.array(z.string()).max(128),
+          reconnect: z.string().optional(),
           rotate: ManagedApp.optional()
         })
         .optional()
@@ -44,7 +47,7 @@ export async function investmentGrants(
   const { server } = await entryById(folder, profileId)
   requireThat('url' in server && server.credential?.startsWith('investment_profile_'), 'denied')
   const source = connections.get(server.url)
-  requireThat(source && !source.orders && source.app.kind !== 'local', 'denied')
+  requireThat(source && source.app.kind !== 'local', 'denied')
   const profile = await storedView(folder, profileId)
 
   const check = () => current() && !signal.aborted && folder === mcpHostListFolder()
@@ -62,25 +65,65 @@ export async function investmentGrants(
                 b.id === bot.id &&
                 b.createdAt === bot.createdAt &&
                 b.folder === bot.folder &&
+                b.agent === bot.agent &&
                 privateRecipient(b) &&
                 b.investmentSource?.fingerprint === bot.investmentSource?.fingerprint
             )
-        const home = botHomeFolder(bot)
-        const existing = (await readBotToolsFile(home)).servers.find((s) => s.name === server.name)
-        const link =
-          existing && 'url' in existing && !hasInlineHeaders(existing)
-            ? existing.credential
-            : undefined
-        const grant =
-          link && link.startsWith('investment_link_')
-            ? (await readBotToolCredentialsReader(home)).credential(link)
-            : undefined
-        const linked =
-          !!grant && grant.source === 'investment' && grant.headers.profile === server.credential
-        const orders = !!(existing && 'url' in existing && connections.get(existing.url)?.orders)
-        const eligible = live() && (!existing || (linked && !orders && grant?.url === server.url))
+        const view: ReadGrantPreview['bots'][number] = {
+          id: bot.id,
+          name: bot.name,
+          linked: false,
+          orders: false,
+          eligible: false
+        }
+        let link: string | undefined
+        let url: string | undefined
+        try {
+          const home = botHomeFolder(bot)
+          const existing = (await readBotToolsFile(home)).servers.find(
+            (s) => s.name === server.name
+          )
+          if (
+            existing &&
+            'url' in existing &&
+            !hasInlineHeaders(existing) &&
+            existing.credential?.startsWith('investment_link_') &&
+            investmentTools.matches(existing.credential) &&
+            connections.get(existing.url)?.app.id === source.app.id
+          ) {
+            link = existing.credential
+            url = existing.url
+            const grant = (await readBotToolCredentialsReader(home)).credential(link)
+            if (!grant || grant.url !== url) {
+              view.issue = 'unavailable'
+            } else if (investmentTools.linkedProfile(grant)) {
+              view.linked =
+                grant.headers.profile === server.credential &&
+                investmentTools.acceptsLink(url, server.url)
+              view.orders = view.linked && !!connections.get(url)?.orders
+              if (!view.linked) {
+                view.issue = 'stale'
+              }
+            } else if (
+              source.app.publicFeed &&
+              grant.source === 'investment' &&
+              !Object.keys(grant.headers).length
+            ) {
+              view.issue = 'publicFeed'
+            }
+          }
+          if (!live()) {
+            view.issue = 'private'
+          } else if (existing && !view.linked && !view.issue) {
+            view.issue = 'collision'
+          }
+          view.eligible = !view.issue && !view.orders
+        } catch {
+          console.warn('[investment] Could not read a bot connection during access review.')
+          view.issue = 'unavailable'
+        }
         const binding =
-          eligible && bot.investmentSource
+          view.eligible && !source.orders && bot.investmentSource
             ? await resolveWatchOwner(runtime, store, 'id:@source', {
                 source: bot.investmentSource,
                 current: live,
@@ -93,13 +136,10 @@ export async function investmentGrants(
           live,
           binding,
           link,
+          url,
           workspace,
           view: {
-            id: bot.id,
-            name: bot.name,
-            linked,
-            orders,
-            eligible,
+            ...view,
             ...(workspace && binding
               ? {
                   workspace: binding.projectName
@@ -113,12 +153,20 @@ export async function investmentGrants(
       })
   )
   requireThat(check(), 'denied')
-  const bots = rows.map((r) => r.view).filter((b) => b.linked || b.eligible)
+  const bots = rows.map((r) => r.view)
   const review = key(
     'investment.read',
     server.credential,
     profile.workspaces,
-    rows.map((r) => [r.bot.createdAt, r.view, r.link, r.binding?.fingerprint])
+    rows.map((r) => [
+      r.bot.createdAt,
+      r.bot.agent,
+      r.bot.folder,
+      r.view,
+      r.link,
+      r.url,
+      r.binding?.fingerprint
+    ])
   )
   if (!apply) {
     return { review, bots, workspaces: profile.workspaces }
@@ -129,77 +177,115 @@ export async function investmentGrants(
   requireThat(
     selected.length === apply.bots.length &&
       spaces.length === apply.workspaces.length &&
-      [...selected, ...spaces].every((r) => r.view.eligible && r.live()) &&
+      selected.every(
+        (r) =>
+          (r.view.eligible ||
+            (!apply.rotate && apply.reconnect === r.bot.id && r.view.issue === 'stale')) &&
+          r.live()
+      ) &&
+      spaces.every((r) => r.view.eligible && r.live()) &&
       spaces.every((r) => r.workspace && r.binding?.current()),
     'denied'
   )
-  let credential = server.credential!
-  if (apply.rotate) {
-    const saved = (await readBotToolCredentialsReader(folder)).credential(credential)
-    requireThat(
-      saved &&
-        saved.url === server.url &&
-        apply.rotate.replace &&
-        apply.rotate.id === source.app.id &&
-        matchingReadAccount(source, saved.headers, parseSetup(apply.rotate)) &&
-        selected.every((r) => r.view.linked) &&
-        check(),
-      'INVESTMENT_VERIFY'
-    )
-    const replacement = `investment_profile_${newBotToolCredentialId()}`
-    await registerProfile(apply.rotate, undefined, signal, {
-      expected: credential,
-      credential: replacement
-    })
-    credential = replacement
-  }
-  if (spaces.length) {
-    const scopes = spaces.map((r) => r.workspace!)
-    await changeHostEntries(folder, (entries) => {
-      const entry = entries.find((e) => e.id === profileId)
+  const { botToolsHome } = await import('../../runtime/rpc/methods/bots-tools')
+  const targets = await Promise.all(
+    selected.map(async (row) => {
+      requireThat(await eligibleInvestmentBot(row.bot.id), 'INVESTMENT_AUDIENCE')
+      const home = await botToolsHome(runtime, row.bot)
+      const existing = (await readBotToolsFile(home.folder)).servers.find(
+        (s) => s.name === server.name
+      )
       requireThat(
-        check() &&
-          entry &&
-          'url' in entry.server &&
-          entry.server.credential === credential &&
-          spaces.every((r) => r.live() && r.binding?.current()),
+        row.link
+          ? existing &&
+              'url' in existing &&
+              existing.credential === row.link &&
+              existing.url === row.url
+          : !existing,
         'stale'
       )
-      const old = profile.workspaces
-      const workspaces = McpServerWorkspacesSchema.parse({
-        ...old,
-        on: [...new Set([...old.on, ...scopes])],
-        off: old.off.filter((k) => !scopes.includes(k))
+      const taken = await botToolNameTaken(home, server.name, row.link ? server.name : undefined)
+      if (taken) {
+        throw taken
+      }
+      return { row, home }
+    })
+  )
+  requireThat(
+    selected.every((r) => r.live()),
+    'stale'
+  )
+  const epochs = [folder, ...targets.map(({ home }) => home.folder)].map((path) => ({
+    path,
+    epoch: botToolsEpoch(path)
+  }))
+  try {
+    let credential = server.credential!
+    if (apply.rotate) {
+      const saved = (await readBotToolCredentialsReader(folder)).credential(credential)
+      requireThat(
+        saved &&
+          saved.url === server.url &&
+          apply.rotate.replace &&
+          apply.rotate.id === source.app.id &&
+          matchingReadAccount(source, saved.headers, parseSetup(apply.rotate)) &&
+          selected.every((r) => r.view.linked) &&
+          check(),
+        'INVESTMENT_VERIFY'
+      )
+      const replacement = `investment_profile_${newBotToolCredentialId()}`
+      await registerProfile(apply.rotate, undefined, signal, {
+        expected: credential,
+        credential: replacement
       })
-      requireThat(
-        JSON.stringify(entry.extras.workspaces ?? { later: true, on: [], off: [] }) ===
-          JSON.stringify(old),
-        'stale'
+      credential = replacement
+    }
+    if (spaces.length) {
+      const scopes = spaces.map((r) => r.workspace!)
+      await changeHostEntries(folder, (entries) => {
+        const entry = entries.find((e) => e.id === profileId)
+        requireThat(
+          check() &&
+            entry &&
+            'url' in entry.server &&
+            entry.server.credential === credential &&
+            spaces.every((r) => r.live() && r.binding?.current()),
+          'stale'
+        )
+        const old = profile.workspaces
+        const workspaces = McpServerWorkspacesSchema.parse({
+          ...old,
+          on: [...new Set([...old.on, ...scopes])],
+          off: old.off.filter((k) => !scopes.includes(k))
+        })
+        requireThat(
+          JSON.stringify(entry.extras.workspaces ?? { later: true, on: [], off: [] }) ===
+            JSON.stringify(old),
+          'stale'
+        )
+        return entries.map((e) => (e === entry ? { ...e, extras: { ...e.extras, workspaces } } : e))
+      })
+    }
+    for (const { row, home } of targets) {
+      requireThat(row.live(), 'denied')
+      await addInvestmentApp(
+        home,
+        {
+          provider: 'investment',
+          id: source.app.id,
+          fields: {},
+          replace: !!row.link,
+          options: { profileId, orders: false, environment: source.environment }
+        },
+        true,
+        signal,
+        { credential, link: row.link, url: row.url, current: row.live }
       )
-      return entries.map((e) => (e === entry ? { ...e, extras: { ...e.extras, workspaces } } : e))
-    })
-    runtime.notifyMcpServersChanged()
-  }
-  for (const row of selected) {
-    const { botToolsHome } = await import('../../runtime/rpc/methods/bots-tools')
-    const home = await botToolsHome(runtime, row.bot)
-    requireThat(row.live(), 'denied')
-    await addInvestmentApp(
-      home,
-      {
-        provider: 'investment',
-        id: source.app.id,
-        fields: {},
-        replace: row.view.linked,
-        options: { profileId, orders: false, environment: source.environment }
-      },
-      true,
-      signal,
-      { credential, link: row.link, current: row.live }
-    )
-  }
-  if (apply.rotate) {
-    runtime.notifyMcpServersChanged()
+    }
+  } finally {
+    if (epochs.some(({ path, epoch }) => botToolsEpoch(path) !== epoch)) {
+      runtime.notifyMcpServersChanged()
+    }
   }
   return investmentGrants(runtime, store, { profileId }, current, signal)
 }

@@ -14,7 +14,14 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useTranslate } from '@/i18n/use-translate'
 import type { Bot } from '../../../../../shared/bot-types'
-import { AppMark, describeOwnTool, investmentAppOf } from './investment-app-presentation'
+import { privateBot } from '../../../../../shared/loupist/private-bot'
+import { investmentProblems } from '../../../../../shared/loupist/investment-problems'
+import {
+  AppMark,
+  describeOwnTool,
+  investmentAppOf,
+  investmentReadError
+} from './investment-app-presentation'
 import { InvestmentStep } from './InvestmentStep'
 
 export function InvestmentToolRow({
@@ -38,13 +45,24 @@ export function InvestmentToolRow({
   const name = details?.name ?? tool.name
   const signIn = useBotToolSignInAction(bot, tool, problem)
   const action = tool.signIn && signIn.action
-  const missing = tool.keyMissing
-    ? t('bots.toolApp.keyMissing', 'Saved key is missing')
-    : problem?.kind === 'failed'
-      ? t('bots.toolApp.wontStart', 'Won’t start')
-      : problem?.kind === 'unconfirmed' && problem.detail
-        ? t('bots.toolApp.unconfirmed', 'Not confirmed')
-        : null
+  const eligible = privateBot({ ...bot, hostId: 'local' })
+  const issue = Object.entries(investmentProblems).find(
+    ([, detail]) => detail === problem?.detail
+  )?.[0]
+  const missing =
+    !eligible || issue === 'audience'
+      ? t('investment.apps.private', 'Requires an active private bot without mirrors.')
+      : issue === 'expired'
+        ? t('investment.apps.expired', 'Session expired. Start a new chat.')
+        : issue && issue !== 'profile'
+          ? t('investment.apps.readFailed', 'Last request failed')
+          : tool.keyMissing || issue === 'profile'
+            ? t('bots.toolApp.keyMissing', 'Saved key is missing')
+            : problem?.kind === 'failed'
+              ? t('bots.toolApp.wontStart', 'Won’t start')
+              : problem?.kind === 'unconfirmed' && problem.detail
+                ? t('bots.toolApp.unconfirmed', 'Not confirmed')
+                : null
   const reconnect = {
     label: t('investment.apps.reconnect', 'Reconnect'),
     onClick: () => setSetup(true),
@@ -102,7 +120,7 @@ export function InvestmentToolRow({
                     disabled: busy || action.busy,
                     opensRow: true
                   }
-              : app && missing
+              : app && eligible && (tool.keyMissing || issue === 'profile' || issue === 'AUTH')
                 ? reconnect
                 : null
         }
@@ -123,7 +141,7 @@ export function InvestmentToolRow({
         actions={
           canManage
             ? {
-                update: app ? reconnect : null,
+                update: app && eligible ? reconnect : null,
                 remove: {
                   label: t('bots.toolApp.removeNamed', 'Remove {{app}}', { app: name }),
                   onSelect: () => void remove(),
@@ -134,13 +152,8 @@ export function InvestmentToolRow({
         }
       >
         <div className="mt-2 space-y-2 text-xs text-muted-foreground">
-          {missing && problem?.detail ? (
-            <p>
-              {t(
-                'investment.apps.connectError',
-                'Couldn’t connect. Check the setup guide and try again.'
-              )}
-            </p>
+          {eligible && missing && issue && issue !== 'audience' && issue !== 'expired' ? (
+            <p>{investmentReadError(issue, t)}</p>
           ) : null}
           {details?.line && (missing || details.badge || signIn.line) ? (
             <p>{details.line}</p>

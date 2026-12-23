@@ -1,3 +1,4 @@
+import type { InvestmentProblem } from '../../shared/loupist/investment-problems'
 import { MCP_BRIDGE_ENV } from '../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import type { TerminalMcpLaunchInput } from '../mcp-servers/terminal/terminal-mcp-launch'
 import type { McpHostListRead } from '../mcp-servers/mcp-host-list-launch'
@@ -16,6 +17,11 @@ import type { BotToolsHome } from './bot-tools-home'
 import type { ReadyAnswer } from './tool-relay/bot-tool-relay-upstream'
 import { investmentTools } from '../loupist/investment-apps'
 
+export type ManagedResponse = Response & {
+  managedProblem?: InvestmentProblem
+  managedCall?: boolean
+}
+
 export type ManagedToolCall = {
   owner: string
   host: boolean
@@ -26,6 +32,7 @@ export type ManagedToolCall = {
   signal: AbortSignal
   answer: ReadyAnswer
 }
+export type ManagedChat = { owner: string; sessionId: string }
 export type BotManagedToolProvider = {
   provider: string
   matches: (credentialId: string) => boolean
@@ -50,18 +57,21 @@ export type BotManagedToolProvider = {
     sessionId: string | undefined,
     credentialId: string
   ) => string
+  canInherit: (chat: ManagedChat, workspaceKey: string | null) => Promise<boolean>
   bridgeGrant: (
     credentialId: string,
     agent: string,
-    workspaceKey: string | null | undefined
+    workspaceKey: string | null | undefined,
+    chat?: ManagedChat
   ) => string
   projectUrl: (
     url: string,
     credentialId: string,
     agent: string,
-    workspaceKey: string | null | undefined
+    workspaceKey: string | null | undefined,
+    chat?: ManagedChat
   ) => string
-  handle: (call: ManagedToolCall) => Promise<Response>
+  handle: (call: ManagedToolCall) => Promise<ManagedResponse>
 }
 
 export function sendManagedRequest(
@@ -82,7 +92,8 @@ export function managedBridgeEnv(
   servers: readonly BotToolServer[],
   agent: string,
   workspaceKey: string | null | undefined,
-  wsl = false
+  wsl = false,
+  chat?: ManagedChat
 ): Record<string, string> {
   if (workspaceKey === undefined || (!wsl && !MCP_FILE_AGENTS.some((a) => a === agent))) {
     return {}
@@ -90,7 +101,7 @@ export function managedBridgeEnv(
   const keys = servers.flatMap((server) => {
     const id = 'url' in server && server.credential
     const provider = id && managedToolProvider(id)
-    return provider ? [provider.bridgeGrant(id, agent, workspaceKey)] : []
+    return provider ? [provider.bridgeGrant(id, agent, workspaceKey, chat)] : []
   })
   return keys.length ? { [MCP_BRIDGE_ENV]: keys.join('.') } : {}
 }
@@ -208,7 +219,11 @@ export function managedOwnTool(
     const oauth = profile?.oauth(id) ?? null
     const fields = profile?.credential(id)
     const signIn = botToolSignInStatusOf(oauth)
-    const missing = (grant ?? oauth)?.url !== server.url || (!oauth && !fields)
+    const missing =
+      (grant ?? oauth)?.url !== server.url ||
+      (!oauth && !fields) ||
+      (linked &&
+        !managedToolProvider(credential)?.acceptsLink(server.url, (fields ?? oauth)?.url ?? ''))
     const account = Boolean(fields && Object.keys(fields.headers).length)
     return {
       name: server.name,

@@ -1,5 +1,22 @@
+import type { Bot } from '../bot-types'
+import { privateBot } from './private-bot'
+import { normalizeMcpAgentId } from '../mcp-servers/mcp-servers'
 import type { McpServer } from '../mcp-servers/mcp-servers'
 import type { InvestmentApp, InvestmentMarket, InvestmentSlot } from './investment-apps'
+
+export function botHostCandidates(servers: readonly McpServer[], bot: Bot) {
+  const { agent } = bot
+  const candidates = privateBot(bot)
+    ? servers
+    : servers.filter((server) => server.managed?.provider !== 'investment')
+  const normalized = normalizeMcpAgentId(agent)
+  return {
+    count: candidates.length,
+    allowed: candidates.filter(
+      (s) => !s.agentsOff.includes(normalized) && !s.agentsOff.includes(agent)
+    )
+  }
+}
 
 type Profile = Pick<McpServer, 'managed' | 'keyMissing' | 'signIn' | 'id'>
 
@@ -17,7 +34,7 @@ export function connectedInvestmentProfile<T extends Profile>(
   app: InvestmentApp
 ): T | undefined {
   const saved = investmentProfile(servers, app.id)
-  if (!saved || saved.keyMissing || saved.managed?.meta?.orders !== false) {
+  if (!saved || saved.keyMissing || typeof saved.managed?.meta?.orders !== 'boolean') {
     return undefined
   }
   const oauth =

@@ -1,4 +1,5 @@
 // `orca bot tools`: a bot's own tools (MCP servers) beside the ones it gets from its owner's agent.
+import { investmentProblems } from '../../shared/loupist/investment-problems'
 import { createInterface } from 'node:readline'
 import { BOTS_TOOLS_OWNED_SIGN_IN_RUNTIME_CAPABILITY } from '../../shared/bot-runtime-capabilities'
 import type { BotOwnTool, BotToolProblem, BotTools } from '../../shared/bot-tools'
@@ -43,7 +44,17 @@ export function formatBotTools(
   problems: Readonly<Record<string, BotToolProblem>> = {}
 ): string {
   const own = tools.own.map((tool: BotOwnTool) => {
+    if (tool.managed?.provider === 'investment' && tool.keyMissing) {
+      return `${tool.name}  missing connection or bot link (Reconnect in Bot → Connectors)`
+    }
     const problem = problems[tool.name]
+    if (tool.managed?.provider === 'investment') {
+      const detail =
+        problem?.detail && Object.values(investmentProblems).includes(problem.detail)
+          ? problem.detail
+          : problem && problemText({ kind: problem.kind })
+      return `${tool.name}  ${detail || 'Investment connector'}`
+    }
     return `${tool.name}  ${tool.detail}${problem ? `  (${problemText(problem)})` : ''}`
   })
   // Only Claude Code's and Codex's own config is read for the tools a bot inherits.

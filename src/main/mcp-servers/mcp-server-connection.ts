@@ -175,17 +175,21 @@ export async function mcpServerConnection(
   }
   const { credential } = server
   const provider = managedToolProvider(credential)
+  const chat = caller.callerSessionId
+    ? { owner: relayOwner, sessionId: caller.callerSessionId }
+    : undefined
   if (
     provider &&
-    (relayOwner !== MCP_HOST_LIST_RELAY_OWNER ||
+    ((!chat && relayOwner !== MCP_HOST_LIST_RELAY_OWNER) ||
       !caller.managedGrants
         ?.split('.')
-        .includes(provider.bridgeGrant(credential, caller.agent, workspace.key)))
+        .includes(provider.bridgeGrant(credential, caller.agent, workspace.key, chat)) ||
+      (chat && !(await provider.canInherit(chat, workspace.key))))
   ) {
     return { on: false }
   }
   return viaRelay((origin) => {
     const url = relayToolUrl(origin, 'host', credential)
-    return provider ? provider.projectUrl(url, credential, caller.agent, workspace.key) : url
+    return provider ? provider.projectUrl(url, credential, caller.agent, workspace.key, chat) : url
   })
 }

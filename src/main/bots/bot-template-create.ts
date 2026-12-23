@@ -2,6 +2,8 @@
 // template's package from this host's own catalog: the skills the owner kept, schedules turned off, and
 // a setup note offering its event automations and connectors in its first chat.
 import { templateAttachments } from '../../shared/bots/bot-template-connectors'
+import { INVESTMENT_APPS } from '../../shared/loupist/investment-apps'
+import { InvalidArgumentError } from '../runtime/rpc/rpc-argument-errors'
 import { listMcpServers } from '../mcp-servers/mcp-host-list'
 import type { Bot } from '../../shared/bot-types'
 import { BOT_OWN_SKILLS_FOLDER } from '../../shared/bots/bot-package'
@@ -73,6 +75,12 @@ export function botTemplateCreation(
 ): { params: BotCreateParams; origin?: BotOrigin; finish: (bot: Bot) => Promise<Bot> } {
   const { fromTemplate, ...params } = input
   const template = botTemplate(fromTemplate.id)
+  const ids = fromTemplate.connectorIds
+  if (ids?.length && (!template?.connectorSlots || !deps.addTemplateSource)) {
+    throw new InvalidArgumentError(
+      'This host cannot add the selected connections. Review the data sources.'
+    )
+  }
   if (!template) {
     return { params, finish: async (bot) => bot }
   }
@@ -82,13 +90,16 @@ export function botTemplateCreation(
     origin: { templateId: template.id },
     finish: (bot) =>
       applyBotPackage(deps, bot, templatePackage(template, fromTemplate.skills), async (made) => {
-        if (
-          template.connectorSlots &&
-          deps.addTemplateSource &&
-          fromTemplate.connectorIds?.length !== 0
-        ) {
-          const servers = await listMcpServers()
-          for (const source of templateAttachments(template, servers, fromTemplate.connectorIds)) {
+        if (template.connectorSlots && deps.addTemplateSource && ids?.length !== 0) {
+          const sources = templateAttachments(template, await listMcpServers(), ids)
+          const missing = ids?.find((id) => !sources.some((source) => source.id === id))
+          if (missing) {
+            const name = INVESTMENT_APPS.find((app) => app.id === missing)?.name
+            throw new InvalidArgumentError(
+              `The selected connection${name ? ` for ${name}` : ''} is unavailable. Review the data sources and try again.`
+            )
+          }
+          for (const source of sources) {
             await deps.addTemplateSource(made, source)
           }
         }

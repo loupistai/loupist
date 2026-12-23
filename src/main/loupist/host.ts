@@ -11,8 +11,6 @@ import { botOfHomeWorkspace } from '../../shared/bots/bot-homes'
 import { bindInvestmentAudience } from './investment-apps'
 import { investmentGrants } from './investment-apps/grants'
 import { investmentAudience } from './investment-apps/audience'
-import { confirm } from './investment-apps/desktop'
-import { setDesktopOrderReview } from './investment-apps/orders'
 import { requireThat } from './contract'
 import { registerDesktopAssets } from './desktop-assets'
 import type { RpcContext } from '../runtime/rpc/core'
@@ -37,7 +35,6 @@ import {
 } from './workspace-access'
 
 export async function registerLoupist(state: typeof mainProcessState) {
-  setDesktopOrderReview(confirm)
   const { registerDesktopKnowledge } = await import('./desktop-knowledge')
   await registerDesktopKnowledge(state)
   const assets = registerDesktopAssets(state)

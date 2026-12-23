@@ -29,6 +29,7 @@ import { botTarget, callBotRpc } from '@/lib/bot-hosts'
 import { useTranslate } from '@/i18n/use-translate'
 import type { BotOwnTool } from '../../../../../shared/bot-tools'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../../shared/execution-host/execution-host'
+import { privateBot } from '../../../../../shared/loupist/private-bot'
 import { investmentProfile } from '../../../../../shared/loupist/investment-profiles'
 import { INVESTMENT_APPS } from '../../../../../shared/loupist/investment-apps'
 import {
@@ -91,6 +92,7 @@ export function InvestmentSetup(
   const [environment, setEnvironment] = useState<'paper' | 'live'>(
     app?.id === 'alpaca' || (app?.paper && priorEnvironment !== 'live') ? 'paper' : 'live'
   )
+  const [reviewVersion, setReviewVersion] = useState(0)
   const [grants, setGrants] = useState<GrantSelection>()
   const [orders, setOrders] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -121,14 +123,15 @@ export function InvestmentSetup(
       />
     )
   }
-  const canConfigureOrders =
-    bot && app.orders && (!profile || profile.managed?.meta?.account === true)
-  const allowOrders = bot && (environment === 'paper' || bot.hostId === LOCAL_EXECUTION_HOST_ID)
+  // A remote bot is local to the host that receives the setup request.
+  const eligible = !bot || privateBot({ ...bot, hostId: LOCAL_EXECUTION_HOST_ID })
+  const canConfigureOrders = app.orders && (!profile || profile.managed?.meta?.account === true)
+  const allowOrders = getRuntimeTargetHostId(target) === LOCAL_EXECUTION_HOST_ID
   const valid = profile
     ? !profile.keyMissing && (!orders || profile.managed?.meta?.account === true)
     : fieldsValid(app, fields, orders)
   const submit = async (): Promise<void> => {
-    if (busy || !valid || (orders && !allowOrders)) {
+    if (busy || !eligible || !valid || (orders && !allowOrders)) {
       return
     }
     setError(null)
@@ -187,6 +190,12 @@ export function InvestmentSetup(
         }
       }
     } catch (failure) {
+      if (!bot && grants) {
+        setGrants(undefined)
+        setReviewVersion((version) => version + 1)
+        emitMcpServersChangedWindowEvent(getRuntimeTargetHostId(target))
+        changed()
+      }
       const message = setupError(failure, t)
       if (mounted.current) {
         setError(message)
@@ -211,45 +220,42 @@ export function InvestmentSetup(
         <BotAppStepHeading logo={logo} title={app.name} line={line} />
         <fieldset disabled={busy} className="min-w-0 space-y-3">
           <p className="text-xs text-muted-foreground">
-            {bot
-              ? reuse
-                ? t(
-                    'investment.apps.reuse',
-                    'Use the connection saved in Settings. Removing this bot’s access keeps the connection.'
-                  )
-                : t(
-                    'investment.apps.saveBot',
-                    'Save this connection for reuse. Projects have no access until you enable it in Settings.'
-                  )
-              : previous
+            {reuse
+              ? t(
+                  'investment.apps.reuse',
+                  'Use the saved connection with separate order settings for this bot.'
+                )
+              : !bot && previous
                 ? t(
                     'investment.apps.replace',
-                    'Select bots to renew read access for the same account and environment. Other bots disconnect. Approve orders separately.'
+                    'Reconnect selected bots for read-only access to the same account. Other direct links expire.'
                   )
                 : t(
                     'investment.apps.projects',
-                    'All project workspaces get read-only access. You can change this in Settings.'
+                    'Projects and private bots that use your MCP servers follow the workspace and agent settings.'
                   )}
           </p>
+          {!eligible ? (
+            <p role="alert" className="text-xs text-muted-foreground">
+              {t('investment.apps.private', 'Requires an active private bot without mirrors.')}
+            </p>
+          ) : null}
           {!bot &&
           previous &&
           app.kind !== 'local' &&
           getRuntimeTargetHostId(target) === LOCAL_EXECUTION_HOST_ID ? (
             <ReadGrants
-              key={environment}
+              key={`${environment}-${orders}-${reviewVersion}`}
               profile={previous}
               onReview={setGrants}
               canRotate={
+                !orders &&
+                previous.managed?.meta?.orders !== true &&
                 priorEnvironment === environment &&
                 previous.managed?.meta?.auth !== 'oauth' &&
                 (!app.orders || app.fields.some((f) => f.key.endsWith('_ACCOUNT')))
               }
             />
-          ) : null}
-          {app.orders && !bot ? (
-            <p className="text-xs text-muted-foreground">
-              {t('investment.apps.projectOrders', 'Enable orders separately for each bot.')}
-            </p>
           ) : null}
           {profile ? (
             <>
@@ -328,7 +334,10 @@ export function InvestmentSetup(
                     id={ordersId}
                     disabled={!allowOrders || busy}
                     checked={orders}
-                    onCheckedChange={setOrders}
+                    onCheckedChange={(enabled) => {
+                      setOrders(enabled)
+                      setGrants(undefined)
+                    }}
                   />
                 </div>
               ) : null}
@@ -338,11 +347,11 @@ export function InvestmentSetup(
                   {allowOrders
                     ? t(
                         'investment.apps.warning',
-                        'Only the owner can place live orders. Each order requires confirmation in Loupist.'
+                        'With orders enabled, live orders go directly to the broker without another confirmation.'
                       )
                     : t(
                         'investment.apps.remote',
-                        'Enable live orders on the computer running this bot.'
+                        'Enable orders on the computer running this connection.'
                       )}
                 </p>
               ) : null}
@@ -363,7 +372,7 @@ export function InvestmentSetup(
           >
             {t('investment.apps.guide', 'Setup guide')} <ExternalLink className="size-3.5" />
           </Button>
-          <Button type="submit" size="sm" disabled={busy || !valid}>
+          <Button type="submit" size="sm" disabled={busy || !eligible || !valid}>
             {progress
               ? t('bots.apps.mcp.adding', 'Adding {{app}}…', { app: app.name })
               : previous

@@ -6,7 +6,7 @@ import { INVESTMENT_APPS, investmentApps } from '../../../shared/loupist/investm
 import { journalSubmission, PERSON_SEND } from '../../bots/bot-journal-submission.test-fixture'
 import { setMainHttpClient } from '../../network/http-client'
 import { connection, type Connection } from './index'
-import { OrderDenied, ownerTurn, submitOrder, type Review } from './orders'
+import { OrderDenied, ownerTurn, submitOrder } from './orders'
 import { serveInvestment } from './server'
 import type { Context, Order } from './types'
 
@@ -86,7 +86,7 @@ it.each(['kis', 'kiwoom', 'toss', 'upbit', 'bithumb'])(
       result: {
         isError: true,
         _meta: { 'loupist.com/environment': 'live' },
-        content: [{}, { text: expect.stringContaining('not approved') }]
+        content: [{}, { text: expect.stringContaining('active local owner') }]
       }
     })
   }
@@ -122,8 +122,7 @@ it('rejects missing identity, automation runs, a shared device and a mixed turn'
   ).toBeNull()
 })
 
-it('requires a fresh desktop decision per real order and aborts on turn change or cancellation', async () => {
-  const reviews: Review[] = []
+it('submits only on a current owner turn and protects in-flight orders during shutdown', async () => {
   const submitted: string[] = []
   const ctx: Context = {
     id: 'upbit',
@@ -139,38 +138,13 @@ it('requires a fresh desktop decision per real order and aborts on turn change o
       return { uuid: 'receipt' }
     }
   }
-  const owner = async () => 'turn'
-  const approve = async (review: Review) => {
-    expect(() => lifecycle.reserve('manual-update')).toThrow('order-review')
-    reviews.push(review)
-    return true
-  }
-  const send = (read: () => Promise<string | null>, ask = approve) =>
-    submitOrder(live, ctx, order, 's', signal, read, ask)
-  await expect(send(async () => null)).rejects.toThrow(OrderDenied)
-  await expect(send(owner, async () => false)).rejects.toThrow(OrderDenied)
-  expect(reviews).toHaveLength(0)
-  let current = 'turn'
-  await expect(
-    send(
-      async () => current,
-      async () => {
-        current = 'other'
-        return true
-      }
-    )
-  ).rejects.toThrow(OrderDenied)
+  const send = (current: () => Promise<boolean>) => submitOrder(live, ctx, order, signal, current)
+  await expect(send(async () => false)).rejects.toThrow(OrderDenied)
+  const checks = [true, false]
+  await expect(send(async () => checks.shift() ?? false)).rejects.toThrow(OrderDenied)
   expect(submitted).toEqual([])
-  await expect(send(owner)).resolves.toEqual({ orderId: 'receipt' })
-  await expect(send(owner)).resolves.toEqual({ orderId: 'receipt' })
-  expect(reviews).toHaveLength(2)
-  expect(reviews[0]).toEqual({
-    broker: '업비트 (Upbit)',
-    account: expect.stringMatching(/^#[0-9a-f]{12}$/),
-    notional: '61725 KRW',
-    order
-  })
-  expect(submitted).toHaveLength(2)
+  await expect(send(async () => true)).resolves.toEqual({ orderId: 'receipt' })
+  expect(submitted).toHaveLength(1)
   expect(lifecycle.inspect('manual-update')).toEqual([])
 })
 
@@ -281,4 +255,44 @@ it('preserves typed dates and balances without restoring account identifiers', (
     dt: '[redacted]',
     account: { balance: 50 }
   })
+})
+
+it('accepts Korean alphanumeric Toss quotes only on the read path and distinguishes empty holdings', async () => {
+  const c = connection(app('toss'), 'live', true)
+  const values = {
+    TOSS_CLIENT_ID: 'quotes-client',
+    TOSS_CLIENT_SECRET: 'secret',
+    TOSS_ACCOUNT: '1'
+  }
+  const prices: string[] = []
+  setMainHttpClient({
+    proxySession: () => null,
+    fetch: async (url) => {
+      const { pathname, searchParams } = new URL(url)
+      if (pathname.endsWith('/token')) {
+        return Response.json({ access_token: 'tok', expires_in: 3600 })
+      }
+      if (pathname.endsWith('/holdings')) {
+        return Response.json({ result: [] })
+      }
+      const symbol = searchParams.get('symbols')!
+      prices.push(symbol)
+      return Response.json({
+        result: symbol === '0101N0' ? [{ symbol, currency: 'KRW', lastPrice: '12000' }] : []
+      })
+    }
+  })
+  const quote = async (symbol: string) => (await rpc(c, values, 'quote', { symbol })).json()
+  expect(JSON.stringify(await quote('0101N0'))).toContain('12000')
+  expect(await quote('AAPL')).toMatchObject({ error: { code: -32602 } })
+  expect(
+    await (
+      await rpc(c, values, 'limit_order', { ...order, symbol: '0101N0', quantity: '1' })
+    ).json()
+  ).toMatchObject({ error: { code: -32602 } })
+  expect(await quote('000000')).toMatchObject({ result: { isError: true } })
+  expect(await (await rpc(c, values, 'account')).json()).toMatchObject({
+    result: { content: [{}, { text: '[]' }] }
+  })
+  expect(prices).toEqual(['0101N0', '000000'])
 })

@@ -12,7 +12,7 @@ import { botErrorMessage } from '../bot-presentation'
 import { useNewBotAgentMenu } from '../use-bot-agent-choices'
 import { useBotAgentSetup } from '../use-bot-agent-setup'
 import { BotTemplateMascot } from './BotTemplateMascot'
-import { marketLabel } from './TemplateSources'
+import { marketLabel, TemplateSourcesError } from './TemplateSources'
 import { useTemplateMarket } from './use-template-sources'
 import type { Project } from '../../../../../shared/project/project-types'
 import type { Bot } from '../../../../../shared/bot-types'
@@ -169,6 +169,7 @@ export function BotStarterDesksStrip({
               )}
             </p>
           )}
+          {market.error && <TemplateSourcesError error={market.error} retry={market.retry} />}
           {error !== undefined && (
             <p role="alert" className="text-destructive">
               {error instanceof Error &&

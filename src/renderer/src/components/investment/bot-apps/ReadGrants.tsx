@@ -20,7 +20,7 @@ export function ReadGrants({
   const [preview, setPreview] = useState<ReadGrantPreview>()
   const [selection, setSelection] = useState<GrantSelection>()
   const [retries, retry] = useState(0)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<'load' | 'apply'>()
   const [busy, setBusy] = useState(false)
   const request = window.api?.loupist?.investmentGrants
   const profileId = profile.id
@@ -31,12 +31,12 @@ export function ReadGrants({
         (value) => {
           if (active) {
             setPreview(value)
-            setFailed(false)
+            setFailed(undefined)
           }
         },
         () => {
           if (active) {
-            setFailed(true)
+            setFailed('load')
           }
         }
       )
@@ -48,19 +48,20 @@ export function ReadGrants({
   if (!request) {
     return null
   }
-  const apply = async () => {
-    if (!selection) {
+  const apply = async (value: (GrantSelection & { reconnect?: string }) | undefined) => {
+    if (!value || busy) {
       return
     }
     setBusy(true)
     try {
-      setPreview(await request({ profileId, apply: selection }))
-      changed()
-      setSelection(undefined)
-      setFailed(false)
+      setPreview(await request({ profileId, apply: value }))
+      setFailed(undefined)
     } catch {
-      setFailed(true)
+      setFailed('apply')
+      setPreview(undefined)
     }
+    changed()
+    setSelection(undefined)
     setBusy(false)
   }
   const toggle = (id: string, field: 'bots' | 'workspaces') => {
@@ -77,7 +78,14 @@ export function ReadGrants({
     setSelection(value)
     onReview?.(value)
   }
-  const rows = preview?.bots.filter((b) => !onReview || b.linked) ?? []
+  const rows = preview?.bots.filter((b) => !onReview || b.linked || b.issue === 'unavailable') ?? []
+  const issues = {
+    stale: t('investment.apps.stale', 'Connection changed'),
+    unavailable: t('investment.apps.unavailable', 'Couldn’t read this bot’s connections.'),
+    private: t('investment.apps.private', 'Requires an active private bot without mirrors.'),
+    publicFeed: t('bots.desk.public', 'Public feeds'),
+    collision: t('investment.apps.collision', 'Another tool uses this name.')
+  }
   const scope = preview?.workspaces ?? profile.workspaces
   return (
     <div className="mb-3 space-y-2 text-xs">
@@ -86,7 +94,7 @@ export function ReadGrants({
         {scope.later && !scope.off.length
           ? t(
               'investment.apps.projects',
-              'All project workspaces get read-only access. You can change this in Settings.'
+              'Projects and private bots that use your MCP servers follow the workspace and agent settings.'
             )
           : scope.later
             ? t('investment.apps.allExcept', 'All workspaces except {{names}}', {
@@ -97,18 +105,11 @@ export function ReadGrants({
               })}
       </p>
       {failed ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            setSelection(undefined)
-            onReview?.(undefined)
-            retry((n) => n + 1)
-          }}
-        >
-          {t('settings.mcpServers.retry', 'Retry')}
-        </Button>
+        <p role="alert">
+          {failed === 'load'
+            ? t('investment.apps.loadFailed', 'Couldn’t load saved connections.')
+            : t('investment.apps.refresh', 'Reload to check which changes were saved.')}
+        </p>
       ) : null}
       {rows.map((b) => (
         <div key={b.id} className="space-y-1">
@@ -122,6 +123,7 @@ export function ReadGrants({
               onCheckedChange={() => toggle(b.id, 'bots')}
             />
             {b.name}
+            {b.issue ? <span className="text-muted-foreground">{issues[b.issue]}</span> : null}
             {b.orders
               ? ` · ${
                   profile.managed?.meta?.environment === 'paper'
@@ -130,6 +132,25 @@ export function ReadGrants({
                 }`
               : null}
           </label>
+          {!onReview && b.issue === 'stale' && preview ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="ml-5"
+              disabled={busy || !!selection || profile.keyMissing}
+              onClick={() =>
+                void apply({
+                  review: preview.review,
+                  bots: [b.id],
+                  workspaces: [],
+                  reconnect: b.id
+                })
+              }
+            >
+              {t('investment.apps.reconnectRead', 'Reconnect for read access only')}
+            </Button>
+          ) : null}
           {!onReview && b.workspace ? (
             <label className="flex items-center gap-2 pl-5 text-muted-foreground">
               <Checkbox
@@ -143,13 +164,29 @@ export function ReadGrants({
           ) : null}
         </div>
       ))}
+      {failed || rows.some((b) => b.issue === 'unavailable') ? (
+        <Button
+          disabled={busy}
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setSelection(undefined)
+            setPreview(undefined)
+            onReview?.(undefined)
+            retry((n) => n + 1)
+          }}
+        >
+          {t('settings.mcpServers.retry', 'Retry')}
+        </Button>
+      ) : null}
       {!onReview && selection ? (
         <Button
           type="button"
           size="sm"
           variant="outline"
           disabled={busy}
-          onClick={() => void apply()}
+          onClick={() => void apply(selection)}
         >
           {t('investment.apps.use', 'Use saved connection')}
         </Button>

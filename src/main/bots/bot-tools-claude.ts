@@ -7,7 +7,7 @@ import type { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
 import type { McpHttpServerConfig, McpStdioServerConfig } from '@anthropic-ai/claude-agent-sdk'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import {
   BOT_TOOL_NAME_PATTERN,
   type BotInheritedTool,
@@ -87,18 +87,55 @@ const CMD_SPECIAL = /[&|<>^()%]/g
  * quoted one as it is, so that is left alone.
  */
 export function cmdShimArgument(arg: string): string {
-  return arg === '' || /[\s"]/.test(arg) ? arg : arg.replace(CMD_SPECIAL, '^^^$&')
+  return arg === '' || /[ \t"]/.test(arg) ? arg : arg.replace(CMD_SPECIAL, '^^^$&')
 }
+
+type CommandServer = { command: string; args: readonly string[] }
+
+export function windowsShim({ command, args }: CommandServer): 'unsafe' | 'batch' | undefined {
+  const name = win32.basename(command).toLowerCase()
+  const batch =
+    (command.toLowerCase() === name || (win32.isAbsolute(command) && !/[\\/]$/.test(command))) &&
+    /\.(cmd|bat)$/.test(name) &&
+    WINDOWS_CMD_SHIMS.has(name.slice(0, -4))
+  if (!WINDOWS_CMD_SHIMS.has(command.toLowerCase()) && !batch) {
+    return undefined
+  }
+  if (
+    /[&|<>^"%!\r\n]/.test(command) ||
+    (!/[ \t]/.test(command) && /[(),;=]/.test(command)) ||
+    args.some((arg) => /["%!\r\n]/.test(arg))
+  ) {
+    return 'unsafe'
+  }
+  return 'batch'
+}
+
+export const UNSAFE_SHIM = 'Loupist cannot safely pass this command to a Windows batch launcher.'
 
 /** A command server's program and args as a CLI that starts it with Node's spawn can run it. */
 export function cmdShimmedCommand(
-  server: { command: string; args: readonly string[] },
+  server: CommandServer,
   platform: NodeJS.Platform = process.platform
 ): { command: string; args: string[] } {
-  const shim = platform === 'win32' && WINDOWS_CMD_SHIMS.has(server.command.toLowerCase())
-  return shim
-    ? { command: 'cmd', args: ['/c', server.command, ...server.args.map(cmdShimArgument)] }
-    : { command: server.command, args: [...server.args] }
+  const { command, args } = server
+  const shim = platform === 'win32' && windowsShim(server)
+  if (!shim) {
+    return { command, args: [...args] }
+  }
+  if (shim === 'unsafe') {
+    // Fail only this server, without passing any part of its command to the shell.
+    return {
+      command: 'cmd',
+      args: ['/d', '/v:off', '/s', '/c', `echo ${UNSAFE_SHIM} 1>&2 & exit /b 1`]
+    }
+  }
+  // Keep cmd from stripping the first and last quotes when Node quotes a path and arguments.
+  const prefix = /[ \t]/.test(command) ? ['@'] : []
+  return {
+    command: 'cmd',
+    args: ['/d', '/v:off', '/c', ...prefix, command, ...args.map(cmdShimArgument)]
+  }
 }
 
 /** The servers as Claude's own config writes them. */

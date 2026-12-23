@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { McpServerWorkspaces } from '../../../shared/mcp-servers/mcp-servers'
 import {
   changeHostEntries,
-  readHostEntries,
   entryById,
   storedView,
   nameTaken
@@ -17,7 +16,7 @@ import { newBotToolCredentialId } from '../../bots/bot-tool-credentials'
 import { managedTool } from '../../bots/bot-tool-extensions'
 import { listedBotOwnTools, type BotToolNewCredential } from '../../bots/bot-tools-file'
 import { addBotTool, botToolNameTaken, type BotToolsHome } from '../../bots/bot-tools-host'
-import { connection, connections, type Connection } from './index'
+import { connection, connections, eligibleInvestmentBot, type Connection } from './index'
 import { RateLimit } from './limits'
 import { verify } from './server'
 import { VerificationError } from './types'
@@ -107,9 +106,6 @@ export async function registerProfile(
   rotation?: { expected: string; credential: string }
 ) {
   const { c, fields } = parseSetup(input)
-  if (c.orders) {
-    throw new Error('INVESTMENT_VERIFY')
-  }
   if (!c.oauth) {
     try {
       await verify(c, fields, signal ?? new AbortController().signal)
@@ -136,15 +132,7 @@ export async function registerProfile(
     ? { url: c.url, signIn: true }
     : { url: c.url, source: 'investment', headers: fields }
   let id: string = randomUUID()
-  let resetWorkspaces = false
-  let expected = rotation?.expected
-  if (input.replace && !rotation && (c.app.orders || c.app.auth === 'broker')) {
-    const old = (await readHostEntries(folder)).entries.find((e) => e.server.name === name)?.server
-    expected = old && 'url' in old ? old.credential : undefined
-    const saved = expected && (await readBotToolCredentialsReader(folder)).credential(expected)
-    resetWorkspaces =
-      !saved || saved.url !== c.url || !matchingReadAccount(c, saved.headers, { c, fields })
-  }
+  const expected = rotation?.expected
   await changeHostEntries(
     folder,
     (entries) => {
@@ -159,10 +147,7 @@ export async function registerProfile(
           throw new BotFailureError('toolGone')
         }
         id = previous.id
-        const extras = resetWorkspaces
-          ? { ...previous.extras, workspaces: { later: false, on: [], off: [] } }
-          : previous.extras
-        return entries.map((e) => (e === previous ? { ...e, extras, server } : e))
+        return entries.map((e) => (e === previous ? { ...e, server } : e))
       }
       if (previous) {
         throw nameTaken(name)
@@ -179,9 +164,12 @@ export async function addInvestmentApp(
   input: ManagedBotToolInput,
   desktop: boolean,
   signal?: AbortSignal,
-  review?: { credential: string; link?: string; current: () => boolean }
+  review?: { credential: string; link?: string; url?: string; current: () => boolean }
 ) {
   const { environment, orders, profileId } = input.options
+  if (!(await eligibleInvestmentBot(home.botId))) {
+    throw new Error('INVESTMENT_AUDIENCE')
+  }
   const name = input.id
   if (typeof orders !== 'boolean' || (orders && environment === 'live' && !desktop)) {
     throw new Error('INVESTMENT_VERIFY')
@@ -219,7 +207,7 @@ export async function addInvestmentApp(
       : (
           await registerProfile(
             { ...input, options: { environment, orders: false }, replace: false },
-            { later: false, on: [], off: [] },
+            undefined,
             signal
           )
         ).id
@@ -234,7 +222,6 @@ export async function addInvestmentApp(
     (review && (review.credential !== profile.credential || !review.current() || orders)) ||
     !source ||
     source.app.id !== name ||
-    source.orders ||
     (source.environment !== environment && name !== 'alpaca') ||
     (saved ?? reader.oauth(profile.credential))?.url !== source.url ||
     (orders &&
@@ -244,7 +231,11 @@ export async function addInvestmentApp(
   ) {
     throw new Error('INVESTMENT_VERIFY')
   }
-  const url = orders ? connection(source.app, source.environment, true).url : source.url
+  if (!(await eligibleInvestmentBot(home.botId))) {
+    throw new Error('INVESTMENT_AUDIENCE')
+  }
+  const url =
+    orders === source.orders ? source.url : connection(source.app, source.environment, orders).url
   const credential = `investment_link_${newBotToolCredentialId()}`
   const server: BotToolServer = { name, url, credential, transport: 'http' }
   const link = { url, source: 'investment', headers: { profile: profile.credential } }
@@ -255,7 +246,7 @@ export async function addInvestmentApp(
           (!review ||
             ('url' in previous &&
               previous.credential === review.link &&
-              previous.url === source.url &&
+              previous.url === review.url &&
               review.current()))
       : undefined,
     signal
