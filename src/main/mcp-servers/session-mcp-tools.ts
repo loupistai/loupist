@@ -75,7 +75,8 @@ export class SessionMcpTools {
     /** Owning bot id when these tools belong to a bot session; null for non-bot sessions. */
     readonly botId: string | null,
     /** True only when the non-bot host MCP config file and `.orca` directory are absent (`ENOENT`). */
-    readonly hostMcpConfigAbsent: boolean = false
+    readonly hostMcpConfigAbsent: boolean = false,
+    readonly managedRelayScopes?: ReadonlyMap<string, string>
   ) {}
 
   // Even the shared empty offers need a distinct launch identity.
@@ -105,7 +106,8 @@ export class SessionMcpTools {
       this.hostNames,
       this.front,
       this.botId,
-      this.hostMcpConfigAbsent
+      this.hostMcpConfigAbsent,
+      this.managedRelayScopes
     ).forLaunch(sessionId, () => false)
   }
 
@@ -219,12 +221,27 @@ export class SessionMcpTools {
     // Antigravity rejects array tool parameters without `items` and regexes Go can't compile; relayed
     // servers normalize them.
     const normalize = launch.agent === 'antigravity'
+    let managedRelayScopes: Map<string, string> | undefined
     const throughRelay =
       (scope: keyof RelayFolders) =>
       (server: BotToolServer): BotToolServer => {
         if (relayed(server)) {
           const url = relayToolUrl(origin, scope, server.credential, normalize)
           const provider = managedToolProvider(server.credential)
+          if (provider && normalize && chat && 'url' in server) {
+            // Scope the shared ACP registration to the chat and configuration before adding per-launch grants.
+            managedRelayScopes ??= new Map()
+            managedRelayScopes.set(
+              server.name,
+              JSON.stringify([
+                scope,
+                server.credential,
+                server.url,
+                chat.sessionId,
+                launch.workspaceKey
+              ])
+            )
+          }
           if (provider && scope === 'host') {
             return viaRelay(
               server,
@@ -251,14 +268,17 @@ export class SessionMcpTools {
       }
     // Codex saves its own env into shell snapshots on disk, so only the commands it runs get the token.
     const commandsOnly = launch.agent === 'codex' && launch.terminal !== true
+    const servers = [...own.map(throughRelay('bot')), ...host.map(throughRelay('host'))]
     return new SessionMcpTools(
-      [...own.map(throughRelay('bot')), ...host.map(throughRelay('host'))],
+      servers,
       commandsOnly ? {} : tokenEnv,
       commandsOnly ? tokenEnv : {},
       own.some(relayed) || hostRelayed,
       new Set(host.map((server) => server.name)),
       front ?? null,
-      launch.bot?.botId ?? null
+      launch.bot?.botId ?? null,
+      false,
+      managedRelayScopes
     )
   }
 
@@ -309,7 +329,9 @@ export class SessionMcpTools {
       nextRelayed,
       new Set([...this.hostNames].filter((name) => !skipped.has(name))),
       this.front,
-      this.botId
+      this.botId,
+      this.hostMcpConfigAbsent,
+      this.managedRelayScopes
     )
     const launch = launches.get(this)
     if (launch) {

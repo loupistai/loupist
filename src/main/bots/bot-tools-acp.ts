@@ -33,7 +33,8 @@ export async function acpLaunchServers(
         rawOrca,
         launchContext.dataDirectory,
         {
-          botId: tools.botId
+          botId: tools.botId,
+          managedRelayScopes: tools.managedRelayScopes
         }
       )
     : rawOrca

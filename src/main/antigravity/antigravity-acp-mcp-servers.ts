@@ -107,14 +107,21 @@ function stableAntigravityMcpIdentity(server: McpServer): unknown {
   }
 }
 
+type AntigravityMcpScope = {
+  botId: string | null
+  managedRelayScopes?: ReadonlyMap<string, string>
+}
+
 /** Deterministic scoped MCP server name for shared Antigravity ACP servers (always suffixed). */
 export function scopeAntigravityAcpMcpServerName(
   server: McpServer,
-  scope: { botId: string | null }
+  scope: AntigravityMcpScope
 ): string {
   const scopeKey = scope.botId ? `bot:${scope.botId}` : 'host'
+  const identity =
+    scope.managedRelayScopes?.get(server.name) ?? stableAntigravityMcpIdentity(server)
   const hash = createHash('sha256')
-    .update(JSON.stringify([scopeKey, server.name, stableAntigravityMcpIdentity(server)]))
+    .update(JSON.stringify([scopeKey, server.name, identity]))
     .digest('hex')
     .slice(0, SCOPE_SUFFIX_LENGTH)
   const prefix =
@@ -128,7 +135,7 @@ export function scopeAntigravityAcpMcpServerName(
 export function scopeAntigravityAcpMcpServers(
   agent: string,
   servers: readonly McpServer[],
-  scope: { botId: string | null }
+  scope: AntigravityMcpScope
 ): readonly McpServer[] {
   if (agent !== 'antigravity' || servers.length === 0) {
     return servers
@@ -144,12 +151,18 @@ export async function wrapAntigravityAcpMcpServers(
   agent: string,
   servers: readonly McpServer[],
   dataDirectory: string,
-  options: { launcher?: string | null; platform?: NodeJS.Platform; botId?: string | null } = {}
+  options: {
+    launcher?: string | null
+    platform?: NodeJS.Platform
+  } & Partial<AntigravityMcpScope> = {}
 ): Promise<readonly McpServer[]> {
   if (agent !== 'antigravity' || servers.length === 0) {
     return servers
   }
-  const scoped = scopeAntigravityAcpMcpServers(agent, servers, { botId: options.botId ?? null })
+  const scoped = scopeAntigravityAcpMcpServers(agent, servers, {
+    botId: options.botId ?? null,
+    managedRelayScopes: options.managedRelayScopes
+  })
   if (!scoped.some(isStdioMcpServer)) {
     return scoped
   }

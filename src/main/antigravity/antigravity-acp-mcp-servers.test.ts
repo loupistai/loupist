@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { McpServer } from '../acp/generated/acp-protocol.generated'
+import { acpLaunchServers } from '../bots/bot-tools-acp'
+import { bindInvestmentAudience } from '../loupist/investment-apps'
+import { SessionMcpTools } from '../mcp-servers/session-mcp-tools'
+import { AGY_CONVERSATION_BACKEND } from './agy-conversation-backend'
 import {
   scopeAntigravityAcpMcpServerName,
   scopeAntigravityAcpMcpServers,
@@ -21,6 +25,53 @@ const relayedHttpServer = (name: string, port: number, path: string, token: stri
 })
 
 describe('Antigravity ACP MCP server isolation scoping', () => {
+  it.each(['bot', 'host'])(
+    'resumes a %s connector across grant rotation only in the same chat and configuration',
+    async (source) => {
+      const relay = { grant: async () => ({ origin: 'http://127.0.0.1:51001', token: 'token' }) }
+      const launch = async (sessionId: string, id = 'abcdefghijklmnop') => {
+        const agent = 'antigravity'
+        const bot = { botId: 'scout', folder: '/tmp/scout', sessionId }
+        const dart = {
+          name: 'dart',
+          url: 'https://dart.investment.invalid/live/read',
+          transport: 'http' as const,
+          credential: `investment_${source === 'bot' ? 'link' : 'profile'}_${id}`
+        }
+        const tools = await SessionMcpTools.for(
+          relay,
+          { agent, bot, workspaceKey: 'workspace' },
+          source === 'bot' ? { own: [dart] } : { host: { folder: '/tmp/host', servers: [dart] } }
+        )
+        return acpLaunchServers(tools, [], false, false, { agent, dataDirectory: '/tmp' })
+      }
+      const backend = AGY_CONVERSATION_BACKEND
+      try {
+        bindInvestmentAudience(async (owner) => owner)
+        const first = await launch('chat')
+        const cursor = backend.record(first, {})
+        bindInvestmentAudience(async (owner) => owner)
+        const next = await launch('chat')
+        expect(next.mcpServers).toHaveLength(1)
+        const [before] = first.mcpServers
+        const [after] = next.mcpServers
+        expect('url' in before! && before.url).not.toBe('url' in after! && after.url)
+        expect(backend.replacementReasonBeforeResume?.(cursor, next)).toBeUndefined()
+        for (const changed of [
+          await launch('other'),
+          await launch('chat', 'ponmlkjihgfedcba'),
+          { mcpServers: [] }
+        ]) {
+          expect(backend.replacementReasonBeforeResume?.(cursor, changed)).toBe(
+            'mcp-servers-changed'
+          )
+        }
+      } finally {
+        bindInvestmentAudience()
+      }
+    }
+  )
+
   it('never registers un-suffixed names and isolates same-named servers across bots, host list, and configs', async () => {
     const botAStdio = stdioServer('correspondence', 'secret-a')
     const botBStdio = stdioServer('correspondence', 'secret-b')
