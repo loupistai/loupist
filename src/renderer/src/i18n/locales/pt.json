@@ -3013,7 +3013,7 @@
       },
       "about": {
         "title": "Atualizações do Loupist",
-        "version": "Orca {{version}}"
+        "version": "Loupist {{version}}"
       },
       "confirmations": {
         "artifactHelp": "Todos com o link público dele perdem o acesso.",
@@ -36359,14 +36359,12 @@
       "store": "As atualizações são gerenciadas pela Microsoft Store.",
       "checking": "Verificando atualizações…",
       "restarting": "Preparando para reiniciar o Loupist…",
-      "downloading": "Baixando o Loupist {{version}}…",
       "ready": "O Loupist {{version}} está pronto para instalar",
       "available": "O Loupist {{version}} está disponível",
       "manualCheck": "Confira no GitHub se há uma versão mais recente do Loupist.",
       "automatic": "Verificações automáticas de atualizações",
       "saveFailed": "Não foi possível salvar sua preferência de atualização. Tente de novo.",
       "frequency": "Verifica o GitHub ao iniciar e a cada 4 horas. Os downloads são sempre manuais.",
-      "snoozed": "Esta versão ficará oculta por 24 horas. Versões mais recentes ainda poderão aparecer.",
       "orderReview": "Conclua a confirmação da ordem.",
       "orderSubmit": "Aguarde a resposta da corretora antes de sair.",
       "draftCommit": "Aguarde o salvamento do rascunho.",
@@ -36403,7 +36401,14 @@
       "reviewBody": "A reinicialização interrompe estas tarefas, recusa as solicitações pendentes e descarta as alterações não salvas. Apenas programas com inicialização automática serão retomados.",
       "restartNow": "Reiniciar agora",
       "cancelRestart": "Cancelar",
-      "quitBefore": "Selecione “Sair completamente” antes de executar o instalador."
+      "quitBefore": "Selecione “Sair completamente” antes de executar o instalador.",
+      "openStore": "Abrir a Store",
+      "storeHint": "Feche o Loupist quando terminar para que a Store possa atualizá-lo.",
+      "storeAvailable": "Atualização disponível na Microsoft Store",
+      "storeCheckFailed": "Não foi possível consultar a Microsoft Store.",
+      "storeOpenFailed": "Não foi possível abrir a Microsoft Store.",
+      "transferRate": "{{rate}}/s",
+      "unsignedHint": "Instalador sem assinatura. Verifique SHA256SUMS antes de executá-lo."
     },
     "quitAll": {
       "message": "Encerrar as sessões de terminal e o trabalho em segundo plano e sair do Loupist?",

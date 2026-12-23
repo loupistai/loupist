@@ -1,3 +1,12 @@
+import type { UpdateStatus } from '../updater/update-status-types'
+
+export type UpdateProgress = {
+  percent: number
+  transferred: number
+  total: number
+  bytesPerSecond: number
+}
+
 export type LoupistUpdateState = {
   channel: 'disabled' | 'store' | 'nsis' | 'mac'
   status:
@@ -11,7 +20,10 @@ export type LoupistUpdateState = {
     | 'uncertain'
     | 'error'
   version?: string
+  currentVersion?: string
+  progress?: UpdateProgress
   automatic?: boolean
+  canCheck?: boolean
   canInstall?: boolean
   dismissed?: boolean
   failure?: LifecycleFailure
@@ -26,6 +38,8 @@ export type LoupistUpdateCommand =
   | 'download'
   | 'restart'
   | 'dismiss'
+  | 'show'
+  | 'open-store'
   | 'confirm'
   | 'cancel'
   | 'copy'
@@ -72,5 +86,49 @@ export type LifecycleFailure =
   | 'uncertain'
   | 'download'
   | 'check'
+  | 'store-check'
+  | 'store-open'
   | 'preferences'
   | 'unexpected'
+
+export function updateStatus({
+  status,
+  version = '',
+  failure,
+  progress,
+  canInstall
+}: LoupistUpdateState): UpdateStatus {
+  if (failure) {
+    return {
+      state: 'error',
+      message: failure,
+      version,
+      userInitiated: true,
+      retryable: status !== 'uncertain'
+    }
+  }
+  switch (status) {
+    case 'idle':
+      return { state: 'idle' }
+    case 'checking':
+      return { state: 'checking' }
+    case 'current':
+      return { state: 'not-available' }
+    case 'available':
+      return { state: 'available', version, changelog: null, externallyManaged: !canInstall }
+    case 'downloading':
+      return { state: 'downloading', percent: progress?.percent ?? 0, version }
+    case 'ready':
+    case 'restarting':
+      return { state: 'downloaded', version, installing: status === 'restarting' }
+    case 'uncertain':
+    case 'error':
+      return {
+        state: 'error',
+        message: 'unexpected',
+        userInitiated: true,
+        version,
+        retryable: status !== 'uncertain'
+      }
+  }
+}

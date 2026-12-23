@@ -1,4 +1,4 @@
-import type { LoupistUpdateState } from '../../../../../shared/loupist/updates'
+import type { UpdateSearchChannel } from '../updates/loupist-update-search'
 import type { ProjectGroupSettingsEntry } from '../repository/hooks/use-supported-group-hook-settings'
 import type { ProjectGroupingModel } from '../../../../../shared/sidebar-list/sections/project-section-grouping'
 import type { Repo } from '../../../../../shared/repository/repo-types'
@@ -10,7 +10,7 @@ export type SettingsNavigationBuildOptions = {
   isWindows: boolean
   isLocalWindowsHost: boolean
   isWebClient: boolean
-  updateChannel?: LoupistUpdateState['channel']
+  updateChannel?: UpdateSearchChannel
   workspaceCleanupAvailable: boolean
   /** Settings › Bots › Enable bots. */
   botsEnabled: boolean

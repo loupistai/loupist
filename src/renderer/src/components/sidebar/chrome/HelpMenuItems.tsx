@@ -102,7 +102,7 @@ export function HelpMenuItems({
   const openSettingsPage = appStoreActions.openSettingsPage
   const openSettingsTarget = appStoreActions.openSettingsTarget
   const updates = useLoupistUpdateState()
-  const manualUpdates = updates.channel === 'mac' || updates.channel === 'nsis'
+  const manualUpdates = updates.channel !== 'disabled' && updates.canCheck !== false
   const pending = updates.status === 'ready'
 
   const handleShowOnboarding = (): void => {
@@ -161,7 +161,7 @@ export function HelpMenuItems({
         url={DOCS_URL}
         icon={<BookOpen className="size-3.5" />}
       />
-      {manualUpdates && (
+      {(updates.channel === 'mac' || updates.channel === 'nsis') && (
         <ExternalMenuItem
           label={t('auto.components.sidebar.SidebarSettingsHelpMenu.5f83d86d92', 'Changelog')}
           url={CHANGELOG_URL}
@@ -184,7 +184,9 @@ export function HelpMenuItems({
       {manualUpdates && (
         <DropdownMenuItem
           disabled={!canCheckForLoupistUpdates(updates) || (pending && !updates.dismissed)}
-          onSelect={() => void runLoupistUpdate('check')}
+          onSelect={() =>
+            void (pending ? runLoupistUpdate('show', updates.version) : runLoupistUpdate('check'))
+          }
         >
           {updates.status === 'checking' ? (
             <LoadingSpinner className="size-3.5" />

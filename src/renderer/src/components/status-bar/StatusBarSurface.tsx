@@ -1,3 +1,5 @@
+import { UpdateIndicator } from '../sidebar/updates/UpdateIndicator'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { withShortcutHint } from '@/lib/keyboard/with-shortcut-hint'
 import { PanelsTopLeft } from 'lucide-react'
 import React from 'react'
@@ -52,6 +54,7 @@ export function StatusBarSurface({
     ['settings', 'appRailPreview', 'appRailIntroStage'],
     selectAppRailWidth
   )
+  const sidebarOpen = useAppStoreKey('sidebarOpen')
   const controller = useStatusBarController(floatingTerminalOpen)
   if (!controller) {
     return null
@@ -152,6 +155,7 @@ export function StatusBarSurface({
       </div>
 
       {/* Why outside the scrolling strip: cleanup progress, resume and updates must stay in view at any width. */}
+      {!railWidth && !sidebarOpen && <UpdateIndicator />}
       <WorkspaceCleanupStatusChip />
       <StatusBarAttentionPill />
 

@@ -1,3 +1,4 @@
+import { UpdateStatusRowLayout } from './UpdateStatusRowLayout'
 import type React from 'react'
 import { useState } from 'react'
 import { Loader2, RefreshCw } from 'lucide-react'
@@ -111,17 +112,6 @@ function releaseNotesUrl(status: UpdateStatus, version: string): string {
   return url ?? getReleaseNotesUrlForVersion(version)
 }
 
-/** Dev builds carry a long build suffix; the semver must stay whole, so only the suffix truncates. */
-function splitVersion(version: string | null): { semver: string; suffix: string } {
-  if (!version) {
-    return { semver: '…', suffix: '' }
-  }
-  const dash = version.indexOf('-')
-  return dash === -1
-    ? { semver: version, suffix: '' }
-    : { semver: version.slice(0, dash), suffix: version.slice(dash) }
-}
-
 export function UpdateStatusRow({
   model,
   status,
@@ -136,118 +126,15 @@ export function UpdateStatusRow({
   const copy = lineCopy(model.line, t, intlLocale)
   const details = detailsText(model, status, t)
   const showDetails = detailsOpen && details !== null
-  const version = splitVersion(appVersion)
   const hasAction =
     model.secondaryCheck || (model.action.kind !== 'none' && model.action.kind !== 'progress')
-  // A Notes or Details link makes the status line too long beside the action on the 256px card,
-  // so the line takes the full width under the action there.
-  const wideStatus = Boolean(model.notesVersion) || details !== null
-
   return (
-    <div className="@container/about-status">
-      {/* A tighter gap on the 256px card keeps the version clear of the widest action, Skip delay. */}
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 @max-xs/about-status:gap-x-2">
-        <img
-          src={iconUrl}
-          alt=""
-          aria-hidden
-          className="col-start-1 row-start-1 row-end-3 size-7 rounded-md"
-        />
-        <div
-          title={version.suffix ? (appVersion ?? undefined) : undefined}
-          className={cn(
-            'col-start-2 row-start-1 flex min-w-0 text-sm font-medium',
-            !hasAction && 'col-end-4'
-          )}
-        >
-          <span className="shrink-0">
-            {t('settings.general.about.version', 'Orca {{version}}', { version: version.semver })}
-          </span>
-          {version.suffix ? <span className="min-w-0 truncate">{version.suffix}</span> : null}
-        </div>
-        <div
-          className={cn(
-            'col-start-2 row-start-2 min-w-0 self-start',
-            !hasAction && 'col-end-4',
-            wideStatus && '@max-xs/about-status:col-end-4'
-          )}
-        >
-          {/* The live region stays mounted, empty when idle, so state changes are announced. */}
-          <div className="flex min-w-0 items-center whitespace-nowrap text-settings-detail text-muted-foreground">
-            <span
-              role="status"
-              className={cn('min-w-0 truncate', copy?.tone === 'destructive' && 'text-destructive')}
-            >
-              {copy ? (
-                <>
-                  {/* When narrow, the full copy stays in the accessibility tree; the short form is visual only. */}
-                  <span className={cn(copy.narrow && '@max-xs/about-status:sr-only')}>
-                    {copy.full}
-                  </span>
-                  {copy.narrow ? (
-                    <span aria-hidden className="hidden @max-xs/about-status:inline">
-                      {copy.narrow}
-                    </span>
-                  ) : null}
-                </>
-              ) : null}
-            </span>
-            {copy || details ? (
-              <>
-                {model.notesVersion ? (
-                  <span className="shrink-0">
-                    <span aria-hidden className="px-1.5">
-                      ·
-                    </span>
-                    <a
-                      href={releaseNotesUrl(status, model.notesVersion)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={openAppHttpLinkFromAnchor}
-                      className="hover:text-foreground hover:underline"
-                    >
-                      {t('settings.about.status.notes', 'Notes')}
-                    </a>
-                  </span>
-                ) : null}
-                {details ? (
-                  <>
-                    {copy ? (
-                      <span aria-hidden className="px-1.5">
-                        ·
-                      </span>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="link-muted"
-                      size="inlineInherit"
-                      aria-expanded={showDetails}
-                      onClick={() => setDetailsOpen((open) => !open)}
-                    >
-                      <span className="@max-xs/about-status:hidden">
-                        {showDetails
-                          ? t('settings.about.status.hideDetails', 'Hide details')
-                          : t('settings.about.status.showDetails', 'Show details')}
-                      </span>
-                      <span className="hidden @max-xs/about-status:inline">
-                        {showDetails
-                          ? t('settings.about.status.hide', 'Hide')
-                          : t('settings.about.status.details', 'Details')}
-                      </span>
-                    </Button>
-                  </>
-                ) : null}
-              </>
-            ) : null}
-          </div>
-        </div>
-        {hasAction ? (
-          <div
-            className={cn(
-              'col-start-3 row-start-1 row-end-3 flex items-center gap-3',
-              wideStatus && '@max-xs/about-status:row-end-2'
-            )}
-          >
+    <UpdateStatusRowLayout
+      iconUrl={iconUrl}
+      appVersion={appVersion}
+      actions={
+        hasAction ? (
+          <>
             {model.secondaryCheck ? (
               <span className="@max-xs/about-status:hidden">
                 <Tooltip>
@@ -272,21 +159,90 @@ export function UpdateStatusRow({
               </span>
             ) : null}
             <UpdateStatusAction model={model} onDownload={onDownload} onRestart={onRestart} />
-          </div>
+          </>
+        ) : null
+      }
+      details={
+        showDetails ? (
+          <UpdateStatusDetails
+            text={details}
+            // Translated copy is prose; an untranslated message (no code, or an unknown one that
+            // falls back to the raw text) keeps monospace lines.
+            prose={
+              model.details !== 'message' ||
+              (status.state === 'error' && hasTranslatedUpdaterMessage(status))
+            }
+          />
+        ) : null
+      }
+    >
+      {/* The live region stays mounted, empty when idle, so state changes are announced. */}
+      <div className="flex min-w-0 items-center whitespace-nowrap text-settings-detail text-muted-foreground">
+        <span
+          role="status"
+          className={cn('min-w-0 truncate', copy?.tone === 'destructive' && 'text-destructive')}
+        >
+          {copy ? (
+            <>
+              {/* When narrow, the full copy stays in the accessibility tree; the short form is visual only. */}
+              <span className={cn(copy.narrow && '@max-xs/about-status:sr-only')}>{copy.full}</span>
+              {copy.narrow ? (
+                <span aria-hidden className="hidden @max-xs/about-status:inline">
+                  {copy.narrow}
+                </span>
+              ) : null}
+            </>
+          ) : null}
+        </span>
+        {copy || details ? (
+          <>
+            {model.notesVersion ? (
+              <span className="shrink-0">
+                <span aria-hidden className="px-1.5">
+                  ·
+                </span>
+                <a
+                  href={releaseNotesUrl(status, model.notesVersion)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={openAppHttpLinkFromAnchor}
+                  className="hover:text-foreground hover:underline"
+                >
+                  {t('settings.about.status.notes', 'Notes')}
+                </a>
+              </span>
+            ) : null}
+            {details ? (
+              <>
+                {copy ? (
+                  <span aria-hidden className="px-1.5">
+                    ·
+                  </span>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="link-muted"
+                  size="inlineInherit"
+                  aria-expanded={showDetails}
+                  onClick={() => setDetailsOpen((open) => !open)}
+                >
+                  <span className="@max-xs/about-status:hidden">
+                    {showDetails
+                      ? t('settings.about.status.hideDetails', 'Hide details')
+                      : t('settings.about.status.showDetails', 'Show details')}
+                  </span>
+                  <span className="hidden @max-xs/about-status:inline">
+                    {showDetails
+                      ? t('settings.about.status.hide', 'Hide')
+                      : t('settings.about.status.details', 'Details')}
+                  </span>
+                </Button>
+              </>
+            ) : null}
+          </>
         ) : null}
       </div>
-      {showDetails ? (
-        <UpdateStatusDetails
-          text={details}
-          // Translated copy is prose; an untranslated message (no code, or an unknown one that
-          // falls back to the raw text) keeps monospace lines.
-          prose={
-            model.details !== 'message' ||
-            (status.state === 'error' && hasTranslatedUpdaterMessage(status))
-          }
-        />
-      ) : null}
-    </div>
+    </UpdateStatusRowLayout>
   )
 }
 
@@ -305,7 +261,6 @@ function UpdateStatusAction({
   switch (kind) {
     case 'none':
     case 'progress':
-      // Download progress lives in the state line; the app-wide update card owns the bar.
       return null
     case 'check':
     case 'retry-check':

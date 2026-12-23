@@ -15,11 +15,8 @@ import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
 import { runWithLaunchPath } from '../../startup/shell-environment/hydrate-shell-path'
 import { prepareThisProcessShipItStaging } from '../mac-install/shipit-leftover-recovery'
 import { ReleaseSession } from './release-session'
-import {
-  updateStatus,
-  type ReleaseSessionOptions,
-  type ReviewInterruptions
-} from './release-source'
+import { updateStatus } from '../../../shared/loupist/updates'
+import type { ReleaseSessionOptions, ReviewInterruptions } from './release-source'
 
 export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight {
   useReleaseSource(options: Omit<ReleaseSessionOptions, 'restart'>, hooks: ConsentHooks) {

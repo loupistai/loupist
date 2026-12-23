@@ -1,3 +1,5 @@
+import { useUpdateNoticeVisible } from '@/app-shell/updates/loupist-updates'
+import { UpdateIndicator } from '../sidebar/updates/UpdateIndicator'
 import { mobileCompanionEnabled } from '../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
 import { appStoreActions } from '@/store/actions'
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -56,6 +58,15 @@ import {
 } from './app-rail-destinations'
 import { getTitlebarSidebarToggle } from '@/app-shell/chrome/titlebar-sidebar-toggle-ref'
 import { isWebClientLocation } from '@/app-shell/platform/web-client-location'
+
+const destinationIcons = {
+  tasks: List,
+  automations: CalendarClock,
+  artifacts: Files,
+  skills: BookOpen,
+  plugins: Blocks,
+  mobile: Smartphone
+}
 
 /** Icon-only app navigation below the left titlebar; one tab stop, arrow keys move within it. */
 export function AppRail({
@@ -134,8 +145,14 @@ export function AppRail({
   const revealCurrentShown = workspacesActive && listVisible
   // The board is a drawer off the Workspaces list, so its toggle shows under the same condition.
   const workspaceBoardShown = revealCurrentShown && workspaceBoardAvailable
-  const fixedExtraSlots =
-    (activityInbox ? 1 : 0) + (revealCurrentShown ? 1 : 0) + (workspaceBoardShown ? 1 : 0)
+  const updateVisible = useUpdateNoticeVisible()
+  const showUpdate = !listVisible && updateVisible
+  const fixedExtraSlots = [
+    showUpdate,
+    activityInbox,
+    revealCurrentShown,
+    workspaceBoardShown
+  ].filter(Boolean).length
   const partition = partitionAppRail(
     shownDestinations.length,
     Math.max(0, capacity - fixedExtraSlots)
@@ -151,6 +168,7 @@ export function AppRail({
     partition.more ? 'more' : 'customize',
     ...(revealCurrentShown ? (['revealCurrent'] as const) : []),
     ...(workspaceBoardShown ? (['workspaceBoard'] as const) : []),
+    ...(showUpdate ? (['updates'] as const) : []),
     'account'
   ]
   const shownCurrentDestination =
@@ -236,21 +254,13 @@ export function AppRail({
   const toolsLabel = t('appRail.toolsLabel', 'App tools')
   const workspacesLabel = t('appRail.workspaces', 'Workspaces')
   // The list rows' labels and icons, so the rail reads the same.
-  const destinationLabel = (id: AppRailDestinationId): string => {
-    switch (id) {
-      case 'tasks':
-        return t('auto.components.sidebar.SidebarNav.fee535205b', 'Tasks')
-      case 'automations':
-        return t('auto.components.sidebar.SidebarNav.f323383e9a', 'Automations')
-      case 'artifacts':
-        return t('auto.components.sidebar.SidebarNav.artifacts', 'Artifacts')
-      case 'skills':
-        return t('auto.components.sidebar.SidebarNav.skills', 'Skills')
-      case 'plugins':
-        return t('auto.components.settings.PluginsSettingsSection.title', 'Plugins')
-      case 'mobile':
-        return t('sidebar.nav.loupistMobile', 'Loupist Mobile')
-    }
+  const destinationLabels = {
+    tasks: t('auto.components.sidebar.SidebarNav.fee535205b', 'Tasks'),
+    automations: t('auto.components.sidebar.SidebarNav.f323383e9a', 'Automations'),
+    artifacts: t('auto.components.sidebar.SidebarNav.artifacts', 'Artifacts'),
+    skills: t('auto.components.sidebar.SidebarNav.skills', 'Skills'),
+    plugins: t('auto.components.settings.PluginsSettingsSection.title', 'Plugins'),
+    mobile: t('sidebar.nav.loupistMobile', 'Loupist Mobile')
   }
   const destinationIcon = (
     id: AppRailDestinationId,
@@ -258,21 +268,8 @@ export function AppRail({
     strokeWidth?: number,
     className?: string
   ): React.ReactNode => {
-    const props = { size, strokeWidth, className, 'aria-hidden': true }
-    switch (id) {
-      case 'tasks':
-        return <List {...props} />
-      case 'automations':
-        return <CalendarClock {...props} />
-      case 'artifacts':
-        return <Files {...props} />
-      case 'skills':
-        return <BookOpen {...props} />
-      case 'plugins':
-        return <Blocks {...props} />
-      case 'mobile':
-        return <Smartphone {...props} />
-    }
+    const Icon = destinationIcons[id]
+    return <Icon size={size} strokeWidth={strokeWidth} className={className} aria-hidden />
   }
   const shownDestinationSet = new Set<AppRailDestinationId>(shownDestinations)
   // Every page but Workspaces, in rail order, shown or not.
@@ -281,7 +278,7 @@ export function AppRail({
       (id !== 'mobile' || mobileCompanionEnabled) && (id !== 'plugins' || !isWebClientLocation())
   ).map((id) => ({
     id,
-    label: destinationLabel(id),
+    label: destinationLabels[id],
     icon: destinationIcon(id, 14, undefined, 'size-3.5'),
     shown: shownDestinationSet.has(id),
     onToggle: () => setRailDestinationShown(id, !shownDestinationSet.has(id))
@@ -389,11 +386,11 @@ export function AppRail({
             />
           ) : null}
           {railDestinations.map((id) => (
-            <RailItem key={id} tooltip={destinationLabel(id)}>
+            <RailItem key={id} tooltip={destinationLabels[id]}>
               <AppRailButton
                 itemId={id}
                 icon={destinationIcon(id, APP_RAIL_ICON_SIZE, APP_RAIL_ICON_STROKE_WIDTH)}
-                label={destinationLabel(id)}
+                label={destinationLabels[id]}
                 active={destinationActive(id)}
                 tabStop={tabStopItem === id}
                 onClick={() => activateRailDestination(id)}
@@ -406,7 +403,7 @@ export function AppRail({
               customizeRows={customizeRows}
               destinations={foldedDestinations.map((id) => ({
                 id,
-                label: destinationLabel(id),
+                label: destinationLabels[id],
                 icon: destinationIcon(id, 14),
                 current: destinationActive(id),
                 // Automations focuses its own title when opened.
@@ -425,6 +422,7 @@ export function AppRail({
           {workspaceBoardShown ? (
             <WorkspaceBoardRailButton tabStop={tabStopItem === 'workspaceBoard'} />
           ) : null}
+          {showUpdate && <UpdateIndicator rail tabStop={tabStopItem === 'updates'} />}
           <AppRailAccountMenu
             help={help}
             milestones={milestones}

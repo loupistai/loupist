@@ -1,3 +1,4 @@
+import { useUpdateNoticeVisible } from '@/app-shell/updates/loupist-updates'
 import { useAppStoreFields } from '@/store/use-app-store-keys'
 import React, { Suspense } from 'react'
 import { isPairedWebClientWindow } from '@/app-shell/chrome/desktop-window-chrome'
@@ -9,6 +10,7 @@ const SidebarUpdatePill = lazy(() =>
 )
 
 export const SidebarUpdatePillGate = React.memo(function SidebarUpdatePillGate() {
+  const desktop = useUpdateNoticeVisible()
   const show = useAppStoreFields(
     ['updateStatus', 'dismissedUpdateVersion', 'updateUserInitiatedCycle'],
     ({
@@ -17,7 +19,7 @@ export const SidebarUpdatePillGate = React.memo(function SidebarUpdatePillGate()
       updateUserInitiatedCycle: initiated
     }) => !!classifyAppKind(status, dismissed, initiated, isPairedWebClientWindow())
   )
-  return show ? (
+  return desktop || show ? (
     <Suspense fallback={null}>
       <SidebarUpdatePill />
     </Suspense>

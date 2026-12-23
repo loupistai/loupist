@@ -6,13 +6,18 @@ import type { ProviderRuntimeOptions } from 'electron-updater/out/providers/Prov
 import { mainProcessState } from '../../startup/main-process-state'
 import { preparePublicUpdateSession } from '../../updater/lifecycle/electron-updater-proxy-session'
 import type { DownloadedUpdate } from '../../updater/mac-install/consent-staging'
+import type { UpdateProgress } from '../../../shared/loupist/updates'
 import type { MacAssets } from './release'
 import { verifiedDownload } from './verified-download'
 
 let updater: MacUpdater | undefined
 let downloading = false
 
-async function downloadPinnedZip(manifest: UpdateInfo, zip: string) {
+async function downloadPinnedZip(
+  manifest: UpdateInfo,
+  zip: string,
+  onProgress: (progress: UpdateProgress) => void
+) {
   const { MacUpdater, Provider } = await import('electron-updater')
   if (!updater) {
     updater = new MacUpdater()
@@ -43,17 +48,20 @@ async function downloadPinnedZip(manifest: UpdateInfo, zip: string) {
   }
   const token = check.cancellationToken
   const deadline = setTimeout(() => token.cancel(), 30 * 60_000)
+  updater.on('download-progress', onProgress)
   try {
     const [path] = await updater.downloadUpdate(token)
     return { path, install: updater.quitAndInstall.bind(updater) }
   } finally {
+    updater.removeListener('download-progress', onProgress)
     clearTimeout(deadline)
   }
 }
 
 export async function downloadMacUpdate(
   version: string,
-  assets: MacAssets
+  assets: MacAssets,
+  onProgress: (progress: UpdateProgress) => void
 ): Promise<DownloadedUpdate> {
   if (downloading || process.platform !== 'darwin' || process.arch !== 'arm64' || !app.isPackaged) {
     throw new Error('Loupist update unavailable')
@@ -66,7 +74,7 @@ export async function downloadMacUpdate(
       resources: process.resourcesPath,
       cache: join(homedir(), 'Library', 'Caches', 'loupist-updater'),
       native: autoUpdater,
-      zip: downloadPinnedZip,
+      zip: (info, url) => downloadPinnedZip(info, url, onProgress),
       session: (policy) =>
         preparePublicUpdateSession(mainProcessState.nativeSettings?.getSettings(), policy)
     })

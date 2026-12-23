@@ -1,13 +1,23 @@
+import { updateAction, updateHint } from '@/app-shell/updates/release-actions'
+import { updateStatus as releaseStatus } from '../../../../../shared/loupist/updates'
+import {
+  getLoupistUpdateLabel,
+  openUpdateSettings,
+  runLoupistUpdate,
+  useLocalCliUpdateBusy,
+  useLoupistUpdateState
+} from '@/app-shell/updates/loupist-updates'
+import { UpdateProgressBar } from '@/components/maintenance/update-card/UpdateProgressBar'
+import { SecuritySurface } from '@/components/ui/security-surface'
 import { useState } from 'react'
-import { CircleAlert, CircleCheck, Clock3, Download, Loader2 } from 'lucide-react'
+import { CircleAlert, CircleCheck, Clock3, Download, Loader2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { appUpdateNotice } from '@/components/status-bar/attention/attention-update-notices'
 import { useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
-import { useAppStore } from '@/store/index'
+import { appStoreActions } from '@/store/actions'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
-import { agentCliUpdateBusy } from '../../../../../shared/agent-launch/installation/agent-cli-update-runs'
 import * as model from './sidebar-update-pill-model'
 
 const PILL =
@@ -17,28 +27,54 @@ const TRIG =
 
 export function SidebarUpdatePill() {
   const t = useTranslate()
-  const updateStatus = useAppStoreKey('updateStatus')
+  const release = useLoupistUpdateState()
+  const desktop = release.channel !== 'disabled' || !!release.failure
+  const legacyStatus = useAppStoreKey('updateStatus')
+  const updateStatus = desktop ? releaseStatus(release) : legacyStatus
   const dismissedUpdateVersion = useAppStoreKey('dismissedUpdateVersion')
   const updateUserInitiatedCycle = useAppStoreKey('updateUserInitiatedCycle')
-  const localCliBusy = useAppStoreKey('agentCliUpdates', (agentCliUpdates) => {
-    const runs = agentCliUpdates.get('')?.runs
-    return runs
-      ? Object.values(runs).some((run) => agentCliUpdateBusy({ run: run ?? null }))
-      : false
-  })
+  const localCliBusy = useLocalCliUpdateBusy()
   const [open, setOpen] = useState(false)
 
   const v = model.deriveSidebarUpdatePillView(
-    { updateStatus, dismissedUpdateVersion, updateUserInitiatedCycle },
+    {
+      updateStatus,
+      dismissedUpdateVersion: desktop ? null : dismissedUpdateVersion,
+      updateUserInitiatedCycle
+    },
     { t, localCliBusy }
   )
   if (!v) {
     return null
   }
 
+  const action = desktop ? updateAction(release, t) : null
+  const dismissed = desktop && release.dismissed
+  const label = dismissed
+    ? t('loupist.updates.show', 'Show update')
+    : !desktop || v.phase === 'updating'
+      ? v.label
+      : release.failure || release.channel === 'store' || !release.version
+        ? getLoupistUpdateLabel(release, t)
+        : release.status === 'ready'
+          ? t('settings.about.status.ready', '{{version}} ready', { version: release.version })
+          : t('settings.about.status.available', '{{version}} available', {
+              version: release.version
+            })
+  const hint =
+    dismissed || release.status !== 'available' || release.failure
+      ? undefined
+      : release.channel === 'store'
+        ? updateHint(release, t)
+        : release.channel === 'nsis'
+          ? t(
+              'loupist.updates.unsignedHint',
+              'Unsigned installer. Check SHA256SUMS before running it.'
+            )
+          : undefined
   const openCard = () => {
     setOpen(false)
-    useAppStore.getState().setUpdateCardCollapsed(false)
+    appStoreActions.setUpdateCardCollapsed(false)
   }
   const runApp = () => {
     const s = updateStatus
@@ -60,6 +96,10 @@ export function SidebarUpdatePill() {
     }
   }
   const onPrimary = () => {
+    if (desktop) {
+      action?.run()
+      return
+    }
     const k = v.action?.kind
     if (k === 'restart' || (k === 'update' && v.appKind === 'avail')) {
       runApp()
@@ -71,9 +111,13 @@ export function SidebarUpdatePill() {
     }
   }
   const onDismiss = () => {
+    if (desktop) {
+      void runLoupistUpdate('dismiss', release.version)
+      return
+    }
     setOpen(false)
     if (v.dismissAppVer) {
-      const store = useAppStore.getState()
+      const store = appStoreActions
       store.dismissUpdate(v.dismissAppVer)
       if (updateStatus.state === 'downloaded' || updateStatus.state === 'error') {
         store.setUpdateCardCollapsed(true)
@@ -105,35 +149,87 @@ export function SidebarUpdatePill() {
         ? t('sidebarPill.restart', 'Restart')
         : t('sidebarPill.details', 'Details')
 
-  return (
-    <div>
-      <span role="status" className="sr-only">
-        {v.phase === 'offer'
-          ? ''
-          : v.phase === 'updating'
-            ? t('agentCliUpdate.updating', 'Updating…')
-            : v.label}
+  const trigger = (
+    <button
+      type="button"
+      title={desktop ? undefined : v.title}
+      aria-label={desktop ? label : (v.title ?? v.label)}
+      onClick={
+        desktop
+          ? dismissed
+            ? () => void runLoupistUpdate('show', release.version)
+            : openUpdateSettings
+          : undefined
+      }
+      className={cn(TRIG, desktop && 'flex-auto')}
+    >
+      <Icon className={cn('size-3.5 shrink-0', ic)} />
+      <span
+        className={cn(
+          'font-medium tabular-nums',
+          desktop ? 'break-keep [overflow-wrap:anywhere]' : 'truncate'
+        )}
+      >
+        {label}
       </span>
-      <Popover open={open} onOpenChange={setOpen}>
-        <div data-sidebar-update-pill="" data-phase={v.phase} className={cn(PILL, tone)}>
-          <PopoverTrigger asChild>
-            <button type="button" title={v.title} aria-label={v.title ?? v.label} className={TRIG}>
-              <Icon className={cn('size-3.5 shrink-0', ic)} />
-              <span className="truncate font-medium">{v.label}</span>
-            </button>
-          </PopoverTrigger>
-          {v.action && (
+    </button>
+  )
+  const primary = desktop ? action : v.action
+  const pill = (
+    <div
+      data-sidebar-update-pill=""
+      data-phase={v.phase}
+      className={cn(
+        PILL,
+        tone,
+        'flex-wrap gap-y-1',
+        dismissed && 'w-fit bg-transparent text-muted-foreground'
+      )}
+    >
+      <span role="status" className="sr-only">
+        {v.phase === 'updating' ? t('agentCliUpdate.updating', 'Updating…') : label}
+      </span>
+      {desktop ? trigger : <PopoverTrigger asChild>{trigger}</PopoverTrigger>}
+      {primary && !dismissed && (
+        <div className="ms-auto flex max-w-full items-center gap-1">
+          <Button
+            type="button"
+            size="xs"
+            className="h-auto min-h-6 min-w-0 shrink whitespace-normal"
+            variant={v.phase === 'failed' ? 'destructive-chip' : 'outline'}
+            disabled={desktop ? action?.restart && localCliBusy : v.action?.disabled}
+            onClick={onPrimary}
+          >
+            {primary.label}
+          </Button>
+          {desktop && (release.status === 'available' || release.status === 'ready') && (
             <Button
               type="button"
-              size="xs"
-              variant={v.phase === 'failed' ? 'destructive-chip' : 'outline'}
-              disabled={v.action.disabled}
-              onClick={onPrimary}
+              variant="ghost-muted"
+              size="icon-xs"
+              aria-label={t('featureTips.chatUiHere.dismiss', 'Dismiss')}
+              onClick={onDismiss}
             >
-              {v.action.label}
+              <X className="size-3.5" />
             </Button>
           )}
         </div>
+      )}
+      {hint && (
+        <span className="w-full break-keep text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+          {hint}
+        </span>
+      )}
+      {v.phase === 'updating' && <UpdateProgressBar status={updateStatus} />}
+    </div>
+  )
+  if (desktop) {
+    return <SecuritySurface>{pill}</SecuritySurface>
+  }
+  return (
+    <div>
+      <Popover open={open} onOpenChange={setOpen}>
+        {pill}
         <PopoverContent
           tone="panel"
           side="top"

@@ -2209,7 +2209,7 @@
       },
       "about": {
         "title": "Mises à jour d’Loupist",
-        "version": "Orca {{version}}"
+        "version": "Loupist {{version}}"
       },
       "inlineBlameTitle": "Git blame en ligne",
       "diffFileEncoding": "Encodage des fichiers",
@@ -36354,14 +36354,12 @@
       "store": "Le Microsoft Store gère les mises à jour.",
       "checking": "Recherche de mises à jour…",
       "restarting": "Préparation du redémarrage de Loupist…",
-      "downloading": "Téléchargement de Loupist {{version}}…",
       "ready": "Loupist {{version}} est prêt à être installé",
       "available": "Loupist {{version}} est disponible",
       "manualCheck": "Rechercher une version plus récente de Loupist sur GitHub.",
       "automatic": "Recherche automatique de mises à jour",
       "saveFailed": "Impossible d’enregistrer votre préférence de mise à jour. Réessayez.",
       "frequency": "Vérifier sur GitHub au lancement et toutes les 4 heures. Les téléchargements sont toujours manuels.",
-      "snoozed": "Cette version est masquée pendant 24 heures. Les versions plus récentes peuvent toujours apparaître.",
       "orderReview": "Terminez la confirmation de l’ordre.",
       "orderSubmit": "Attendez la réponse du courtier avant de quitter.",
       "draftCommit": "Attendez la fin de l’enregistrement du brouillon.",
@@ -36398,7 +36396,14 @@
       "reviewBody": "Le redémarrage arrête ces tâches, refuse les demandes en attente et supprime les modifications non enregistrées. Seuls les programmes à démarrage automatique reprendront.",
       "restartNow": "Redémarrer maintenant",
       "cancelRestart": "Annuler",
-      "quitBefore": "Choisissez « Quitter complètement » avant de lancer le programme d’installation."
+      "quitBefore": "Choisissez « Quitter complètement » avant de lancer le programme d’installation.",
+      "openStore": "Ouvrir le Store",
+      "storeHint": "Quittez Loupist à la fin de votre session pour permettre au Store de le mettre à jour.",
+      "storeAvailable": "Mise à jour disponible dans le Microsoft Store",
+      "storeCheckFailed": "Impossible de consulter le Microsoft Store.",
+      "storeOpenFailed": "Impossible d’ouvrir le Microsoft Store.",
+      "transferRate": "{{rate}}/s",
+      "unsignedHint": "Programme d’installation non signé. Vérifiez SHA256SUMS avant de le lancer."
     },
     "quitAll": {
       "message": "Arrêter les sessions de terminal et les tâches en arrière-plan, puis quitter Loupist ?",

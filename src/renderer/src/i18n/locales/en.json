@@ -3432,7 +3432,7 @@
       },
       "about": {
         "title": "Loupist Updates",
-        "version": "Orca {{version}}"
+        "version": "Loupist {{version}}"
       },
       "inlineBlameTitle": "Inline Git blame",
       "diffFileEncoding": "File encoding",
@@ -37150,7 +37150,7 @@
       "save": "Save your work before restarting. Loupist will close all windows to install the update.",
       "consent": "Download now and choose when to restart and install.",
       "manual": "Download the disk image from GitHub to update Loupist manually.",
-      "restart": "Restart and install",
+      "restart": "Restart & install",
       "download": "Download update",
       "view": "View release",
       "failed": "Loupist couldn’t complete the update request. Try again later.",
@@ -37158,14 +37158,12 @@
       "store": "Updates are managed by Microsoft Store.",
       "checking": "Checking for updates…",
       "restarting": "Preparing to restart Loupist…",
-      "downloading": "Downloading Loupist {{version}}…",
       "ready": "Loupist {{version}} is ready to install",
       "available": "Loupist {{version}} is available",
       "manualCheck": "Check GitHub for a newer version of Loupist.",
       "automatic": "Automatic update checks",
       "saveFailed": "Couldn’t save your update preference. Try again.",
       "frequency": "Check GitHub at launch and every 4 hours. Downloads are always manual.",
-      "snoozed": "This version is hidden for 24 hours. Newer releases can still appear.",
       "uncertain": "Installation couldn’t be confirmed. Save your work and reopen Loupist.",
       "copyDetails": "Copy update details",
       "reviewTitle": "Restart and interrupt this work?",
@@ -37203,7 +37201,14 @@
       "extraction": "World extraction",
       "approval": "Pending approval",
       "settings": "Unsaved settings in window",
-      "chart": "Unsaved chart script in window"
+      "chart": "Unsaved chart script in window",
+      "openStore": "Open Store",
+      "storeHint": "Quit Loupist when you’re ready so the Store can update it.",
+      "storeAvailable": "Update available in Microsoft Store",
+      "storeCheckFailed": "Couldn’t check Microsoft Store.",
+      "storeOpenFailed": "Couldn’t open Microsoft Store.",
+      "transferRate": "{{rate}}/s",
+      "unsignedHint": "Unsigned installer. Check SHA256SUMS before running it."
     },
     "quitAll": {
       "message": "Stop terminal sessions and background work, then quit Loupist?",
