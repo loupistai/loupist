@@ -200,7 +200,7 @@ it('carries the failed root with its image ahead of the next message, once', () 
   expect(next.body.blocks).toEqual([
     {
       type: 'text',
-      text: '[Orca: sent 2027-01-15T08:00:00.000Z, 2 minutes before it reached you]\nwhat is in this screenshot?'
+      text: '[Loupist: sent 2027-01-15T08:00:00.000Z, 2 minutes before it reached you]\nwhat is in this screenshot?'
     },
     { type: 'image-ref', path: '/a/shot.png' },
     { type: 'text', text: 'it is signed in now' }
@@ -356,11 +356,11 @@ it('a message that carried others and failed again keeps each sent line on its o
   expect(third.body.blocks).toEqual([
     {
       type: 'text',
-      text: '[Orca: sent 2027-01-15T08:00:00.000Z, 1 minute before it reached you]\none'
+      text: '[Loupist: sent 2027-01-15T08:00:00.000Z, 1 minute before it reached you]\none'
     },
     {
       type: 'text',
-      text: '[Orca: sent 2027-01-15T08:01:00.000Z, 2 minutes before it reached you]\ntwo'
+      text: '[Loupist: sent 2027-01-15T08:01:00.000Z, 2 minutes before it reached you]\ntwo'
     },
     { type: 'text', text: 'three' }
   ])

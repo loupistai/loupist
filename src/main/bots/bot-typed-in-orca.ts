@@ -108,22 +108,25 @@ export function localOwnerMessage(item: AgentJournalRenderItem, sends: PersonSen
 
 /** A person typed it in Orca: an automation's run or event, agent mail and deliveries are marked. */
 export function typedInOrcaByPerson(item: AgentJournalRenderItem, sends: PersonSends): boolean {
-  const body = item.body
-  return (
-    body.kind === 'message' &&
-    plainUserMessage(body) &&
-    // Sent by an agent through Orca (its CLI stamps it): never a person, whatever its source says.
-    body.typedBy?.by !== 'agent' &&
-    sends(item.itemId, body.typedBy?.by === 'host')
-  )
+  const { body } = item
+  if (body.kind !== 'message' || !plainUserMessage(body)) {
+    return false
+  }
+  const by = body.typedBy?.by
+  return by !== 'agent' && sends(item.itemId, by === 'host')
 }
 
 /** The owner typed it in Orca, as the host itself saw: at its own window. A paired device's account is
  *  only what it declares, so even one matching the host's is not proof; it never makes a turn the
  *  owner's over whom its conversation acts for. No stamp, or any device, is not. */
 export function typedInOrcaByOwner(item: AgentJournalRenderItem, sends: PersonSends): boolean {
-  const typedBy = item.body.kind === 'message' ? item.body.typedBy : undefined
-  return typedBy?.by === 'host' && typedInOrcaByPerson(item, sends)
+  const { body } = item
+  return (
+    body.kind === 'message' &&
+    body.typedBy?.by === 'host' &&
+    plainUserMessage(body) &&
+    sends(item.itemId, true)
+  )
 }
 
 /** Typed on a paired device the host did not find on its own account (another account, or one it

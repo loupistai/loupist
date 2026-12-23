@@ -26,6 +26,20 @@ describe('the session a connector call names', () => {
     }
   })
 
+  it('distinguishes standalone agent sends from terminal and partial session sends', () => {
+    const evidence = (env: NodeJS.ProcessEnv, remote = false) =>
+      new OrchestrationRequestEvidence(env).envelopeFor('agent.send', {
+        remote,
+        mutation: true,
+        requestId: undefined
+      }).orchestrationCompatibilityEvidence
+    expect(evidence({})).toBeUndefined()
+    expect(evidence({ ORCA_TERMINAL_HANDLE: 'terminal' })).toEqual({ terminalHandle: 'terminal' })
+    expect(evidence({ ORCA_STRUCTURED_SESSION: '1' })).toEqual({ structuredSession: true })
+    expect(evidence({ ORCA_AGENT_SESSION_ID: CHAT })).toEqual({ agentSessionId: CHAT })
+    expect(evidence({ ORCA_AGENT_SESSION_ID: CHAT }, true)).toBeUndefined()
+  })
+
   it('carries authenticated session identity + caller token on investment CLI calls and fails closed when structured marker lacks identity', async () => {
     const authed = new OrchestrationRequestEvidence({
       ORCA_AGENT_SESSION_ID: CHAT,

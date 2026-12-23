@@ -144,13 +144,7 @@ export function InvestmentSetup(
   const valid = profile
     ? !profile.keyMissing && (!orders || profile.managed?.meta?.account === true)
     : !unchanged && fieldsValid(formApp, fields, orders)
-  const submit = async (): Promise<void> => {
-    if (busy || !eligible || !valid || (orders && !allowOrders)) {
-      return
-    }
-    setError(null)
-    setBusy(true)
-    const timer = setTimeout(() => setProgress(true), 200)
+  const save = async (): Promise<void> => {
     try {
       const revision = profile?.managed?.meta?.revision
       const link = profile && {
@@ -220,11 +214,21 @@ export function InvestmentSetup(
       } else {
         toast.error(app.name, { description: message })
       }
-    } finally {
+    }
+  }
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (busy || !eligible || !valid || (orders && !allowOrders)) {
+      return
+    }
+    setError(null)
+    setBusy(true)
+    const timer = setTimeout(() => setProgress(true), 200)
+    void save().finally(() => {
       clearTimeout(timer)
       setBusy(false)
       setProgress(false)
-    }
+    })
   }
   return (
     <>
@@ -232,10 +236,7 @@ export function InvestmentSetup(
       <form
         className="scrollbar-sleek min-h-0 overflow-y-auto px-6 pt-1 pb-6 [overflow-wrap:anywhere] [&:lang(ko)]:break-keep"
         aria-busy={busy}
-        onSubmit={(event) => {
-          event.preventDefault()
-          void submit()
-        }}
+        onSubmit={submit}
       >
         <BotAppStepHeading
           logo={logo}
