@@ -3,6 +3,7 @@ import { currentOwnerTurn } from './orders'
 import { mcpHostListFolder } from '../../mcp-servers/mcp-host-list-folder'
 import { createHmac, randomBytes } from 'node:crypto'
 import { BoundedMap } from '../../../shared/collections/bounded-map'
+import { hasBrokerAccount } from '../../../shared/loupist/investment-fields'
 import { INVESTMENT_APPS, type InvestmentApp } from '../../../shared/loupist/investment-apps'
 import { MCP_HOST_LIST_RELAY_OWNER } from '../../bots/tool-relay/bot-tool-relay-grants'
 import type { BotManagedToolProvider, ManagedChat } from '../../bots/bot-tool-extensions'
@@ -81,6 +82,10 @@ export async function eligibleInvestmentBot(botId: string) {
 let secret: Buffer | undefined
 export const investmentTools: BotManagedToolProvider = {
   provider: 'investment',
+  hasAccount(url, fields) {
+    const app = connections.get(url)?.app
+    return app?.orders ? hasBrokerAccount(app, fields) : Object.keys(fields).length > 0
+  },
   matches: (id) => /^investment_(link|profile)_[a-zA-Z0-9_-]{16}$/.test(id),
   acceptsLink(link, profile) {
     const source = connections.get(profile)

@@ -126,6 +126,14 @@ export function InvestmentSetup(
   // A remote bot is local to the host that receives the setup request.
   const eligible = !bot || privateBot({ ...bot, hostId: LOCAL_EXECUTION_HOST_ID })
   const canConfigureOrders = app.orders && (!profile || profile.managed?.meta?.account === true)
+  const accountField = app.fields.find((field) => field.key.endsWith('_ACCOUNT'))
+  const canRotate =
+    !app.orders ||
+    Boolean(
+      accountField &&
+      (!accountField.optional ||
+        (previous?.managed?.meta?.account === true && fields[accountField.key]?.trim()))
+    )
   const allowOrders = getRuntimeTargetHostId(target) === LOCAL_EXECUTION_HOST_ID
   const valid = profile
     ? !profile.keyMissing && (!orders || profile.managed?.meta?.account === true)
@@ -245,7 +253,7 @@ export function InvestmentSetup(
           app.kind !== 'local' &&
           getRuntimeTargetHostId(target) === LOCAL_EXECUTION_HOST_ID ? (
             <ReadGrants
-              key={`${environment}-${orders}-${reviewVersion}`}
+              key={`${environment}-${orders}-${canRotate}-${reviewVersion}`}
               profile={previous}
               onReview={setGrants}
               canRotate={
@@ -253,7 +261,7 @@ export function InvestmentSetup(
                 previous.managed?.meta?.orders !== true &&
                 priorEnvironment === environment &&
                 previous.managed?.meta?.auth !== 'oauth' &&
-                (!app.orders || app.fields.some((f) => f.key.endsWith('_ACCOUNT')))
+                canRotate
               }
             />
           ) : null}
@@ -319,7 +327,11 @@ export function InvestmentSetup(
             <InvestmentFields
               app={app}
               fields={fields}
+              orders={orders}
               onField={(key, value) => {
+                if (key === accountField?.key && accountField.optional && !value.trim()) {
+                  setGrants(undefined)
+                }
                 setFields((current) => ({ ...current, [key]: value }))
                 setError(null)
               }}

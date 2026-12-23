@@ -10,6 +10,7 @@ import { mcpHostListFolder } from '../../mcp-servers/mcp-host-list-folder'
 import { readBotToolCredentialsReader } from '../../bots/bot-tool-credentials-async'
 import { BotFailureError } from '../../../shared/bots/bot-failure-copy'
 import type { BotToolServer } from '../../../shared/bot-tools'
+import { hasBrokerAccount, investmentFieldValue } from '../../../shared/loupist/investment-fields'
 import { INVESTMENT_APPS } from '../../../shared/loupist/investment-apps'
 import type { ManagedBotToolInput } from '../../../shared/rpc-contract/bots-tools-params'
 import { newBotToolCredentialId } from '../../bots/bot-tool-credentials'
@@ -32,9 +33,7 @@ function credentialFailure(error: unknown): never {
 export function parseSetup(input: ManagedBotToolInput) {
   const app = INVESTMENT_APPS.find((a) => a.id === input.id)
   const { environment, orders } = input.options
-  const fields = Object.fromEntries(
-    Object.entries(input.fields).filter(([, value]) => value !== '')
-  )
+  const fields: Record<string, string> = {}
   const invalid = () => new Error('INVESTMENT_VERIFY')
   if (
     !app ||
@@ -45,24 +44,20 @@ export function parseSetup(input: ManagedBotToolInput) {
   ) {
     throw invalid()
   }
-  if (Object.keys(fields).some((k) => !app.fields.some((field) => field.key === k))) {
+  if (Object.keys(input.fields).some((k) => !app.fields.some((field) => field.key === k))) {
     throw invalid()
   }
   for (const field of app.fields) {
-    const value = fields[field.key]
-    if (!value && field.optional) {
-      continue
-    }
-    if (!value || !/^[!-~]{1,4096}$/.test(value) || (field.pattern && !field.pattern.test(value))) {
+    const value = investmentFieldValue(app, field, input.fields, orders)
+    if (value === undefined) {
+      if (field.optional && field.key.endsWith('_ACCOUNT')) {
+        throw new Error('INVESTMENT_ACCOUNT')
+      }
       throw invalid()
     }
-  }
-  if (
-    app.orders &&
-    (orders || Object.keys(fields).length > 0) &&
-    app.fields.some((field) => !fields[field.key])
-  ) {
-    throw invalid()
+    if (value) {
+      fields[field.key] = value
+    }
   }
   const c = connection(
     app,
@@ -224,12 +219,16 @@ export async function addInvestmentApp(
     source.app.id !== name ||
     (source.environment !== environment && name !== 'alpaca') ||
     (saved ?? reader.oauth(profile.credential))?.url !== source.url ||
-    (orders &&
-      (!source.app.orders ||
-        !saved ||
-        !source.app.fields.every((field) => saved.headers[field.key])))
+    (orders && (!source.app.orders || !saved))
   ) {
     throw new Error('INVESTMENT_VERIFY')
+  }
+  if (orders && saved && !hasBrokerAccount(source.app, saved.headers)) {
+    throw new Error(
+      source.app.fields.some((field) => field.key.endsWith('_ACCOUNT'))
+        ? 'INVESTMENT_ACCOUNT'
+        : 'INVESTMENT_VERIFY'
+    )
   }
   if (!(await eligibleInvestmentBot(home.botId))) {
     throw new Error('INVESTMENT_AUDIENCE')

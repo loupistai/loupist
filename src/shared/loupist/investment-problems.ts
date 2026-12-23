@@ -4,6 +4,7 @@ export const investmentProblems = {
   profile: 'The saved connection or bot link is missing. Reconnect in Loupist.',
   workspace: 'Enable this connection for this workspace and agent in Loupist.',
   AUTH: 'The provider rejected the credentials. Check the key and its activation status.',
+  ACCOUNT: 'Enter a valid account number for balances and orders.',
   ACCESS: 'Access denied. Check API permissions and allowed IP addresses.',
   NETWORK: 'Couldn’t reach the provider securely. Check your network and proxy settings.',
   SERVICE: 'The provider couldn’t complete the request. Try again later.',

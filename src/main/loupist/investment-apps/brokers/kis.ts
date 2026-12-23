@@ -1,11 +1,12 @@
 import type { Context } from '../types'
+import { investmentProblems } from '../../../../shared/loupist/investment-problems'
 import { receipt, response, type Operation } from './broker'
 import { authorize } from './tokens'
 
 export async function kis(ctx: Context, operation: Operation): Promise<unknown> {
   const { KIS_ACCOUNT: account, KIS_APP_KEY: appkey, KIS_APP_SECRET: appsecret } = ctx.fields
-  if (!/^\d{10}$/.test(account)) {
-    throw new Error('Check the KIS account number.')
+  if (operation.kind !== 'quote' && !/^\d{10}$/.test(account)) {
+    throw new Error(investmentProblems.ACCOUNT)
   }
   const paper = ctx.environment === 'paper'
   const origin = paper
@@ -17,7 +18,7 @@ export async function kis(ctx: Context, operation: Operation): Promise<unknown> 
     headers: contentType,
     body: JSON.stringify({ grant_type: 'client_credentials', appkey, appsecret })
   })
-  const accountParams = { CANO: account.slice(0, 8), ACNT_PRDT_CD: account.slice(8) }
+  const accountParams = () => ({ CANO: account.slice(0, 8), ACNT_PRDT_CD: account.slice(8) })
   const send = async (
     path: string,
     trId: string,
@@ -56,7 +57,7 @@ export async function kis(ctx: Context, operation: Operation): Promise<unknown> 
     }
     case 'balance':
       return send('trading/inquire-balance', `${prefix}TTC8434R`, {
-        ...accountParams,
+        ...accountParams(),
         AFHR_FLPR_YN: 'N',
         OFL_YN: '',
         INQR_DVSN: '02',
@@ -73,7 +74,7 @@ export async function kis(ctx: Context, operation: Operation): Promise<unknown> 
         'trading/order-cash',
         prefix + (side === 'buy' ? 'TTC0012U' : 'TTC0011U'),
         {
-          ...accountParams,
+          ...accountParams(),
           PDNO: symbol,
           ORD_DVSN: '00',
           ORD_QTY: quantity,

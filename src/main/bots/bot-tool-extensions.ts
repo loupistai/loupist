@@ -35,6 +35,7 @@ export type ManagedToolCall = {
 export type ManagedChat = { owner: string; sessionId: string }
 export type BotManagedToolProvider = {
   provider: string
+  hasAccount: (url: string, fields: Record<string, string>) => boolean
   matches: (credentialId: string) => boolean
   acceptsLink: (link: string, profile: string) => boolean
   linkedProfile: (credential: BotToolCredential) => BotToolOAuthKey | undefined
@@ -224,7 +225,9 @@ export function managedOwnTool(
       (!oauth && !fields) ||
       (linked &&
         !managedToolProvider(credential)?.acceptsLink(server.url, (fields ?? oauth)?.url ?? ''))
-    const account = Boolean(fields && Object.keys(fields.headers).length)
+    const account = Boolean(
+      fields && managedToolProvider(credential)?.hasAccount(server.url, fields.headers)
+    )
     return {
       name: server.name,
       detail: String(managed.meta?.detail ?? server.url),

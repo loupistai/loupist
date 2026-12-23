@@ -164,6 +164,12 @@ export function investmentReadError(issue: string, t: Translate) {
 }
 
 function investmentErrorMessage(message: string, t: Translate) {
+  if (message.includes('INVESTMENT_ACCOUNT')) {
+    return t(
+      'investment.apps.accountRequired',
+      'Enter a valid account number for balances and orders.'
+    )
+  }
   if (message.includes('INVESTMENT_AUDIENCE')) {
     return t('investment.apps.private', 'Requires an active private bot without mirrors.')
   }

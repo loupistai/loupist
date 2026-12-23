@@ -57,7 +57,9 @@ it.each(['kis', 'kiwoom', 'toss', 'upbit', 'bithumb'])(
   'refuses disabled or unattributed %s orders and never offers writes as reads',
   async (id) => {
     const a = app(id)
-    const values = Object.fromEntries(a.fields.map((f) => [f.key, 'private']))
+    const values = Object.fromEntries(
+      a.fields.map((f) => [f.key, f.key.endsWith('_ACCOUNT') ? '1234567801' : 'private'])
+    )
     const disabled = connection(a, 'live', false)
     const enabled = connection(a, 'live', true)
     const read = { readOnlyHint: true, destructiveHint: false }

@@ -656,6 +656,109 @@ it('separates local denials, expired launches and provider failures without expo
   expect(last()).toContain('network')
 })
 
+it.each(['paper', 'live'])(
+  'keeps %s stock quote profiles separate from account access',
+  async (environment) => {
+    for (const id of ['kis', 'kiwoom']) {
+      const kis = id === 'kis'
+      const fields: Record<string, string> = kis
+        ? { KIS_APP_KEY: 'kis-quote', KIS_APP_SECRET: 'secret' }
+        : { KIWOOM_APP_KEY: 'kiwoom-quote', KIWOOM_SECRET_KEY: 'secret' }
+      setMainHttpClient({
+        proxySession: () => null,
+        fetch: async (url, init) => {
+          const { pathname, hostname, searchParams } = new URL(url)
+          const paper = environment === 'paper'
+          if (
+            kis &&
+            hostname === (paper ? 'openapivts.koreainvestment.com' : 'openapi.koreainvestment.com')
+          ) {
+            if (pathname === '/oauth2/tokenP') {
+              return Response.json({ access_token: 'token', expires_in: 3600 })
+            }
+            if (pathname.endsWith('/inquire-price') && !searchParams.has('CANO')) {
+              return Response.json({ rt_cd: '0', output: { price: '70100' } })
+            }
+          }
+          if (!kis && hostname === (paper ? 'mockapi.kiwoom.com' : 'api.kiwoom.com')) {
+            if (pathname === '/oauth2/token') {
+              return Response.json({ token: 'token', expires_in: 3600 })
+            }
+            if (
+              pathname === '/api/dostk/stkinfo' &&
+              new Headers(init?.headers).get('api-id') === 'ka10001'
+            ) {
+              return Response.json({ return_code: 0, price: '70100' })
+            }
+          }
+          throw new Error('Unexpected broker request')
+        }
+      })
+      const input = { provider: 'investment', id, fields, options: { environment, orders: false } }
+      const profile = await registerProfile(input)
+      expect(profile.managed?.meta?.account).toBe(false)
+      const bot = home(id)
+      const link = { ...input, fields: {}, options: { ...input.options, profileId: profile.id } }
+      const linked = await addInvestmentApp(bot, link, true)
+      expect(linked.managed?.meta?.account).toBe(false)
+      const { url, headers } = await launch(id)
+      const listed = await post(url, headers, 'tools/list')
+      expect(JSON.parse(listed.body).result.tools).toMatchObject([{ name: 'quote' }])
+      const invoke = async (name: string) =>
+        call(url, {
+          headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: name === 'quote' ? { symbol: '005930' } : {} }
+          })
+        })
+      expect((await invoke('quote')).body).toContain('70100')
+      for (const name of ['account', 'limit_order']) {
+        expect(JSON.parse((await invoke(name)).body).error.message).toMatch(/account number/i)
+      }
+      expect(() => parseSetup({ ...input, options: { environment, orders: true } })).toThrow()
+      await expect(
+        addInvestmentApp(
+          home('other'),
+          {
+            ...link,
+            options: { ...link.options, orders: true }
+          },
+          true
+        )
+      ).rejects.toThrow()
+    }
+  }
+)
+
+it('normalizes stock accounts before sealing and never guesses a Kiwoom suffix', () => {
+  const kis = (account: string) =>
+    parseSetup({
+      provider: 'investment',
+      id: 'kis',
+      options,
+      fields: { KIS_APP_KEY: 'app', KIS_APP_SECRET: 'secret', KIS_ACCOUNT: account }
+    })
+  const kiwoom = (account: string) =>
+    parseSetup({
+      provider: 'investment',
+      id: 'kiwoom',
+      options,
+      fields: { KIWOOM_APP_KEY: 'app', KIWOOM_SECRET_KEY: 'secret', KIWOOM_ACCOUNT: account }
+    })
+  expect(kis(' 5012 3456 ').fields.KIS_ACCOUNT).toBe('5012345601')
+  expect(kis('00123456 - 02').fields.KIS_ACCOUNT).toBe('0012345602')
+  expect(kis('5012345601').fields.KIS_ACCOUNT).toBe('5012345601')
+  expect(kiwoom(' 0123-4567-89 ').fields.KIWOOM_ACCOUNT).toBe('0123456789')
+  expect(() => kiwoom('50123456')).toThrow()
+  for (const account of ['50123456-', '50123456--01', '50123456-1', '50123456O1', '50123456011']) {
+    expect(() => kis(account)).toThrow()
+    expect(() => kiwoom(account)).toThrow()
+  }
+})
+
 it('binds order-enabled profiles to owner sessions and lets direct read-only links override them', async () => {
   const toss = {
     provider: 'investment',

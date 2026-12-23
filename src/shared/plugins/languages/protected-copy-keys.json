@@ -2064,6 +2064,7 @@
     "installedBundleReplaced.title",
     "investment.appendFailed",
     "investment.apps.accessError",
+    "investment.apps.accountRequired",
     "investment.apps.allExcept",
     "investment.apps.alpaca",
     "investment.apps.authError",

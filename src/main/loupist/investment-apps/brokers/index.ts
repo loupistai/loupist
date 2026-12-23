@@ -34,6 +34,13 @@ export async function balance(ctx: Context): Promise<unknown> {
 }
 
 export async function verify(ctx: Context): Promise<void> {
+  if (
+    (ctx.id === 'kis' && !ctx.fields.KIS_ACCOUNT) ||
+    (ctx.id === 'kiwoom' && !ctx.fields.KIWOOM_ACCOUNT)
+  ) {
+    await quote(ctx, '005930')
+    return
+  }
   const publicOnly =
     (ctx.id === 'upbit' || ctx.id === 'bithumb') && !Object.values(ctx.fields).some(Boolean)
   await (publicOnly ? quote(ctx, 'KRW-BTC') : balance(ctx))

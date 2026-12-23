@@ -1,4 +1,5 @@
 import type { Context } from '../types'
+import { investmentProblems } from '../../../../shared/loupist/investment-problems'
 import { receipt, type Operation } from './broker'
 import { authorize } from './tokens'
 
@@ -8,8 +9,8 @@ export async function kiwoom(ctx: Context, operation: Operation): Promise<unknow
     KIWOOM_SECRET_KEY: secretkey,
     KIWOOM_ACCOUNT: account
   } = ctx.fields
-  if (!/^\d{10}$/.test(account)) {
-    throw new Error('Check the Kiwoom account number.')
+  if (operation.kind !== 'quote' && !/^\d{10}$/.test(account)) {
+    throw new Error(investmentProblems.ACCOUNT)
   }
   const origin =
     ctx.environment === 'paper' ? 'https://mockapi.kiwoom.com' : 'https://api.kiwoom.com'

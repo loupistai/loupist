@@ -7,6 +7,7 @@ import type { ManagedToolCall } from '../../bots/bot-tool-extensions'
 import * as brokers from './brokers'
 import { dataTools, verifyData } from './data'
 import { tool, type AdapterTool } from './adapter-tool'
+import { hasBrokerAccount } from '../../../shared/loupist/investment-fields'
 import type { Connection } from './index'
 import { RateLimit } from './limits'
 import { OrderDenied, submitOrder } from './orders'
@@ -47,7 +48,7 @@ export function adapterTools(
       (p) => brokers.quote(ctx, p.symbol)
     )
   ]
-  if (!c.app.fields.every((field) => ctx.fields[field.key])) {
+  if (!hasBrokerAccount(c.app, ctx.fields)) {
     return tools
   }
   tools.push(
@@ -205,6 +206,14 @@ export async function serveInvestment(
     }
     const selected = tools.find((t) => t.name === target.name)
     if (!selected) {
+      if (
+        (target.name === 'account' || target.name === 'limit_order') &&
+        (c.app.id === 'kis' || c.app.id === 'kiwoom') &&
+        !hasBrokerAccount(c.app, fields)
+      ) {
+        managedProblem = 'ACCOUNT'
+        return refuse(investmentProblems.ACCOUNT)
+      }
       return refuse(
         target.name === 'limit_order'
           ? 'Orders are disabled for this connection.'

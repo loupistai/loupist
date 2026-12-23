@@ -6,6 +6,26 @@ import { balance, place, quote, verify } from './index'
 const stock: Order = { symbol: '005930', side: 'buy', quantity: '2', price: '70000' }
 const kisFields = { KIS_APP_KEY: 'app', KIS_APP_SECRET: 'secret', KIS_ACCOUNT: '0123456701' }
 
+it.each(['kis', 'kiwoom'])(
+  'blocks %s balances and orders without an account before authorization',
+  async (id) => {
+    const ctx: Context = {
+      id,
+      environment: 'live',
+      fields:
+        id === 'kis'
+          ? { KIS_APP_KEY: 'quotes', KIS_APP_SECRET: 'secret' }
+          : { KIWOOM_APP_KEY: 'quotes', KIWOOM_SECRET_KEY: 'secret' },
+      protect: () => {},
+      request: async () => {
+        throw new Error('Unexpected broker request')
+      }
+    }
+    await expect(balance(ctx)).rejects.toThrow(/account number/i)
+    await expect(place(ctx, stock)).rejects.toThrow(/account number/i)
+  }
+)
+
 it('coalesces concurrent KIS grants by credentials and environment, then cools down on rejection', async () => {
   const ctx: Context = {
     id: 'kis',

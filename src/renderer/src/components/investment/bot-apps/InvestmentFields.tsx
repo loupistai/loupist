@@ -3,7 +3,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useTranslate, type Translate } from '@/i18n/use-translate'
-import type { InvestmentApp, InvestmentField } from '../../../../../shared/loupist/investment-apps'
+import type { InvestmentApp } from '../../../../../shared/loupist/investment-apps'
+import { investmentFieldValue } from '../../../../../shared/loupist/investment-fields'
 
 function fieldName(key: string, t: Translate): string {
   if (key === 'SEC_CONTACT') {
@@ -50,8 +51,15 @@ function fieldHint(key: string, t: Translate): string | null {
         'Toss verifies holdings access using the account sequence (accountSeq), even for quotes.'
       )
     case 'KIS_ACCOUNT':
+      return t(
+        'investment.apps.kisAccountHint',
+        'Leave blank for quotes only. For balances and orders, enter 8 digits (we add 01) or 10 digits, such as 50123456-01.'
+      )
     case 'KIWOOM_ACCOUNT':
-      return t('investment.apps.accountHint', '10 digits without dashes')
+      return t(
+        'investment.apps.accountHint',
+        'Leave blank for quotes only. For balances and orders, enter the 10 digits linked to your key, with or without dashes.'
+      )
     default:
       return null
   }
@@ -59,25 +67,19 @@ function fieldHint(key: string, t: Translate): string | null {
 
 export type FieldValues = Record<string, string>
 
-function validValue(field: InvestmentField, value: string): boolean {
-  return /^[!-~]{1,4096}$/.test(value) && (!field.pattern || field.pattern.test(value))
-}
-
 export function fieldsValid(app: InvestmentApp, fields: FieldValues, orders: boolean): boolean {
-  const needAccount = app.orders && (orders || Object.values(fields).some(Boolean))
-  return app.fields.every((field) => {
-    const value = fields[field.key] ?? ''
-    return value ? validValue(field, value) : field.optional && !needAccount
-  })
+  return app.fields.every((field) => investmentFieldValue(app, field, fields, orders) !== undefined)
 }
 
 export function InvestmentFields({
   app,
   fields,
+  orders,
   onField
 }: {
   app: InvestmentApp
   fields: FieldValues
+  orders: boolean
   onField: (key: string, value: string) => void
 }): React.JSX.Element {
   const prefix = useId()
@@ -100,16 +102,25 @@ export function InvestmentFields({
             </div>
           )
         }
-        const invalid = Boolean(value) && !validValue(field, value)
-        const hint =
-          fieldHint(key, t) ??
-          (invalid ? t('investment.apps.invalid', 'Check the format and remove spaces.') : null)
         const account = key.endsWith('_ACCOUNT')
+        const invalid =
+          (Boolean(value) || (orders && account)) &&
+          investmentFieldValue(app, field, fields, orders) === undefined
+        const hint =
+          account && optional && orders && !value.trim()
+            ? t(
+                'investment.apps.accountRequired',
+                'Enter a valid account number for balances and orders.'
+              )
+            : (fieldHint(key, t) ??
+              (invalid
+                ? t('investment.apps.invalid', 'Check the format and remove spaces.')
+                : null))
         return (
           <div key={key} className="space-y-1.5">
             <Label htmlFor={id}>
               {fieldName(key, t)}
-              {optional ? (
+              {optional && !orders ? (
                 <span className="text-xs font-normal text-muted-foreground">
                   {t('investment.apps.optional', 'Optional')}
                 </span>

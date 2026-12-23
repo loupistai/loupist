@@ -34,11 +34,16 @@ export type InvestmentApp = {
 
 const key = (key: string, pattern?: RegExp): InvestmentField => ({ key, pattern })
 const optional = (key: string): InvestmentField => ({ key, optional: true })
-const account = (key: string, pattern = /^\d{10}$/): InvestmentField => ({
+const visibleField = (key: string, pattern: RegExp): InvestmentField => ({
   key,
   pattern,
   visible: true
 })
+const stockAccount = (key: 'KIS_ACCOUNT' | 'KIWOOM_ACCOUNT'): InvestmentField => ({
+  ...visibleField(key, /^\d{10}$/),
+  optional: true
+})
+
 const globalApp = {
   region: 'global',
   markets: ['global'],
@@ -178,7 +183,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     name: 'SEC EDGAR',
     kind: 'builtin',
     docs: 'https://www.sec.gov/about/developer-resources',
-    fields: [account('SEC_CONTACT', /^[^\s@]+@[^\s@]+\.[^\s@]+$/)],
+    fields: [visibleField('SEC_CONTACT', /^[^\s@]+@[^\s@]+\.[^\s@]+$/)],
     aliases: 'XBRL 13F'
   },
   {
@@ -250,7 +255,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     fields: [
       key('TOSS_CLIENT_ID'),
       key('TOSS_CLIENT_SECRET'),
-      account('TOSS_ACCOUNT', /^[1-9]\d{0,15}$/)
+      visibleField('TOSS_ACCOUNT', /^[1-9]\d{0,15}$/)
     ]
   },
   {
@@ -260,7 +265,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     docs: 'https://apiportal.koreainvestment.com/',
     aliases: '한투 Korea Investment',
     paper: true,
-    fields: [key('KIS_APP_KEY'), key('KIS_APP_SECRET'), account('KIS_ACCOUNT')]
+    fields: [key('KIS_APP_KEY'), key('KIS_APP_SECRET'), stockAccount('KIS_ACCOUNT')]
   },
   {
     ...broker,
@@ -268,7 +273,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     name: '키움증권 (Kiwoom)',
     docs: 'https://openapi.kiwoom.com/',
     paper: true,
-    fields: [key('KIWOOM_APP_KEY'), key('KIWOOM_SECRET_KEY'), account('KIWOOM_ACCOUNT')]
+    fields: [key('KIWOOM_APP_KEY'), key('KIWOOM_SECRET_KEY'), stockAccount('KIWOOM_ACCOUNT')]
   },
   {
     ...broker,
