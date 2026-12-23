@@ -42,6 +42,8 @@ export type BotTurnGiven = BotTurnSkills & {
   receiptAtStart: BotTurnMemorySnapshot | null
   /** The journal read through at the last turn end; null before the first. */
   scannedThrough: number | null
+  /** True once SOUL.md has differed from the session's initial copy; stays true for the session. */
+  soulEdited: boolean
   /** Orca's Tools and Rules: the host's now, and what the agent holds. */
   orcaRules: BotTurnRules
 }
@@ -63,16 +65,24 @@ export function launchedBotTurnGiven(launch: {
   resumed: boolean
 }): BotTurnGiven {
   const { files, delivered, prior } = launch
+  const launchSoul = fingerprint(files.soul)
+  const priorSoul = prior?.soul ?? prior?.lastHad.soul ?? null
   return {
     botId: launch.botId,
     folder: launch.folder,
-    soul: delivered ? fingerprint(files.soul) : null,
+    soul: delivered ? launchSoul : null,
     memory: delivered ? fingerprint(files.memory) : null,
     memoryText: delivered ? botMemoryKnown(null, files.memory) : null,
     lastHad: {
-      soul: prior?.soul ?? prior?.lastHad.soul ?? null,
+      soul: priorSoul,
       memory: prior?.memory ?? prior?.lastHad.memory ?? null
     },
+    // On a cold resume after a host restart (`resumed && !prior`), the launch baseline is gone,
+    // so conservatively treat SOUL.md freshness as unknown (append-only during first run).
+    soulEdited:
+      Boolean(prior?.soulEdited) ||
+      (priorSoul !== null && launchSoul !== priorSoul) ||
+      (launch.resumed && !prior),
     topics: launch.resumed ? (prior?.topics ?? null) : null,
     topicsAtStart: null,
     recentChats: null,
@@ -127,15 +137,18 @@ export function botTurnHomeUpdate(
   // The row names only a file that differs from what the chat last had, not a resume's resend.
   const hadSoul = entry.soul ?? entry.lastHad.soul
   const hadMemory = entry.memory ?? entry.lastHad.memory
+  const soulEdited = entry.soulEdited || (hadSoul !== null && soul !== hadSoul)
   const changed: BotContextChange[] = [
     ...(soul !== hadSoul ? ['soul' as const] : []),
     ...((memoryNow && memory !== hadMemory) || topicsNow ? ['memory' as const] : [])
   ]
   return {
     updates: [soulNow, memoryNow, topicsNow],
+    soulEdited,
     note: changed.length > 0 ? botContextNoteBody({ botId: entry.botId, changed }) : null,
     given: () => ({
       soul,
+      soulEdited,
       memory,
       memoryText: botMemoryKnown(entry.memoryText, files.memory),
       memoryRecord,

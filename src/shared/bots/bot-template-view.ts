@@ -16,7 +16,7 @@ export const BOT_TEMPLATE_SKILL_LINES: Record<BotTemplateSkill, string> = {
   'earnings-filing-diff':
     'Checks reporting periods and footnotes, saves dated figures in World and cites the changes in Lens.',
   'red-team-kill-switch':
-    'Tests claims against My Rules and records contradictions and open questions in Lens.',
+    'Tests claims against My Rules and records contradictions, open questions and invalidation conditions in Lens.',
   'morning-desk-brief':
     'Links overnight moves, filings and today’s events to your holdings, charts and Lens pages.',
   'thesis-and-forecasts':

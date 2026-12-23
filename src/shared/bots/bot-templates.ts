@@ -147,11 +147,66 @@ export function isLegacyBotTemplateId(id: string): boolean {
   return LEGACY_BOT_TEMPLATE_IDS.some((legacy) => legacy === id)
 }
 
+// Exact pre-overhaul firstChat/name strings kept so unanswered kickoffs from earlier builds still retry.
+const PREVIOUS_GALLERY_KICKOFFS: Readonly<Record<string, { firstChat: string; name?: string }>> = {
+  'fundamental-analyst': {
+    firstChat:
+      'Send a ticker or a filing. I’ll compare results with prior guidance and update Lens.'
+  },
+  'devils-advocate': {
+    firstChat:
+      'Share a thesis. I’ll check its assumptions against original sources and flag three ways it could fail.'
+  },
+  'morning-brief': {
+    firstChat: 'Give me three tickers or ask me to use your Watchlist for today’s brief.'
+  },
+  'company-tracker': {
+    name: 'Thesis & Catalyst Tracker',
+    firstChat: 'Send me a company pledge. I’ll build a timeline and a forecast log in Lens.'
+  },
+  'industry-analyst': {
+    firstChat:
+      'Name a sector or two companies. I’ll map verified links in World and compare peers in Lens.'
+  },
+  'macro-strategist': {
+    firstChat:
+      'Pick an indicator. I’ll separate the new reading from revisions and check your Watchlist.'
+  },
+  'technical-analyst': {
+    firstChat:
+      'Give me a symbol and a condition. I’ll check the chart and help test a Chart Script.'
+  },
+  'crypto-analyst': {
+    firstChat: 'Name a pair and two exchanges. I’ll align the quotes and check the spread.'
+  },
+  'opportunity-scout': {
+    firstChat: 'Share one condition. I’ll scan your Watchlist and link each match to its chart.'
+  },
+  'portfolio-manager': {
+    firstChat:
+      'Choose a portfolio or paste your holdings. I’ll check weights against your Lens notes.'
+  },
+  'risk-manager': {
+    firstChat: 'Share an exposure limit. I’ll check your portfolio for hidden overlap.'
+  },
+  'quant-lab': {
+    firstChat:
+      'Describe your rule. I’ll outline a reproducible backtest with costs and a separate test period.'
+  }
+}
+
 export function botTemplateKickoff(template: BotTemplate): string {
-  if (isLoupistInvestmentTemplateId(template.id)) {
-    return `${BOT_INVESTMENT_KICKOFF} Respond with just this opening in their language, respecting their edits to your role: “${template.firstChat}”`
+  if (BOT_TEMPLATE_GALLERY.some((entry) => entry.id === template.id)) {
+    return `${BOT_INVESTMENT_KICKOFF} You were made from the ${template.name} template. Greet your owner briefly in their language, respecting SOUL.md, and make no edits, saves, or schedule changes during setup.`
+  }
+  if (PREVIOUS_LOUPIST_BOT_TEMPLATES.some((entry) => entry.id === template.id)) {
+    return previousInvestmentKickoff(template.firstChat)
   }
   return originalTemplateKickoff(template)
+}
+
+function previousInvestmentKickoff(firstChat: string): string {
+  return `${BOT_INVESTMENT_KICKOFF} Respond with just this opening in their language, respecting their edits to your role: “${firstChat}”`
 }
 
 export function templateKickoffVersions(text: string): string[] {
@@ -161,7 +216,28 @@ export function templateKickoffVersions(text: string): string[] {
   const template = [...BOT_TEMPLATE_GALLERY, ...PREVIOUS_LOUPIST_BOT_TEMPLATES].find(
     (entry) => botTemplateKickoff(entry) === text
   )
-  return template ? [text, ...botKickoffVersions(originalTemplateKickoff(template))] : [text]
+  if (!template) {
+    return [text]
+  }
+  const prior = Object.hasOwn(PREVIOUS_GALLERY_KICKOFFS, template.id)
+    ? PREVIOUS_GALLERY_KICKOFFS[template.id]
+    : null
+  const versions = [
+    text,
+    previousInvestmentKickoff(template.firstChat),
+    ...(prior ? [previousInvestmentKickoff(prior.firstChat)] : []),
+    ...botKickoffVersions(originalTemplateKickoff(template)),
+    ...(prior
+      ? botKickoffVersions(
+          originalTemplateKickoff({
+            ...template,
+            name: prior.name ?? template.name,
+            firstChat: prior.firstChat
+          })
+        )
+      : [])
+  ]
+  return [...new Set(versions)]
 }
 
 function originalTemplateKickoff(template: BotTemplate): string {

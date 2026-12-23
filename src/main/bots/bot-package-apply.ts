@@ -3,6 +3,7 @@
 // failure deletes the bot, so a half-made bot never stays.
 import { join } from 'node:path'
 import type { Bot } from '../../shared/bot-types'
+import type { InvestmentSlot } from '../../shared/loupist/investment-apps'
 import { BOT_SHARED_SETUP_FILE } from '../../shared/bots/bot-shared-from'
 import type { BotPackageConnector } from '../../shared/bots/bot-package'
 import type { BotController } from './bot-controller'
@@ -19,6 +20,7 @@ export type BotPackageSetup = {
   template?: string
   firstSteps?: string
   connectors: BotPackageConnector[]
+  dataSlots?: InvestmentSlot[]
   toolsToSignIn: string[]
   schedulesOff: string[]
   eventsSuggested: { name: string; source: string; event: string; prompt?: string }[]

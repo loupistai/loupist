@@ -19,13 +19,15 @@ export async function botTurnFirstRunRules(
   sessionId: string,
   entry: Pick<BotTurnGiven, 'botId' | 'folder'>,
   soul: string | null,
-  hasRoleNote = false
+  hasRoleNote = false,
+  soulEdited = false
 ): Promise<string | null> {
   if (!firstRun.active(entry.botId, sessionId)) {
     return null
   }
-  const fresh =
-    soul === null
+  const fresh = soulEdited
+    ? false
+    : soul === null
       ? (await fs.fileMissing?.(join(entry.folder, 'SOUL.md'))) === true
       : isStarterSoul(soul) || isProposalSoul(soul)
   if (hasRoleNote) {
