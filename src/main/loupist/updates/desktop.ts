@@ -3,6 +3,7 @@ import type { LoupistUpdateState } from '../../../shared/loupist/updates'
 import { isFullTrustUIRendererMainFrame } from '../../ipc/ui'
 import { mainWindow } from '../../window/app-window-registry'
 import { sendToMainWindow } from '../../window/app-window-routing'
+import { microsoftStore } from './store'
 import { desktopUpdateChannel } from './policy'
 import { updatePreferences } from './preferences'
 import { ReleaseSession } from '../../updater/lifecycle/release-session'
@@ -40,7 +41,20 @@ async function connect(hooks: Hooks) {
       })
   const profile = app.getPath('userData')
   const current = app.getVersion()
-  const eligible = channel === 'mac' || channel === 'nsis'
+  const publish = (state: LoupistUpdateState) => sendToMainWindow('loupist-updates:changed', state)
+  if (channel === 'store' || channel === 'disabled') {
+    const session = new ReleaseSession({
+      channel,
+      current,
+      publish,
+      failure: refused,
+      trace: traceLifecycle,
+      source: null,
+      store: channel === 'store' && process.windowsStore ? microsoftStore : undefined
+    })
+    app.once('will-quit', () => session.stop())
+    return session
+  }
   const recovery = channel === 'mac' ? await reconcileUpdate(profile, current) : undefined
   if (recovery) {
     traceLifecycle(recovery)
@@ -48,27 +62,23 @@ async function connect(hooks: Hooks) {
   const source = qa
     ? (await import('./rehearsal')).rehearsalSource()
     : new LoupistReleaseFeedAdapter(channel === 'mac')
-  const engine = eligible
-    ? (await import('../../updater/updater-service')).sourceUpdater
-    : undefined
+  const { sourceUpdater } = await import('../../updater/updater-service')
   const options: ReleaseSessionOptions = {
     channel,
     current,
     source,
     trace: traceLifecycle,
     failure: refused ?? (recovery === 'installed' ? undefined : recovery),
-    preferences: eligible ? await updatePreferences(profile) : undefined,
-    publish: (state) => sendToMainWindow('loupist-updates:changed', state)
+    preferences: await updatePreferences(profile),
+    publish
   }
-  return engine
-    ? engine.useReleaseSource(options, {
-        ...hooks,
-        settled: programMode.settled,
-        sealWrites,
-        verifyHost: () => source.verifyHost(),
-        handoff: (version) => updateHandoff(profile, current, version)
-      })
-    : new ReleaseSession(options)
+  return sourceUpdater.useReleaseSource(options, {
+    ...hooks,
+    settled: programMode.settled,
+    sealWrites,
+    verifyHost: () => source.verifyHost(),
+    handoff: (version) => updateHandoff(profile, current, version)
+  })
 }
 
 export function attachLoupistUpdates(hooks: Hooks): void {

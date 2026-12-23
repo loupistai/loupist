@@ -2995,7 +2995,7 @@
       },
       "about": {
         "title": "Loupist 업데이트",
-        "version": "Orca {{version}}"
+        "version": "Loupist {{version}}"
       },
       "inlineBlameTitle": "인라인 Git blame",
       "diffFileEncoding": "파일 인코딩",
@@ -37124,14 +37124,12 @@
     "updates": {
       "automatic": "자동 업데이트 확인",
       "frequency": "앱 시작 시와 4시간마다 GitHub를 확인하며 자동 다운로드는 하지 않습니다.",
-      "snoozed": "이 버전의 알림을 24시간 동안 숨겼습니다. 더 새 버전이 나오면 알려드립니다.",
       "saveFailed": "업데이트 설정을 저장하지 못했습니다. 다시 시도하세요.",
       "failed": "업데이트 요청을 처리하지 못했습니다. 잠시 후 다시 시도하세요.",
       "current": "Loupist가 최신 버전입니다.",
       "store": "Microsoft Store에서 업데이트를 관리합니다.",
       "checking": "업데이트 확인 중…",
       "restarting": "Loupist를 다시 시작할 준비 중…",
-      "downloading": "Loupist {{version}} 다운로드 중…",
       "ready": "Loupist {{version}} 설치 준비 완료",
       "available": "Loupist {{version}} 출시",
       "manualCheck": "GitHub에서 Loupist의 새 버전을 확인합니다.",
@@ -37180,7 +37178,14 @@
       "reviewBody": "아래 작업을 중지하고 대기 중인 요청을 거절해요. 저장하지 않은 변경 사항은 사라지고 자동 시작을 설정한 프로그램만 다시 실행돼요.",
       "restartNow": "지금 다시 시작",
       "cancelRestart": "취소",
-      "quitBefore": "설치 프로그램을 실행하기 전에 완전히 종료를 선택해 주세요."
+      "quitBefore": "설치 프로그램을 실행하기 전에 완전히 종료를 선택해 주세요.",
+      "openStore": "Store 열기",
+      "storeHint": "작업을 마치고 Loupist를 종료하면 Store에서 업데이트할 수 있습니다.",
+      "storeAvailable": "Microsoft Store에 업데이트가 있습니다",
+      "storeCheckFailed": "Microsoft Store에서 업데이트를 확인할 수 없습니다.",
+      "storeOpenFailed": "Microsoft Store를 열 수 없습니다.",
+      "transferRate": "{{rate}}/초",
+      "unsignedHint": "서명되지 않은 설치 파일입니다. 실행 전에 SHA256SUMS를 확인하세요."
     },
     "account": {
       "signedOut": "클라우드 기능을 사용하려면 로그인하세요.",

@@ -37,7 +37,7 @@ export function registerUpdaterHandlers(): void {
   }
 
   ipcMain.handle('updater:getStatus', () =>
-    product.updateEngineEnabled ? getLoadedUpdateStatus() : { state: 'idle' }
+    product.orcaReleaseServicesEnabled ? getLoadedUpdateStatus() : { state: 'idle' }
   )
   ipcMain.handle('updater:getVersion', () => app.getVersion())
   ipcMain.handle('updater:check', async (_event, options?: UpdateCheckOptions) => {

@@ -1,7 +1,7 @@
 import { app, shell } from 'electron'
 import { LifecycleError } from '../../core-desktop/lifecycle-coordinator'
 import type { ReleaseSource } from '../../updater/lifecycle/release-source'
-import { releasePage, checkLatestRelease, type MacAssets } from './release'
+import { releasePage, checkLatestRelease } from './release'
 import { requireWritableMacBundle, verifyMacHost } from './policy'
 
 export class LoupistReleaseFeedAdapter implements ReleaseSource {
@@ -10,9 +10,9 @@ export class LoupistReleaseFeedAdapter implements ReleaseSource {
   readonly download?: ReleaseSource['download']
   constructor(mac: boolean) {
     if (mac) {
-      this.download = async (version: string, assets: MacAssets) => {
+      this.download = async (version, assets, onProgress) => {
         const { downloadMacUpdate } = await import('./mac')
-        return downloadMacUpdate(version, assets)
+        return downloadMacUpdate(version, assets, onProgress)
       }
     }
   }

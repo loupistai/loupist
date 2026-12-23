@@ -14,22 +14,33 @@ export const getLoupistAutomaticChecks = createLocalizedCatalog(() => ({
   )
 }))
 
-export function getLoupistUpdateSearchEntries(
-  channel: LoupistUpdateState['channel']
-): SettingsSearchEntry[] {
+export function getUpdateSearchChannel({ channel, failure, canCheck }: LoupistUpdateState) {
+  if (channel === 'disabled' && failure) {
+    return 'refused'
+  }
+  return channel === 'store' && canCheck === false ? 'managed' : channel
+}
+
+export type UpdateSearchChannel = ReturnType<typeof getUpdateSearchChannel>
+
+export function getLoupistUpdateSearchEntries(channel: UpdateSearchChannel): SettingsSearchEntry[] {
   if (channel === 'disabled') {
     return []
   }
-  return [
-    ...getGeneralUpdatesTitleSearchEntries(),
-    ...(channel === 'store'
-      ? [{ title: translate('loupist.updates.store', 'Updates are managed by Microsoft Store.') }]
-      : [
-          getLoupistAutomaticChecks(),
-          {
-            title: translate('settings.about.action.checkForUpdates', 'Check for updates'),
-            keywords: getCheckForUpdatesSearchEntry().keywords
-          }
-        ])
-  ]
+  const entries: SettingsSearchEntry[] = [...getGeneralUpdatesTitleSearchEntries()]
+  if (channel === 'refused') {
+    return entries
+  }
+  if (channel !== 'managed') {
+    entries.push({
+      title: translate('settings.about.action.checkForUpdates', 'Check for updates'),
+      keywords: getCheckForUpdatesSearchEntry().keywords
+    })
+  }
+  entries.push(
+    channel === 'store' || channel === 'managed'
+      ? { title: translate('loupist.updates.store', 'Updates are managed by Microsoft Store.') }
+      : getLoupistAutomaticChecks()
+  )
+  return entries
 }

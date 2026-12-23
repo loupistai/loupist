@@ -881,7 +881,7 @@
       },
       "about": {
         "title": "Loupist のアップデート",
-        "version": "Orca {{version}}"
+        "version": "Loupist {{version}}"
       },
       "inlineBlameTitle": "Git blame を行内に表示",
       "diffFileEncoding": "ファイルの文字コード",
@@ -35718,14 +35718,12 @@
       "store": "更新は Microsoft Store が管理しています。",
       "checking": "更新を確認中…",
       "restarting": "Loupist の再起動を準備中…",
-      "downloading": "Loupist {{version}} をダウンロード中…",
       "ready": "Loupist {{version}} をインストールできます",
       "available": "Loupist {{version}} が利用可能です",
       "manualCheck": "GitHub で Loupist の新しいバージョンを確認してください。",
       "automatic": "更新を自動的に確認",
       "saveFailed": "更新設定を保存できませんでした。もう一度お試しください。",
       "frequency": "起動時と 4 時間ごとに GitHub で確認します。ダウンロードは手動です。",
-      "snoozed": "このバージョンは 24 時間非表示になります。さらに新しいリリースは表示されます。",
       "orderReview": "注文の確認を先に完了してください。",
       "orderSubmit": "証券会社からの応答を待ってから終了してください。",
       "draftCommit": "下書きの保存が終わるまでお待ちください。",
@@ -35762,7 +35760,14 @@
       "reviewBody": "以下の作業を停止し、保留中のリクエストを拒否します。未保存の変更は失われ、自動起動を設定したプログラムだけが再開します。",
       "restartNow": "今すぐ再起動",
       "cancelRestart": "キャンセル",
-      "quitBefore": "インストーラを実行する前に「完全に終了」を選択してください。"
+      "quitBefore": "インストーラを実行する前に「完全に終了」を選択してください。",
+      "openStore": "ストアを開く",
+      "storeHint": "作業が終わったら Loupist を終了してください。ストアで更新できるようになります。",
+      "storeAvailable": "Microsoft Store に更新があります",
+      "storeCheckFailed": "Microsoft Store で更新を確認できませんでした。",
+      "storeOpenFailed": "Microsoft Store を開けませんでした。",
+      "transferRate": "{{rate}}/秒",
+      "unsignedHint": "署名のないインストーラーです。実行前に SHA256SUMS を確認してください。"
     },
     "quitAll": {
       "message": "ターミナルセッションとバックグラウンドの処理を停止し、Loupist を終了しますか？",

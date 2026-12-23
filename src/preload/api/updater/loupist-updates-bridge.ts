@@ -9,7 +9,7 @@ import { subscribeToIpc } from '../subscribe-to-ipc'
 export const loupistUpdatesApi: LoupistUpdatesApi = {
   getState: () => ipcRenderer.invoke('loupist-updates:state'),
   command: (command, version) =>
-    command === 'copy' || command === 'check' || command === 'enable' || command === 'disable'
+    version === undefined
       ? ipcRenderer.invoke('loupist-updates:command', command)
       : ipcRenderer.invoke('loupist-updates:command', command, version),
   onRefused: (callback) =>

@@ -1,4 +1,6 @@
 // @protected-copy scope=file
+import { agentCliUpdateBusy } from '../../../../shared/agent-launch/installation/agent-cli-update-runs'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import type {
@@ -8,6 +10,7 @@ import type {
   LoupistUpdateState
 } from '../../../../shared/loupist/updates'
 import type { Translate } from '@/i18n/use-translate'
+import { appStoreActions } from '@/store/actions'
 import { translate } from '@/i18n/i18n'
 import { isMainWindow } from '@/lib/workspace/ownership/window-ownership-identity'
 import { isWebClientLocation } from '../platform/web-client-location'
@@ -49,7 +52,11 @@ function subscribe(listener: () => void): () => void {
       waiting = false
       publish(next)
     })
-    const refused = api.onRefused?.((code) => toast.error(failureLabel(code, translate)))
+    const refused = api.onRefused?.((code) => {
+      if (state.status !== 'restarting' && state.failure !== code) {
+        toast.error(failureLabel(code, translate))
+      }
+    })
     disconnect = () => {
       refused?.()
       waiting = false
@@ -82,9 +89,34 @@ export function useLoupistUpdateState(): LoupistUpdateState {
   )
 }
 
-export function canCheckForLoupistUpdates({ channel, status }: LoupistUpdateState): boolean {
+export function useUpdateNoticeVisible(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () =>
+      !!state.failure ||
+      (state.status !== 'idle' && state.status !== 'current' && state.status !== 'checking'),
+    () => false
+  )
+}
+
+export function openUpdateSettings(): void {
+  appStoreActions.openSettingsTarget({
+    pane: 'general',
+    repoId: null,
+    sectionId: 'loupist-updates',
+    hostScope: { kind: 'local' }
+  })
+  appStoreActions.openSettingsPage()
+}
+
+export function canCheckForLoupistUpdates({
+  channel,
+  status,
+  canCheck
+}: LoupistUpdateState): boolean {
   return (
-    (channel === 'nsis' || channel === 'mac') &&
+    channel !== 'disabled' &&
+    canCheck !== false &&
     status !== 'checking' &&
     status !== 'downloading' &&
     status !== 'restarting' &&
@@ -104,7 +136,7 @@ export async function runLoupistUpdate(
     await api.command(command).catch(() => toast.error(failureLabel('unexpected', translate)))
     return
   }
-  if (state.channel !== 'mac' && state.channel !== 'nsis') {
+  if (state.channel === 'disabled') {
     return
   }
   if (command === 'enable' || command === 'disable') {
@@ -120,27 +152,16 @@ export async function runLoupistUpdate(
       ? !version || version !== state.review?.token
       : command === 'check'
         ? !canCheckForLoupistUpdates(state)
-        : !version || version !== state.version
+        : state.channel !== 'store' && (!version || version !== state.version)
   ) {
     return
   }
-  const result = await (
-    command === 'check' ? api.command(command) : api.command(command, version)
-  ).catch(() => null)
-  if (result?.failure) {
-    toast.error(failureLabel(result.failure, translate))
-  } else if (!result || result.status === 'error') {
+  const result = await api.command(command, version).catch(() => null)
+  if (!result) {
     toast.error(
       translate(
         'loupist.updates.failed',
         'Loupist couldn’t complete the update request. Try again later.'
-      )
-    )
-  } else if (command === 'dismiss' && result.dismissed) {
-    toast.info(
-      translate(
-        'loupist.updates.snoozed',
-        'This version is hidden for 24 hours. Newer releases can still appear.'
       )
     )
   } else if (command === 'check' && result.status === 'current') {
@@ -149,14 +170,17 @@ export async function runLoupistUpdate(
 }
 
 export function getLoupistUpdateLabel(
-  { channel, status, version, failure }: LoupistUpdateState,
+  { channel, status, version, failure, progress }: LoupistUpdateState,
   t: Translate
 ): string {
-  if (channel === 'store') {
-    return t('loupist.updates.store', 'Updates are managed by Microsoft Store.')
-  }
   if (failure) {
     return failureLabel(failure, t)
+  }
+  if (channel === 'store' && status === 'idle') {
+    return t('loupist.updates.store', 'Updates are managed by Microsoft Store.')
+  }
+  if (channel === 'store' && status === 'available') {
+    return t('loupist.updates.storeAvailable', 'Update available in Microsoft Store')
   }
   switch (status) {
     case 'current':
@@ -173,7 +197,7 @@ export function getLoupistUpdateLabel(
     case 'restarting':
       return t('loupist.updates.restarting', 'Preparing to restart Loupist…')
     case 'downloading':
-      return t('loupist.updates.downloading', 'Downloading Loupist {{version}}…', { version })
+      return t('sidebarPill.dl', 'Downloading {{p}}%', { p: Math.round(progress?.percent ?? 0) })
     case 'ready':
       return t('loupist.updates.ready', 'Loupist {{version}} is ready to install', { version })
     case 'available':
@@ -244,6 +268,10 @@ export function failureLabel(code: LifecycleFailure, t: Translate): string {
       )
     case 'check':
       return t('loupist.updates.check', 'Couldn’t check GitHub. Try again later.')
+    case 'store-check':
+      return t('loupist.updates.storeCheckFailed', 'Couldn’t check Microsoft Store.')
+    case 'store-open':
+      return t('loupist.updates.storeOpenFailed', 'Couldn’t open Microsoft Store.')
     case 'preferences':
       return t('loupist.updates.preferences', 'Couldn’t save the update preference.')
     case 'unexpected':
@@ -270,4 +298,13 @@ export function interruptLabel(code: InterruptCode, t: Translate): string {
     case 'chart':
       return t('loupist.updates.chart', 'Unsaved chart script in window')
   }
+}
+
+export function useLocalCliUpdateBusy() {
+  return useAppStoreKey('agentCliUpdates', (agentCliUpdates) => {
+    const runs = agentCliUpdates.get('')?.runs
+    return runs
+      ? Object.values(runs).some((run) => agentCliUpdateBusy({ run: run ?? null }))
+      : false
+  })
 }

@@ -1,101 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { LifecycleError } from '../../core-desktop/lifecycle-coordinator'
-import type { DownloadedUpdate } from '../mac-install/consent-staging'
-import type {
-  InterruptItem,
-  LifecycleFailure,
-  LoupistUpdateState
-} from '../../../shared/loupist/updates'
-import type { Release, ReleaseSnapshot } from '../../loupist/updates/release'
-import type { Snooze } from '../../loupist/updates/preferences'
-import type { ReleaseSessionOptions } from './release-source'
+import type { InterruptItem, LoupistUpdateState } from '../../../shared/loupist/updates'
+import { ReleaseChecks } from './release-checks'
+
 const hour = 60 * 60_000
-export class ReleaseSession {
-  private state: LoupistUpdateState
-  private pending: Release | null = null
-  private latest?: ReleaseSnapshot
-  private snooze?: Snooze
-  private reminder?: NodeJS.Timeout
+
+export class ReleaseSession extends ReleaseChecks {
   private answer?: (approved: boolean) => void
-  private downloaded: DownloadedUpdate | null = null
-  private checking: Promise<LoupistUpdateState> | null = null
-  private nextCheck = 0
-  private timer?: NodeJS.Timeout
-  private request?: AbortController
-  private manual = false
-  constructor(private readonly options: ReleaseSessionOptions) {
-    this.state = {
-      channel: options.channel,
-      status: 'idle',
-      canInstall: options.channel === 'mac' && !!options.source.download && !!options.restart,
-      failure: options.failure
-    }
-    if (options.preferences && (options.channel === 'mac' || options.channel === 'nsis')) {
-      this.nextCheck = options.preferences.retryAt
-      this.snooze = options.preferences.snooze
-      this.state.automatic = options.preferences.automatic
-      this.schedule()
-    }
-  }
 
-  stop(): void {
+  override stop(): void {
     this.answer?.(false)
-    clearTimeout(this.timer)
-    clearTimeout(this.reminder)
-    this.request?.abort()
-  }
-
-  private schedule(delay = 30_000): void {
-    clearTimeout(this.timer)
-    if (!this.state.automatic) {
-      return
-    }
-    this.timer = setTimeout(
-      () => {
-        this.schedule(4 * hour)
-        void this.checkAutomatically()
-      },
-      Math.max(delay, Math.min(4 * hour, this.nextCheck - Date.now()))
-    )
-    this.timer.unref()
-  }
-
-  async checkAutomatically(): Promise<void> {
-    const { channel, automatic, status } = this.state
-    if (
-      !automatic ||
-      (channel !== 'nsis' && channel !== 'mac') ||
-      this.checking ||
-      status === 'downloading' ||
-      status === 'ready' ||
-      status === 'uncertain' ||
-      status === 'restarting' ||
-      Date.now() < this.nextCheck
-    ) {
-      return
-    }
-    this.checking = this.check(channel, false)
-    await this.checking
-  }
-
-  snapshot(): LoupistUpdateState {
-    return this.state
-  }
-
-  private remindLater(): void {
-    clearTimeout(this.reminder)
-    if (!this.snooze || this.pending?.version !== this.snooze.version) {
-      return
-    }
-    this.reminder = setTimeout(
-      () => {
-        if (this.state.dismissed && this.pending?.version === this.snooze?.version) {
-          this.set(this.state.status)
-        }
-      },
-      Math.min(24 * hour, this.snooze.until - Date.now())
-    )
-    this.reminder.unref()
+    super.stop()
   }
 
   private async review(items: InterruptItem[]) {
@@ -123,72 +38,6 @@ export class ReleaseSession {
     }
   }
 
-  private set(
-    status: LoupistUpdateState['status'],
-    dismissed = false,
-    failure?: LifecycleFailure
-  ): LoupistUpdateState {
-    const version = this.pending?.version
-    this.options.trace(failure ?? status)
-    this.state = { ...this.state, status, version, dismissed, failure }
-    this.options.publish(this.state)
-    return this.state
-  }
-
-  private async check(channel: 'nsis' | 'mac', manual: boolean): Promise<LoupistUpdateState> {
-    this.manual = manual
-    this.request = new AbortController()
-    if (manual) {
-      this.set('checking')
-    }
-    this.nextCheck = Date.now() + 60_000
-    try {
-      this.latest = await this.options.source.check(
-        this.options.current,
-        channel,
-        async (time) => {
-          this.nextCheck = time
-          await this.options.preferences
-            ?.save({ retryAt: time })
-            .catch(() => this.options.trace('preferences'))
-        },
-        this.request.signal,
-        this.latest
-      )
-      const { release } = this.latest
-      if (
-        this.request.signal.aborted ||
-        (!this.manual &&
-          ((this.pending && release?.version === this.pending.version) ||
-            this.downloaded ||
-            this.state.status === 'downloading'))
-      ) {
-        return this.state
-      }
-
-      this.pending = release
-      const dismissed =
-        !this.manual &&
-        this.snooze &&
-        this.snooze.version === release?.version &&
-        this.snooze.until > Date.now()
-      if (dismissed) {
-        this.remindLater()
-      }
-      return this.set(this.pending ? 'available' : 'current', dismissed)
-    } catch {
-      this.options.trace('check')
-      if (this.manual && this.pending) {
-        this.set('available')
-        return { ...this.state, status: 'error', failure: 'check' }
-      }
-      return this.manual ? this.set('error', false, 'check') : this.state
-    } finally {
-      this.checking = null
-      this.request = undefined
-    }
-  }
-
   async command(...args: unknown[]): Promise<LoupistUpdateState> {
     try {
       return await this.execute(args)
@@ -206,42 +55,38 @@ export class ReleaseSession {
       return this.state
     }
     const { channel, status } = this.state
-    if (channel !== 'mac' && channel !== 'nsis') {
-      return this.state
-    }
-    if (
-      (action === 'enable' || action === 'disable') &&
-      args.length === 1 &&
-      this.options.preferences
-    ) {
-      const automatic = action === 'enable'
-      if (automatic !== this.state.automatic) {
-        await this.options.preferences.save({ automatic })
-        this.state = { ...this.state, automatic }
-        if (!automatic && !this.manual) {
-          this.request?.abort()
+    if (channel === 'store' && this.options.store && args.length === 1) {
+      if (action === 'check') {
+        return this.checkStore(true)
+      }
+      if (status === 'available') {
+        if (action === 'show' || action === 'dismiss') {
+          return this.set(status, action === 'dismiss')
         }
-        this.schedule()
-        this.options.publish(this.state)
+        if (action === 'open-store') {
+          try {
+            await this.options.store.open()
+            if (this.state.failure === 'store-open') {
+              return this.set('available')
+            }
+          } catch {
+            if (this.state.status === 'available') {
+              return this.set(status, false, 'store-open')
+            }
+          }
+        }
       }
       return this.state
+    }
+    const source = this.options.source
+    if (!source || (channel !== 'mac' && channel !== 'nsis')) {
+      return this.state
+    }
+    if ((action === 'enable' || action === 'disable') && args.length === 1) {
+      return this.setAutomatic(action === 'enable')
     }
     if (action === 'check' && args.length === 1) {
-      if (status === 'ready' || (status === 'available' && Date.now() < this.nextCheck)) {
-        return this.set(status)
-      }
-      if (this.checking) {
-        this.manual = true
-        return this.checking
-      }
-      if (status === 'uncertain' || status === 'restarting' || status === 'downloading') {
-        return this.state
-      }
-      if (Date.now() < this.nextCheck) {
-        return status === 'idle' ? this.set('error', false, 'check') : this.state
-      }
-      this.checking = this.check(channel, true)
-      return this.checking
+      return this.checkNow(channel)
     }
     if (
       args.length !== 2 ||
@@ -250,6 +95,14 @@ export class ReleaseSession {
       (status !== 'available' && status !== 'ready')
     ) {
       return this.state
+    }
+    if (action === 'show' && this.state.dismissed) {
+      await this.options.preferences?.save({ snooze: undefined })
+      this.snooze = undefined
+      clearTimeout(this.reminder)
+      return this.pending?.version === version && this.state.status === status
+        ? this.set(status)
+        : this.state
     }
     if (action === 'dismiss') {
       const snooze = { version, until: Date.now() + 24 * hour }
@@ -267,16 +120,33 @@ export class ReleaseSession {
     }
     try {
       if (action === 'view' && status === 'available' && !this.state.canInstall) {
-        await this.options.source.open(this.pending.version)
-      } else if (
-        channel === 'mac' &&
-        this.pending.mac &&
-        this.options.source.download &&
-        this.options.restart
-      ) {
+        await source.open(this.pending.version)
+      } else if (channel === 'mac' && this.pending.mac && source.download && this.options.restart) {
         if (action === 'download' && status === 'available') {
           this.set('downloading')
-          this.downloaded = await this.options.source.download(version, this.pending.mac)
+          this.downloaded = await source.download(
+            version,
+            this.pending.mac,
+            ({ percent, transferred, total, bytesPerSecond }) => {
+              if (
+                this.state.status !== 'downloading' ||
+                this.state.version !== version ||
+                !Number.isFinite(percent)
+              ) {
+                return
+              }
+              this.state = {
+                ...this.state,
+                progress: {
+                  percent: Math.min(100, Math.max(0, percent)),
+                  transferred,
+                  total,
+                  bytesPerSecond
+                }
+              }
+              this.options.publish(this.state)
+            }
+          )
           return this.set('ready')
         }
         if (action === 'restart' && status === 'ready' && this.downloaded) {

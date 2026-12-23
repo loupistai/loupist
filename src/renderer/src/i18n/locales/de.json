@@ -1768,7 +1768,7 @@
       },
       "about": {
         "title": "Loupist-Updates",
-        "version": "Orca {{version}}"
+        "version": "Loupist {{version}}"
       },
       "confirmations": {
         "artifactHelp": "Alle mit dem öffentlichen Link verlieren den Zugriff.",
@@ -35718,14 +35718,12 @@
       "store": "Der Microsoft Store verwaltet die Updates.",
       "checking": "Updates werden gesucht…",
       "restarting": "Neustart von Loupist wird vorbereitet…",
-      "downloading": "Loupist {{version}} wird heruntergeladen…",
       "ready": "Loupist {{version}} ist bereit zur Installation",
       "available": "Loupist {{version}} ist verfügbar",
       "manualCheck": "Auf GitHub nach einer neueren Version von Loupist suchen.",
       "automatic": "Automatische Update-Suche",
       "saveFailed": "Update-Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
       "frequency": "Beim Start und alle 4 Stunden auf GitHub nachsehen. Downloads startest du immer manuell.",
-      "snoozed": "Diese Version ist für 24 Stunden ausgeblendet. Neuere Versionen können weiterhin angezeigt werden.",
       "orderReview": "Schließe zuerst die Orderbestätigung ab.",
       "orderSubmit": "Warte vor dem Beenden auf die Antwort des Brokers.",
       "draftCommit": "Warte, bis der Entwurf gespeichert ist.",
@@ -35762,7 +35760,14 @@
       "reviewBody": "Der Neustart beendet diese Aufgaben, lehnt offene Anfragen ab und verwirft ungespeicherte Änderungen. Nur Programme mit Autostart werden fortgesetzt.",
       "restartNow": "Jetzt neu starten",
       "cancelRestart": "Abbrechen",
-      "quitBefore": "Wähle vor dem Start des Installationsprogramms „Vollständig beenden“."
+      "quitBefore": "Wähle vor dem Start des Installationsprogramms „Vollständig beenden“.",
+      "openStore": "Store öffnen",
+      "storeHint": "Beende Loupist nach der Arbeit, damit der Store das Update installieren kann.",
+      "storeAvailable": "Update im Microsoft Store verfügbar",
+      "storeCheckFailed": "Microsoft Store konnte nicht nach Updates durchsucht werden.",
+      "storeOpenFailed": "Microsoft Store konnte nicht geöffnet werden.",
+      "transferRate": "{{rate}}/s",
+      "unsignedHint": "Installer ohne Signatur. Prüfe vor dem Start SHA256SUMS."
     },
     "quitAll": {
       "message": "Terminalsitzungen und Hintergrundaufgaben stoppen und Loupist beenden?",

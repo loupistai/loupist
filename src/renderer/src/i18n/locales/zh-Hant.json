@@ -2850,7 +2850,7 @@
       },
       "about": {
         "title": "Loupist 更新",
-        "version": "Orca {{version}}"
+        "version": "Loupist {{version}}"
       },
       "inlineBlameTitle": "行內 Git blame",
       "diffFileEncoding": "檔案編碼",
@@ -35718,14 +35718,12 @@
       "store": "更新由 Microsoft Store 管理。",
       "checking": "正在檢查更新…",
       "restarting": "正在準備重啟 Loupist…",
-      "downloading": "正在下載 Loupist {{version}}…",
       "ready": "Loupist {{version}} 已可安裝",
       "available": "Loupist {{version}} 已釋出",
       "manualCheck": "前往 GitHub 檢查是否有更新版本的 Loupist。",
       "automatic": "自動檢查更新",
       "saveFailed": "無法儲存更新偏好。請重試。",
       "frequency": "啟動時及之後每 4 小時檢查一次 GitHub。始終需要手動下載。",
-      "snoozed": "此版本將隱藏 24 小時。更新的版本仍可顯示。",
       "orderReview": "請先完成訂單確認。",
       "orderSubmit": "請等候券商回覆後再結束。",
       "draftCommit": "請等候草稿儲存完畢。",
@@ -35762,7 +35760,14 @@
       "reviewBody": "重新啟動會停止以下工作、拒絕待處理的要求並捨棄未儲存的變更。只有設為自動啟動的程式會恢復執行。",
       "restartNow": "立即重新啟動",
       "cancelRestart": "取消",
-      "quitBefore": "執行安裝程式前，請選擇「完全結束」。"
+      "quitBefore": "執行安裝程式前，請選擇「完全結束」。",
+      "openStore": "開啟商店",
+      "storeHint": "完成工作後，請結束 Loupist，以便商店安裝更新。",
+      "storeAvailable": "Microsoft Store 有可用的更新",
+      "storeCheckFailed": "無法在 Microsoft Store 中檢查更新。",
+      "storeOpenFailed": "無法開啟 Microsoft Store。",
+      "transferRate": "{{rate}}/秒",
+      "unsignedHint": "安裝程式未簽署。執行前請核對 SHA256SUMS。"
     },
     "quitAll": {
       "message": "停止終端會話和後臺工作，然後退出 Loupist？",

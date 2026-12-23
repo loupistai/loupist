@@ -1,3 +1,4 @@
+import { updateStatus, type LoupistUpdateState } from '../../../shared/loupist/updates'
 import { verifiedDownload } from './verified-download'
 import { createHash } from 'node:crypto'
 import { reconcileUpdate, updateHandoff } from './handoff'
@@ -113,10 +114,126 @@ it('does not let a disabled or Store session start discovery or open a release e
     for (const action of ['view', 'download', 'restart']) {
       await updates.command(action, '0.3.3')
     }
-    expect(updates.snapshot()).toMatchObject({ channel, status: 'idle', canInstall: false })
+    expect(updates.snapshot()).toMatchObject({
+      channel,
+      status: 'idle',
+      canCheck: false,
+      canInstall: false
+    })
   }
   expect(requests).toHaveLength(0)
   expect(opened).toEqual([])
+})
+
+it('isolates Store polling from release discovery and keeps an offer when offline', async () => {
+  vi.useFakeTimers()
+  const checks: AbortSignal[] = []
+  let offline = false
+  const session = new ReleaseSession({
+    channel: 'store',
+    current,
+    trace: () => {},
+    publish: () => {},
+    source: {
+      check: checkLatestRelease,
+      open: async (v) => {
+        opened.push(releasePage(v))
+      },
+      download: async () => {
+        throw new Error('Unexpected download')
+      }
+    },
+    store: {
+      check: async (signal) => {
+        checks.push(signal)
+        if (offline) {
+          throw new Error('Store unavailable')
+        }
+        return true
+      },
+      open: async () => {
+        opened.push('Store')
+      }
+    }
+  })
+  services.push(session)
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(session.snapshot()).toMatchObject({
+    channel: 'store',
+    status: 'available',
+    canCheck: true,
+    canInstall: false
+  })
+  await session.command('dismiss')
+  await vi.advanceTimersByTimeAsync(6 * 3600000)
+  expect(checks).toHaveLength(2)
+  expect(session.snapshot().dismissed).toBe(true)
+  await session.command('show')
+  expect(session.snapshot().dismissed).toBe(false)
+  offline = true
+  await session.checkAutomatically()
+  expect(session.snapshot().failure).toBeUndefined()
+  await Promise.all([session.command('check'), session.command('check')])
+  expect(checks).toHaveLength(4)
+  expect(session.snapshot()).toMatchObject({ status: 'available', failure: 'store-check' })
+  for (const action of ['view', 'download', 'restart', 'open-store']) {
+    await session.command(action, '0.3.3')
+  }
+  await session.command('open-store')
+  expect(requests).toEqual([])
+  expect(opened).toEqual(['Store'])
+})
+
+it('keeps live transfer data only during download and requires re-entry after dismissal', async () => {
+  const states: LoupistUpdateState[] = []
+  const session = new ReleaseSession({
+    channel: 'mac',
+    current,
+    preferences: await updatePreferences(home),
+    trace: () => {},
+    publish: (state) => states.push(state),
+    source: {
+      check: checkLatestRelease,
+      open: async () => {},
+      download: async (version, _, progress) => {
+        progress({ percent: 42, transferred: 172, total: 410, bytesPerSecond: 86 })
+        progress({ percent: 100, transferred: 410, total: 410, bytesPerSecond: 100 })
+        return { version, stage: async () => {}, quitAndInstall: () => {} }
+      }
+    },
+    restart: async () => {}
+  })
+  services.push(session)
+  expect(session.snapshot().status).toBe('idle')
+  await session.command('check')
+  await session.command('download', '0.3.3')
+  expect(states.map((s) => updateStatus(s).state)).toEqual([
+    'checking',
+    'available',
+    'downloading',
+    'downloading',
+    'downloading',
+    'downloaded'
+  ])
+  expect(states.slice(2, 5).map((s) => updateStatus(s))).toMatchObject([
+    { percent: 0 },
+    { percent: 42 },
+    { percent: 100 }
+  ])
+  expect(states[3].progress).toEqual({
+    percent: 42,
+    transferred: 172,
+    total: 410,
+    bytesPerSecond: 86
+  })
+  expect(session.snapshot().progress).toBeUndefined()
+  await session.command('dismiss', '0.3.3')
+  await session.command('restart', '0.3.3')
+  expect(session.snapshot()).toMatchObject({ status: 'ready', dismissed: true })
+  await session.command('show', '0.3.3')
+  await session.command('restart', '0.3.3')
+  expect(session.snapshot().status).toBe('restarting')
+  expect(updateStatus(session.snapshot())).toMatchObject({ state: 'downloaded', installing: true })
 })
 
 it('coalesces metadata requests and opens only the pending stable tag on direct installs', async () => {

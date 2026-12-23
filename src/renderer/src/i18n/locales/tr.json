@@ -2195,7 +2195,7 @@
       },
       "about": {
         "title": "Loupist Güncellemeleri",
-        "version": "Orca {{version}}"
+        "version": "Loupist {{version}}"
       },
       "inlineBlameTitle": "Satır içi Git blame",
       "diffFileEncoding": "Dosya kodlaması",
@@ -35718,14 +35718,12 @@
       "store": "Güncellemeler Microsoft Store tarafından yönetiliyor.",
       "checking": "Güncellemeler denetleniyor…",
       "restarting": "Loupist yeniden başlatılmaya hazırlanıyor…",
-      "downloading": "Loupist {{version}} indiriliyor…",
       "ready": "Loupist {{version}} yüklenmeye hazır",
       "available": "Loupist {{version}} kullanılabilir",
       "manualCheck": "Loupist’in daha yeni bir sürümü için GitHub’ı kontrol edin.",
       "automatic": "Otomatik güncelleme denetimleri",
       "saveFailed": "Güncelleme tercihiniz kaydedilemedi. Tekrar deneyin.",
       "frequency": "Açılışta ve her 4 saatte bir GitHub’ı kontrol et. İndirmeler her zaman elle başlatılır.",
-      "snoozed": "Bu sürüm 24 saat gizlendi. Daha yeni sürümler yine de görünebilir.",
       "orderReview": "Önce emir onayını tamamlayın.",
       "orderSubmit": "Çıkmadan önce aracı kurumun yanıtını bekleyin.",
       "draftCommit": "Taslağın kaydedilmesini bekleyin.",
@@ -35762,7 +35760,14 @@
       "reviewBody": "Bu görevler durdurulur, bekleyen istekler reddedilir ve kaydedilmemiş değişiklikler silinir. Yalnızca otomatik başlayan programlar devam eder.",
       "restartNow": "Şimdi yeniden başlat",
       "cancelRestart": "İptal",
-      "quitBefore": "Yükleyiciyi çalıştırmadan önce Tamamen Çık’ı seçin."
+      "quitBefore": "Yükleyiciyi çalıştırmadan önce Tamamen Çık’ı seçin.",
+      "openStore": "Store’u aç",
+      "storeHint": "İşiniz bittiğinde Loupist’i kapatın. Store böylece güncellemeyi yükleyebilir.",
+      "storeAvailable": "Microsoft Store’da güncelleme var",
+      "storeCheckFailed": "Microsoft Store’da güncellemeler denetlenemedi.",
+      "storeOpenFailed": "Microsoft Store açılamadı.",
+      "transferRate": "{{rate}}/sn",
+      "unsignedHint": "Yükleyici imzasız. Çalıştırmadan önce SHA256SUMS dosyasını kontrol edin."
     },
     "quitAll": {
       "message": "Terminal oturumları ve arka plandaki işler durdurulup Loupist’ten çıkılsın mı?",
