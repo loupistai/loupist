@@ -29,7 +29,9 @@ static bool private_file(HANDLE file) {
   PSID owner = NULL;
   if (GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                       &owner, NULL, &acl, NULL, &descriptor) != ERROR_SUCCESS) return false;
-  ok = owner && EqualSid(owner, user.user.User.Sid) && acl && IsValidAcl(acl);
+  ok = owner && (EqualSid(owner, user.user.User.Sid) ||
+                 IsWellKnownSid(owner, WinBuiltinAdministratorsSid)) &&
+       acl && IsValidAcl(acl);
   for (DWORD index = 0; ok && index < acl->AceCount; ++index) {
     void *raw = NULL;
     if (!GetAce(acl, index, &raw)) { ok = FALSE; break; }
