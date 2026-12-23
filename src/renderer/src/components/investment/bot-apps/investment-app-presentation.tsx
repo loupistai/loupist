@@ -46,6 +46,8 @@ export function appLine(app: InvestmentApp, t: Translate): string {
       return t('investment.apps.ecos', 'Korean economic data')
     case 'krx':
       return t('investment.apps.krx', 'Korean stock market data')
+    case 'toss':
+      return t('investment.apps.toss', 'Korean stocks · Quotes, holdings, valuation and orders')
     case 'upbit':
     case 'bithumb':
       return t('investment.apps.crypto', 'Public quotes · Add both keys for account access')
@@ -134,6 +136,37 @@ export function describeOwnTool(tool: BotOwnTool, t: Translate) {
 
 export function setupError(error: unknown, t: Translate): string {
   const message = error instanceof Error ? error.message : ''
+  return investmentErrorMessage(message, t)
+}
+
+export function investmentReadError(issue: string, t: Translate) {
+  switch (issue) {
+    case 'quota':
+      return t('investment.apps.readQuota', 'Check the provider’s request limit before retrying.')
+    case 'SERVICE':
+      return t(
+        'investment.apps.readService',
+        'The provider couldn’t complete the request. Try again later.'
+      )
+    case 'profile':
+      return t(
+        'investment.apps.linkMissing',
+        'The saved connection or bot link is missing. Reconnect this bot.'
+      )
+    case 'workspace':
+      return t(
+        'investment.apps.workspaceAccess',
+        'Enable this connection for this workspace and agent in Settings.'
+      )
+    default:
+      return investmentErrorMessage(`INVESTMENT_${issue}`, t)
+  }
+}
+
+function investmentErrorMessage(message: string, t: Translate) {
+  if (message.includes('INVESTMENT_AUDIENCE')) {
+    return t('investment.apps.private', 'Requires an active private bot without mirrors.')
+  }
   if (message.includes('EGW00133')) {
     return t(
       'investment.apps.cooldown',

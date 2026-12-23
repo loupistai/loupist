@@ -45,7 +45,10 @@ function fieldHint(key: string, t: Translate): string | null {
     case 'SEC_CONTACT':
       return 'name@example.com'
     case 'TOSS_ACCOUNT':
-      return t('investment.apps.tossHint', 'Use the account sequence, e.g. 1')
+      return t(
+        'investment.apps.tossHint',
+        'Toss verifies holdings access using the account sequence (accountSeq), even for quotes.'
+      )
     case 'KIS_ACCOUNT':
     case 'KIWOOM_ACCOUNT':
       return t('investment.apps.accountHint', '10 digits without dashes')

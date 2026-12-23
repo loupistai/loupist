@@ -1,7 +1,12 @@
+import { LOCAL_EXECUTION_HOST_ID } from '../../../shared/execution-host/execution-host'
+import { mcpServerWorkspaceKeyOf } from '../../../shared/mcp-servers/mcp-servers'
+import { resolveBotMcpWorkspaceKey } from '../../bots/bot-project-session-context'
+import { MCP_HOST_LIST_RELAY_OWNER } from '../../bots/tool-relay/bot-tool-relay-grants'
+import { localRecipient } from '../../runtime/rpc/callers/local-owner-audience'
+import { currentOwnerTurn } from './orders'
 import { botOfSession } from '../../bots/bot-session-tabs'
 import { readBotTurn } from '../../runtime/rpc/methods/orchestration/messaging/bot-turn-read'
 import { turnActsForOwner } from '../../bots/bot-request-asker'
-import { chatPaneKey } from '../../../shared/agent-session/view/structured-agent-session-projection'
 import type { mainProcessState } from '../../startup/main-process-state'
 import type { Bot } from '../../../shared/bot-types'
 import type { OrcaRuntimeService } from '../../runtime/orca-runtime'
@@ -66,23 +71,52 @@ export function privateAutomation(
 }
 
 export function investmentAudience(state: typeof mainProcessState, current: () => boolean) {
-  return async (id: string, session: string | undefined, calling: boolean) => {
+  return async (
+    id: string,
+    session: string | undefined,
+    calling: boolean,
+    workspaceKey?: string | null
+  ) => {
     const runtime = state.core.runtime
-    if (!runtime || !runtime.bots.enabled() || !current()) {
+    if (!runtime || !current()) {
       return
     }
     if (!session) {
-      const bot = runtime.bots.list().find((b) => b.id === id)
+      const bot = runtime.bots.enabled() && runtime.bots.list().find((b) => b.id === id)
       return !calling && bot && privateRecipient(bot) ? id : undefined
     }
+    const owner = () =>
+      current() &&
+      state.core.runtime === runtime &&
+      localRecipient(runtime, session) &&
+      runtime.chatTabPersonOf(session) === 'owner' &&
+      getStructuredAgentSessionHost()?.deps.store.getConversation(session)?.location
+        .executionHostId === LOCAL_EXECUTION_HOST_ID
+    if (id === MCP_HOST_LIST_RELAY_OWNER) {
+      const row = getStructuredAgentSessionHost()?.deps.store.getConversation(session)
+      if (
+        !row ||
+        !owner() ||
+        isBotGroupMemberSession(session) ||
+        mcpServerWorkspaceKeyOf(row.location.workspaceId) !== workspaceKey ||
+        (runtime.bots.enabled() && botOfSession(runtime.bots, session))
+      ) {
+        return
+      }
+      if (!calling) {
+        return session
+      }
+      const turn = await currentOwnerTurn(session)
+      return turn && owner() ? turn : undefined
+    }
     const local = () => {
-      const bot = botOfSession(runtime.bots, session)
+      const bot = runtime.bots.enabled() && botOfSession(runtime.bots, session)
       return bot &&
         bot.id === id &&
         privateRecipient(bot, session) &&
-        !runtime.getExternalConversationSeam()?.replyTarget(chatPaneKey(session)) &&
-        !runtime.teammateChatTabSessionIds().has(session) &&
-        current()
+        owner() &&
+        (workspaceKey === undefined ||
+          (bot.hostMcpServers && resolveBotMcpWorkspaceKey(bot, runtime) === workspaceKey))
         ? bot
         : undefined
     }

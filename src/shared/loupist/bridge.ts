@@ -72,6 +72,7 @@ export type ReadGrantPreview = {
     linked: boolean
     orders: boolean
     eligible: boolean
+    issue?: 'stale' | 'unavailable' | 'private' | 'collision' | 'publicFeed'
     workspace?: string
     enabled?: boolean
   }[]
@@ -117,6 +118,7 @@ export type WorkspaceApi = {
       review: string
       bots: string[]
       workspaces: string[]
+      reconnect?: string
       rotate?: ManagedBotToolInput
     }
   }): Promise<ReadGrantPreview>

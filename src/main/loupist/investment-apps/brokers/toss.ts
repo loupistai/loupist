@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { Context } from '../types'
+import { isResponseObject, type Context } from '../types'
 import { receipt, response, type Operation } from './broker'
 import { authorize } from './tokens'
+
+export class NoTossQuote extends Error {}
 
 const origin = 'https://openapi.tossinvest.com'
 
@@ -48,6 +50,17 @@ export async function toss(ctx: Context, operation: Operation): Promise<unknown>
   const data = await request(base + path, operation.kind === 'balance' ? { headers } : {})
   if (!data.result) {
     throw new Error('Toss rejected the request.')
+  }
+  if (operation.kind === 'quote') {
+    const matches =
+      Array.isArray(data.result) &&
+      data.result.filter(
+        (row) => isResponseObject(row) && row.symbol === operation.symbol && row.currency === 'KRW'
+      )
+    if (!matches || !matches.length) {
+      throw new NoTossQuote()
+    }
+    return matches
   }
   return data.result
 }

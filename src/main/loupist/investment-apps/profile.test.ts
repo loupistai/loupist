@@ -1,10 +1,13 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { MCP_BRIDGE_ENV } from '../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
 import { investmentApps } from '../../../shared/loupist/investment-apps'
-import { investmentSlotChoices } from '../../../shared/loupist/investment-profiles'
+import {
+  botHostCandidates,
+  investmentSlotChoices
+} from '../../../shared/loupist/investment-profiles'
 import type { McpServer } from '../../../shared/mcp-servers/mcp-servers'
 import { mcpServerConnection } from '../../mcp-servers/mcp-server-connection'
 import { setAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
@@ -40,6 +43,7 @@ import { setMainHttpClient } from '../../network/http-client'
 import { initOrcaProfilePaths } from '../../orca-profiles/profile-storage-paths'
 import { bindInvestmentAudience } from './index'
 import { asRuntime, asStub } from '../../bots/bot-finished-chat-close.test-fixture'
+import { botToolsPath } from '../../bots/bot-tools-path'
 import { investmentGrants } from './grants'
 import { privateRecipient, privateAutomation } from './audience'
 import { addInvestmentApp, parseSetup, matchingReadAccount, registerProfile } from './setup'
@@ -140,8 +144,16 @@ it('reuses one sealed secret with independent project and bot revocation across 
   expect(answer.body).toContain('filing')
   expect(answer.body).not.toContain(key)
   expect((await post(server.url.split('?')[0]!, server.headers)).status).toBe(403)
-  const botTools = await SessionMcpTools.for(botToolRelay, { bot, agent: 'codex' }, { host })
-  expect(botTools.servers).toEqual([])
+  const inherit = (sessionId: string) =>
+    SessionMcpTools.for(
+      botToolRelay,
+      { bot: { ...bot, sessionId }, agent: 'codex', workspaceKey: 'repo' },
+      { host }
+    )
+  const inherited = http((await inherit('private-first')).servers[0]!)
+  expect((await post(inherited.url, inherited.headers)).body).toContain('filing')
+  expect((await post(inherited.url, server.headers)).status).toBe(403)
+  expect((await inherit('shared-first')).servers).toEqual([])
   const check = await SessionMcpTools.for(botToolRelay, { bot, agent: 'codex' }, { own: [own] })
   const probe = http(check.servers[0]!)
   expect((await post(probe.url, probe.headers, 'initialize')).status).toBe(200)
@@ -150,8 +162,11 @@ it('reuses one sealed secret with independent project and bot revocation across 
   expect((await post(probe.url.split('?')[0]!, probe.headers, 'tools/list')).status).toBe(403)
   const first = await launch('first')
   expect((await post(server.url, first.headers)).status).not.toBe(200)
+  const current = http((await inherit('private-first')).servers[0]!)
+  expect((await post(current.url, current.headers)).status).toBe(200)
   await setMcpServerWorkspaces(profile.id, { later: false, on: [], off: [] })
   expect((await post(server.url, server.headers)).status).toBe(403)
+  expect((await post(current.url, current.headers)).status).toBe(403)
   expect((await post(first.url, first.headers)).body).toContain('filing')
   expect((await post(first.url.split('?')[0]!, first.headers)).status).toBe(403)
   await writeBotToolServers(bot.folder, [])
@@ -261,7 +276,7 @@ it('redacts connection and keyring failures and leaves the previous credential i
   expect(after.equals(before)).toBe(true)
 })
 
-it('bot registration defaults to no workspace access and refuses unsealable values', async () => {
+it('refuses unsealable values and uses the normal workspace defaults when saving from a bot', async () => {
   _resetSecretStoreForTests()
   await expect(registerProfile(dart)).rejects.toMatchObject({ message: 'INVESTMENT_KEYRING' })
   installFakeSealingStore()
@@ -271,7 +286,7 @@ it('bot registration defaults to no workspace access and refuses unsealable valu
   await addInvestmentApp(home('first'), dart, true)
   const { listMcpServers } = await import('../../mcp-servers/mcp-host-list')
   expect(await listMcpServers()).toMatchObject([
-    { name: 'dart', workspaces: { later: false, on: [], off: [] } }
+    { name: 'dart', workspaces: { later: true, on: [], off: [] } }
   ])
 })
 
@@ -287,7 +302,7 @@ it('shares an OAuth key without giving a bot caller power to replace the profile
   expect(await ownedSignInKey(bot.folder, 'binance', { allowLinked: true })).toEqual(key)
 })
 
-it('will not grant writes to projects, public-only profiles, or callers outside the desktop', async () => {
+it('cannot grant orders for public-only profiles or through a non-desktop caller', async () => {
   const crypto = { ...dart, id: 'upbit', fields: {} }
   await expect(
     registerProfile({ ...crypto, options: { ...options, orders: true } })
@@ -520,7 +535,10 @@ it('limits a reviewed rotation to the selected local private reads and rejects s
     run({ review: initial.review, bots: ['first'], workspaces: [], rotate })
   ).rejects.toThrow('stale')
   const renewed = await run({ review: next.review, bots: ['first'], workspaces: [], rotate })
-  expect(renewed.bots.map((b) => b.id)).toEqual(['first'])
+  expect(renewed.bots).toMatchObject([
+    { id: 'first', linked: true },
+    { id: 'second', linked: false, eligible: false, issue: 'stale' }
+  ])
   const links = await Promise.all(
     bots.map(async (bot) => {
       const folder = botHomeFolder(bot)
@@ -529,6 +547,21 @@ it('limits a reviewed rotation to the selected local private reads and rejects s
   )
   expect(links).toEqual([undefined, true])
   expect(JSON.stringify(renewed)).not.toContain('A'.repeat(40))
+  const apply = { review: renewed.review, bots: ['second'], workspaces: [] }
+  await expect(run(apply)).rejects.toThrow()
+  const restored = await run({ ...apply, reconnect: 'second' })
+  expect(restored.bots[1]).toMatchObject({ linked: true, orders: false })
+  const collision = makeTestBot({ id: 'third', folder: 'third', agent: 'pi' })
+  bots.push(collision)
+  await writeBotToolServers(botHomeFolder(collision), [
+    { name: 'dart', command: 'custom', args: [] }
+  ])
+  writeFileSync(botToolsPath(botHomeFolder(bots[0])), '{')
+  expect((await run()).bots).toMatchObject([
+    { id: 'first', issue: 'unavailable', eligible: false },
+    { id: 'second', linked: true },
+    { id: 'third', issue: 'collision', eligible: false }
+  ])
 })
 
 it('requires a matching nonexternal run and a still-private automation target', async () => {
@@ -558,4 +591,124 @@ it('requires a matching nonexternal run and a still-private automation target', 
   expect(allowed({ id: 'new' })).toBe(false)
   expect(allowed({ trigger: 'event', event: { source: 'webhook' } })).toBe(false)
   expect(allowed({}, 'channel')).toBe(false)
+})
+
+it('limits managed host candidates to private bots and respects both agent spellings', async () => {
+  const { makeTestBot } = await import('../../../shared/bots/bot.test-fixture')
+  const bot = makeTestBot({ agent: 'opencode2' })
+  const profile = await registerProfile(dart)
+  const custom = { ...profile, name: 'custom', managed: undefined }
+  expect(botHostCandidates([profile], { ...bot, telegramMirror: true })).toEqual({
+    count: 0,
+    allowed: []
+  })
+  const preview = botHostCandidates(
+    [
+      profile,
+      custom,
+      { ...custom, agentsOff: ['opencode'] },
+      { ...custom, agentsOff: ['opencode2'] }
+    ],
+    bot
+  )
+  expect(preview.allowed.map((s) => s.name)).toEqual(['dart', 'custom'])
+})
+
+it('separates local denials, expired launches and provider failures without exposing the request', async () => {
+  const bot = home('denied')
+  bindInvestmentAudience(async () => undefined)
+  await expect(addInvestmentApp(bot, dart, true)).rejects.toThrow('INVESTMENT_AUDIENCE')
+  expect(await readBotToolServers(mcpHostListFolder())).toEqual([])
+  let allowed = true
+  bindInvestmentAudience(async (id, session) => (allowed ? (session ?? id) : undefined))
+  await addInvestmentApp(bot, dart, true)
+  const own = http((await readBotToolServers(bot.folder))[0]!)
+  const server = await launch(bot.botId)
+  const last = () => botToolRelay.lastProblem(bot.folder, own.credential!)
+  allowed = false
+  expect((await post(server.url, server.headers)).status).toBe(403)
+  expect(last()).toContain('direct owner chat')
+  allowed = true
+  await post(server.url.split('?')[0]!, server.headers)
+  expect(last()).toContain('expired')
+  for (const [status, reason] of [
+    [401, 'credentials'],
+    [403, 'IP addresses'],
+    [503, 'provider'],
+    [0, 'network']
+  ] as const) {
+    setMainHttpClient({
+      proxySession: () => null,
+      fetch: async (url) => {
+        if (!status) {
+          throw new Error(String(url))
+        }
+        return new Response(String(url), { status })
+      }
+    })
+    const result = await post(server.url, server.headers)
+    expect(result.status).toBe(200)
+    expect(result.body).toContain(reason)
+    expect(last()).toContain(reason)
+    expect(result.body + last()).not.toMatch(/https?:|K{40}/)
+  }
+  await post(server.url, server.headers, 'tools/list')
+  expect(last()).toContain('network')
+})
+
+it('binds order-enabled profiles to owner sessions and lets direct read-only links override them', async () => {
+  const toss = {
+    provider: 'investment',
+    id: 'toss',
+    options: { ...options, orders: true },
+    fields: { TOSS_CLIENT_ID: 'order-client', TOSS_CLIENT_SECRET: 'secret', TOSS_ACCOUNT: '1' }
+  }
+  setMainHttpClient({
+    proxySession: () => null,
+    fetch: async (url) =>
+      Response.json(
+        String(url).endsWith('/token') ? { access_token: 'tok', expires_in: 3600 } : { result: [] }
+      )
+  })
+  let privateChat = true
+  bindInvestmentAudience(async (owner, session) =>
+    !session ? owner : privateChat && session !== 'external' ? session : undefined
+  )
+  const profile = await registerProfile(toss)
+  const folder = mcpHostListFolder()
+  const host = { folder, servers: await readBotToolServers(folder) }
+  const bot = { ...home('private'), sessionId: 'private-bot' }
+  const scope = { agent: 'codex', workspaceKey: 'repo' }
+  const listed = async (tool: BotToolServer) => {
+    const { url, headers } = http(tool)
+    return post(url, headers, 'tools/list')
+  }
+  const project = await SessionMcpTools.for(
+    botToolRelay,
+    { ...scope, bot: null, sessionId: 'owner' },
+    { host }
+  )
+  const inherited = await SessionMcpTools.for(botToolRelay, { ...scope, bot }, { host })
+  const external = await SessionMcpTools.for(
+    botToolRelay,
+    { ...scope, bot: null, sessionId: 'external' },
+    { host }
+  )
+  expect(external.servers).toEqual([])
+  expect((await listed(project.servers[0]!)).body).toContain('limit_order')
+  expect((await listed(inherited.servers[0]!)).body).toContain('limit_order')
+  await addInvestmentApp(
+    bot,
+    { ...toss, fields: {}, options: { ...options, profileId: profile.id } },
+    true
+  )
+  const own = await readBotToolServers(bot.folder)
+  const override = await SessionMcpTools.for(botToolRelay, { ...scope, bot }, { own, host })
+  expect(override.servers).toHaveLength(1)
+  const reads = await listed(override.servers[0]!)
+  expect(reads.body).toContain('account')
+  expect(reads.body).not.toContain('limit_order')
+  privateChat = false
+  expect((await listed(project.servers[0]!)).status).toBe(403)
+  expect((await listed(inherited.servers[0]!)).status).toBe(403)
 })

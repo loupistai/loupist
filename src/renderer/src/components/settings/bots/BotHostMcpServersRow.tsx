@@ -10,6 +10,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import { botTarget, callBotRpc } from '@/lib/bot-hosts'
 import { botToolErrorMessage } from '@/components/bots/bot-tools-client'
 import { changed } from '@/components/bots/bot-tools-revision'
+import { botHostCandidates } from '../../../../../shared/loupist/investment-profiles'
 import type { Bot } from '../../../../../shared/bot-types'
 import {
   isMcpServerOnInWorkspace,
@@ -21,8 +22,10 @@ import { mcpAgentLabel, mcpAgentProblemText, mcpServerTitle } from '../mcp-serve
 
 function HostServerNames({
   bot,
+  enabled,
   workspaceKey
 }: {
+  enabled: boolean
   bot: Bot
   workspaceKey: string | null
 }): React.JSX.Element {
@@ -56,7 +59,7 @@ function HostServerNames({
 
   // Servers enabled for this bot's agent and effective workspace (bound project repo or bot home folder).
   // When workspaceKey is absent (e.g. shared view or older host), avoid evaluating `later`-only eligibility.
-  const agentAllowed = list.servers.filter((server) => !server.agentsOff.includes(agentId))
+  const { count, allowed: agentAllowed } = botHostCandidates(list.servers, bot)
   const names =
     workspaceKey === null
       ? null
@@ -65,7 +68,7 @@ function HostServerNames({
           .map((server) => mcpServerTitle(server.name))
 
   let text: string
-  if (list.servers.length === 0) {
+  if (count === 0) {
     text = t('settings.bots.tools.hostMcpNone', 'None on this host yet')
   } else if (agentAllowed.length === 0) {
     text = t('settings.bots.tools.hostMcpOffForAgent', 'All host servers are off for {{agent}}', {
@@ -85,10 +88,20 @@ function HostServerNames({
     )
   }
 
+  if (!enabled && agentAllowed.length && (names === null || names.length)) {
+    text = t('settings.bots.tools.hostMcpPreview', 'When enabled · {{servers}}', { servers: text })
+  }
   return (
-    <span className="block truncate text-xs text-muted-foreground" title={text}>
-      {text}
-    </span>
+    <>
+      <span className="block truncate text-xs text-muted-foreground" title={text}>
+        {text}
+      </span>
+      {count < list.servers.length ? (
+        <span className="block text-xs text-muted-foreground">
+          {t('investment.apps.private', 'Requires an active private bot without mirrors.')}
+        </span>
+      ) : null}
+    </>
   )
 }
 
@@ -119,7 +132,7 @@ export function BotHostMcpServersRow({
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium">{title}</span>
-        <HostServerNames bot={bot} workspaceKey={workspaceKey} />
+        <HostServerNames bot={bot} enabled={enabled} workspaceKey={workspaceKey} />
       </span>
       <Button
         type="button"

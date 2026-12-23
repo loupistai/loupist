@@ -46,7 +46,7 @@ import { mcpServerProblemTargets } from '../../../mcp-servers/mcp-host-list-laun
 import { addMcpServers } from '../../../mcp-servers/mcp-host-list-add'
 import { mcpHostListFolder } from '../../../mcp-servers/mcp-host-list-folder'
 import { mcpServerConnection } from '../../../mcp-servers/mcp-server-connection'
-import { defineMethod, notShared } from '../core'
+import { defineMethod, InvalidArgumentError, notShared } from '../core'
 import { MCP_STALE_SESSIONS_METHOD } from './mcp-stale-sessions'
 import { toolsHomeFor } from './bots-tools'
 import { problemsClient } from './problems-client'
@@ -89,6 +89,15 @@ export const MCP_SERVER_METHODS = [
         context,
         async () => {
           if ('managedApp' in params) {
+            if (
+              params.managedApp.provider === 'investment' &&
+              params.managedApp.options.orders === true &&
+              context.caller?.kind !== 'desktop'
+            ) {
+              throw new InvalidArgumentError(
+                'Enable orders in Loupist Settings on the computer running this connection.'
+              )
+            }
             const server = await addManagedProfile(
               params.managedApp,
               params.workspaces,

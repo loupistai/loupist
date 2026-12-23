@@ -142,6 +142,7 @@ export async function sessionMcpLaunchTools(
       relay,
       {
         bot: { botId: bot.id, folder: launchDirectory, sessionId: record.sessionId },
+        workspaceKey: botWorkspace.key,
         agent: record.provider,
         ...keep,
         ...(hostGen === undefined ? {} : { hostRevocationGeneration: hostGen })
@@ -167,6 +168,7 @@ export async function sessionMcpLaunchTools(
           relay,
           {
             bot: null,
+            sessionId: record.sessionId,
             workspaceKey: defaultKey,
             agent: record.provider,
             ...keep

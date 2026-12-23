@@ -131,6 +131,7 @@ export class SessionMcpTools {
     relay: Pick<BotToolRelay, 'grant'>,
     launch: {
       bot: SessionMcpBot
+      sessionId?: string
       agent: string
       terminal?: boolean
       workspaceKey?: string | null
@@ -142,11 +143,25 @@ export class SessionMcpTools {
   ): Promise<SessionMcpTools> {
     const own = sources.own ?? []
     const ownNames = new Set(own.map((server) => server.name))
-    const host = (sources.host?.servers ?? []).filter(
-      (server) =>
-        !ownNames.has(server.name) &&
-        !(launch.bot && relayed(server) && managedToolProvider(server.credential))
-    )
+    const sessionId = launch.bot?.sessionId ?? launch.sessionId
+    const chat = sessionId
+      ? { owner: launch.bot?.botId ?? MCP_HOST_LIST_RELAY_OWNER, sessionId }
+      : undefined
+    const candidates = (sources.host?.servers ?? []).filter((server) => !ownNames.has(server.name))
+    const host: BotToolServer[] = []
+    for (const server of candidates) {
+      const provider = relayed(server) && managedToolProvider(server.credential)
+      if (provider && (chat || launch.bot)) {
+        if (
+          !chat ||
+          launch.workspaceKey === undefined ||
+          !(await provider.canInherit(chat, launch.workspaceKey))
+        ) {
+          continue
+        }
+      }
+      host.push(server)
+    }
     if ([...own, ...host].some((server) => 'url' in server && hasHeaders(server))) {
       // Header values live in the credential store; one here was never migrated, so it never launches.
       throw new BotFailureError('toolValuesUnmoved')
@@ -189,8 +204,8 @@ export class SessionMcpTools {
     // A bot's token also names it to the runtime; the host's only opens servers, so an agent whose
     // config carries it outright never gets it in env, where every command it runs would see it.
     const tokenEnv = {
-      ...(!launch.bot && !launch.terminal
-        ? managedBridgeEnv(host, launch.agent, launch.workspaceKey)
+      ...(!launch.terminal
+        ? managedBridgeEnv(host, launch.agent, launch.workspaceKey, false, chat)
         : {}),
       ...(launch.bot || referencesEnv ? { [tokenName]: token } : {})
     }
@@ -213,7 +228,7 @@ export class SessionMcpTools {
           if (provider && scope === 'host') {
             return viaRelay(
               server,
-              provider.projectUrl(url, server.credential, launch.agent, launch.workspaceKey)
+              provider.projectUrl(url, server.credential, launch.agent, launch.workspaceKey, chat)
             )
           }
           return viaRelay(

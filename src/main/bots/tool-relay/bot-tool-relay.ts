@@ -1,6 +1,8 @@
 // Orca's loopback relay for bots' HTTP tools: a bot's agent sends each call to 127.0.0.1 with its own
 // token, and Orca adds the tool's saved headers or its own sign-in's token and streams it to the
 // real server and back. A host list command server Orca runs once is reached through it too.
+import { investmentProblems } from '../../../shared/loupist/investment-problems'
+import type { ManagedResponse } from '../bot-tool-extensions'
 import { managedToolProvider, sendManagedRequest } from '../bot-tool-extensions'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
@@ -240,9 +242,6 @@ export class BotToolRelay {
   ): Promise<void> {
     const signal = call.abort.signal
     const provider = managedToolProvider(credentialId)
-    if (provider && scope === 'host' && owner !== grants.MCP_HOST_LIST_RELAY_OWNER) {
-      throw new requests.RelayRefusal(403, 'Enable this app for the bot.')
-    }
     const body = req.method === 'POST' ? await requests.readBody(req) : undefined
     const key = credentialKey(folder, credentialId)
     const ask = async (rejected?: string): Promise<credentials.BotToolCredentialAnswer> => {
@@ -260,9 +259,16 @@ export class BotToolRelay {
     }
     const sessionId = requests.header(req, 'mcp-session-id')
     let answer = await ask()
-    let upstream: Response
+    let upstream: ManagedResponse
     for (let tries = 1; ; tries += 1) {
       if (answer.kind !== 'ready') {
+        if (
+          provider &&
+          (answer.kind === 'missing' || answer.kind === 'lost' || answer.kind === 'unreadable')
+        ) {
+          this.problems.set(key, investmentProblems.profile)
+          throw new requests.RelayRefusal(403, investmentProblems.profile)
+        }
         return answer.kind === 'sign-in-needed'
           ? answers.answerSignInNeeded(req, res, body)
           : answer.kind === 'unavailable'
@@ -304,10 +310,13 @@ export class BotToolRelay {
         'The tool’s server redirected; Loupist won’t send its saved values elsewhere.'
       )
     }
-    if (upstream.status === 401 || upstream.status === 403) {
+    if (provider && upstream.managedProblem) {
+      this.problems.set(key, investmentProblems[upstream.managedProblem])
+      console.warn('[bot-tool-relay] Managed connector', upstream.managedProblem)
+    } else if (upstream.status === 401 || upstream.status === 403) {
       this.problems.set(key, upstreamClient.refusalProblem(upstream, answer))
       console.warn(`[bot-tool-relay] ${owner} ${credentialId} ${req.method} ${upstream.status}`)
-    } else if (upstream.ok) {
+    } else if (upstream.ok && (!provider || upstream.managedCall)) {
       this.problems.delete(key)
     }
     const returned = upstream.headers.get('mcp-session-id')

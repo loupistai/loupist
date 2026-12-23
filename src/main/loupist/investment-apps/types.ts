@@ -1,5 +1,16 @@
+import {
+  investmentProblems,
+  type InvestmentProblem
+} from '../../../shared/loupist/investment-problems'
+
+export function denied(reason: InvestmentProblem) {
+  return Object.assign(new Response(investmentProblems[reason], { status: 403 }), {
+    managedProblem: reason
+  })
+}
+
 export class VerificationError extends Error {
-  constructor(reason: 'AUTH' | 'ACCESS' | 'NETWORK' | 'SERVICE') {
+  constructor(readonly reason: 'AUTH' | 'ACCESS' | 'NETWORK' | 'SERVICE') {
     super(`INVESTMENT_${reason}`)
   }
 }

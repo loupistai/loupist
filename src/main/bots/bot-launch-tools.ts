@@ -1,5 +1,7 @@
 // A bot's tools as its agent CLI gets them for Orca's own checks and sign-ins, and the words a bot
 // session hears when its tools are off. The launch shape itself is `SessionMcpTools`.
+import { UNSAFE_SHIM, windowsShim } from './bot-tools-claude'
+import { managedTool } from './bot-tool-extensions'
 import type { BotToolProblem, BotToolServer } from '../../shared/bot-tools'
 import type { BotToolsCli } from './bot-tools-host'
 import { botToolRelay, MCP_HOST_LIST_RELAY_OWNER } from './tool-relay/bot-tool-relay'
@@ -49,11 +51,20 @@ export function withRelayProblems(
 ): Record<string, BotToolProblem> {
   const out = { ...problems }
   for (const server of servers) {
+    if (
+      process.platform === 'win32' &&
+      cli.agent === 'claude' &&
+      'command' in server &&
+      windowsShim(server) === 'unsafe'
+    ) {
+      out[server.name] = { kind: 'failed', detail: UNSAFE_SHIM }
+      continue
+    }
     const detail =
       'url' in server && server.credential
         ? botToolRelay.lastProblem(cli.folder, server.credential)
         : null
-    if (detail && out[server.name]) {
+    if (detail && (out[server.name] || managedTool(server))) {
       out[server.name] = { kind: 'failed', detail }
     }
   }

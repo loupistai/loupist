@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { useIntlLocale } from '@/i18n/use-translate'
+import { toast } from 'sonner'
+import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { botHostTarget } from '@/lib/bot-hosts'
 import { readMcpServerList } from '@/runtime/mcp-servers/mcp-servers-client'
 import { onMcpServersChanged } from '@/lib/mcp-servers-changed-window-event'
@@ -46,6 +47,8 @@ export function useTemplateMarket(
   enabled: boolean
 ) {
   const locale = useIntlLocale()
+  const t = useTranslate()
+  const [attempt, retry] = useState(0)
   const workspace = useInvestmentProjectWorkspace(
     enabled && hostId === 'local' ? projectId : undefined
   )
@@ -54,6 +57,7 @@ export function useTemplateMarket(
     workspace?: string
     servers: McpServer[]
     assets: MarketHint[]
+    error?: string
   }>()
   useEffect(() => {
     if (!enabled) {
@@ -65,10 +69,22 @@ export function useTemplateMarket(
       const request = Symbol()
       latest = request
       setData(undefined)
-      const servers = await readMcpServerList(botHostTarget(hostId)).then(
-        (list) => list.servers,
-        () => []
-      )
+      let servers: McpServer[]
+      try {
+        servers = (await readMcpServerList(botHostTarget(hostId))).servers
+      } catch {
+        if (request === latest) {
+          const error = t('investment.apps.loadFailed', 'Couldn’t load saved connections.')
+          setData({ hostId, workspace, servers: [], assets: [], error })
+          toast.error(error, {
+            action: {
+              label: t('settings.mcpServers.retry', 'Retry'),
+              onClick: () => retry((n) => n + 1)
+            }
+          })
+        }
+        return
+      }
       if (request !== latest) {
         return
       }
@@ -86,12 +102,14 @@ export function useTemplateMarket(
       latest = undefined
       stop()
     }
-  }, [hostId, workspace, enabled])
+  }, [hostId, workspace, enabled, attempt, t])
   const current =
     enabled && data?.hostId === hostId && data.workspace === workspace ? data : undefined
   const servers = current?.servers ?? []
   return {
-    ready: !enabled || !!current,
+    error: current?.error,
+    retry: () => retry((n) => n + 1),
+    ready: !enabled || (!!current && !current.error),
     servers,
     scope: inferTemplateMarketScope(servers, current?.assets ?? [], locale)
   }
@@ -110,12 +128,14 @@ export function useTemplateSources(
   const scope = selected?.scope ?? market.scope
   const rows = resolveTemplateConnectors(template, market.servers, scope).map((row) => ({
     ...row,
-    checked: row.available && (selected?.checked[row.app.id] ?? row.checked)
+    checked: selected?.checked[row.app.id] ?? row.checked
   }))
   return {
     rows,
     scope,
     ready: market.ready,
+    error: market.error,
+    retry: market.retry,
     dirty: !!selected,
     connectorIds: rows.filter((r) => r.checked).map((r) => r.app.id),
     select: (scope: MarketScope) => set({ key, scope, checked: selected?.checked ?? {} }),
