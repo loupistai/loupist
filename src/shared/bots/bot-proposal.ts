@@ -18,6 +18,12 @@ import {
   isLoupistInvestmentTemplateId,
   isLegacyBotTemplateId
 } from './bot-templates'
+import {
+  INVESTMENT_BOUNDARY_LINE,
+  isLoupistTemplateSoul,
+  loupistTemplateSoul,
+  loupistTemplateSoulTail
+} from './bot-template-catalog/loupist-souls'
 import { HANDED_WORKSPACES_MAX, HandedWorkspaceSchema } from './bot-made-for-workspaces'
 import { RuntimeHostDescriptorSchema } from '../remote-runtime/host-status/runtime-host-descriptor'
 import { escapeRegex } from '../text/regex-escaping'
@@ -193,8 +199,10 @@ export function proposalIdentity({
     .join(' ')
 }
 
-const INVESTMENT_START =
+const LEGACY_INVESTMENT_START =
   '- Place orders, execute trades, change external accounts or publish outside Loupist. When my owner asks, I can save local research in World and Lens and update Watchlist, Portfolio and Chart within the linked project.'
+
+const INVESTMENT_START = INVESTMENT_BOUNDARY_LINE
 
 const READ_ONLY_START =
   '- Change anything (comments, labels, pull requests, posts anywhere but here) until my owner says I can. I start by reading and reporting only.'
@@ -202,6 +210,7 @@ const READ_ONLY_START =
 /** SOUL.md for a bot made from a proposal: the purpose first, then how it works and its limits. */
 export function proposalSoul(name: string, seed: BotProposalSeed): string {
   const template = botTemplate(seed.templateId)
+  const roleSoul = loupistTemplateSoul(seed.templateId)
   const how = [
     seed.watches ? `- Watches: ${oneLine(seed.watches)}` : null,
     seed.does ? `- Does: ${oneLine(seed.does)}` : null,
@@ -215,18 +224,20 @@ export function proposalSoul(name: string, seed: BotProposalSeed): string {
     `# ${name}`,
     oneLine(seed.purpose),
     ...(how.length ? [`## How I work\n\n${how.join('\n')}`] : []),
-    `## Never\n\n${isLoupistInvestmentTemplateId(seed.templateId) ? INVESTMENT_START : READ_ONLY_START}`
+    roleSoul
+      ? loupistTemplateSoulTail(roleSoul)
+      : `## Never\n\n${isLoupistInvestmentTemplateId(seed.templateId) ? INVESTMENT_START : READ_ONLY_START}`
   ].join('\n\n')}\n`
 }
 
 const NL = '\\r?\\n'
 const PROPOSAL_SOUL = new RegExp(
-  `^# .+${NL}${NL}.+${NL}${NL}(?:## How I work${NL}${NL}(?:- (?:Watches|Does|Reports|Automations to set up once my owner agrees): .+${NL}|- Started from the .+ template\\.${NL})+${NL})?## Never${NL}${NL}(?:${escapeRegex(READ_ONLY_START)}|${escapeRegex(INVESTMENT_START)})$`
+  `^# .+${NL}${NL}.+${NL}${NL}(?:## How I work${NL}${NL}(?:- (?:Watches|Does|Reports|Automations to set up once my owner agrees): .+${NL}|- Started from the .+ template\\.${NL})+${NL})?## Never${NL}${NL}(?:${escapeRegex(READ_ONLY_START)}|${escapeRegex(LEGACY_INVESTMENT_START)})$`
 )
 
 /** SOUL.md still in the shape proposalSoul wrote: no section or line added, moved or dropped since. */
 export function isProposalSoul(soul: string): boolean {
-  return PROPOSAL_SOUL.test(soul.trim())
+  return PROPOSAL_SOUL.test(soul.trim()) || isLoupistTemplateSoul(soul)
 }
 
 // ---- The card a bot shows with `orca bot create --offer` ----

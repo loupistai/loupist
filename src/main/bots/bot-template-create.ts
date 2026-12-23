@@ -54,6 +54,7 @@ export function templatePackage(
       template: template.name,
       firstSteps: template.firstChat,
       connectors: [...template.connectors],
+      ...(template.connectorSlots?.length ? { dataSlots: [...template.connectorSlots] } : {}),
       toolsToSignIn: [],
       schedulesOff: template.schedules.map((schedule) => `${template.name}: ${schedule.what}`),
       eventsSuggested: template.events.map(({ name, source, event, prompt }) => ({

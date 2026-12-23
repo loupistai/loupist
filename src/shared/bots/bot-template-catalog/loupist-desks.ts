@@ -8,7 +8,7 @@ export const LOUPIST_STARTER_DESKS = [
   {
     id: 'equity',
     name: 'Core Equity Desk',
-    line: 'Check results, challenge a thesis and prepare for the open.',
+    line: 'Check results, challenge assumptions and prepare for the open.',
     templateIds: ['fundamental-analyst', 'devils-advocate', 'morning-brief']
   },
   {

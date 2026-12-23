@@ -39,7 +39,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     name: 'Earnings & Filings Decoder',
     line: 'Find the guidance change buried in a filing.',
     firstChat:
-      'Send a ticker or a filing. I’ll compare results with prior guidance and update Lens.',
+      'Checks connected filing and market sources plus linked World and Lens notes, helps connect your preferred filings feeds, MCP servers, or local documents first, then compares a company’s latest results and footnotes against prior guidance.',
     watches: 'Earnings and guidance',
     does: 'Checks reporting periods and footnotes, saves dated figures in World and cites the changes in Lens.',
     example: [
@@ -57,14 +57,14 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     pairsWith: ['fundamental-analyst', 'company-tracker', 'risk-manager'],
     connectorSlots: ['filings', 'macro', 'crypto'],
     name: 'Devil’s Advocate',
-    line: 'Find the evidence that could overturn your investment thesis.',
+    line: 'Surface primary-source evidence that challenges an investment view.',
     firstChat:
-      'Share a thesis. I’ll check its assumptions against original sources and flag three ways it could fail.',
-    watches: 'Thesis assumptions',
-    does: 'Tests claims against My Rules and records contradictions and open questions in Lens.',
+      'Checks connected research sources and existing Lens and World notes, helps connect the filing, macro, or custom data feeds you rely on first, then stress-tests a company view against primary evidence and logs measurable risk triggers.',
+    watches: 'Assumptions and counterevidence',
+    does: 'Tests claims against My Rules and records contradictions, open questions and invalidation conditions in Lens.',
     example: [
       'Inquiries doubled. The order backlog rose just 6%.',
-      'I added three conditions for revisiting the thesis to Lens.'
+      'Added three measurable conditions for revisiting the view to Lens.'
     ]
   },
   {
@@ -79,11 +79,12 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     schedules: [premarketBrief],
     name: 'Morning Market Brief',
     line: 'Start the day with a one-minute brief on your holdings.',
-    firstChat: 'Give me three tickers or ask me to use your Watchlist for today’s brief.',
+    firstChat:
+      'Checks connected market, macro, and filing feeds along with your Watchlist and Portfolio, helps connect your preferred market connectors, custom MCP servers, or My code pullers first, then delivers a scannable morning brief linked to charts and Lens notes.',
     watches: 'Overnight moves',
     does: 'Links overnight moves, filings and today’s events to your holdings, charts and Lens pages.',
     example: [
-      'Before the open, USD/KRW rose 0.8% and two chipmakers revised guidance.',
+      'Before the open, 10-year yields rose 9 basis points and two chipmakers revised guidance.',
       'One company on your list reports tonight.'
     ]
   },
@@ -96,9 +97,10 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     surfaces: ['Lens', 'World', 'Chart', 'Needs you'],
     pairsWith: ['devils-advocate', 'fundamental-analyst', 'portfolio-manager'],
     connectorSlots: ['filings', 'market'],
-    name: 'Thesis & Catalyst Tracker',
+    name: 'Catalyst & Milestone Tracker',
     line: 'Track when a company delivers on its promises.',
-    firstChat: 'Send me a company pledge. I’ll build a timeline and a forecast log in Lens.',
+    firstChat:
+      'Checks connected filing and market feeds plus existing Lens timelines, helps connect the issuer filing feeds, MCP servers, or local documents you use first, then builds a dated milestone and forecast log in Lens.',
     watches: 'Promises and milestones',
     does: 'Tracks dated milestones in Lens and checks outcomes against the original forecast.',
     example: [
@@ -118,7 +120,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     name: 'Supply Chain & Peer Mapper',
     line: 'See where suppliers and customers tell different stories.',
     firstChat:
-      'Name a sector or two companies. I’ll map verified links in World and compare peers in Lens.',
+      'Checks connected filing and market sources plus existing World relationships, helps connect the filing, transcript, or custom data feeds you use first, then maps verified supplier-customer links in World and compares peers in Lens.',
     watches: 'Suppliers and peers',
     does: 'Connects suppliers to customers in World and compares like periods and definitions in Lens.',
     example: [
@@ -139,7 +141,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     name: 'Macro & Liquidity Strategist',
     line: 'See how a revised economic figure changes the picture for your holdings.',
     firstChat:
-      'Pick an indicator. I’ll separate the new reading from revisions and check your Watchlist.',
+      'Checks connected economic and market feeds plus your Watchlist and Portfolio, helps connect your preferred macro connectors, custom MCP servers, or My code collectors first, then separates new releases from prior revisions and maps exposure in Lens.',
     watches: 'Rates, inflation and currencies',
     does: 'Saves official releases by date in World and links affected holdings in Lens.',
     example: [
@@ -159,7 +161,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     name: 'Chart & Signal Lab',
     line: 'Turn a chart idea into a signal you can verify at the close.',
     firstChat:
-      'Give me a symbol and a condition. I’ll check the chart and help test a Chart Script.',
+      'Checks connected market or crypto feeds, saved Charts, and Chart Scripts, helps connect your preferred price feed, MCP server, or My code script first, then verifies closed-bar levels and tests a Chart Script on real data.',
     watches: 'Price levels and signals',
     does: 'Checks signals on closed bars, with exact prices, volume and time frames.',
     example: [
@@ -179,11 +181,12 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     schedules: [pairUpdate],
     name: 'Crypto & On-Chain Desk',
     line: 'Compare venue spreads with changes in on-chain activity.',
-    firstChat: 'Name a pair and two exchanges. I’ll align the quotes and check the spread.',
+    firstChat:
+      'Checks available public exchange and on-chain feeds plus your Watchlist and Charts, helps connect any extra venues, APIs, or exchange accounts you use first, then aligns quotes across venues and tracks spreads alongside protocol liquidity.',
     watches: 'Exchange prices and liquidity',
     does: 'Matches quote times and currencies, flags stale prices and tracks protocol liquidity.',
     example: [
-      'After currency conversion, the Kimchi premium on BTC was 3.4%.',
+      'After FX conversion, BTC traded at a 3.4% venue spread between local fiat and USD spot.',
       'The protocol’s deposits fell 9% this week while its token rose 14%.'
     ]
   },
@@ -200,7 +203,8 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     schedules: [watchlistScan],
     name: 'Opportunity & Catalyst Scout',
     line: 'See which names meet your criteria and why.',
-    firstChat: 'Share one condition. I’ll scan your Watchlist and link each match to its chart.',
+    firstChat:
+      'Checks connected price and filing feeds along with your Watchlist, Charts, and My Rules, helps connect missing data sources or set up a My code scanner first, then scans your Watchlist for verified matches linked to their charts.',
     watches: 'Watchlist filters',
     does: 'Separates verified matches from misses and stale quotes using your rules.',
     example: [
@@ -219,10 +223,10 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     connectorSlots: ['broker', 'market'],
     schedules: [portfolioReview],
     name: 'Portfolio Manager',
-    line: 'See where a growing position has outpaced its thesis.',
+    line: 'See where position weights have drifted from your research and limits.',
     firstChat:
-      'Choose a portfolio or paste your holdings. I’ll check weights against your Lens notes.',
-    watches: 'Holdings and investment theses',
+      'Checks your linked Portfolio books, Lens notes, and connected market or brokerage feeds, helps connect your preferred brokerage, MCP server, or CSV export first, then reviews weights by currency against open research notes.',
+    watches: 'Holdings, weights and open decisions',
     does: 'Separates live and paper holdings by currency and links each position to open decisions.',
     example: [
       'Your second-largest position reached 16% of the dollar portfolio.',
@@ -240,7 +244,8 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     connectorSlots: ['broker', 'macro', 'market'],
     name: 'Risk Guard',
     line: 'Spot overlapping risks across funds and individual stocks.',
-    firstChat: 'Share an exposure limit. I’ll check your portfolio for hidden overlap.',
+    firstChat:
+      'Checks your linked Portfolio books, World links, My Rules, and connected market or account feeds, helps connect missing price or fund-holdings connectors, MCP servers, or local CSVs first, then checks concentration and overlapping exposure across stocks and funds.',
     watches: 'Exposure limits',
     does: 'Checks concentration against My Rules and identifies gaps in prices or fund holdings.',
     example: [
@@ -260,7 +265,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     name: 'Quant & Backtest Lab',
     line: 'See whether your rule holds up on unseen data after costs.',
     firstChat:
-      'Describe your rule. I’ll outline a reproducible backtest with costs and a separate test period.',
+      'Checks connected market history feeds, Charts, Chart Scripts, and My code scripts, helps connect historical data sources, APIs, or local CSVs first, then outlines a reproducible rule test with costs and an out-of-sample holdout period.',
     watches: 'Strategy tests',
     does: 'Records data, fees and test periods in Lens and checks for use of future information.',
     example: [

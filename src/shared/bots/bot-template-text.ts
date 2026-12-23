@@ -134,7 +134,7 @@ function translatedSkillName(skill: BotTemplateSkill, t: Translate): string {
     case 'earnings-filing-diff':
       return t('bots.templateSkills.names.earnings-filing-diff', 'Earnings and guidance')
     case 'red-team-kill-switch':
-      return t('bots.templateSkills.names.red-team-kill-switch', 'Thesis assumptions')
+      return t('bots.templateSkills.names.red-team-kill-switch', 'Assumptions and counterevidence')
     case 'morning-desk-brief':
       return t('bots.templateSkills.names.morning-desk-brief', 'Overnight moves')
     case 'thesis-and-forecasts':
@@ -152,7 +152,7 @@ function translatedSkillName(skill: BotTemplateSkill, t: Translate): string {
     case 'portfolio-thesis-review':
       return t(
         'bots.templateSkills.names.portfolio-thesis-review',
-        'Holdings and investment theses'
+        'Holdings, weights and open decisions'
       )
     case 'risk-exposure-xray':
       return t('bots.templateSkills.names.risk-exposure-xray', 'Exposure limits')

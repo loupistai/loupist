@@ -167,7 +167,15 @@ export function createBotTurnContext(
         ...(entry.topics ? {} : { topics })
       })
       const home = botTurnHomeUpdate(entry, files, topics, receiptVersion, false)
-      const rules = await botTurnFirstRunRules(fs, firstRun, sessionId, entry, files.soul, !!role)
+      const rules = await botTurnFirstRunRules(
+        fs,
+        firstRun,
+        sessionId,
+        entry,
+        files.soul,
+        !!role,
+        home.soulEdited
+      )
       const skillsNow = skillsUpdate(entry)
       const text = [rules, ...home.updates, skillsNow?.text, unanswered?.text, role].filter(Boolean)
       const taken = withNoteGiven(unanswered, () =>
@@ -203,7 +211,15 @@ export function createBotTurnContext(
       })
       const home = botTurnHomeUpdate(entry, files, topics, receiptVersion, true)
       const skillsNow = skillsUpdate(entry)
-      const rules = await botTurnFirstRunRules(fs, firstRun, sessionId, entry, files.soul, !!role)
+      const rules = await botTurnFirstRunRules(
+        fs,
+        firstRun,
+        sessionId,
+        entry,
+        files.soul,
+        !!role,
+        home.soulEdited
+      )
       // A private role run must not inherit conclusions from earlier reports.
       const recent = role && message.automationRun?.privateResults ? null : otherChats
       const others = recent && recent.key !== entry.recentChats ? recent.text : null
