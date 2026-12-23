@@ -75,11 +75,10 @@ export function WorkspaceObjectTreeRow({
         {!row.mode && <Icon className="size-3.5 shrink-0 text-worktree-sidebar-foreground/70" />}
         <span className="min-w-0 flex-1 truncate">{row.label}</span>
         {row.busy && <LoadingSpinner className="size-3.5" />}
-        {row.mode && <ChartModeTag mode={row.mode} feed={row.feed} compact />}
         {row.delta ? (
           <span
             className={cn(
-              'shrink-0 font-mono text-2xs tabular-nums',
+              'shrink-0 text-right font-mono text-2xs tabular-nums',
               row.delta.flat
                 ? 'text-worktree-sidebar-foreground/80'
                 : row.delta.positive
@@ -94,6 +93,7 @@ export function WorkspaceObjectTreeRow({
             {row.meta}
           </span>
         ) : null}
+        {row.mode && <ChartModeTag mode={row.mode} feed={row.feed} compact />}
       </button>
       {row.onOpenBeside ? (
         <span className="inline-flex opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">

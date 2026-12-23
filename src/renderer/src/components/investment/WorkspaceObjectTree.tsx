@@ -1,7 +1,5 @@
-import { createDeadlineTimer } from '@/lib/send-retry-scheduling'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
+import { useMemo, useRef, useState } from 'react'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { useWorkspaceObjects, type Context } from './investment-context'
@@ -67,90 +65,6 @@ export function WorkspaceObjectTree({
     onOpen(() => openObject(ref, beside ? 'open-beside' : 'focus', { kind: 'user' }))
   }
 
-  const [lensState, setLensState] = useState<{ workspace: string; count: number }>()
-  const [knowledgeEntityState, setKnowledgeEntityState] = useState<
-    { workspace: string; count: number } | undefined
-  >(undefined)
-  useEffect(() => {
-    const loupistApi = scope.host === 'local' ? window.api?.loupist : undefined
-    if (!loupistApi) {
-      return
-    }
-    const workspaceId = scope.workspace
-    let mounted = true
-    let ticket = 0
-    let busy = false
-    let dirty = false
-    const refresh = () => {
-      if (busy) {
-        dirty = true
-        return
-      }
-      busy = true
-      const sequence = ticket
-      const lens = loupistApi
-        .lens?.({ selector: `id:${workspaceId}`, lens: { action: 'status' } })
-        .catch(() => undefined)
-        .then((result) => {
-          if (mounted && sequence === ticket) {
-            setLensState(
-              result &&
-                typeof result === 'object' &&
-                'pages' in result &&
-                typeof result.pages === 'number'
-                ? { workspace: workspaceId, count: result.pages }
-                : undefined
-            )
-          }
-        })
-      const world = loupistApi
-        .worldQuery({
-          selector: `id:${workspaceId}`,
-          mode: 'neighborhood',
-          limit: 1,
-          requestId: createNonSecureContextUuid()
-        })
-        .then((page) => {
-          if (mounted && sequence === ticket) {
-            setKnowledgeEntityState({ workspace: workspaceId, count: page.entityCount })
-          }
-        })
-        .catch(() => {
-          if (mounted && sequence === ticket) {
-            setKnowledgeEntityState(undefined)
-          }
-        })
-      void Promise.all([lens, world]).then(() => {
-        busy = false
-        if (mounted && dirty) {
-          dirty = false
-          refresh()
-        }
-      })
-    }
-    const timer = createDeadlineTimer(refresh)
-    refresh()
-    const stop = loupistApi.subscribe((notice) => {
-      if (notice.workspace !== workspaceId || notice.domain !== 'knowledge') {
-        return
-      }
-      if (notice.revoked || ('withdrawn' in notice && notice.withdrawn)) {
-        ticket += 1
-        timer.cancel()
-        setLensState(undefined)
-        setKnowledgeEntityState(undefined)
-        refresh()
-      } else if (!notice.chatKnowledge) {
-        timer.cancel()
-        timer.scheduleBy(Date.now() + 250)
-      }
-    })
-    return () => {
-      mounted = false
-      timer.cancel()
-      stop()
-    }
-  }, [scope.host, scope.workspace])
   const { directory, watch } = useSavedCharts(scope)
   const chartItems = useMemo((): WorkspaceTreeChartItem[] => {
     return (directory?.charts ?? []).map((chart) => {
@@ -177,18 +91,10 @@ export function WorkspaceObjectTree({
   const rows = buildWorkspaceTreeRows({
     t,
     scope,
-    lensCount:
-      scope.host === 'local' && lensState?.workspace === scope.workspace
-        ? lensState.count
-        : undefined,
     active: linked || automationsActive ? null : active,
     chartItems,
     assetCount: watch && typeof watch === 'object' ? watch.entries.length : assets.length,
     worldProcessing: worldQueueSize(queue) > 0,
-    knowledgeEntityCount:
-      scope.host === 'local' && knowledgeEntityState?.workspace === scope.workspace
-        ? knowledgeEntityState.count
-        : undefined,
     automationsCount: count,
     automationsActive: !linked && automationsActive,
     hiddenSections: treePrefs,

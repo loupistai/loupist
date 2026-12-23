@@ -54,12 +54,10 @@ export type WorkspaceTreeItemRow = {
 export function buildWorkspaceTreeRows(params: {
   t: Translate
   scope: Context
-  lensCount?: number
   active: { contentType: string; entityId: string } | null | undefined
   chartItems: readonly WorkspaceTreeChartItem[]
   assetCount: number
   worldProcessing?: boolean
-  knowledgeEntityCount?: number
   automationsCount?: number
   automationsActive?: boolean
   hiddenSections?: SidebarTreePrefs
@@ -71,11 +69,9 @@ export function buildWorkspaceTreeRows(params: {
   const {
     t,
     scope,
-    lensCount,
     active,
     chartItems,
     assetCount,
-    knowledgeEntityCount,
     automationsCount,
     hiddenSections,
     expandedSections,
@@ -135,8 +131,6 @@ export function buildWorkspaceTreeRows(params: {
     label: t('investment.knowledge', 'Knowledge'),
     icon: BookOpen,
     busy: !expandedSections.knowledge && params.worldProcessing,
-    meta:
-      knowledgeEntityCount && knowledgeEntityCount > 0 ? String(knowledgeEntityCount) : undefined,
     selected: isSelected({ kind: 'knowledge', objectId: 'knowledge' }),
     expandable: {
       expanded: expandedSections.knowledge,
@@ -165,7 +159,6 @@ export function buildWorkspaceTreeRows(params: {
         label: child.label ?? child.objectId,
         icon: child.kind === 'world' ? Network : child.kind === 'lens' ? Telescope : BookOpen,
         busy: child.kind === 'world' && params.worldProcessing,
-        meta: child.kind === 'lens' && lensCount !== undefined ? String(lensCount) : undefined,
         selected: isSelected(child),
         onOpen: () => openRef(child),
         onOpenBeside: () => openRef(child, true)

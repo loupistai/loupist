@@ -36,6 +36,7 @@ export function ChartModeTag({
   return (
     <Badge
       data-chart-mode={mode}
+      className={compact ? 'text-2xs' : undefined}
       variant={
         mode === 'live'
           ? detail
@@ -47,7 +48,21 @@ export function ChartModeTag({
       }
     >
       {!compact && <Icon />}
-      {chartModeLabel(t, mode)}
+      {compact ? (
+        <span className="grid justify-items-center">
+          {(['live', 'batch', 'fixed'] as const).map((value) => (
+            <span
+              key={value}
+              aria-hidden={value !== mode}
+              className="col-start-1 row-start-1 aria-hidden:invisible"
+            >
+              {chartModeLabel(t, value)}
+            </span>
+          ))}
+        </span>
+      ) : (
+        chartModeLabel(t, mode)
+      )}
       {detail && <span className={compact ? 'sr-only' : 'hidden @sm:inline'}>· {detail}</span>}
     </Badge>
   )
