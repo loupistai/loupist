@@ -35839,6 +35839,7 @@
       "readService": "提供商无法完成请求，请稍后重试。",
       "toss": "韩国股票 · 行情、持仓、估值和订单",
       "tossHint": "仅查询行情时可留空。如需查看持仓或下单，请输入账户序号（accountSeq）。",
+      "keysRequired": "如需查询余额和下单，请输入两个密钥。",
       "keepKeys": "使用已保存的密钥",
       "keepAccount": "使用已保存的账户",
       "editConnection": "编辑连接",

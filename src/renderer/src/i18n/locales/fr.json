@@ -36475,6 +36475,7 @@
       "readService": "Le fournisseur n’a pas pu traiter la demande. Réessayez plus tard.",
       "toss": "Actions coréennes · Cours, positions, valorisation et ordres",
       "tossHint": "Laissez ce champ vide pour consulter uniquement les cours. Pour les positions et les ordres, saisissez le numéro de séquence du compte (accountSeq).",
+      "keysRequired": "Saisissez les deux clés pour consulter les soldes et passer des ordres.",
       "keepKeys": "Utiliser les clés enregistrées",
       "keepAccount": "Utiliser le compte enregistré",
       "editConnection": "Modifier la connexion",

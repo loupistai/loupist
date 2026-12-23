@@ -35839,6 +35839,7 @@
       "readService": "Sağlayıcı isteği tamamlayamadı. Daha sonra tekrar deneyin.",
       "toss": "Kore hisseleri · Fiyatlar, pozisyonlar, değerleme ve emirler",
       "tossHint": "Yalnızca fiyatları görmek için boş bırakın. Varlıkları görmek ve emir vermek için hesap sıra numarasını (accountSeq) girin.",
+      "keysRequired": "Bakiyeleri görmek ve emir vermek için her iki anahtarı da girin.",
       "keepKeys": "Kayıtlı anahtarları kullan",
       "keepAccount": "Kayıtlı hesabı kullan",
       "editConnection": "Bağlantıyı düzenle",

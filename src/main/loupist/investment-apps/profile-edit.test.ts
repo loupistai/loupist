@@ -181,6 +181,22 @@ it('retains only explicitly selected sealed fields on a verified profile edit an
   })
   expect(saved.managed?.meta?.revision).not.toBe(initial.managed?.meta?.revision)
   await expect(registerProfile(addAccount)).rejects.toThrow('INVESTMENT_STALE')
+  await expect(
+    addInvestmentApp(
+      home('stale-picker'),
+      {
+        ...toss,
+        fields: {},
+        options: {
+          ...options,
+          profileId: initial.id,
+          revision: String(initial.managed?.meta?.revision),
+          orders: true
+        }
+      },
+      true
+    )
+  ).rejects.toThrow('INVESTMENT_STALE')
   const keys = { ...toss.fields, TOSS_CLIENT_SECRET: 'new-hidden-secret' }
   const updated = await registerProfile({
     ...toss,

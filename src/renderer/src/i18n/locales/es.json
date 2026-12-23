@@ -36475,6 +36475,7 @@
       "readService": "El proveedor no pudo completar la solicitud. Inténtalo más tarde.",
       "toss": "Acciones coreanas · Cotizaciones, posiciones, valoración y órdenes",
       "tossHint": "Déjalo en blanco para consultar solo cotizaciones. Para ver posiciones y enviar órdenes, introduce el número de secuencia de la cuenta (accountSeq).",
+      "keysRequired": "Introduce ambas claves para consultar saldos y enviar órdenes.",
       "keepKeys": "Usar claves guardadas",
       "keepAccount": "Usar cuenta guardada",
       "editConnection": "Editar conexión",

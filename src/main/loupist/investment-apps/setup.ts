@@ -1,15 +1,9 @@
-import { profileEdit } from './profile-edit'
+import { profileEdit, savedProfile } from './profile-edit'
 import { randomUUID } from 'node:crypto'
 import type { McpServerWorkspaces } from '../../../shared/mcp-servers/mcp-servers'
-import {
-  changeHostEntries,
-  entryById,
-  storedView,
-  nameTaken
-} from '../../mcp-servers/mcp-host-list'
+import { changeHostEntries, storedView, nameTaken } from '../../mcp-servers/mcp-host-list'
 import { mcpHostListFolder } from '../../mcp-servers/mcp-host-list-folder'
 import { readBotToolCredentialsReader } from '../../bots/bot-tool-credentials-async'
-import { BotFailureError } from '../../../shared/bots/bot-failure-copy'
 import type { BotToolServer } from '../../../shared/bot-tools'
 import { hasBrokerAccount, investmentFieldValue } from '../../../shared/loupist/investment-fields'
 import { INVESTMENT_APPS } from '../../../shared/loupist/investment-apps'
@@ -159,7 +153,7 @@ export async function registerProfile(
           (edit.expected && previous.id !== input.options.editId) ||
           (expected && (!('url' in previous.server) || previous.server.credential !== expected))
         ) {
-          throw new BotFailureError('toolGone')
+          throw new Error('INVESTMENT_STALE')
         }
         id = previous.id
         return entries.map((e) => (e === previous ? { ...e, server } : e))
@@ -190,6 +184,9 @@ export async function addInvestmentApp(
     throw new Error('INVESTMENT_VERIFY')
   }
   if (typeof profileId !== 'string') {
+    if (input.options.revision !== undefined) {
+      throw new Error('INVESTMENT_STALE')
+    }
     const { c, fields } = parseSetup(input)
     // A public feed needs no profile, secret or network handshake during bot creation.
     if (
@@ -226,7 +223,7 @@ export async function addInvestmentApp(
             signal
           )
         ).id
-  const { server: profile } = await entryById(folder, id)
+  const profile = await savedProfile(folder, id, input.options.revision)
   if (!('url' in profile) || !profile.credential?.startsWith('investment_profile_')) {
     throw new Error('INVESTMENT_VERIFY')
   }

@@ -2106,6 +2106,7 @@
     "investment.apps.keepKeys",
     "investment.apps.key",
     "investment.apps.keyringError",
+    "investment.apps.keysRequired",
     "investment.apps.kisAccountHint",
     "investment.apps.korea",
     "investment.apps.krx",

@@ -9,7 +9,7 @@ import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/h
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import { getRuntimeTargetHostId } from '@/runtime/rpc/targets/runtime-client-target'
 import { emitMcpServersChangedWindowEvent } from '@/lib/mcp-servers-changed-window-event'
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import { BotAppStepHeader, BotAppStepHeading } from '@/components/bots/apps/BotAppStepParts'
@@ -68,7 +68,7 @@ export function InvestmentSetup(
 ): React.JSX.Element | null {
   const { bot, id, onBack, onClose, previous } = props
   const target = bot ? botTarget(bot) : props.target
-  const [profile] = useState(bot ? props.profile : undefined)
+  const [profile, setProfile] = useState(bot ? props.profile : undefined)
   const [editingProfile, setEditingProfile] = useState(false)
   const reuse = Boolean(profile)
   const priorEnvironment = (profile ?? previous)?.managed?.meta?.environment
@@ -95,13 +95,6 @@ export function InvestmentSetup(
   const [progress, setProgress] = useState(false)
   const [saved, setSaved] = useState<BotOwnTool | null>(null)
   const mounted = useMountedRef()
-  useEffect(() => {
-    if (!busy) {
-      return
-    }
-    const timer = setTimeout(() => setProgress(true), 200)
-    return () => clearTimeout(timer)
-  }, [busy])
   if (!app) {
     return null
   }
@@ -113,7 +106,13 @@ export function InvestmentSetup(
         target={target}
         onClose={onClose}
         onBack={() => setEditingProfile(false)}
-        onManage={onClose}
+        onManage={(updated) => {
+          setProfile(updated)
+          setEnvironment(updated.managed?.meta?.environment === 'paper' ? 'paper' : 'live')
+          setOrders(false)
+          setError(null)
+          setEditingProfile(false)
+        }}
       />
     )
   }
@@ -151,12 +150,18 @@ export function InvestmentSetup(
     }
     setError(null)
     setBusy(true)
+    const timer = setTimeout(() => setProgress(true), 200)
     try {
+      const revision = profile?.managed?.meta?.revision
+      const link = profile && {
+        profileId: profile.id,
+        ...(typeof revision === 'string' && { revision })
+      }
       const managedApp = {
         provider: 'investment',
         id,
         fields: profile ? {} : fields,
-        options: { environment, orders, ...(profile ? { profileId: profile.id } : edit.options) },
+        options: { environment, orders, ...(link ?? edit.options) },
         replace: Boolean(previous)
       }
       if (!bot && previous && grants && window.api?.loupist?.investmentGrants) {
@@ -215,9 +220,11 @@ export function InvestmentSetup(
       } else {
         toast.error(app.name, { description: message })
       }
+    } finally {
+      clearTimeout(timer)
+      setBusy(false)
+      setProgress(false)
     }
-    setBusy(false)
-    setProgress(false)
   }
   return (
     <>
@@ -266,6 +273,7 @@ export function InvestmentSetup(
               profile={previous}
               onReview={setGrants}
               canRotate={
+                !previous.keyMissing &&
                 !orders &&
                 previous.managed?.meta?.orders !== true &&
                 priorEnvironment === environment &&

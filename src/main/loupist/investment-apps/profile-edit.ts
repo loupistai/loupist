@@ -1,9 +1,23 @@
 import type { ManagedBotToolInput } from '../../../shared/rpc-contract/bots-tools-params'
+import { McpServersError } from '../../mcp-servers/mcp-servers-error'
 import { entryById } from '../../mcp-servers/mcp-host-list'
 import { mcpHostListFolder } from '../../mcp-servers/mcp-host-list-folder'
 import { readBotToolCredentialsReader } from '../../bots/bot-tool-credentials-async'
 import { managedTool } from '../../bots/bot-tool-extensions'
 import { connections } from './index'
+
+export async function savedProfile(folder: string, id: string, revision: unknown) {
+  const { server } = await entryById(folder, id).catch((error: unknown) => {
+    if (error instanceof McpServersError && error.code === 'mcp_server_gone') {
+      throw new Error('INVESTMENT_STALE')
+    }
+    throw error
+  })
+  if (revision !== undefined && revision !== managedTool(server)?.meta?.revision) {
+    throw new Error('INVESTMENT_STALE')
+  }
+  return server
+}
 
 // Resolve saved values only on the host, against the exact profile that opened the editor.
 export async function profileEdit(input: ManagedBotToolInput) {
@@ -22,12 +36,11 @@ export async function profileEdit(input: ManagedBotToolInput) {
     throw stale()
   }
   const folder = mcpHostListFolder()
-  const { server } = await entryById(folder, editId)
+  const server = await savedProfile(folder, editId, revision)
   if (
     !('url' in server) ||
     !server.credential?.startsWith('investment_profile_') ||
-    server.name !== input.id ||
-    managedTool(server)?.meta?.revision !== revision
+    server.name !== input.id
   ) {
     throw stale()
   }

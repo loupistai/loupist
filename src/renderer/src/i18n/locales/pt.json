@@ -36480,6 +36480,7 @@
       "readService": "O provedor não conseguiu concluir a solicitação. Tente mais tarde.",
       "toss": "Ações coreanas · Cotações, posições, avaliação e ordens",
       "tossHint": "Deixe em branco para consultar apenas cotações. Para ver posições e enviar ordens, informe o número sequencial da conta (accountSeq).",
+      "keysRequired": "Insira as duas chaves para consultar saldos e enviar ordens.",
       "keepKeys": "Usar chaves salvas",
       "keepAccount": "Usar conta salva",
       "editConnection": "Editar conexão",

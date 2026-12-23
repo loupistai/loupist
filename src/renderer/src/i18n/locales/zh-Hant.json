@@ -35839,6 +35839,7 @@
       "readService": "供應商無法完成請求，請稍後再試。",
       "toss": "韓國股票 · 報價、持股、估值和委託單",
       "tossHint": "僅查詢報價時可留空。如需查看持股或下單，請輸入帳戶序號（accountSeq）。",
+      "keysRequired": "如需查詢餘額和下單，請輸入兩組金鑰。",
       "keepKeys": "使用已儲存的金鑰",
       "keepAccount": "使用已儲存的帳戶",
       "editConnection": "編輯連線",

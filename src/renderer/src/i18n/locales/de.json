@@ -35839,6 +35839,7 @@
       "readService": "Der Anbieter konnte die Anfrage nicht abschließen. Versuche es später erneut.",
       "toss": "Koreanische Aktien · Kurse, Bestände, Bewertung und Orders",
       "tossHint": "Für reine Kursabfragen leer lassen. Für Bestände und Aufträge die Kontolaufnummer (accountSeq) eingeben.",
+      "keysRequired": "Gib beide Schlüssel für Kontostände und Aufträge ein.",
       "keepKeys": "Gespeicherte Schlüssel verwenden",
       "keepAccount": "Gespeichertes Konto verwenden",
       "editConnection": "Verbindung bearbeiten",

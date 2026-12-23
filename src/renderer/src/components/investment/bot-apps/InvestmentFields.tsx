@@ -165,6 +165,8 @@ export function InvestmentFields({
 }): React.JSX.Element {
   const prefix = useId()
   const t = useTranslate()
+  const pair = app.id === 'upbit' || app.id === 'bithumb'
+  const needPair = pair && (orders || Object.values(fields).some((value) => value.trim()))
   return (
     <>
       {app.fields.map((field, index) => {
@@ -185,23 +187,25 @@ export function InvestmentFields({
         }
         const account = key.endsWith('_ACCOUNT')
         const invalid =
-          (Boolean(value) || (orders && account)) &&
+          (Boolean(value) || (orders && account) || needPair) &&
           investmentFieldValue(app, field, fields, orders) === undefined
         const hint =
-          account && optional && orders && !value.trim()
-            ? t(
-                'investment.apps.accountRequired',
-                'Enter a valid account number for balances and orders.'
-              )
-            : (fieldHint(key, t) ??
-              (invalid
-                ? t('investment.apps.invalid', 'Check the format and remove spaces.')
-                : null))
+          pair && !value.trim() && invalid
+            ? t('investment.apps.keysRequired', 'Enter both keys for balances and orders.')
+            : account && optional && orders && !value.trim()
+              ? t(
+                  'investment.apps.accountRequired',
+                  'Enter a valid account number for balances and orders.'
+                )
+              : (fieldHint(key, t) ??
+                (invalid
+                  ? t('investment.apps.invalid', 'Check the format and remove spaces.')
+                  : null))
         return (
           <div key={key} className="space-y-1.5">
             <Label htmlFor={id}>
               {fieldName(key, t)}
-              {optional && !orders ? (
+              {optional && !orders && !needPair ? (
                 <span className="text-xs font-normal text-muted-foreground">
                   {t('investment.apps.optional', 'Optional')}
                 </span>
