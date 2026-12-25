@@ -7,6 +7,7 @@ import { useProjectWorkspaceCount } from './investment-bot-project'
 import { viewLabels } from './investment-labels'
 import { useSidebarTreePrefs } from './investment-view-prefs'
 import { useSavedCharts } from './use-saved-charts'
+import { formatHeadlineBasisTag, formatHeadlineTooltip } from './chart-headline-format'
 import { formatWatchQuote } from './watch-quote-format'
 import type { WorkspaceObjectRef } from './workspace-object-ref'
 import { buildWorkspaceTreeRows, type WorkspaceTreeChartItem } from './workspace-object-tree-rows'
@@ -72,6 +73,26 @@ export function WorkspaceObjectTree({
         chart.close == null ? undefined : { price: chart.close, changePercent: chart.delta },
         locale
       )
+      const basisTag = formatHeadlineBasisTag(
+        t,
+        chart.deltaBasis,
+        chart.deltaSession,
+        chart.deltaPeriod
+      )
+      const title =
+        quote?.deltaText && (chart.deltaBasis || chart.deltaSession || chart.observedMs)
+          ? formatHeadlineTooltip(
+              t,
+              locale,
+              {
+                basis: chart.deltaBasis,
+                session: chart.deltaSession,
+                period: chart.deltaPeriod,
+                observedMs: chart.observedMs ?? chart.updatedAt
+              },
+              chart.sessionTimezone
+            )
+          : undefined
       return {
         objectId: chart.id,
         label: chart.name,
@@ -81,12 +102,14 @@ export function WorkspaceObjectTree({
           ? {
               text: quote.deltaText,
               positive: quote.direction === 'up',
-              flat: quote.direction === 'flat'
+              flat: quote.direction === 'flat',
+              basisTag,
+              title
             }
           : undefined
       }
     })
-  }, [directory, locale])
+  }, [directory, locale, t])
 
   const rows = buildWorkspaceTreeRows({
     t,

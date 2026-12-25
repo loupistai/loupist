@@ -1,16 +1,25 @@
 import { chartFailure } from './chart-error'
-import { useCallback, useEffect, useState, useRef, useEffectEvent } from 'react'
+import {
+  acceptChartCandidate,
+  mergePaneTfState,
+  needsChartRefetch,
+  readChartSnapshot,
+  subscribeChartPrograms,
+  syncChartTemplates
+} from './chart-pane-sync'
+import { useCallback, useEffect, useLayoutEffect, useState, useRef, useEffectEvent } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { applyChartTail, type BoundChart, type ChartResult } from '../../../../shared/chart'
 import type { DesktopAssets } from '../../../../shared/desktop-assets'
-import type { ChartCommand } from '../../../../shared/rpc-contract/chart-params'
+import type { ChartCommand, Timeframe } from '../../../../shared/rpc-contract/chart-params'
 import { isEmptyChartObjectId } from './workspace-object-ref'
 
 export function useChart(
   api: DesktopAssets | undefined,
   workspace: string,
   symbol: string,
-  pinned?: string
+  pinned?: string,
+  paneTf?: Timeframe
 ) {
   const t = useTranslate()
   const [state, setState] = useState<BoundChart>()
@@ -20,20 +29,20 @@ export function useChart(
   const [deleted, setDeleted] = useState(false)
 
   const retry = useRef<() => void>(() => {})
+  const paneTfRef = useRef<Timeframe | undefined>(paneTf)
+  useLayoutEffect(() => {
+    paneTfRef.current = paneTf
+  }, [paneTf])
   const [stale, setStale] = useState(false)
   const generation = useRef(0)
   const selector = `id:${workspace}`
   const current = useRef<BoundChart | undefined>(undefined)
-  const accept = useCallback((next: BoundChart) => {
-    const prev = current.current
-    if (prev && (prev.scopeKey !== next.scopeKey || prev.cursor > next.cursor)) {
-      return
+  const accept = useCallback((candidate: BoundChart) => {
+    const next = acceptChartCandidate(current.current, candidate)
+    if (next) {
+      current.current = next
+      setState(next)
     }
-    if (prev && (prev.templateVersion ?? 0) > (next.templateVersion ?? 0)) {
-      next = { ...next, templates: prev.templates, templateVersion: prev.templateVersion }
-    }
-    current.current = next
-    setState(next)
   }, [])
   const readFailed = useEffectEvent(() =>
     setReadError(
@@ -68,27 +77,18 @@ export function useChart(
     const removed = new Map<string, number>()
     let pending = false
     let recheckOwner = false
-    let programGeneration = 0
-    function refreshProgram(expectedScope: string) {
-      if (!api || pinned) {
-        return
+    const programs = subscribeChartPrograms(
+      api,
+      workspace,
+      selector,
+      symbol,
+      pinned,
+      () => current.current?.scopeKey,
+      setProgram,
+      () => {
+        recheckOwner = true
       }
-      programGeneration += 1
-      const id = programGeneration
-      void api
-        .chart({ selector, objectId: symbol, expectedScope, command: { action: 'list' } })
-        .then((result) => {
-          if (live && id === programGeneration && current.current?.scopeKey === expectedScope) {
-            const row = result.summaries?.find((entry) => entry.id === symbol)
-            setProgram({ programId: row?.programId, programStatus: row?.programStatus })
-          }
-        })
-        .catch(() => {
-          if (live && id === programGeneration) {
-            setProgram(undefined)
-          }
-        })
-    }
+    )
     let templates = 0
     let attempts = 0
     const canRetry = () => {
@@ -108,11 +108,7 @@ export function useChart(
       pending = true
       recheckOwner = false
       try {
-        const result = await api?.chart({
-          selector,
-          objectId: symbol,
-          command: { action: 'read-selection', revision: pinned }
-        })
+        const result = await readChartSnapshot(api!, selector, symbol, pinned, paneTfRef.current)
         pending = false
         if (live && request !== generation.current) {
           void refresh()
@@ -140,16 +136,20 @@ export function useChart(
           setDeleted(!!result.deleted)
         }
         if (!current.current) {
-          refreshProgram(result.scopeKey)
+          programs.refresh(result.scopeKey)
         }
         setStale(false)
         setReadError('')
         accept({ ...latest, selection: result.state.selection, scopeKey: result.scopeKey })
         if (
-          recheckOwner ||
-          Math.max(latest.cursor, current.current?.cursor ?? -1) <
-            (desired.get(result.scopeKey) ?? -1) ||
-          templates > (current.current?.templateVersion ?? 0)
+          needsChartRefetch({
+            recheckOwner,
+            latestCursor: latest.cursor,
+            currentCursor: current.current?.cursor ?? -1,
+            desiredCursor: desired.get(result.scopeKey) ?? -1,
+            templates,
+            currentTemplateVersion: current.current?.templateVersion ?? 0
+          })
         ) {
           if (canRetry()) {
             void refresh()
@@ -176,15 +176,6 @@ export function useChart(
         }
       }
     }
-    const off = window.api?.loupist?.subscribe((notice) => {
-      if (!pinned && notice.workspace === workspace && notice.domain === 'programs') {
-        if (current.current) {
-          refreshProgram(current.current.scopeKey)
-        } else {
-          recheckOwner = true
-        }
-      }
-    })
     const stop = api.onChartChanged((n) => {
       if (pinned || n.workspace !== workspace) {
         return
@@ -214,27 +205,22 @@ export function useChart(
       if (n.templateVersion !== undefined) {
         if (n.templateVersion > Math.max(templates, prev.templateVersion ?? 0)) {
           templates = n.templateVersion
-          void api
-            .chart({
-              selector,
-              objectId: symbol,
-              expectedScope: prev.scopeKey,
-              command: { action: 'template-list' }
-            })
-            .then((result) => {
-              if (live && current.current?.scopeKey === result.scopeKey && result.templates) {
-                accept({
-                  ...current.current,
-                  templates: result.templates,
-                  templateVersion: result.templateVersion
-                })
+          syncChartTemplates(
+            api,
+            selector,
+            symbol,
+            prev.scopeKey,
+            (scopeKey, nextTemplates, templateVersion) => {
+              if (live && current.current?.scopeKey === scopeKey) {
+                accept({ ...current.current, templates: nextTemplates, templateVersion })
               }
-            })
-            .catch(() => {
+            },
+            () => {
               if (live) {
                 void refresh()
               }
-            })
+            }
+          )
         }
         return
       }
@@ -255,9 +241,14 @@ export function useChart(
       invalidate()
       live = false
       stop()
-      off?.()
+      programs.stop()
     }
   }, [api, selector, symbol, pinned, workspace, accept])
+  useEffect(() => {
+    if (!pinned && paneTf && current.current && current.current.tf !== paneTf) {
+      retry.current()
+    }
+  }, [paneTf, pinned])
   const run = (
     command: ChartCommand,
     onSuccess?: (result: ChartResult) => void,
@@ -271,12 +262,23 @@ export function useChart(
     void api
       .chart({ selector, objectId: symbol, expectedScope: state?.scopeKey, command })
       .then((result) => {
-        if (id === generation.current) {
-          if (result.state) {
-            accept({ ...result.state, scopeKey: result.scopeKey })
-          }
-          onSuccess?.(result)
+        if (id !== generation.current) {
+          return
         }
+        if (result.state) {
+          const next = mergePaneTfState(
+            result.state,
+            result.scopeKey,
+            current.current,
+            paneTfRef.current
+          )
+          if (next === 'refresh') {
+            retry.current()
+          } else {
+            accept(next)
+          }
+        }
+        onSuccess?.(result)
       })
       .catch((e: unknown) => {
         if (id === generation.current) {

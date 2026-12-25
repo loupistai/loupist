@@ -1,9 +1,12 @@
+import { useMemo } from 'react'
 import { Columns2, LineChart } from 'lucide-react'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useInvestment, useInvestmentContext } from '@/components/investment/investment-context'
+import { watchChartFallbackQuotes } from '@/components/investment/chart-headline-format'
 import { useProjectWatch } from '@/components/investment/use-project-watch'
+import { useSavedCharts } from '@/components/investment/use-saved-charts'
 import { resolveWatchDisplay } from '@/components/investment/watch-display'
 import { WatchQuoteValue } from '@/components/investment/WatchQuoteValue'
 
@@ -31,6 +34,14 @@ function WatchlistStripBody({
   const locale = useIntlLocale()
   const model = useInvestment(scope)
   const watch = useProjectWatch(scope)
+  const { directory } = useSavedCharts(scope)
+  const fallbackQuotes = useMemo(
+    () =>
+      watch && typeof watch === 'object'
+        ? watchChartFallbackQuotes(watch.entries, directory?.charts ?? [])
+        : {},
+    [watch, directory?.charts]
+  )
   const watchQuotesById =
     watch && typeof watch === 'object'
       ? new Map(watch.entries.map((entry) => [entry.id, entry.quote]))
@@ -38,7 +49,7 @@ function WatchlistStripBody({
   const entries = watch && typeof watch === 'object' ? watch.entries : model.assets
   const items = entries.map((entry) => {
     const display = resolveWatchDisplay(entry.asset, locale, entry.id)
-    const quote = watchQuotesById?.get(entry.id)
+    const quote = watchQuotesById?.get(entry.id) ?? fallbackQuotes[entry.id]
     return {
       id: entry.id,
       title: display.primaryName,

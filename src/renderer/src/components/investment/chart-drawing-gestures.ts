@@ -1,6 +1,6 @@
 import type { Chart, Overlay, OverlayCreate, OverlayEvent } from 'klinecharts'
 import { drawingSteps, type Drawing } from '../../../../shared/rpc-contract/chart-params'
-import { bucket } from '../../../../shared/chart'
+import { displayAnchorTimestamp } from './chart-marks'
 import { markName, pressedAnchor, type Layer } from './chart-drawing-figures'
 import type { Anchor, ChartGestures, ChartMarks } from './chart-viewport'
 import { drawingCoordinates } from './chart-drawing-coordinates'
@@ -200,17 +200,17 @@ export function drawingGestures(
         if (!original || !current) {
           return
         }
-        const { tf, layoutRevision } = current.data
+        const { tf, layoutRevision, bars, sessionTimezone } = current.data
         const rollback = () => refresh(overlay.id)
         const points = anchors(overlay, original.points.length)
         if (!insidePrice(event) || !points || layoutRevision !== revision) {
           rollback()
           return
         }
-        // A vertical edit on a weekly view must preserve the underlying intraday anchor.
+        // Preserve the underlying anchor timestamp across timeframe switches and vertical edits.
         for (const [i, p] of points.entries()) {
           const before = original.points[i]
-          if (p.timestamp === bucket(before.timestamp, tf)) {
+          if (p.timestamp === displayAnchorTimestamp(bars, before.timestamp, tf, sessionTimezone)) {
             p.timestamp = before.timestamp
           }
         }

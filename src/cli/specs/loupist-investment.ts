@@ -39,7 +39,16 @@ export const chartFlags = {
   select: ['from', 'to', 'tf', 'revision', 'expected-layout'],
   'restart-replay': [],
   'read-selection': ['revision'],
-  load: ['tf', 'source', 'symbol', 'mode', 'expected-cursor'],
+  load: [
+    'tf',
+    'source',
+    'symbol',
+    'mode',
+    'expected-cursor',
+    'previous-close',
+    'change-basis',
+    'timezone'
+  ],
   stream: ['stream-id', 'seq', 'tf', 'targets']
 }
 const patchFlags = ['params', 'styles', 'label', 'visible', 'timeframes']

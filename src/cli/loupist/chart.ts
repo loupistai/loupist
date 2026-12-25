@@ -9,6 +9,7 @@ import {
 import { workspaceSelector } from './selector'
 import { once } from 'node:events'
 import { scriptInput, checkScriptResult } from './chart-script'
+import { buildChartLoadCommand } from './chart-load-input'
 import { streamTargets, verifyChartSequence } from './stream-targets'
 import { readStdin } from './input'
 import { RuntimeClientError } from '../runtime/connection/types'
@@ -243,20 +244,20 @@ function handler(action: string): CommandHandler {
           )
         }
         for await (const text of readStdin('json', 32 * 1024 * 1024)) {
-          const value = decode(text)
-          const data = value && typeof value === 'object' && 'bars' in value ? value : undefined
-          await send({
-            action,
-            tf: flag('tf') ?? '1D',
-            symbol: flag('symbol'),
-            mode: flag('mode')?.toLowerCase(),
-            bars: data?.bars ?? value,
-            expectedCursor: numberFlag('expected-cursor'),
-            replace: flags.has('replace') || undefined,
-            source,
-            ...(flags.has('synthetic') ? { synthetic: true } : {}),
-            events: data && 'events' in data ? data.events : undefined
-          })
+          await send(
+            buildChartLoadCommand(decode(text), {
+              tf: flag('tf') ?? '1D',
+              symbol: flag('symbol'),
+              mode: flag('mode')?.toLowerCase(),
+              expectedCursor: numberFlag('expected-cursor'),
+              replace: flags.has('replace'),
+              source,
+              synthetic: flags.has('synthetic'),
+              previousClose: numberFlag('previous-close'),
+              changeBasis: flag('change-basis'),
+              timezone: flag('timezone')
+            })
+          )
           return
         }
         return invalid('Expected JSON bars')

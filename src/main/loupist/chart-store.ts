@@ -8,6 +8,7 @@ import {
   type CitationSnapshot,
   type ChartResult
 } from '../../shared/chart'
+import { supportsTimeframe } from '../../shared/chart-series-resolve'
 import type { ChartRequest } from '../../shared/rpc-contract/chart-params'
 import { compareObservations, studyPage } from './chart-observations'
 import {
@@ -84,12 +85,8 @@ export class ChartStore {
       return { objects: [], ...readTemplates(this.db, scope) }
     }
     const read =
-      c.action === 'read-selection' ||
-      c.action === 'study-list' ||
-      c.action === 'study-values' ||
-      c.action === 'compare' ||
-      (isScriptCommand(c) && !isScriptWrite(c)) ||
-      c.action === 'open'
+      ['read-selection', 'study-list', 'study-values', 'compare', 'open'].includes(c.action) ||
+      (isScriptCommand(c) && !isScriptWrite(c))
     const cacheKey = JSON.stringify([scope, id])
     let loaded: CachedChart | undefined
     this.db.exec(read ? 'BEGIN' : 'BEGIN IMMEDIATE')
@@ -162,13 +159,10 @@ export class ChartStore {
       if (c.action === 'open' || (c.action === 'read-selection' && author === 'agent')) {
         requireThat(!isNew, 'Unknown chart')
       }
-      if (
-        c.action === 'open' ||
-        c.action === 'study-list' ||
-        c.action === 'study-values' ||
-        c.action === 'read-selection'
-      ) {
-        const display = view(state, state.tf, author)
+      if (['open', 'study-list', 'study-values', 'read-selection'].includes(c.action)) {
+        const tf =
+          c.action === 'read-selection' && c.tf && supportsTimeframe(state, c.tf) ? c.tf : state.tf
+        const display = view(state, tf, author)
         if (c.action === 'open') {
           return { objects: [], state: display, summary: chartSummary(display) }
         }
@@ -254,8 +248,10 @@ export class ChartStore {
       }
       if (next !== state) {
         next.cursor = state.cursor + 1
-        next.updatedAt = Date.now()
-        if (changed !== state && c.action !== 'select' && c.action !== 'stream') {
+        if (c.action !== 'timeframe') {
+          next.updatedAt = Date.now()
+        }
+        if (changed !== state && !['select', 'stream', 'timeframe'].includes(c.action)) {
           next.layoutRevision++
         }
         if (c.action === 'select' && next.selection) {
@@ -275,11 +271,14 @@ export class ChartStore {
       this.hot.set(cacheKey, { ...rows, state: next, version })
       if (c.action === 'stream') {
         const before = state.resolution === next.resolution ? view(state, result.tf) : undefined
-        const coverage = chartCoverage(
-          result.bars,
-          c.frames.some((f) => f.type === 'correct') ? undefined : before?.bars
-        )
-        const tail = before && chartTail(before, result, c, coverage)
+        const evicted =
+          result.resolution !== next.resolution &&
+          state.bars.length > 0 &&
+          next.bars.length > 0 &&
+          next.bars[0].timestamp > state.bars[0].timestamp
+        const full = evicted || c.frames.some((f) => f.type === 'correct')
+        const coverage = chartCoverage(result.bars, full ? undefined : before?.bars)
+        const tail = !full && before ? chartTail(before, result, c, coverage) : undefined
         return {
           objects: [],
           state: result,

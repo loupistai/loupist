@@ -14,6 +14,7 @@ import { SessionChoices } from './SessionChoices'
 import { investmentSessionTabs } from './investment-sessions'
 import type { InvestmentModel } from './investment-context'
 import { useSavedCharts } from './use-saved-charts'
+import { formatHeadlineBasisTag } from './chart-headline-format'
 import { formatWatchQuote, watchDeltaToneClass } from './watch-quote-format'
 
 function AskForChart({ model }: { model: InvestmentModel }) {
@@ -179,6 +180,12 @@ export function ChartEmptyState({
                     : { price: chart.close, changePercent: chart.delta },
                   locale
                 )
+                const basisTag = formatHeadlineBasisTag(
+                  t,
+                  chart.deltaBasis,
+                  chart.deltaSession,
+                  chart.deltaPeriod
+                )
                 const detail = [
                   chart.symbol !== chart.name && chart.symbol,
                   chart.tf,
@@ -214,6 +221,11 @@ export function ChartEmptyState({
                             className={cn('truncate text-xs', watchDeltaToneClass(price.direction))}
                           >
                             {price.deltaText}
+                            {basisTag && (
+                              <span className="ml-1 font-sans text-3xs text-muted-foreground">
+                                {basisTag}
+                              </span>
+                            )}
                           </span>
                         )}
                       </span>

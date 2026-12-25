@@ -7,14 +7,30 @@ import type { ScriptResult, ScriptDiagnostic } from './chart-script/contracts'
 import type { StudyInstance, PlotRow } from './chart-compute/model'
 import type { ObjectRef } from './desktop-assets'
 import {
-  intervals,
-  type ChartBar,
-  type ChartEvent,
-  type ChartLayout,
-  type Drawing,
-  type Timeframe
+  bucket,
+  aggregate,
+  supports,
+  isIntraday,
+  normalizeSessionTimezone
+} from './chart-series-resolve'
+import {
+  priceChangePercent,
+  type QuoteBasis,
+  type QuoteSession,
+  type ChartQuoteRef,
+  type HeadlineQuote
+} from './chart-headline'
+import type {
+  ChartBar,
+  ChartEvent,
+  ChartLayout,
+  Drawing,
+  Timeframe
 } from './rpc-contract/chart-params'
 import type { Program } from './rpc-contract/program-params'
+
+export type { QuoteBasis, QuoteSession, ChartQuoteRef, HeadlineQuote }
+export { bucket, aggregate, supports, isIntraday, normalizeSessionTimezone, priceChangePercent }
 
 export type ChartMode = 'live' | 'batch' | 'fixed'
 export type ChartSummary = {
@@ -32,6 +48,11 @@ export type ChartSummary = {
   resolutions: Timeframe[]
   close?: number
   delta?: number
+  deltaBasis?: QuoteBasis
+  deltaSession?: QuoteSession
+  deltaPeriod?: Timeframe
+  observedMs?: number
+  sessionTimezone?: string
   updatedAt: number
   cursor: number
   feed?: Feed
@@ -49,7 +70,14 @@ export type Feed = {
   recoverySeq?: number
   recoveredThrough?: number
   lastTick?: number
-  quote?: { price: number; changePercent?: number; observedMs: number }
+  quote?: {
+    price: number
+    changePercent?: number
+    observedMs: number
+    basis?: QuoteBasis
+    session?: QuoteSession
+    referenceClose?: number
+  }
   digest: string
 }
 export type ChartView = {
@@ -71,6 +99,9 @@ export type ChartView = {
   resolution: Timeframe
   bars: ChartBar[]
   previousClose?: number
+  quoteRef?: ChartQuoteRef
+  sessionTimezone?: string
+  headline?: HeadlineQuote
   layoutRevision: number
   layout?: ChartLayout
   studies: StudyInstance[]
@@ -112,6 +143,8 @@ export type ChartTail = {
   revision: number
   tf: Timeframe
   feed?: Feed
+  quoteRef?: ChartQuoteRef
+  headline?: HeadlineQuote
   coverage: ChartCoverage
   drop: number
   first?: ChartBar
@@ -133,6 +166,8 @@ export type ChartStream = Pick<
   | 'sample'
   | 'synthetic'
   | 'feed'
+  | 'headline'
+  | 'sessionTimezone'
 > & {
   count: number
   last?: ChartBar
@@ -193,64 +228,7 @@ export function feedStatus(feed: Feed | undefined, now: number) {
   return now - (feed.pricedAt ?? feed.received) > 30000 ? 'Stale' : 'Live'
 }
 
-const step = {
-  '1m': 60000,
-  '5m': 300000,
-  '15m': 900000,
-  '1H': 3600000,
-  '4H': 14400000,
-  '1D': 86400000
-}
-export function bucket(ms: number, tf: Timeframe) {
-  if (tf === '1M') {
-    const date = new Date(ms)
-    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1)
-  }
-  if (tf === '1W') {
-    return Math.floor((ms + 259200000) / 604800000) * 604800000 - 259200000
-  }
-  return Math.floor(ms / step[tf]) * step[tf]
-}
-export function supports(resolution: Timeframe, tf: Timeframe) {
-  return (
-    intervals.indexOf(tf) >= intervals.indexOf(resolution) && !(resolution === '1W' && tf === '1M')
-  )
-}
-
 export { chartCoverage } from './chart-coverage'
-
-export function priceChangePercent(close: number, previous?: number | null) {
-  if (!previous) {
-    return undefined
-  }
-  const change = ((close - previous) / Math.abs(previous)) * 100
-  return Number.isFinite(change) ? change : undefined
-}
-
-export function aggregate(bars: ChartBar[], tf: Timeframe): ChartBar[] {
-  const result: ChartBar[] = []
-  for (const row of bars) {
-    const timestamp = bucket(row.timestamp, tf)
-    const last = result.at(-1)
-    if (!last || last.timestamp !== timestamp) {
-      result.push({ ...row, timestamp })
-      continue
-    }
-    if (last.high == null || row.high == null) {
-      delete last.high
-    } else {
-      last.high = Math.max(last.high, row.high)
-    }
-    if (last.low == null || row.low == null) {
-      delete last.low
-    } else {
-      last.low = Math.min(last.low, row.low)
-    }
-    last.close = row.close
-    last.volume = last.volume == null || row.volume == null ? null : last.volume + row.volume
-  }
-  return result
-}
 
 export function scopeChartCitation(snapshot: CitationSnapshot): CitationSnapshot {
   const { tf, bars, drawings, events } = snapshot

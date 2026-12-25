@@ -155,3 +155,105 @@ it('does not allocate the leftover denomination to a less specific watch on the 
     prices.clear()
   }
 })
+
+it('publishes daily changePercent from referenceClose and never wipes a portfolio daily % when chart lacks a baseline', () => {
+  const charts = new ChartStore(':memory:')
+  const prices = new LiveQuotes(() => {})
+  const entries: WatchEntry[] = [
+    { id: 'a', status: 'manual', asset: { name: 'ABC', market: 'KRX', currency: 'KRW' } }
+  ]
+  try {
+    const request = PortfolioParams.parse({
+      selector: 'id:one',
+      requestId: 'book',
+      action: 'stream',
+      frame: {
+        schema: 'portfolio.v1',
+        book: 'book',
+        stream: 'api',
+        seq: 1,
+        baseRevision: 0,
+        observedUs: 1_000_000,
+        kind: 'snapshot',
+        complete: true,
+        holdings: [
+          {
+            positionId: 'p1',
+            assetId: 'watch:a',
+            name: 'ABC',
+            market: 'KRX',
+            currency: 'KRW',
+            unit: 'shares',
+            quantity: { value: '1', scale: 0 },
+            quote: { price: 71400, changePercent: 2 }
+          }
+        ]
+      }
+    })
+    prices.portfolio(request, {
+      objectRef: 'book',
+      mode: 'live',
+      requestId: 'book',
+      status: 'committed',
+      revision: 1,
+      cursor: 1
+    })
+    // Single-day 1m stream without referenceClose has undefined changePercent -> keeps portfolio daily %.
+    const unbaselined = charts.run(
+      'one',
+      {
+        objectId: 'watch:a',
+        selector: 'id:one',
+        command: {
+          action: 'stream',
+          streamId: 's',
+          seq: 1,
+          frames: [{ type: 'tick', atMs: 2_000, price: 72100 }]
+        }
+      },
+      'agent'
+    ).state!
+    prices.chart('one', unbaselined)
+    expect(prices.snapshot('one', entries).quotes.a).toMatchObject({
+      source: 'chart',
+      price: 72100,
+      changePercent: 2
+    })
+
+    // Stream with inline referenceClose publishes true daily % and basis/session.
+    const baselined = charts.run(
+      'one',
+      {
+        objectId: 'watch:a',
+        selector: 'id:one',
+        command: {
+          action: 'stream',
+          streamId: 's',
+          seq: 2,
+          frames: [
+            {
+              type: 'tick',
+              atMs: 3_000,
+              price: 72800,
+              referenceClose: 70000,
+              basis: 'prev_close',
+              session: 'regular'
+            }
+          ]
+        }
+      },
+      'agent'
+    ).state!
+    prices.chart('one', baselined)
+    expect(prices.snapshot('one', entries).quotes.a).toMatchObject({
+      source: 'chart',
+      price: 72800,
+      changePercent: 4,
+      basis: 'prev_close',
+      session: 'regular'
+    })
+  } finally {
+    prices.clear()
+    charts.close()
+  }
+})

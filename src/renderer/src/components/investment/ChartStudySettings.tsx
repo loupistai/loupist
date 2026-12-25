@@ -9,6 +9,7 @@ import {
   type StudyInstance
 } from '../../../../shared/chart-compute'
 import { intervals } from '../../../../shared/rpc-contract/chart-params'
+import type { Timeframe } from '../../../../shared/rpc-contract/chart-params'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
 import {
@@ -107,7 +108,7 @@ export default function ChartStudySettings({
   chartId?: string
   workspace: string
   signalLink?: ChartSignalLink
-  timeframe?: string
+  timeframe?: Timeframe
   coverage: ChartCoverage
   layoutRevision: number
   stale: boolean
@@ -210,7 +211,7 @@ export default function ChartStudySettings({
                     ? averageType(draft.origin.type)
                     : undefined,
                 layoutRevision,
-                signal
+                signal: signal && timeframe ? { ...signal, tf: timeframe } : signal
               },
               close,
               (message) => {

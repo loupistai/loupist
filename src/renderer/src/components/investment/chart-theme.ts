@@ -1,4 +1,5 @@
 import type { SeriesMode } from './chart-series'
+import type { HeadlineDirection } from './chart-viewport'
 import type { CandleBarColorCallback, Chart } from 'klinecharts'
 export function colors(node: HTMLElement) {
   const css = getComputedStyle(node)
@@ -18,7 +19,8 @@ export function style(
   chart: Chart,
   node: HTMLElement,
   series: SeriesMode,
-  barColor: (index: number) => string | undefined
+  barColor: (index: number) => string | undefined,
+  headlineDir?: HeadlineDirection
 ) {
   const line = series === 'area'
   const type = {
@@ -58,6 +60,27 @@ export function style(
         return coord >= halfWidth && coord + halfWidth <= bounding.width
       })
   })
+  const lastBadgeColor =
+    headlineDir === 'up'
+      ? up
+      : headlineDir === 'down'
+        ? down
+        : headlineDir === 'flat'
+          ? muted
+          : undefined
+  const lastPriceMark = lastBadgeColor
+    ? {
+        upColor: lastBadgeColor,
+        downColor: lastBadgeColor,
+        noChangeColor: lastBadgeColor,
+        compareRule: 'previous_close' as const,
+        text: priceLabel
+      }
+    : {
+        ...direction,
+        compareRule: 'previous_close' as const,
+        text: priceLabel
+      }
   chart.setStyles({
     grid: {
       horizontal: { color: grid, style: 'solid' },
@@ -90,11 +113,7 @@ export function style(
       priceMark: {
         high: { show: !line, color: muted },
         low: { show: !line, color: muted },
-        last: {
-          ...direction,
-          compareRule: line ? 'previous_close' : 'current_open',
-          text: priceLabel
-        }
+        last: lastPriceMark
       }
     },
     indicator: {

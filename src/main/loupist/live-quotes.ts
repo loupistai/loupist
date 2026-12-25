@@ -45,6 +45,8 @@ function resolvePrice(
 ): WatchQuote | undefined {
   // A chart is bound to this listing. A holding must supply its own venue and denomination.
   let latest = chart && currency ? { ...chart, currency } : chart
+  let bestPortfolio: WatchQuote | undefined
+  let portfolioConflict = false
   let first: HoldingQuote | undefined
   let conflict = false
   for (const point of holdings ?? []) {
@@ -60,6 +62,16 @@ function resolvePrice(
     ) {
       return
     }
+    if (!bestPortfolio || quote.observedMs > bestPortfolio.observedMs) {
+      bestPortfolio = quote
+      portfolioConflict = false
+    } else if (quote.observedMs === bestPortfolio.observedMs) {
+      if (quote.price !== bestPortfolio.price) {
+        portfolioConflict = true
+      } else if (bestPortfolio.changePercent !== quote.changePercent) {
+        bestPortfolio = { ...bestPortfolio, changePercent: undefined }
+      }
+    }
     if (!latest || quote.observedMs > latest.observedMs) {
       latest = quote
       conflict = false
@@ -71,7 +83,23 @@ function resolvePrice(
       }
     }
   }
-  return conflict ? undefined : latest
+  if (conflict) {
+    return
+  }
+  if (
+    latest?.source === 'chart' &&
+    latest.changePercent === undefined &&
+    !portfolioConflict &&
+    bestPortfolio?.changePercent !== undefined
+  ) {
+    return {
+      ...latest,
+      changePercent: bestPortfolio.changePercent,
+      ...(bestPortfolio.basis ? { basis: bestPortfolio.basis } : {}),
+      ...(bestPortfolio.session ? { session: bestPortfolio.session } : {})
+    }
+  }
+  return latest
 }
 
 export class LiveQuotes {
@@ -141,7 +169,16 @@ export class LiveQuotes {
       return
     }
     this.charts.set(id, {
-      quote: { ...feed.quote, source: 'chart' },
+      quote: {
+        source: 'chart',
+        price: feed.quote.price,
+        observedMs: feed.quote.observedMs,
+        ...(feed.quote.changePercent !== undefined
+          ? { changePercent: feed.quote.changePercent }
+          : {}),
+        ...(feed.quote.basis ? { basis: feed.quote.basis } : {}),
+        ...(feed.quote.session ? { session: feed.quote.session } : {})
+      },
       expires: (feed.pricedAt ?? feed.received) + 30000
     })
     this.publish()

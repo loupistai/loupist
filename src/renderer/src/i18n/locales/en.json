@@ -486,7 +486,40 @@
       "activity": "Data and signals",
       "quoteTime": "Price observed {{time}}",
       "priceReceived": "Price received {{time}}",
-      "messageReceived": "Last message {{time}}"
+      "messageReceived": "Last message {{time}}",
+      "rangeClamped": "{{tf}} data starts {{date}} · Showing latest bars",
+      "percentVisible": "% (visible)",
+      "percentVisibleHint": "Percentage change from first visible bar",
+      "rangeJump": "Range",
+      "tfPinned": "Pinned snapshots keep their original timeframe.",
+      "tfCsvOnly": "CSV snapshot only includes {{range}} bars.",
+      "tfEmpty": "Load price data before switching timeframes.",
+      "tfUnloaded": "{{tf}} bars not loaded · Click to load",
+      "tfWeeklyMonthly": "Weekly bars cannot be rolled into monthly candles.",
+      "loadLabel": "Load…",
+      "timeframe": "Timeframe",
+      "moreTimeframes": "More timeframes",
+      "loadTfTitle": "{{tf}} bars are not loaded yet",
+      "loadTfBody": "Available locally: {{min}}–{{max}}. Load {{tf}} bars to view intraday candles (your daily history and drawings stay intact).",
+      "askLoadTf": "Ask agent to load {{tf}} bars",
+      "barChange": "Change",
+      "sessionPre": "Pre",
+      "sessionPost": "Post",
+      "basis24h": "24h",
+      "basisUtc": "UTC",
+      "basisPeriod": "Period",
+      "basisOpen": "Open",
+      "ref24h": "Rolling 24h reference",
+      "refUtcDay": "Prior UTC day close",
+      "refPriorDay": "Prior day close",
+      "refPeriod": "Prior {{period}} close",
+      "refOpen": "Session open",
+      "refPrevClose": "Previous close",
+      "sessionPreLong": "Pre-market",
+      "sessionPostLong": "After-hours",
+      "sessionClosed": "Closed",
+      "sessionRegular": "Regular session",
+      "latest": "Latest"
     },
     "knowledge": "Knowledge",
     "ledger": {
@@ -1530,6 +1563,9 @@
       "thisChat": "Use Knowledge in this chat",
       "workspace": "Settings · {{name}}",
       "hint": "This sets the default for chats here. Turn it off to block this bot’s access to World, Lens and My Rules."
+    },
+    "watchQuote": {
+      "lastChartClose": "Last chart close · {{detail}}"
     }
   },
   "queueBatch": {

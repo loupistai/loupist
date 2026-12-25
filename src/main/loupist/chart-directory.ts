@@ -1,64 +1,23 @@
 import { randomUUID } from 'node:crypto'
 import { requireThat } from './contract'
 import {
-  intervals,
-  maxBars,
-  type ChartBar,
-  type ChartCommand
-} from '../../shared/rpc-contract/chart-params'
+  chunkKey,
+  chunkSize,
+  removeChunks,
+  restoreChunks,
+  type Histories
+} from './chart-history-chunks'
+import { intervals, type ChartBar, type ChartCommand } from '../../shared/rpc-contract/chart-params'
 import { LoupistDomainError } from '../../shared/loupist/domain-error'
 import { isChartReplay, initialChart } from '../../shared/chart-sample'
 import { normalizeLayout } from './chart-layout'
 import type { ChartResult, ChartSummary, CitationSnapshot } from '../../shared/chart'
+import { upgradeLegacyTail } from './chart-legacy-summary'
 import type Database from '../sqlite/sync-database'
 import type { StoredChart } from './chart-drawings'
 
-type Chunks = { id: string; start: number; count: number }
-type Histories = Record<string, Chunks>
 type SavedChart = StoredChart & { selectionId?: string; histories?: Histories }
 const histories = new WeakMap<StoredChart, Histories>()
-const chunkSize = 256
-
-// The profile rejects extra tables. Use its existing indexed (family, scope) key.
-function chunkKey(id: string, index: number) {
-  return `${id}:${String(index).padStart(16, '0')}`
-}
-function removeChunks(db: Database, chunks: Chunks, before = chunks.start + chunks.count) {
-  db.prepare("DELETE FROM records WHERE family='chart_bars' AND scope BETWEEN ? AND ?").run(
-    chunkKey(chunks.id, 0),
-    chunkKey(chunks.id, Math.floor(before / chunkSize) - 1)
-  )
-}
-function restoreChunks(db: Database, chunks: Chunks): ChartBar[] {
-  const { id, start, count } = chunks
-  requireThat(
-    typeof id === 'string' &&
-      /^[0-9a-f-]{36}$/.test(id) &&
-      Number.isSafeInteger(start) &&
-      start >= 0 &&
-      Number.isSafeInteger(count) &&
-      count > 0 &&
-      count <= maxBars,
-    'Invalid chart history'
-  )
-  const bars: ChartBar[] = []
-  let index = Math.floor(start / chunkSize)
-  for (const row of db
-    .prepare(
-      "SELECT scope, body FROM records WHERE family='chart_bars' AND scope BETWEEN ? AND ? ORDER BY scope"
-    )
-    .iterate(chunkKey(id, index), chunkKey(id, Math.floor((start + count - 1) / chunkSize)))) {
-    requireThat(
-      row.scope === chunkKey(id, index++) && row.body instanceof Uint8Array,
-      'Missing chart history'
-    )
-    const part: ChartBar[] = JSON.parse(Buffer.from(row.body).toString())
-    requireThat(Array.isArray(part) && part.length <= chunkSize, 'Invalid chart history')
-    bars.push(...part)
-  }
-  requireThat(bars.length === count, 'Missing chart history')
-  return bars
-}
 
 function persistHistories(
   db: Database,
@@ -143,17 +102,21 @@ function persistHistories(
 }
 type DeletedChart = Pick<StoredChart, 'cursor' | 'layoutRevision' | 'revision'> & { deleted: true }
 type Tail = { summary?: ChartSummary; last?: StoredChart['bars'][number] } & Partial<
-  Pick<StoredChart, 'cursor' | 'revision' | 'feed' | 'updatedAt'>
+  Pick<StoredChart, 'cursor' | 'revision' | 'feed' | 'updatedAt' | 'quoteRef'>
 >
 
 export function restoreTail(stored: StoredChart, patch?: Tail) {
-  if (patch?.last && patch.cursor !== undefined && patch.revision !== undefined) {
-    stored.bars[stored.bars.length - 1] = patch.last
-    stored.revision = patch.revision
-    stored.cursor = patch.cursor
-    stored.feed = patch.feed
-    stored.updatedAt = patch.updatedAt
+  if (!patch?.last || patch.cursor === undefined || patch.revision === undefined) {
+    return
   }
+  stored.bars[stored.bars.length - 1] = patch.last
+  Object.assign(stored, {
+    revision: patch.revision,
+    cursor: patch.cursor,
+    feed: patch.feed,
+    updatedAt: patch.updatedAt,
+    ...(Object.hasOwn(patch, 'quoteRef') ? { quoteRef: patch.quoteRef } : {})
+  })
 }
 
 export function listCharts(db: Database, scope: string, includeDeleted = false): ChartResult {
@@ -178,15 +141,36 @@ export function listCharts(db: Database, scope: string, includeDeleted = false):
 export function chartSummaries(db: Database, scope: string, ids?: string[]): ChartSummary[] {
   const rows = db
     .prepare(
-      `SELECT data FROM tails WHERE scope=?
-       ${ids ? 'AND id IN (SELECT value FROM json_each(?))' : ''} ORDER BY id`
+      `SELECT id,data FROM tails WHERE scope=? ${ids ? 'AND id IN (SELECT value FROM json_each(?))' : ''} ORDER BY id`
     )
-    .iterate(scope, ...(ids ? [JSON.stringify(ids)] : []))
+    .all(scope, ...(ids ? [JSON.stringify(ids)] : []))
   const summaries: ChartSummary[] = []
   for (const row of rows) {
-    const tail: Tail = JSON.parse(String(row.data))
+    const id = String(row.id)
+    const tailRaw = String(row.data)
+    const tail: Tail = JSON.parse(tailRaw)
     if (!tail.summary || !Number.isSafeInteger(tail.summary.barCount)) {
       throw new LoupistDomainError('Invalid chart summary')
+    }
+    if (tail.summary.barCount > 0 && tail.summary.observedMs === undefined) {
+      const { stored, isNew } = readChart(db, scope, id, undefined, {
+        ...chartRows(db, scope, id),
+        tailRaw
+      })
+      if (!isNew) {
+        const upgraded = upgradeLegacyTail(stored, tail)
+        try {
+          db.prepare('UPDATE tails SET data=? WHERE scope=? AND id=?').run(
+            JSON.stringify(upgraded.tail),
+            scope,
+            id
+          )
+        } catch {
+          /* read-only db */
+        }
+        summaries.push(upgraded.summary)
+        continue
+      }
     }
     summaries.push(tail.summary)
   }
@@ -234,10 +218,16 @@ export function saveChart(
     next.bars.length &&
     !command.frames.some((f) => f.type === 'correct')
   ) {
-    const { cursor, revision, feed, updatedAt } = next
     histories.set(next, histories.get(previous)!)
-    const last = next.bars.at(-1)
-    const tailRaw = JSON.stringify({ summary, cursor, revision, feed, updatedAt, last })
+    const tailRaw = JSON.stringify({
+      summary,
+      cursor: next.cursor,
+      revision: next.revision,
+      feed: next.feed,
+      updatedAt: next.updatedAt,
+      quoteRef: next.quoteRef,
+      last: next.bars.at(-1)
+    })
     db.prepare('INSERT OR REPLACE INTO tails VALUES (?,?,?)').run(scope, id, tailRaw)
     return { chartRaw: previousRaw, tailRaw }
   }
@@ -265,7 +255,7 @@ export function readChart(
   db: Database,
   scope: string,
   id: string,
-  citation: (revision: string) => CitationSnapshot,
+  citation: ((revision: string) => CitationSnapshot) | undefined,
   { chartRaw, tailRaw }: ReturnType<typeof chartRows>
 ) {
   const record: SavedChart | DeletedChart | undefined =
@@ -302,7 +292,7 @@ export function readChart(
   if (isChartReplay(stored)) {
     stored.sample = true
   }
-  if (selectionId) {
+  if (selectionId && citation) {
     stored.selection = citation(selectionId)
   }
   if (tailRaw !== undefined && !isNew) {

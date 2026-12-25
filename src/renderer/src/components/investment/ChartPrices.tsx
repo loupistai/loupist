@@ -3,9 +3,10 @@ import { useWindowedVirtualizer } from '@/lib/list-interaction/use-windowed-comm
 import { useStore } from 'zustand'
 import type { ChartReadout } from './chart-studies'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
-import { priceChangePercent, type ChartView } from '../../../../shared/chart'
+import { isIntraday, priceChangePercent, type ChartView } from '../../../../shared/chart'
 import { Button } from '../ui/button'
-import { chartFieldLabels, chartTime } from './chart-labels'
+import { formatChartTime, formatSignedDelta, shortTimezoneLabel } from './chart-headline-format'
+import { chartFieldLabels } from './chart-labels'
 const fields = ['open', 'high', 'low', 'close', 'volume'] as const
 
 export function ChartTable({
@@ -28,12 +29,15 @@ export function ChartTable({
     estimateSize: () => 32,
     overscan: 10
   })
+  const zoneLabel = isIntraday(data.tf)
+    ? shortTimezoneLabel(data.bars[0]?.timestamp ?? 0, data.sessionTimezone)
+    : t('investment.chart.utc', 'UTC')
   return (
     <div ref={scroll} className="min-h-40 flex-1 overflow-auto scrollbar-sleek">
       <table className="w-full text-right font-mono text-xs tabular-nums">
         <thead className="sticky top-0 bg-muted">
           <tr>
-            <th className="p-2 text-left">{t('investment.chart.utc', 'UTC')}</th>
+            <th className="p-2 text-left">{zoneLabel}</th>
             {fields.map((key) => (
               <th key={key} className="p-2 capitalize">
                 {headings[key]}
@@ -61,10 +65,12 @@ export function ChartTable({
                       variant="ghost"
                       onClick={(e) => choose(index, e.shiftKey)}
                     >
-                      {chartTime(row.timestamp)}
+                      {formatChartTime(row.timestamp, data.tf, data.sessionTimezone)}
                     </Button>
                   ) : (
-                    <span className="px-2">{chartTime(row.timestamp)}</span>
+                    <span className="px-2">
+                      {formatChartTime(row.timestamp, data.tf, data.sessionTimezone)}
+                    </span>
                   )}
                 </td>
                 {fields.map((key) => (
@@ -86,21 +92,22 @@ export function ChartTable({
 
 export function Legend({ data, readout }: { data: ChartView; readout: ChartReadout }) {
   const index = useStore(readout.store, (state) => state.index)
-  const t = useTranslate()
   const locale = useIntlLocale()
   const i = data.bars[index] ? index : data.bars.length - 1
   const bar = data.bars[i]
   if (!bar) {
     return null
   }
-  const base = data.bars[i - 1]?.close ?? data.previousClose ?? bar.open
+  const base = i > 0 ? data.bars[i - 1].close : data.previousClose
   const delta = base == null ? undefined : bar.close - base
   const percent = priceChangePercent(bar.close, base)
   const color = !delta ? 'text-foreground' : delta > 0 ? 'text-status-success' : 'text-destructive'
+  const intraday = isIntraday(data.tf)
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 font-mono text-2xs tabular-nums">
       <span className="text-muted-foreground">
-        {chartTime(bar.timestamp)} {t('investment.chart.utc', 'UTC')}
+        {formatChartTime(bar.timestamp, data.tf, data.sessionTimezone)}
+        {intraday ? ` ${shortTimezoneLabel(bar.timestamp, data.sessionTimezone)}` : ''}
       </span>
       {fields.map((key) => (
         <span key={key} className={key === 'volume' ? 'text-foreground' : color}>
@@ -112,15 +119,9 @@ export function Legend({ data, readout }: { data: ChartView; readout: ChartReado
         </span>
       ))}
       {delta != null && (
-        <span className={color}>
-          {Number(delta.toPrecision(12)).toLocaleString(locale, {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 16,
-            signDisplay: 'exceptZero'
-          })}
-          {percent != null
-            ? ` (${(percent / 100).toLocaleString(locale, { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' })})`
-            : ''}
+        <span data-chart-bar-delta="" className={color}>
+          <span className="text-muted-foreground">{data.tf} Δ </span>
+          {formatSignedDelta(delta, percent, locale)}
         </span>
       )}
     </div>

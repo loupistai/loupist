@@ -5,12 +5,19 @@ import {
   useRef,
   useState,
   type PointerEvent,
-  type ReactNode
+  type ReactNode,
+  type RefObject
 } from 'react'
+import { ArrowRight } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import type { ChartCoverage, ChartView } from '../../../../shared/chart'
 import { supportsStudy, type StudyInstance } from '../../../../shared/chart-compute'
-import type { ChartBar, ChartLayout, Drawing } from '../../../../shared/rpc-contract/chart-params'
+import type {
+  ChartBar,
+  ChartLayout,
+  Drawing,
+  Timeframe
+} from '../../../../shared/rpc-contract/chart-params'
 import { ChartDrawingToolbar, AgentDetails } from './ChartDrawingToolbar'
 import { useInvestmentVisible } from './investment-visibility'
 import { ChartSeriesClient } from './chart-series-client'
@@ -22,6 +29,8 @@ import { Button } from '../ui/button'
 import { ChartStudyClient } from './chart-study-client'
 import {
   barChange,
+  rangeBounds,
+  type ChartRangeId,
   type Tool,
   type Magnet,
   type ChartGestures,
@@ -29,6 +38,11 @@ import {
   type PaneBounds,
   type StudyValues
 } from './chart-viewport'
+
+export type ChartCanvasControls = {
+  zoomToRange: (range: ChartRangeId) => void
+  scrollToLatest: () => void
+}
 
 export default function ChartCanvas({
   data,
@@ -47,6 +61,8 @@ export default function ChartCanvas({
   edit,
   onValues,
   coverage,
+  controlsRef,
+  onRangeClamped,
   children
 }: {
   data: ChartView
@@ -65,6 +81,8 @@ export default function ChartCanvas({
   onPanes: (panes: Record<string, PaneBounds>) => void
   onValues: (values: StudyValues, errors: StudyErrors) => void
   coverage: ChartCoverage
+  controlsRef?: RefObject<ChartCanvasControls | null>
+  onRangeClamped?: (tf: Timeframe, startsAt: number) => void
   children?: ReactNode
 }) {
   const t = useTranslate()
@@ -83,6 +101,7 @@ export default function ChartCanvas({
   }>()
   const [seriesFailed, setSeriesFailed] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [atLatest, setAtLatest] = useState(true)
   const { tf, studies } = data
   const available = useMemo(
     () => studies.filter((s) => supportsStudy(s, coverage)),
@@ -103,6 +122,10 @@ export default function ChartCanvas({
   const reportHover = useEffectEvent(hover)
   const reportPanes = useEffectEvent(onPanes)
   const reportValues = useEffectEvent(onValues)
+  const reportAtLatest = useEffectEvent((next: boolean) => setAtLatest(next))
+  const reportRangeClamped = useEffectEvent((clampedTf: Timeframe, startsAt: number) => {
+    onRangeClamped?.(clampedTf, startsAt)
+  })
 
   const [ready, setReady] = useState(false)
   useLayoutEffect(() => {
@@ -132,6 +155,10 @@ export default function ChartCanvas({
         commit: (command, rollback) => commit(command, rollback),
         reset: () => reset(),
         resize: (panes, rollback) => resize(panes, rollback)
+      },
+      {
+        onAtLatestChange: (next) => reportAtLatest(next),
+        onRangeClamped: (clampedTf, startsAt) => reportRangeClamped(clampedTf, startsAt)
       }
     )
     const client = new ChartStudyClient(
@@ -151,6 +178,25 @@ export default function ChartCanvas({
     }
   }, [ready])
   const shown = useInvestmentVisible()
+  useLayoutEffect(() => {
+    if (!controlsRef) {
+      return
+    }
+    controlsRef.current = {
+      zoomToRange: (rangeId) => {
+        const bounds = rangeBounds(data.bars, rangeId)
+        if (bounds) {
+          mounted.current?.viewport.zoomToRange(bounds[0], bounds[1])
+        }
+      },
+      scrollToLatest: () => {
+        mounted.current?.viewport.scrollToLatest()
+      }
+    }
+    return () => {
+      controlsRef.current = null
+    }
+  }, [controlsRef, data.bars, ready])
   useLayoutEffect(() => {
     mounted.current?.viewport.visible(shown)
   }, [shown, ready])
@@ -283,6 +329,20 @@ export default function ChartCanvas({
           />
         )}
         {children}
+        {!atLatest && data.bars.length > 0 && (
+          <div className="absolute right-16 bottom-9 z-20 rounded-md shadow-floating">
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              data-chart-go-latest="true"
+              onClick={() => mounted.current?.viewport.scrollToLatest()}
+            >
+              {t('investment.chart.latest', 'Latest')}
+              <ArrowRight className="size-3" />
+            </Button>
+          </div>
+        )}
         {hovered && (
           <div className="pointer-events-none absolute top-2 right-16 z-30 rounded-md border bg-popover p-2 text-popover-foreground shadow-floating">
             <AgentDetails drawing={hovered} />

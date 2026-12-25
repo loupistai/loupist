@@ -62,6 +62,8 @@ export function cryptoDataTools(ctx: Context): AdapterTool[] {
             z
               .object({
                 symbol: z.literal(symbol),
+                priceChange: z.string(),
+                priceChangePercent: z.string(),
                 lastPrice: z.string(),
                 openPrice: z.string(),
                 highPrice: z.string(),

@@ -1,7 +1,8 @@
 import { useRef, type KeyboardEvent } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { useLatestHandler } from '@/lib/use-latest-handler'
-import type { ChartView } from '../../../../shared/chart'
+import { supports, type ChartView } from '../../../../shared/chart'
+import { intervals, type Timeframe } from '../../../../shared/rpc-contract/chart-params'
 import type { RunChart, ChartReadout } from './chart-studies'
 import type { useChartInteractions } from './use-chart-interactions'
 
@@ -27,7 +28,8 @@ export function useChartSelection(
   run: RunChart,
   setError: (message: string) => void,
   tools: ReturnType<typeof useChartInteractions>,
-  openPicker: () => void
+  openPicker: () => void,
+  onTimeframe?: (tf: Timeframe) => void
 ) {
   const t = useTranslate()
   const { drawing, gestures, setTool } = tools
@@ -36,6 +38,25 @@ export function useChartSelection(
   function clearCursor() {
     cursor.current = undefined
     anchor.current = undefined
+  }
+  const switchTimeframe = useLatestHandler((value: Timeframe) => {
+    setTool('pan')
+    clearCursor()
+    readout.hover(-1)
+    onTimeframe?.(value)
+  })
+  const stepTimeframe = (delta: -1 | 1) => {
+    if (!data || pinned || !onTimeframe) {
+      return
+    }
+    const resolutions = data.resolutions ?? [data.resolution]
+    const available = intervals.filter(
+      (value) => data.sample || resolutions.some((r) => supports(r, value))
+    )
+    const next = available[available.indexOf(data.tf) + delta]
+    if (next && next !== data.tf) {
+      switchTimeframe(next)
+    }
   }
   const select = useLatestHandler((index: number, extend: boolean) => {
     if (!data?.bars.length) {
@@ -100,6 +121,12 @@ export function useChartSelection(
       openPicker()
       return
     }
+    if ((e.key === '[' || e.key === ']') && !pinned && onTimeframe) {
+      e.preventDefault()
+      e.stopPropagation()
+      stepTimeframe(e.key === '[' ? -1 : 1)
+      return
+    }
     if (
       !pinned &&
       drawing &&
@@ -130,5 +157,5 @@ export function useChartSelection(
       select(at + (e.key === 'ArrowLeft' ? -1 : 1), e.shiftKey)
     }
   }
-  return { select, cite, key, clearCursor }
+  return { select, cite, key, clearCursor, switchTimeframe }
 }

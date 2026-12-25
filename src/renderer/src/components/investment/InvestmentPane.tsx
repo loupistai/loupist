@@ -128,9 +128,13 @@ function Surface({
     .join(' · ')
   useLayoutEffect(() => {
     if (isFocused && section.current && !section.current.contains(document.activeElement)) {
-      section.current.focus({ preventScroll: true })
+      const target =
+        (objectRef.kind === 'chart'
+          ? section.current.querySelector<HTMLElement>('[data-chart-surface]')
+          : null) ?? section.current
+      target.focus({ preventScroll: true })
     }
-  }, [isFocused])
+  }, [isFocused, objectRef.kind])
   return (
     <section
       tabIndex={-1}

@@ -1,6 +1,6 @@
 import type { Chart } from 'klinecharts'
-import type { ChartBar, Drawing } from '../../../../shared/rpc-contract/chart-params'
-import { bucket } from '../../../../shared/chart'
+import type { ChartBar, Drawing, Timeframe } from '../../../../shared/rpc-contract/chart-params'
+import { bucket, isIntraday, normalizeSessionTimezone } from '../../../../shared/chart'
 import { colors } from './chart-theme'
 import { defaultLevels, markName, type Layer } from './chart-drawing-figures'
 import { drawingLabels } from './chart-labels'
@@ -20,6 +20,39 @@ function atOrAfter(bars: ChartBar[], timestamp: number) {
     }
   }
   return bars[lo]
+}
+
+export function displayAnchorTimestamp(
+  bars: ChartBar[],
+  rawTimestamp: number,
+  tf: Timeframe,
+  sessionTimezone?: string
+): number {
+  const tz = normalizeSessionTimezone(sessionTimezone)
+  if (isIntraday(tf) && rawTimestamp % 86_400_000 === 0) {
+    let lo = 0
+    let hi = bars.length
+    const searchFrom = rawTimestamp - 14 * 3_600_000
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (bars[mid].timestamp < searchFrom) {
+        lo = mid + 1
+      } else {
+        hi = mid
+      }
+    }
+    const searchTo = rawTimestamp + 38 * 3_600_000
+    for (let i = lo; i < bars.length && bars[i].timestamp < searchTo; i++) {
+      if (bucket(bars[i].timestamp, '1D', tz) === rawTimestamp) {
+        return bars[i].timestamp
+      }
+    }
+    return bucket(rawTimestamp, tf)
+  }
+  if (!isIntraday(tf) && rawTimestamp % 86_400_000 === 0) {
+    return bucket(rawTimestamp, tf)
+  }
+  return bucket(rawTimestamp, tf, tz)
 }
 
 export function chartMarks(
@@ -81,7 +114,7 @@ export function chartMarks(
 
   function reconcile(marks: ChartMarks) {
     const {
-      data: { events, drawings, bars, tf },
+      data: { events, drawings, bars, tf, sessionTimezone },
       range,
       pinned
     } = marks
@@ -137,8 +170,14 @@ export function chartMarks(
     }
     for (const [i, event] of events.entries()) {
       const day = Date.parse(event.eventDate)
-      const bar = atOrAfter(bars, bucket(day, tf))
-      if (bar && bar.timestamp < day + 86400000) {
+      const anchorTs = displayAnchorTimestamp(bars, day, tf, sessionTimezone)
+      const bar = atOrAfter(bars, anchorTs)
+      const matchesDay =
+        bar &&
+        (isIntraday(tf)
+          ? bucket(bar.timestamp, '1D', normalizeSessionTimezone(sessionTimezone)) === day
+          : bar.timestamp < day + 86_400_000)
+      if (bar && matchesDay) {
         add(`event-${i}`, 'event', [{ timestamp: bar.timestamp, value: 0 }])
       }
     }
@@ -146,7 +185,10 @@ export function chartMarks(
       add(
         `drawing-${d.id}`,
         d.kind,
-        d.points.map((p) => ({ ...p, timestamp: bucket(p.timestamp, tf) })),
+        d.points.map((p) => ({
+          ...p,
+          timestamp: displayAnchorTimestamp(bars, p.timestamp, tf, sessionTimezone)
+        })),
         d
       )
     }
@@ -169,6 +211,7 @@ export function chartMarks(
         prev &&
         prev.t === marks.t &&
         prev.data.tf === data.tf &&
+        prev.data.sessionTimezone === data.sessionTimezone &&
         prev.data.drawings === data.drawings &&
         prev.data.events === data.events &&
         prev.data.bars[0]?.timestamp === data.bars[0]?.timestamp &&

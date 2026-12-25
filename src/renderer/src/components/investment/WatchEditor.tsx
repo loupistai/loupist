@@ -10,6 +10,8 @@ import {
   WATCHLIST_PREFS_KEY
 } from './investment-view-prefs'
 import { resolveWatchDisplay } from './watch-display'
+import { watchChartFallbackQuotes } from './chart-headline-format'
+import { useSavedCharts } from './use-saved-charts'
 import type { WatchResult, WatchSession, WatchState } from './watch-session'
 import { WatchlistControls } from './WatchlistControls'
 import { WatchlistRow, type WatchListItem } from './WatchlistRow'
@@ -36,6 +38,11 @@ export function WatchEditor({
 
   const needsRead = notice === 'unavailable'
   const full = !!saved && saved.entries.length >= 256
+  const { directory } = useSavedCharts(model.scope)
+  const fallbackQuotes = useMemo(
+    () => (saved ? watchChartFallbackQuotes(saved.entries, directory?.charts ?? []) : {}),
+    [saved, directory?.charts]
+  )
   const assets: WatchListItem[] = saved?.entries ?? model.assets
 
   const destination = useMemo(
@@ -217,37 +224,40 @@ export function WatchEditor({
       ) : (
         <div className="overflow-hidden rounded-lg border border-border bg-card">
           <ul className="divide-y divide-border">
-            {sortedAssets.map((entry) => (
-              <WatchlistRow
-                key={entry.id}
-                entry={entry}
-                selected={entry.id === initialEntryId}
-                model={model}
-                destination={destination}
-                temporary={!session}
-                prefs={prefs}
-                busy={busy}
-                disabled={needsRead}
-                onRename={
-                  session
-                    ? (name, ticker) =>
-                        void runSessionUpdate(
-                          session.save(
-                            {
-                              name,
-                              ticker,
-                              market: entry.asset.market,
-                              currency: entry.asset.currency
-                            },
-                            undefined,
-                            entry.id
+            {sortedAssets.map((entry) => {
+              const fallback = !entry.quote ? fallbackQuotes[entry.id] : undefined
+              return (
+                <WatchlistRow
+                  key={entry.id}
+                  entry={fallback ? { ...entry, quote: fallback } : entry}
+                  selected={entry.id === initialEntryId}
+                  model={model}
+                  destination={destination}
+                  temporary={!session}
+                  prefs={prefs}
+                  busy={busy}
+                  disabled={needsRead}
+                  onRename={
+                    session
+                      ? (name, ticker) =>
+                          void runSessionUpdate(
+                            session.save(
+                              {
+                                name,
+                                ticker,
+                                market: entry.asset.market,
+                                currency: entry.asset.currency
+                              },
+                              undefined,
+                              entry.id
+                            )
                           )
-                        )
-                    : undefined
-                }
-                onRemove={handleRemove}
-              />
-            ))}
+                      : undefined
+                  }
+                  onRemove={handleRemove}
+                />
+              )
+            })}
           </ul>
         </div>
       )}

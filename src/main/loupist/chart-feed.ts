@@ -1,16 +1,73 @@
 import { createHash } from 'node:crypto'
 import {
   bucket,
-  priceChangePercent,
+  isIntraday,
+  normalizeSessionTimezone,
   type ChartCoverage,
   type ChartTail,
   type ChartState
 } from '../../shared/chart'
+import { resolveHeadlineQuote, type ChartQuoteRef } from '../../shared/chart-headline'
 import { maxBars, type ChartBar, type ChartCommand } from '../../shared/rpc-contract/chart-params'
+import type { StoredChart } from './chart-drawings'
 import { requireThat } from './contract'
 
 type Batch = Extract<ChartCommand, { action: 'stream' }>
-export function applyFrames(state: ChartState, batch: Batch, now: number): ChartState {
+
+export function refreshFeedQuote(
+  state: StoredChart,
+  quote: { price: number; observedMs: number }
+): NonNullable<NonNullable<ChartState['feed']>['quote']> {
+  const q = resolveHeadlineQuote(state, quote.price, quote.observedMs)
+  return {
+    price: q.price,
+    observedMs: q.observedMs,
+    ...(q.changePercent !== undefined ? { changePercent: q.changePercent } : {}),
+    ...(q.basis !== undefined ? { basis: q.basis } : {}),
+    ...(q.session !== undefined ? { session: q.session } : {}),
+    ...(q.referenceClose !== undefined ? { referenceClose: q.referenceClose } : {})
+  }
+}
+
+function applyInlineQuote(
+  current: ChartQuoteRef | undefined,
+  frame: {
+    referenceClose?: number
+    changePercent?: number
+    basis?: ChartQuoteRef['basis']
+    session?: ChartQuoteRef['session']
+    referenceAtMs?: number
+  },
+  fallbackAtMs?: number
+): ChartQuoteRef | undefined {
+  if (
+    frame.referenceClose === undefined &&
+    frame.changePercent === undefined &&
+    frame.basis === undefined &&
+    frame.session === undefined
+  ) {
+    return current
+  }
+  const hasNewRef = frame.referenceClose !== undefined || frame.changePercent !== undefined
+  const basis = frame.basis ?? current?.basis
+  const session = frame.session ?? current?.session
+  const referenceAtMs =
+    frame.referenceAtMs !== undefined
+      ? frame.referenceAtMs
+      : hasNewRef
+        ? fallbackAtMs
+        : current?.referenceAtMs
+  return {
+    ...(hasNewRef ? {} : current),
+    ...(frame.referenceClose !== undefined ? { referenceClose: frame.referenceClose } : {}),
+    ...(frame.changePercent !== undefined ? { changePercent: frame.changePercent } : {}),
+    ...(basis !== undefined ? { basis } : {}),
+    ...(session !== undefined ? { session } : {}),
+    ...(referenceAtMs !== undefined ? { referenceAtMs } : {})
+  }
+}
+
+export function applyFrames(state: StoredChart, batch: Batch, now: number): StoredChart {
   const { seq, streamId, frames } = batch
   const digest = createHash('sha256')
     .update(JSON.stringify(batch.recovery ? { recovery: true, frames } : frames))
@@ -51,16 +108,27 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
     recoveredThrough: prev?.recoveredThrough,
     lastTick: prev?.lastTick
   }
-  const bars = frames.some((f) => f.type !== 'heartbeat' && f.type !== 'reconnect')
-    ? state.bars.slice()
-    : state.bars
+  const hasBarFrame = frames.some(
+    (f) => f.type !== 'heartbeat' && f.type !== 'reconnect' && f.type !== 'quote'
+  )
+  const bars = hasBarFrame ? state.bars.slice() : state.bars
+  const tickTz = isIntraday(state.resolution)
+    ? undefined
+    : normalizeSessionTimezone(state.sessionTimezone)
+  let quoteRef = state.quoteRef
   let changed = false
   let quoted = false
+  let quoteUpdated = false
   for (const frame of frames) {
     if (frame.type === 'heartbeat' || frame.type === 'reconnect') {
       if (frame.type === 'reconnect' || (!quoted && prev?.reconnecting)) {
         feed.reconnecting = true
       }
+      continue
+    }
+    if (frame.type === 'quote') {
+      quoteRef = applyInlineQuote(quoteRef, frame)
+      quoteUpdated = true
       continue
     }
     const last = bars.at(-1)
@@ -71,14 +139,14 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
         feed.lastTick === undefined || atMs >= feed.lastTick,
         'Late trade requires a correction'
       )
-      const timestamp = bucket(atMs, state.resolution)
+      const timestamp = bucket(atMs, state.resolution, tickTz)
       if (last?.timestamp === timestamp) {
         requireThat(
           last.open != null &&
             last.high != null &&
             last.low != null &&
             feed.lastTick !== undefined &&
-            bucket(feed.lastTick, state.resolution) === timestamp,
+            bucket(feed.lastTick, state.resolution, tickTz) === timestamp,
           'Cannot mix ticks with a bar image'
         )
         next = {
@@ -100,6 +168,11 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
         }
       }
       feed.lastTick = atMs
+      const nextQuoteRef = applyInlineQuote(quoteRef, frame, atMs)
+      if (nextQuoteRef !== quoteRef) {
+        quoteRef = nextQuoteRef
+        quoteUpdated = true
+      }
     } else if (frame.type === 'correct') {
       const index = bars.findIndex((row) => row.timestamp === frame.bar.timestamp)
       requireThat(
@@ -116,10 +189,16 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
       next = frame.bar
       requireThat(bucket(next.timestamp, state.resolution) === next.timestamp, 'Unaligned bar')
       requireThat(
-        feed.lastTick === undefined || bucket(feed.lastTick, state.resolution) !== next.timestamp,
+        feed.lastTick === undefined ||
+          bucket(feed.lastTick, state.resolution, tickTz) !== next.timestamp,
         'Cannot mix bars with ticks'
       )
       feed.lastTick = undefined
+      const nextQuoteRef = applyInlineQuote(quoteRef, frame, next.timestamp)
+      if (nextQuoteRef !== quoteRef) {
+        quoteRef = nextQuoteRef
+        quoteUpdated = true
+      }
     } else {
       continue
     }
@@ -132,9 +211,13 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
     }
     changed = true
   }
-  const last = bars.at(-1)
+  const nextBars = bars.length > maxBars ? bars.slice(-maxBars) : bars
+  const last = nextBars.at(-1)
   if (!quoted && prev?.recovering) {
     feed.recovering = true
+  }
+  if (!quoted && prev?.reconnecting) {
+    feed.reconnecting = true
   }
   if (quoted && last) {
     feed.pricedAt = now
@@ -147,19 +230,21 @@ export function applyFrames(state: ChartState, batch: Batch, now: number): Chart
       feed.recoveredThrough = last.timestamp
     }
   }
-  if (changed && last && (quoted || feed.quote)) {
-    feed.quote = {
-      price: last.close,
-      observedMs: feed.lastTick ?? last.timestamp,
-      changePercent: priceChangePercent(last.close, bars.at(-2)?.close)
-    }
-  }
-  return {
+  const nextState: StoredChart = {
     ...state,
-    bars: bars.length > maxBars ? bars.slice(-maxBars) : bars,
+    bars: nextBars,
     feed,
+    quoteRef,
     revision: state.revision + Number(changed)
   }
+  if ((changed || quoteUpdated) && last && (quoted || feed.quote)) {
+    const baseQuote =
+      quoted || changed
+        ? { price: last.close, observedMs: feed.lastTick ?? last.timestamp }
+        : { price: feed.quote!.price, observedMs: feed.quote!.observedMs }
+    feed.quote = refreshFeedQuote(nextState, baseQuote)
+  }
+  return nextState
 }
 
 // Both inputs are displayed buckets. Eviction can also change the first partial bucket.
@@ -172,7 +257,7 @@ export function chartTail(
   if (after.cursor === before.cursor || batch.frames.some((f) => f.type === 'correct')) {
     return
   }
-  const { revision, tf, feed, bars } = after
+  const { revision, tf, feed, bars, quoteRef, headline } = after
   const base = {
     signalLinks: before.signalLinks === after.signalLinks ? undefined : after.signalLinks,
     baseCursor: before.cursor,
@@ -180,14 +265,19 @@ export function chartTail(
     revision,
     tf,
     feed,
+    quoteRef,
+    headline,
     coverage
   }
-  if (before.revision === revision) {
+  if (before.revision === revision || !bars.length) {
     return { ...base, drop: 0, from: before.bars.length, bars: [] }
   }
   let drop = 0
   while (drop < before.bars.length && before.bars[drop].timestamp < bars[0].timestamp) {
     drop++
+  }
+  if (before.bars.length - drop > bars.length) {
+    return
   }
   const from = Math.max(0, before.bars.length - drop - 1)
   const first =

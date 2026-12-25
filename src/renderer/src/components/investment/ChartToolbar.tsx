@@ -11,9 +11,9 @@ import {
   Table2
 } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
-import { type ChartCoverage, supports, type ChartView } from '../../../../shared/chart'
+import type { BoundChart, ChartCoverage, ChartView } from '../../../../shared/chart'
 import type { SeriesMode, PriceScale } from './chart-series'
-import { intervals, type Timeframe } from '../../../../shared/rpc-contract/chart-params'
+import type { Timeframe } from '../../../../shared/rpc-contract/chart-params'
 import { Button } from '../ui/button'
 import {
   DropdownMenu,
@@ -23,8 +23,13 @@ import {
   DropdownMenuTrigger
 } from '../ui/dropdown-menu'
 import { ShortcutKeyCombo } from '../ui/ShortcutKeyCombo'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { ChartTimeframeControls } from './ChartTimeframeControls'
+import type { InvestmentModel } from './investment-context'
 
 export function ChartToolbar({
+  model,
+  program,
   data,
   coverage,
   pinned,
@@ -40,6 +45,8 @@ export function ChartToolbar({
   openPicker,
   toggleData
 }: {
+  model: InvestmentModel
+  program?: Pick<BoundChart, 'programId' | 'programStatus'>
   data: ChartView
   coverage: ChartCoverage
   pinned: boolean
@@ -56,10 +63,6 @@ export function ChartToolbar({
   toggleData: () => void
 }) {
   const t = useTranslate()
-  const disabled = (value: Timeframe) =>
-    pinned ||
-    (!data.sample &&
-      !(data.resolutions ?? [data.resolution]).some((resolution) => supports(resolution, value)))
   const modes = [
     ['candles', t('investment.chart.candleView', 'Candles'), ChartCandlestick],
     ['hollow', t('investment.chart.hollow', 'Hollow'), ChartCandlestick],
@@ -70,46 +73,18 @@ export function ChartToolbar({
   const scales = [
     ['normal', t('investment.chart.linear', 'Linear')],
     ['logarithm', t('investment.chart.log', 'Log')],
-    ['percentage', '%']
+    ['percentage', t('investment.chart.percentVisible', '% (visible)')]
   ] as const
   const [, mode, Icon] = modes.find(([id]) => id === series) ?? modes[0]
   return (
     <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1">
-      <div className="hidden items-center @5xl:flex">
-        {intervals.map((value) => (
-          <Button
-            key={value}
-            size="toolbar"
-            variant={data.tf === value ? 'secondary' : 'ghost'}
-            disabled={disabled(value)}
-            aria-pressed={data.tf === value}
-            onClick={() => setTimeframe(value)}
-          >
-            {value}
-          </Button>
-        ))}
-      </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button size="toolbar" variant="outline" className="@5xl:hidden" disabled={pinned}>
-            {data.tf} <ChevronDown />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          <DropdownMenuRadioGroup value={data.tf}>
-            {intervals.map((value) => (
-              <DropdownMenuRadioItem
-                key={value}
-                value={value}
-                disabled={disabled(value)}
-                onSelect={() => setTimeframe(value)}
-              >
-                {value}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <ChartTimeframeControls
+        model={model}
+        data={data}
+        program={program}
+        pinned={pinned}
+        setTimeframe={setTimeframe}
+      />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -139,16 +114,37 @@ export function ChartToolbar({
         </DropdownMenuContent>
       </DropdownMenu>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button size="toolbar" variant="ghost" disabled={table || !data.bars.length}>
-            {scales.find(([id]) => id === scale)?.[1]}
-            <ChevronDown />
-          </Button>
-        </DropdownMenuTrigger>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <Button size="toolbar" variant="ghost" disabled={table || !data.bars.length}>
+                {scales.find(([id]) => id === scale)?.[1]}
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          {scale === 'percentage' && (
+            <TooltipContent side="top" sideOffset={4}>
+              {t('investment.chart.percentVisibleHint', 'Percentage change from first visible bar')}
+            </TooltipContent>
+          )}
+        </Tooltip>
         <DropdownMenuContent align="start">
           <DropdownMenuRadioGroup value={scale}>
             {scales.map(([id, label]) => (
-              <DropdownMenuRadioItem key={id} value={id} onSelect={() => setScale(id)}>
+              <DropdownMenuRadioItem
+                key={id}
+                value={id}
+                title={
+                  id === 'percentage'
+                    ? t(
+                        'investment.chart.percentVisibleHint',
+                        'Percentage change from first visible bar'
+                      )
+                    : undefined
+                }
+                onSelect={() => setScale(id)}
+              >
                 {label}
               </DropdownMenuRadioItem>
             ))}

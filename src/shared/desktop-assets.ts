@@ -1,6 +1,6 @@
 import type { OpenWorkspaceObjectResult } from './chart-placement'
-import type { ChartResult, ChartNotice } from './chart'
-import type { ChartRequest } from './rpc-contract/chart-params'
+import type { ChartResult, ChartNotice, QuoteBasis, QuoteSession } from './chart'
+import type { ChartRequest, Timeframe } from './rpc-contract/chart-params'
 import type { CatalogAsset } from './asset-catalog'
 import type { AssetSelection } from './asset-selection'
 
@@ -21,6 +21,10 @@ export type WatchQuote = {
   changePercent?: number
   currency?: string
   observedMs: number
+  basis?: QuoteBasis
+  session?: QuoteSession
+  period?: Timeframe
+  stale?: boolean
 }
 export type QuoteSnapshot = { version: number; quotes: Record<string, WatchQuote> }
 export type WatchEntry = {

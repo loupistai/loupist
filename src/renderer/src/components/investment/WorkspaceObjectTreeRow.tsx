@@ -77,6 +77,7 @@ export function WorkspaceObjectTreeRow({
         {row.busy && <LoadingSpinner className="size-3.5" />}
         {row.delta ? (
           <span
+            title={row.delta.title}
             className={cn(
               'shrink-0 text-right font-mono text-2xs tabular-nums',
               row.delta.flat
@@ -87,6 +88,9 @@ export function WorkspaceObjectTreeRow({
             )}
           >
             {row.delta.text}
+            {row.delta.basisTag && (
+              <span className="ml-0.5 font-sans text-3xs opacity-70">{row.delta.basisTag}</span>
+            )}
           </span>
         ) : row.meta ? (
           <span className="shrink-0 font-mono text-2xs tabular-nums text-worktree-sidebar-foreground/80">

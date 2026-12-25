@@ -17,12 +17,12 @@ describe('formatWatchQuote', () => {
     })
     expect(formatWatchQuote({ price: 68200, changePercent: -1.4 }, 'ko-KR')).toEqual({
       priceText: '68,200',
-      deltaText: '-1.4%',
+      deltaText: '-1.40%',
       direction: 'down'
     })
     expect(formatWatchQuote({ price: 100, changePercent: 0 }, 'en-US')).toEqual({
       priceText: '100',
-      deltaText: '0%',
+      deltaText: '0.00%',
       direction: 'flat'
     })
     expect(formatWatchQuote({ price: 50 }, 'en-US')).toEqual({

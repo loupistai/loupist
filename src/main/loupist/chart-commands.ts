@@ -1,114 +1,41 @@
 import type { ScriptCommand } from './chart-actions'
+import { bucket, type ChartState, type ChartTemplate } from '../../shared/chart'
+import { resolveChartHeadline } from '../../shared/chart-headline'
 import {
-  aggregate,
-  bucket,
-  supports,
-  type ChartState,
-  type ChartTemplate
-} from '../../shared/chart'
+  normalizeSessionTimezone,
+  resolveChartSeries,
+  supportsTimeframe
+} from '../../shared/chart-series-resolve'
 import {
   isChartReplay,
   initialChart,
   sampleSource,
-  sampleMinutes,
   legacySampleSource,
   replayId,
   replaySource
 } from '../../shared/chart-sample'
-import {
-  intervals,
-  type ChartBar,
-  type ChartCommand,
-  type Timeframe
-} from '../../shared/rpc-contract/chart-params'
+import type { ChartCommand, Timeframe } from '../../shared/rpc-contract/chart-params'
 import { captureRange } from './chart-observations'
 import { editDrawings, visibleChart, type StoredChart } from './chart-drawings'
 import { editStudies, paneLayout, type Actor } from './chart-layout'
-import { applyFrames } from './chart-feed'
+import { applyFrames, refreshFeedQuote } from './chart-feed'
 import { requireThat } from './contract'
 
-type Buckets = { closed: ChartBar[]; display: ChartBar[] }
-const aggregates = new WeakMap<ChartBar[], Map<Timeframe, Buckets>>()
-
-function withTail(closed: ChartBar[], bars: ChartBar[], tf: Timeframe) {
-  const last = closed.at(-1)
-  if (!last || !bars.length || last.timestamp !== bucket(bars[0].timestamp, tf)) {
-    return closed.concat(aggregate(bars, tf))
-  }
-  return closed.slice(0, -1).concat(aggregate([last, ...bars], tf))
-}
-
-function aggregated(bars: ChartBar[], tf: Timeframe) {
-  const cache = aggregates.get(bars) ?? new Map<Timeframe, Buckets>()
-  if (!cache.has(tf)) {
-    const closed = aggregate(bars.slice(0, -1), tf)
-    cache.set(tf, { closed, display: withTail(closed, bars.slice(-1), tf) })
-    aggregates.set(bars, cache)
-  }
-  return cache.get(tf)!.display
-}
-
-function stream(state: StoredChart, c: Extract<ChartCommand, { action: 'stream' }>) {
-  const next = applyFrames(state, c, Date.now())
-  const cache = aggregates.get(state.bars)
-  if (!cache || next.bars === state.bars || c.frames.some((f) => f.type === 'correct')) {
-    return next
-  }
-  const updated = new Map<Timeframe, Buckets>()
-  const { bars } = next
-  let drop = 0
-  while (drop < state.bars.length && state.bars[drop].timestamp < bars[0].timestamp) {
-    drop++
-  }
-  const from = Math.max(0, state.bars.length - drop - 1)
-  for (const [tf, old] of cache) {
-    let closed = old.closed
-    if (drop) {
-      const head = bucket(bars[0].timestamp, tf)
-      let offset = 0
-      while (offset < closed.length && closed[offset].timestamp < head) {
-        offset++
-      }
-      closed = closed.slice(offset)
-      if (closed.length && closed[0].timestamp === head) {
-        let end = 1
-        while (end < from && bucket(bars[end].timestamp, tf) === head) {
-          end++
-        }
-        closed[0] = aggregate(bars.slice(0, end), tf)[0]
-      }
-    }
-    if (from < bars.length - 1) {
-      closed = withTail(closed, bars.slice(from, -1), tf)
-    }
-    updated.set(tf, { closed, display: withTail(closed, bars.slice(-1), tf) })
-  }
-  aggregates.set(bars, updated)
-  return next
-}
-
 export function view(stored: StoredChart, tf: Timeframe, author?: Actor): ChartState {
-  const resolutions = intervals.filter((r) => stored.resolution === r || stored.series?.[r])
-  const resolution = resolutions.findLast((r) => supports(r, tf)) ?? stored.resolution
-  const selected = stored.series?.[resolution]
-  const state: ChartState = {
+  const resolved = resolveChartSeries(stored, tf)
+  return {
     ...visibleChart(stored, author),
-    ...selected,
-    synthetic: selected ? selected.synthetic : stored.synthetic,
-    resolution,
-    resolutions,
+    tf,
+    bars: resolved.bars,
+    resolution: resolved.resolution,
+    resolutions: resolved.resolutions,
+    source: resolved.source,
+    events: resolved.events,
+    synthetic: resolved.synthetic,
     feedResolution: stored.resolution,
-    mode: stored.mode
+    mode: stored.mode,
+    headline: resolveChartHeadline(stored)
   }
-  if (tf === state.resolution) {
-    return { ...state, tf }
-  }
-  const bars = supports(state.resolution, tf)
-    ? state.bars
-    : state.source === sampleSource
-      ? sampleMinutes()
-      : []
-  return { ...state, tf, bars: aggregated(bars, tf) }
 }
 
 function selectFeed(state: StoredChart, tf?: Timeframe): StoredChart {
@@ -185,7 +112,15 @@ export function update(
         }
         delete series[c.tf]
       }
-      return {
+      const sessionTimezone =
+        c.sessionTimezone !== undefined
+          ? normalizeSessionTimezone(c.sessionTimezone)
+          : replace
+            ? undefined
+            : state.sessionTimezone
+      const quoteRef =
+        c.quote !== undefined ? c.quote : replace || c.tf === '1D' ? undefined : state.quoteRef
+      const loaded: StoredChart = {
         ...state,
         ...(replace
           ? {
@@ -199,11 +134,17 @@ export function update(
         acceptFirstFeed: !replace && !c.mode ? state.acceptFirstFeed : undefined,
         mode,
         symbol: c.symbol ?? state.symbol,
+        sessionTimezone,
+        quoteRef,
         series,
         tf: c.tf,
         revision: state.revision + 1,
         ...(keepFeed ? {} : { ...incoming, resolution: c.tf, feed: undefined })
       }
+      if (keepFeed && loaded.feed?.quote) {
+        loaded.feed = { ...loaded.feed, quote: refreshFeedQuote(loaded, loaded.feed.quote) }
+      }
+      return loaded
     }
     case 'restart-replay': {
       requireThat(
@@ -215,6 +156,7 @@ export function update(
         bars: initialChart(replayId).bars,
         revision: state.revision + 1,
         feed: undefined,
+        quoteRef: undefined,
         selection: undefined
       }
     }
@@ -224,28 +166,24 @@ export function update(
         'Switch the chart to Live before streaming'
       )
       requireThat(state.source !== sampleSource, 'Load a provider series before streaming')
-      return stream(
+      return applyFrames(
         selectFeed(
           state.acceptFirstFeed ? { ...state, mode: 'live', acceptFirstFeed: undefined } : state,
           c.tf
         ),
-        c
+        c,
+        Date.now()
       )
     case 'select': {
       requireThat(
-        state.tf === c.tf && state.revision === c.revision,
+        supportsTimeframe(state, c.tf) && state.revision === c.revision,
         'Chart changed. Select the bars again.'
       )
       return { ...state, selection: { ...captureRange(view(state, c.tf), c), selectedBy: author } }
     }
     case 'timeframe':
-      requireThat(
-        supports(state.resolution, c.tf) ||
-          intervals.some((r) => state.series?.[r] && supports(r, c.tf)) ||
-          state.source === sampleSource,
-        'Unsupported timeframe'
-      )
-      return { ...state, tf: c.tf }
+      requireThat(supportsTimeframe(state, c.tf), 'Unsupported timeframe')
+      return state.tf === c.tf ? state : { ...state, tf: c.tf }
     case 'layout':
       return { ...state, layout: paneLayout(c.layout, state.studies) }
     case 'indicator':
@@ -253,14 +191,22 @@ export function update(
     case 'study-update':
     case 'study-remove':
     case 'study-move':
-    case 'template-apply':
+    case 'template-apply': {
+      if (c.action === 'study-update' && c.signal?.tf) {
+        requireThat(supportsTimeframe(state, c.signal.tf), 'Unsupported timeframe')
+      }
       return editStudies(
         state,
         c,
         author,
         templates,
-        c.action === 'study-move' || c.action === 'study-update' ? view(state, state.tf) : state
+        c.action === 'study-move'
+          ? view(state, state.tf)
+          : c.action === 'study-update'
+            ? view(state, c.signal?.tf ?? state.tf)
+            : state
       )
+    }
     case 'draw':
     case 'draw-update':
     case 'draw-delete':

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import Database from '../sqlite/sync-database'
 import { ChartParams, type ChartCommand } from '../../shared/rpc-contract/chart-params'
 import { aggregate, compareLatest, feedStatus } from '../../shared/chart'
 import { chartReceipt } from './chart-receipt'
@@ -304,6 +305,288 @@ it('keeps a Watchlist ID and immutable citation through rename and deletion, fen
     expect(run({ action: 'read-selection' }).state?.bars[0].close).toBe(67)
   } finally {
     store.close()
+  }
+})
+
+it('does not bump layoutRevision, updatedAt or summary delta on timeframe switch and supports stitched 1D tail streaming', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chart-headline-store-'))
+  const path = join(dir, 'chart.sqlite')
+  let store = new ChartStore(path)
+  const run = (command: ChartCommand) =>
+    store.run(
+      'work',
+      ChartParams.parse({ selector: 'id:work', objectId: '005930', command }),
+      'agent'
+    )
+  try {
+    const dec23 = Date.UTC(2026, 11, 23)
+    run({
+      action: 'load',
+      tf: '1D',
+      mode: 'live',
+      source: 'KRX Daily',
+      sessionTimezone: 'Asia/Seoul',
+      quote: { referenceClose: 70000, basis: 'prev_close', referenceAtMs: dec23 },
+      bars: [
+        { timestamp: Date.UTC(2026, 11, 22), close: 69000 },
+        { timestamp: dec23, close: 70000 }
+      ]
+    })
+    run({
+      action: 'load',
+      tf: '1m',
+      source: 'KRX 1m',
+      bars: [
+        {
+          timestamp: Date.UTC(2026, 11, 23, 23, 5),
+          open: 70500,
+          high: 71000,
+          low: 70400,
+          close: 70700
+        }
+      ]
+    })
+    const switched = run({ action: 'timeframe', tf: '1D' }).state!
+    expect(switched.bars.at(-1)).toMatchObject({ timestamp: Date.UTC(2026, 11, 24), close: 70700 })
+    const summaryBefore = run({ action: 'list' }).summaries![0]
+    const layoutBefore = switched.layoutRevision
+    const updatedBefore = switched.updatedAt
+
+    // Read-only timeframe override must not mutate stored tf or cursor.
+    const readonly = run({ action: 'read-selection', tf: '1m' }).state!
+    expect(readonly.tf).toBe('1m')
+    expect(readonly.cursor).toBe(switched.cursor)
+
+    // Switching timeframe must not bump layoutRevision, updatedAt, or summary delta.
+    const switchedTo1m = run({ action: 'timeframe', tf: '1m' }).state!
+    expect(switchedTo1m.layoutRevision).toBe(layoutBefore)
+    expect(switchedTo1m.updatedAt).toBe(updatedBefore)
+    expect(run({ action: 'list' }).summaries![0]).toMatchObject({
+      close: summaryBefore.close,
+      delta: summaryBefore.delta,
+      deltaBasis: 'prev_close',
+      sessionTimezone: 'Asia/Seoul'
+    })
+
+    // Stream onto 1m while display tf is 1D -> stitched 1D tail emits updated daily bar & quote frame updates headline.
+    run({ action: 'timeframe', tf: '1D' })
+    const tick = run({
+      action: 'stream',
+      streamId: 'krx',
+      tf: '1m',
+      seq: 1,
+      frames: [{ type: 'tick', atMs: Date.UTC(2026, 11, 23, 23, 6), price: 72800 }]
+    })
+    expect(tick.stream?.tail?.bars.at(-1)).toMatchObject({
+      timestamp: Date.UTC(2026, 11, 24),
+      close: 72800
+    })
+    expect(tick.state?.headline).toMatchObject({ price: 72800, changePercent: 4 })
+
+    const quoteUpdate = run({
+      action: 'stream',
+      streamId: 'krx',
+      seq: 2,
+      frames: [{ type: 'quote', referenceClose: 70000, basis: 'prev_close', session: 'pre' }]
+    })
+    expect(quoteUpdate.state?.headline).toMatchObject({
+      price: 72800,
+      changePercent: 4,
+      session: 'pre'
+    })
+
+    store.close()
+    store = new ChartStore(path)
+    const reopened = run({ action: 'read-selection' }).state!
+    expect(reopened.sessionTimezone).toBe('Asia/Seoul')
+    expect(reopened.quoteRef).toMatchObject({ referenceClose: 70000, session: 'pre' })
+    expect(reopened.headline).toMatchObject({ price: 72800, changePercent: 4, session: 'pre' })
+
+    // Split-pane range selection works on any supported tf even when stored tf differs.
+    const selected = run({
+      action: 'select',
+      tf: '1m',
+      from: Date.UTC(2026, 11, 23, 23, 5),
+      to: Date.UTC(2026, 11, 23, 23, 6),
+      revision: reopened.revision,
+      layoutRevision: reopened.layoutRevision
+    })
+    expect(selected.state?.selection?.tf).toBe('1m')
+
+    // Zero referenceClose is rejected at RPC validation rather than wiping the baseline.
+    expect(() =>
+      ChartParams.parse({
+        selector: 'id:work',
+        objectId: '005930',
+        command: {
+          action: 'stream',
+          streamId: 'krx',
+          seq: 3,
+          frames: [{ type: 'quote', referenceClose: 0 }]
+        }
+      })
+    ).toThrow()
+
+    // New standalone quote without referenceAtMs must not inherit an older reference timestamp.
+    const refreshedQuote = run({
+      action: 'stream',
+      streamId: 'krx',
+      seq: 3,
+      frames: [{ type: 'quote', referenceClose: 72800, basis: 'prev_close' }]
+    })
+    expect(refreshedQuote.state?.quoteRef?.referenceAtMs).toBeUndefined()
+    expect(refreshedQuote.state?.headline?.changePercent).toBe(0)
+  } finally {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('protects mixed Seoul tick/bar, standalone quotes, keepFeed loads, and legacy SQLite summaries', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chart-regressions-'))
+  const path = join(dir, 'bars.sqlite')
+  let store = new ChartStore(path)
+  const run = (command: unknown, objectId = '005930') =>
+    store.run('work', ChartParams.parse({ selector: 'id:work', objectId, command }), 'agent')
+  try {
+    const dec23 = Date.UTC(2026, 11, 23)
+    const dec24 = Date.UTC(2026, 11, 24)
+    run({
+      action: 'load',
+      tf: '1D',
+      mode: 'live',
+      source: 'KRX Daily',
+      sessionTimezone: 'Asia/Seoul',
+      bars: [{ timestamp: dec23, open: 98, high: 101, low: 97, close: 100 }]
+    })
+    run({
+      action: 'stream',
+      streamId: 's1',
+      seq: 1,
+      frames: [{ type: 'tick', atMs: Date.UTC(2026, 11, 23, 23, 0), price: 105 }]
+    })
+    expect(() =>
+      run({
+        action: 'stream',
+        streamId: 's1',
+        seq: 2,
+        frames: [
+          { type: 'bar', bar: { timestamp: dec24, open: 100, high: 106, low: 99, close: 104 } }
+        ]
+      })
+    ).toThrow('Cannot mix bars with ticks')
+
+    // Standalone quote must not clear reconnecting or promote historical snapshot to live quote.
+    run(
+      {
+        action: 'load',
+        tf: '1D',
+        mode: 'live',
+        source: 'Snap',
+        bars: [{ timestamp: dec23, close: 100 }],
+        expectedCursor: 0
+      },
+      'snap'
+    )
+    const snapQuote = run(
+      { action: 'stream', streamId: 'q1', seq: 1, frames: [{ type: 'quote', referenceClose: 90 }] },
+      'snap'
+    )
+    expect(snapQuote.state?.feed?.quote).toBeUndefined()
+    expect(snapQuote.state?.feed?.pricedAt).toBeUndefined()
+
+    run(
+      {
+        action: 'stream',
+        streamId: 'q1',
+        seq: 2,
+        frames: [{ type: 'tick', atMs: dec24, price: 100 }]
+      },
+      'snap'
+    )
+    run({ action: 'stream', streamId: 'q1', seq: 3, frames: [{ type: 'reconnect' }] }, 'snap')
+    const stillReconnecting = run(
+      { action: 'stream', streamId: 'q1', seq: 4, frames: [{ type: 'quote', referenceClose: 95 }] },
+      'snap'
+    )
+    expect(stillReconnecting.state?.feed?.reconnecting).toBe(true)
+
+    // Loading updated daily history while keeping a live 1m feed refreshes feed.quote against new baseline.
+    run(
+      {
+        action: 'load',
+        tf: '1m',
+        mode: 'live',
+        source: 'Live 1m',
+        bars: [{ timestamp: Date.UTC(2026, 11, 24, 1, 0), close: 110 }]
+      },
+      'kf'
+    )
+    run(
+      {
+        action: 'stream',
+        streamId: 'kfs',
+        seq: 1,
+        frames: [{ type: 'tick', atMs: Date.UTC(2026, 11, 24, 1, 1), price: 110 }]
+      },
+      'kf'
+    )
+    const afterRefLoad = run(
+      {
+        action: 'load',
+        tf: '1D',
+        mode: 'live',
+        source: 'Daily',
+        bars: [
+          { timestamp: Date.UTC(2026, 11, 22), close: 90 },
+          { timestamp: dec23, close: 100 }
+        ]
+      },
+      'kf'
+    )
+    expect(afterRefLoad.state?.feed?.quote).toMatchObject({
+      price: 110,
+      referenceClose: 100,
+      changePercent: 10
+    })
+
+    // Legacy summary missing observedMs upgrades in place without dropping tail patch fields.
+    store.close()
+    const rawDb = new Database(path)
+    const row = rawDb.prepare("SELECT data FROM tails WHERE scope='work' AND id='kf'").get()
+    if (!row) {
+      throw new Error('Expected legacy tail row')
+    }
+    const tail = JSON.parse(String(row.data))
+    delete tail.summary.observedMs
+    tail.summary.delta = 999
+    tail.cursor = 42
+    tail.revision = 7
+    tail.last = { timestamp: Date.UTC(2026, 11, 24, 1, 1), close: 110 }
+    rawDb
+      .prepare("UPDATE tails SET data=? WHERE scope='work' AND id='kf'")
+      .run(JSON.stringify(tail))
+    rawDb.close()
+
+    store = new ChartStore(path)
+    const upgraded = run({ action: 'list' }).summaries!.find((s) => s.id === 'kf')!
+    expect(upgraded.delta).toBe(10)
+    expect(upgraded.observedMs).toBe(Date.UTC(2026, 11, 24, 1, 1))
+    store.close()
+    const checkDb = new Database(path)
+    const savedRow = checkDb.prepare("SELECT data FROM tails WHERE scope='work' AND id='kf'").get()
+    if (!savedRow) {
+      throw new Error('Expected upgraded tail row')
+    }
+    const saved = JSON.parse(String(savedRow.data))
+    checkDb.close()
+    expect(saved.cursor).toBe(42)
+    expect(saved.revision).toBe(7)
+    expect(saved.last).toEqual({ timestamp: Date.UTC(2026, 11, 24, 1, 1), close: 110 })
+    store = new ChartStore(path)
+  } finally {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 

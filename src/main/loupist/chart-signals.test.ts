@@ -209,3 +209,83 @@ it('summarizes recovered edges across a cold restart without replaying the last 
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+it('uses sessionTimezone on recovery, fences stitched 1D loads, and honors explicit signal.tf', () => {
+  const root = mkdtempSync(join(tmpdir(), 'chart-signal-tf-'))
+  const path = join(root, 'charts.sqlite')
+  const store = new ChartStore(path)
+  const run = (command: ChartCommand) =>
+    store.run('ws', { selector: 'ws', objectId: 'krx', command }, 'user')
+  const automationId = '4bc51e46-3614-452a-9623-b501caae1c47'
+  try {
+    const dec23 = Date.UTC(2026, 11, 23)
+    const dec24 = Date.UTC(2026, 11, 24)
+    run({
+      action: 'load',
+      source: 'KRX Daily',
+      mode: 'live',
+      tf: '1D',
+      sessionTimezone: 'Asia/Seoul',
+      bars: [
+        { timestamp: dec23, close: 1 },
+        { timestamp: dec24, close: 1 }
+      ]
+    })
+    run({
+      action: 'load',
+      source: 'KRX 1m',
+      mode: 'live',
+      tf: '1m',
+      bars: [{ timestamp: Date.UTC(2026, 11, 23, 23, 0), close: 1 }]
+    })
+    const script = run({
+      action: 'script-attach',
+      slug: 'hi',
+      source: 'study("Hi")\nplot(close)\nsignal(close > 1, "High", key="high")',
+      layoutRevision: 2
+    }).script!
+    // Stored tf is 1m, explicit signal.tf is 1D.
+    const linked = run({
+      action: 'study-update',
+      layoutRevision: 3,
+      id: script.study!.id,
+      patch: {},
+      signal: { key: 'high', automationId, tf: '1D' }
+    })
+    expect(linked.state?.signalLinks?.[0].tf).toBe('1D')
+
+    // Loading newer finer history must advance the stitched 1D restoration fence without waking.
+    const loaded = run({
+      action: 'load',
+      source: 'KRX 1m',
+      mode: 'live',
+      tf: '1m',
+      bars: [
+        { timestamp: Date.UTC(2026, 11, 23, 23, 0), close: 5 },
+        { timestamp: Date.UTC(2026, 11, 24, 23, 0), close: 1 }
+      ]
+    })
+    expect(loaded.signals).toBeUndefined()
+    expect(loaded.state?.signalLinks?.[0].restoredThrough).toBe(Date.UTC(2026, 11, 25))
+
+    // Recovery tick at 2026-12-25T23:00Z (= 2026-12-26 KST) must fence Dec 26 in KST, not Dec 25 UTC.
+    const rec = run({
+      action: 'stream',
+      streamId: 'krx',
+      seq: 1,
+      recovery: true,
+      frames: [{ type: 'tick', atMs: Date.UTC(2026, 11, 25, 23, 0), price: 5 }]
+    })
+    expect(rec.signals).toBeUndefined()
+    const nextDay = run({
+      action: 'stream',
+      streamId: 'krx',
+      seq: 2,
+      frames: [{ type: 'tick', atMs: Date.UTC(2026, 11, 26, 23, 0), price: 1 }]
+    })
+    expect(nextDay.signals).toBeUndefined()
+  } finally {
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})

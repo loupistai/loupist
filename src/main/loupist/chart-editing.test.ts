@@ -111,7 +111,7 @@ it('keeps pane placements attached to studies when reordered, reopened and copie
       { id: 'study-legacy-VOL', height: 165, collapsed: true }
     ]
   })
-  run({ action: 'template-save', name: 'Weekly', layoutRevision: 4 })
+  run({ action: 'template-save', name: 'Weekly', layoutRevision: 3 })
   restart()
   const copied = run(
     { action: 'template-apply', name: 'Weekly', layoutRevision: 0 },

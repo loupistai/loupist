@@ -23,6 +23,8 @@ export type WorkspaceTreeChartDelta = {
   text: string
   positive: boolean
   flat?: boolean
+  basisTag?: string
+  title?: string
 }
 
 export type WorkspaceTreeChartItem = {

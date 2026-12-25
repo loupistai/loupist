@@ -10,8 +10,102 @@ import type {
   ChartBar,
   ChartCommand,
   ChartLayout,
-  Drawing
+  Drawing,
+  Timeframe
 } from '../../../../shared/rpc-contract/chart-params'
+import type { Chart, KLineData, PeriodType } from 'klinecharts'
+
+export function pushOrResetBars(
+  chart: Chart,
+  bars: ChartBar[],
+  change: BarChange,
+  roll: ChartView['roll'],
+  push: ((bar: KLineData) => void) | undefined,
+  offset: number
+): number {
+  if (typeof change === 'number' && push) {
+    for (let i = change; i < bars.length; i++) {
+      push(toCandle(bars[i], i + offset))
+    }
+    return offset
+  }
+  if (
+    roll &&
+    push &&
+    roll.from > 0 &&
+    chart.getDataList().length === roll.drop + roll.from + 1 &&
+    chart.getDataList()[roll.drop]?.timestamp === bars[0].timestamp &&
+    chart.getDataList().at(-1)?.timestamp === bars[roll.from]?.timestamp
+  ) {
+    const list = chart.getDataList()
+    list.splice(0, roll.drop)
+    const nextOffset = offset + roll.drop
+    if (roll.first) {
+      list[0] = toCandle(bars[0], nextOffset)
+    }
+    for (let i = roll.from; i < bars.length; i++) {
+      push(toCandle(bars[i], nextOffset + i))
+    }
+    if (
+      chart.getDataList().length === bars.length &&
+      chart.getDataList()[0]?.timestamp === bars[0].timestamp
+    ) {
+      return nextOffset
+    }
+  }
+  chart.resetData()
+  return 0
+}
+
+export const PERIOD_TYPES: Record<Timeframe, PeriodType> = {
+  '1m': 'minute',
+  '5m': 'minute',
+  '15m': 'minute',
+  '1H': 'hour',
+  '4H': 'hour',
+  '1D': 'day',
+  '1W': 'week',
+  '1M': 'month'
+}
+
+export function toCandle(bar: ChartBar, studyIndex: number): KLineData {
+  const { timestamp, open, high, low, close, volume } = bar
+  // KLineChart requires OHLC even for a close-only area. Never persist these display fallbacks.
+  return {
+    timestamp,
+    studyIndex,
+    open: open ?? close,
+    high: high ?? close,
+    low: low ?? close,
+    close,
+    volume: volume ?? undefined
+  }
+}
+
+export function rangeBarSpace(
+  bars: ChartBar[],
+  fromMs: number,
+  toMs: number,
+  nodeWidth: number,
+  projection: number,
+  line: boolean
+) {
+  let start = 0
+  while (start < bars.length - 1 && bars[start].timestamp < fromMs) {
+    start++
+  }
+  let end = bars.length - 1
+  while (end > start && bars[end].timestamp > toMs) {
+    end--
+  }
+  const span = Math.max(1, end - start + 1)
+  const width = Math.max(120, nodeWidth - 96)
+  const space = Math.max(1.2, Math.min(line ? 1024 : 50, width / (span + projection + 1)))
+  return {
+    space,
+    offsetRight: Math.max(line ? 16 : 52, projection ? (projection + 1) * space : 0)
+  }
+}
 
 export type ViewportRow = PlotRow | undefined
 export type StudyValues = Record<string, ViewportRow[]>
@@ -36,6 +130,60 @@ export type ChartMarks = {
   pinned: boolean
   range?: [number, number]
 }
+export type ChartRangeId = '1M' | '3M' | '6M' | 'YTD' | '1Y' | 'All'
+export const CHART_RANGES: readonly ChartRangeId[] = ['1M', '3M', '6M', 'YTD', '1Y', 'All']
+export type HeadlineDirection = 'up' | 'down' | 'flat'
+
+export function rangeBounds(bars: ChartBar[], range: ChartRangeId): [number, number] | undefined {
+  if (!bars.length) {
+    return undefined
+  }
+  const end = bars.at(-1)!.timestamp
+  if (range === 'All') {
+    return [bars[0].timestamp, end]
+  }
+  const lastDate = new Date(end)
+  const day = 86_400_000
+  let from = end
+  if (range === '1M') {
+    from = end - 30 * day
+  } else if (range === '3M') {
+    from = end - 90 * day
+  } else if (range === '6M') {
+    from = end - 180 * day
+  } else if (range === 'YTD') {
+    from = Date.UTC(lastDate.getUTCFullYear(), 0, 1)
+  } else {
+    from = end - 365 * day
+  }
+  return [Math.max(bars[0].timestamp, from), end]
+}
+
+export function balancedBarSpace(
+  nodeWidth: number,
+  barCount: number,
+  projection: number,
+  line: boolean
+): number {
+  const width = Math.max(120, nodeWidth - 96)
+  const maxMargin = nodeWidth / 3
+  const count = Math.max(1, barCount)
+  if (line) {
+    const spacing = Math.max(width / (count + projection), (width - maxMargin) / count)
+    return Math.max(8, Math.min(1024, spacing))
+  }
+  const target = Math.min(Math.max(count, 24), 100)
+  return Math.max(6, Math.min(22, width / (target + projection + 1)))
+}
+
+export function headlineDirection(view: ChartView): HeadlineDirection | undefined {
+  const change = view.headline?.changePercent
+  if (change === undefined || !Number.isFinite(change)) {
+    return undefined
+  }
+  return change > 0 ? 'up' : change < 0 ? 'down' : 'flat'
+}
+
 export type ChartViewportAdapter = {
   visible: (value: boolean) => void
   update: (
@@ -48,6 +196,8 @@ export type ChartViewportAdapter = {
   setValues: (values: StudyValues, pending?: boolean, changed?: StudyValues) => void
   paint: (marks: ChartMarks) => void
   timestamp: (x: number, y: number) => number | undefined
+  zoomToRange: (fromMs: number, toMs: number) => void
+  scrollToLatest: () => void
   destroy: () => void
 }
 

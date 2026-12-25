@@ -30,12 +30,14 @@ Read `loupist skills get loupist-chart` for frame formats. Check the target char
 
 ```sh
 loupist chart read-selection --object "$usd_chart_id" --json
-echo '{"type":"tick","atMs":1792416600200,"price":107.2,"size":10}' | loupist chart stream --object "$usd_chart_id" --stream-id xyz-usd --seq 1 --json
+echo '{"type":"tick","atMs":1792416600200,"price":107.2,"size":10,"referenceClose":104,"basis":"prev_close"}' | loupist chart stream --object "$usd_chart_id" --stream-id xyz-usd --seq 1 --json
 loupist watchlist list --json
 ```
 
+Include `referenceClose` (with optional `basis` such as `prev_close` or `24h` and `session`) on `chart load`, inline on `tick`/`bar`, or in a `quote` frame so Watchlist shows the official headline change rather than a single-bar delta. Loading `1D` history plus intraday bars under the same `chartId` stitches live candles and supplies the prior-day baseline automatically.
+
 Resume an existing stream with the same `streamId` at `feed.seq + 1`. Send a reconnect frame on disconnect, then replay missing batches in order. The producer handles reconnection and backfill. Register a persistent bridge as a stopped program with `loupist-automation`. A live portfolio stream can also supply a position’s `quote` with `assetId` set to that row’s exact `chartId` and matching market and currency.
 
-Verify the intended row’s `quote.price`, `source`, `observedMs` and currency, and check the other listing stayed independent. Missing quotes and changes are unknown. Live display expires after 30 seconds without new input. Receipt time does not establish the age of a trade. A missing or changed cached reference needs review before reuse.
+Verify the intended row’s `quote.price`, `quote.changePercent`, `quote.basis`, `source`, `observedMs` and currency, and check the other listing stayed independent. Missing quotes and changes are unknown. Live display expires after 30 seconds without new input (Watchlist falls back visually muted to the linked chart's last headline close when available). Receipt time does not establish the age of a trade. A missing or changed cached reference needs review before reuse.
 
 Check `hasChart` and `barCount` before linking chart history. Use the watch `link` when no `chartLink` is returned. A live quote alone does not establish history. To remove a row on request use `loupist watchlist remove "$row_id" --expected-revision "$revision" --json`. Removing a watch does not change holdings.

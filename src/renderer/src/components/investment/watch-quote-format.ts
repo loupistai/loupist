@@ -31,6 +31,7 @@ export function formatWatchQuote(
   const change = quote.changePercent
   const deltaText = `${change.toLocaleString(locale, {
     signDisplay: 'exceptZero',
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })}%`
   const direction: WatchQuoteDirection = change > 0 ? 'up' : change < 0 ? 'down' : 'flat'

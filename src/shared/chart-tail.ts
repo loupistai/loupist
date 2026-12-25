@@ -19,6 +19,10 @@ export function applyChartTail(
     return
   }
   const { feed, revision, coverage, from, baseRevision } = tail
+  const quoteFields = {
+    ...('quoteRef' in tail ? { quoteRef: tail.quoteRef } : {}),
+    ...('headline' in tail ? { headline: tail.headline } : {})
+  }
   if (tail.signalLinks) {
     state = { ...state, signalLinks: tail.signalLinks }
   }
@@ -26,7 +30,7 @@ export function applyChartTail(
     state = { ...state, mode: summary.mode, updatedAt: summary.updatedAt }
   }
   if (revision === baseRevision) {
-    return { ...state, cursor, feed }
+    return { ...state, cursor, feed, ...quoteFields }
   }
   const bars = state.bars.slice(tail.drop, tail.drop + from).concat(tail.bars)
   if (tail.first && bars.length) {
@@ -40,7 +44,7 @@ export function applyChartTail(
   const delta = tail.first || tail.drop ? undefined : { from, baseRevision, previous }
   const roll =
     tail.first || tail.drop ? { from, drop: tail.drop, baseRevision, first: tail.first } : undefined
-  return { ...state, cursor, revision, bars, coverage, delta, roll, feed }
+  return { ...state, cursor, revision, bars, coverage, delta, roll, feed, ...quoteFields }
 }
 
 export function chartTailStart(previous: ChartView, next: ChartView) {
