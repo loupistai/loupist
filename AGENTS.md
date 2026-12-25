@@ -14,6 +14,10 @@ Check the current worktree and base before editing. Read any applicable nested `
 - Describe actions and consequences in the UI. Keep developer contracts and protocol jargon out of the copy.
 - Send no telemetry upstream and make no requests to Orca's hosted services.
 - Keep Orca and Loupist safe to run side by side. Isolate app identities, profiles, credentials, sockets, launchers and managed skills.
+- Reuse Orca first: do not build parallel engines, add excess finance-only permission locks, or swallow failures silently.
+- Handle existing-user upgrades adaptively: trace persisted data, defaults, identifiers, and contracts affected by a change, and isolate migrations with recovery snapshots and downgrade guards in `src/main/loupist/upgrade/`.
+
+See [`docs/loupist/README.md`](docs/loupist/README.md) for focused Loupist guides: [`architecture.md`](docs/loupist/architecture.md), [`invariants.md`](docs/loupist/invariants.md), [`ui-guidelines.md`](docs/loupist/ui-guidelines.md), and [`verification.md`](docs/loupist/verification.md).
 
 # Never steal focus
 
@@ -25,6 +29,7 @@ Check the current worktree and base before editing. Read any applicable nested `
 - While iterating, run only what you touched. Use `pnpm test <file.test.ts> --maxWorkers=2`, one of `pnpm tc:node`, `pnpm tc:web` or `pnpm tc:cli`, `pnpm exec oxlint <files>` or `pnpm exec oxfmt --write <files>`. Use the project typecheck commands instead of raw `tsc`. Leave transitive tests and the full suite to CI. See [scoped examples](.github/CONTRIBUTING.md#targeting-local-tests).
 - For changes under `crates/loupist-knowledge/` on branches that contain it, also run the [Cargo checks](.github/CONTRIBUTING.md#rust-knowledge-store). The gate does not run them.
 - Edit generator inputs and use the matching scripts in [package.json](package.json), e.g. `pnpm generate:rpc-params-catalog` followed by `pnpm verify:rpc-params-catalog`. Review the generated diff. Edit skill sources in `src/cli/skills/{guides,stubs}`, then run `pnpm generate:bundled-skill-guides` and `pnpm generate:skill-bundle-manifest`. Use `pnpm sync:localization-catalogs` to refresh desktop English, runtime and protected keys in one scan.
+- See [`docs/loupist/verification.md`](docs/loupist/verification.md) for Loupist Cargo (`TMPDIR=/private/tmp`), native `knowledge.node` rebuilds, `check-loupist-boundaries-ratchet.mjs`, and generator verification.
 
 # Repo Rules
 
@@ -36,7 +41,7 @@ Use `useAppStoreKey`, `useAppStoreEntry` or `useAppStoreFields` from `@/store/us
 
 # Design System
 
-All UI work — layout, color, typography, spacing, component selection, UX behavior — must follow [`docs/STYLEGUIDE.md`](./docs/STYLEGUIDE.md). Use the tokens defined in `src/renderer/src/assets/main.css` (the canonical source) and the shadcn primitives in `src/renderer/src/components/ui/`. Don't invent new color values, font sizes, or shadow tiers when a documented one already covers the role.
+All UI work — layout, color, typography, spacing, component selection, UX behavior — must follow [`docs/STYLEGUIDE.md`](./docs/STYLEGUIDE.md). Use the tokens defined in `src/renderer/src/assets/main.css` (the canonical source) and the shadcn primitives in `src/renderer/src/components/ui/`. Don't invent new color values, font sizes, or shadow tiers when a documented one already covers the role. For Loupist UI hygiene and progressive `shadcn/ui` + Tailwind v4 / CSS ratchets, also see [`docs/loupist/ui-guidelines.md`](docs/loupist/ui-guidelines.md).
 
 # Electron UI Validation
 
@@ -44,7 +49,7 @@ All UI work — layout, color, typography, spacing, component selection, UX beha
 - Never steal monitor focus or reveal test windows: no `show()`, `showInactive()`, `bringToFront()`, `app.focus()`, or OS activation. Use CDP screenshots of hidden renderers.
 - Keep native-focus and visible-window tests paused on the user's desktop; run them on an isolated display or CI.
 - Rebuild modified launch-policy code before running an app (stale build wrappers are not safe).
-- The [Loupist product configuration](src/shared/app-lifecycle/identity/loupist-product.json) enables local launch and CLI access. Updates, hosted services and the mobile companion stay disabled. Use `ORCA_BACKGROUND_LAUNCH=1 pnpm dev:fresh` for hidden CDP checks. Use disposable test profiles and synthetic data. Keep test sockets and credentials separate from personal profiles, Orca and other Loupist installs.
+- The [Loupist product configuration](src/shared/app-lifecycle/identity/loupist-product.json) enables local launch, CLI access, and Loupist's own desktop update engine (`updateEngineEnabled: true`). Orca release services, hosted services, upstream telemetry, persistent terminal daemon, provider-home integration, and the mobile companion stay disabled. Use `ORCA_BACKGROUND_LAUNCH=1 pnpm dev:fresh` for hidden CDP checks. Use disposable test profiles and synthetic data. Keep test sockets and credentials separate from personal profiles, Orca and other Loupist installs.
 - Use the `$electron` skill and Playwright CDP for rendered Loupist UI checks. Do not use computer-use for UI validation.
 - Rendered UI E2E checks need an explicit, reproducible viewport and state.
 - Screenshot presentational components without Electron: `pnpm fixtures:shot <id>` ([fixtures](docs/agents-md-refs/component-fixtures.md)).

@@ -114,6 +114,8 @@ docs/**
 !docs/mobile-terminal-shortcut-bar.md
 !docs/connectors/
 !docs/connectors/**
+!docs/loupist/
+!docs/loupist/**
 
 .stably/*
 !.stably/docs/
