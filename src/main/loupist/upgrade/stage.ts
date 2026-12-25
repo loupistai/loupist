@@ -35,6 +35,7 @@ import {
   objectPath,
   pathFor,
   sealFile,
+  secureDirectory,
   sqlite,
   validateDatabase,
   type Change,
@@ -172,7 +173,7 @@ export async function prepare(
     if (entry(dir, true)) {
       rmSync(dir, { recursive: true })
     }
-    directory(dir)
+    await secureDirectory(dir)
   }
   const work = workingTree(scratch, plan.profiles)
   for (const image of images) {
@@ -209,7 +210,7 @@ export async function prepare(
   if (moving.length) {
     const { recoverPendingProfileProjectMoves } =
       await import('../../orca-profiles/project-transfer/profile-project-move-intent')
-    directory(join(scratch, 'profiles'))
+    await secureDirectory(join(scratch, 'profiles'))
     for (const { id } of moving) {
       renameFileWithWindowsRetry(work.profileDir(id), join(scratch, 'profiles', id))
     }

@@ -85,6 +85,17 @@ export async function secureDirectory(path: string) {
   }
 }
 
+export async function secureFile(path: string) {
+  verify(entry(path))
+  if (process.platform === 'win32') {
+    const { hardenWindowsCredentialPath } =
+      await import('../../../shared/secure-storage/windows-credential-file-io')
+    verify(await hardenWindowsCredentialPath(path, false))
+  } else {
+    verify((entry(path)!.mode & 0o077) === 0)
+  }
+}
+
 export function hash(path: string): string | null {
   if (!entry(path)) {
     return null

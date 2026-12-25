@@ -11,6 +11,7 @@ import {
   pathFor,
   sqlite,
   secureDirectory,
+  secureFile,
   temporaryPath,
   type Change
 } from './snapshot'
@@ -46,14 +47,24 @@ export function verifyPublished(root: string, changes: Change[]) {
   }
 }
 
+const protectedStore = /\/(?:changes|knowledge-v1|loupist)\.sqlite$/
+
 export async function protectNewStore(root: string, change: Change) {
-  if (
-    process.platform === 'win32' &&
-    !change.before &&
-    change.after &&
-    /\/(?:changes|knowledge-v1|loupist)\.sqlite$/.test(change.key)
-  ) {
+  if (process.platform === 'win32' && change.after && protectedStore.test(change.key)) {
     await secureDirectory(dirname(pathFor(root, change.key)))
+  }
+}
+
+export async function protectStoreFile(root: string, change: Change, restore = false) {
+  const expected = restore ? change.saved : change.after
+  if (process.platform !== 'win32' || !expected || !protectedStore.test(change.key)) {
+    return
+  }
+  const path = pathFor(root, change.key)
+  await secureDirectory(dirname(path))
+  await secureFile(path)
+  if (restore && change.journal && entry(`${path}-journal`)) {
+    await secureFile(`${path}-journal`)
   }
 }
 

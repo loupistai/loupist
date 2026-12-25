@@ -27,7 +27,7 @@ import {
   type Change,
   type Image
 } from './snapshot'
-import { remove, replace, protectNewStore, verifyPublished } from './publish'
+import { remove, replace, protectNewStore, protectStoreFile, verifyPublished } from './publish'
 import { prepare, type Addon, type Plan } from './stage'
 
 export type Phase =
@@ -109,6 +109,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       plan = readVerified(join(control, 'sessions', fence.id, 'plan.json'), fence.planDigest)
       verify(plan.id === fence.id && (!fence.publication || fence.seal))
       verify(!fence.restoring || fence.publication)
+      await secureDirectory(control)
     } else {
       const inputs = inventory(root)
       if (!inputs.changed || options.rollback) {
@@ -183,7 +184,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       if (entry(objects, true)) {
         rmSync(objects, { recursive: true })
       }
-      directory(objects)
+      await secureDirectory(objects)
       const images: Image[] = []
       for (const key of plan.keys) {
         if (cancelled()) {
@@ -240,7 +241,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
     }
     const { changes, rebuilt } = readVerified<Publication>(publication, fence.publication)
     verify((fence.touched ?? 0) <= changes.length)
-    function restore() {
+    async function restore() {
       check()
       fence.restoring = true
       atomic(active, fence)
@@ -248,11 +249,12 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       for (const change of changes.slice(0, fence.touched ?? 0).toReversed()) {
         progress('restoring', count++, changes.length)
         replace(root, savedPath(change.key), change, true, check)
+        await protectStoreFile(root, change, true)
       }
       finish(false)
     }
     if (fence.restoring || options.rollback || plan.recipe !== recipe) {
-      restore()
+      await restore()
       return { snapshots, writes: 0, rebuilt: 0 }
     }
     try {
@@ -269,6 +271,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
             atomic(active, fence)
           }
         })
+        await protectStoreFile(root, change, false)
         progress('replaced', i + 1, changes.length)
       }
       verifyPublished(root, changes)
@@ -282,7 +285,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       })
     } catch (error) {
       if (metadata(current)?.session !== plan.id) {
-        restore()
+        await restore()
       }
       throw error
     }

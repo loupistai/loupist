@@ -10,13 +10,18 @@ import {
   createFakeWindowsSecurity,
   FAKE_USER_SID
 } from '../../../shared/secure-storage/windows-security-addon.test-fixture'
-import { findSecureDaclViolation } from '../../../shared/secure-storage/windows-secure-dacl'
+import {
+  findPrivateDaclViolation,
+  findSecureDaclViolation
+} from '../../../shared/secure-storage/windows-secure-dacl'
+import { hardenWindowsCredentialPath } from '../../../shared/secure-storage/windows-credential-file-io'
 import { workerDirectory } from '../worker-directory.test-fixture'
 import { maintainRoot } from './session'
 import { objectPath, temporaryPath } from './snapshot'
-import { workingTree } from './work'
+import { protectDatabaseParents, workingTree } from './work'
 
 const locked = vi.hoisted(() => new Set<string>())
+const copied = vi.hoisted((): string[] => [])
 vi.mock(import('node:fs'), async (load) => {
   const fs = await load()
   function check(path: unknown) {
@@ -26,6 +31,12 @@ vi.mock(import('node:fs'), async (load) => {
   }
   return {
     ...fs,
+    copyFileSync(from, to, mode) {
+      if (typeof to === 'string') {
+        copied.push(to)
+      }
+      fs.copyFileSync(from, to, mode)
+    },
     renameSync(from, to) {
       check(from)
       fs.renameSync(from, to)
@@ -125,6 +136,98 @@ it('protects staged database parents and survives transient Windows rename and r
     expect(readFileSync(join(dir, 'loupist', world, 'archive'), 'utf8')).toBe('retained')
   } finally {
     locked.clear()
+    copied.length = 0
+    resetWindowsSecurityLoadForTests()
+    Object.defineProperty(process, 'platform', platform)
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('hardens scratch and stage before cloning, secures staged SQLite files, and invalidates directory cache on recreate', async () => {
+  const root = workerDirectory('upgrade-win-dacl-')
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const security = createFakeWindowsSecurity()
+  const profile = createDefaultLocalOrcaProfile(1)
+  const dir = join(root, 'profiles', profile.id)
+  mkdirSync(join(dir, 'aie', world), { recursive: true })
+  writeFileSync(join(dir, 'aie', world, 'archive'), 'retained')
+  writeFileSync(
+    join(root, 'orca-profile-index.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      activeProfileId: profile.id,
+      profiles: [profile]
+    })
+  )
+  try {
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+    setWindowsSecurityForTests(security)
+    copied.length = 0
+    const hardenedBeforeClone = new Map<string, boolean>()
+    const originalCopy = security.setDaclSddl.bind(security)
+    let sessionId = ''
+    let scratch = ''
+    let stage = ''
+    await maintainRoot(root, {
+      progress(phase) {
+        if (phase === 'sealed') {
+          const control = join(root, '.loupist-upgrades')
+          sessionId = JSON.parse(readFileSync(join(control, 'active.json'), 'utf8')).id
+          scratch = join(control, `w${sessionId.slice(0, 6)}`)
+          stage = join(control, 'sessions', sessionId, 'stage')
+          security.setDaclSddl = (addonPath, sddl) => {
+            originalCopy(addonPath, sddl)
+            for (const target of [scratch, stage]) {
+              if (addonPath.endsWith(target)) {
+                hardenedBeforeClone.set(
+                  target,
+                  copied.every((dest) => !dest.startsWith(scratch))
+                )
+              }
+            }
+          }
+        }
+      }
+    })
+    security.setDaclSddl = originalCopy
+    expect(hardenedBeforeClone.get(scratch)).toBe(true)
+    expect(hardenedBeforeClone.get(stage)).toBe(true)
+    expect(findSecureDaclViolation(security.getDaclAces(scratch), FAKE_USER_SID, true)).toBeNull()
+    expect(findSecureDaclViolation(security.getDaclAces(stage), FAKE_USER_SID, true)).toBeNull()
+
+    const stagedDir = join(root, 'staged-profile')
+    const stagedWorld = join(stagedDir, 'loupist', world)
+    mkdirSync(stagedWorld, { recursive: true })
+    const files = [
+      join(stagedDir, 'loupist.sqlite'),
+      join(stagedDir, 'loupist.sqlite-wal'),
+      join(stagedDir, 'loupist', 'knowledge-v1.sqlite'),
+      join(stagedWorld, 'changes.sqlite')
+    ]
+    for (const file of files) {
+      writeFileSync(file, 'db')
+    }
+    await protectDatabaseParents(stagedDir)
+    for (const parent of [stagedDir, join(stagedDir, 'loupist'), stagedWorld]) {
+      expect(findSecureDaclViolation(security.getDaclAces(parent), FAKE_USER_SID, true)).toBeNull()
+    }
+    for (const file of files) {
+      expect(findPrivateDaclViolation(security.getDaclAces(file), FAKE_USER_SID)).toBeNull()
+    }
+
+    const setsBefore = security.callsFor('set', stagedDir).length
+    expect(setsBefore).toBe(1)
+    expect(await hardenWindowsCredentialPath(stagedDir, true)).toBe(true)
+    expect(security.callsFor('set', stagedDir).length).toBe(1)
+    rmSync(stagedDir, { recursive: true, force: true })
+    mkdirSync(stagedDir, { recursive: true })
+    security.dacls.delete(stagedDir)
+    expect(await hardenWindowsCredentialPath(stagedDir, true)).toBe(true)
+    expect(security.callsFor('set', stagedDir).length).toBe(2)
+    expect(findSecureDaclViolation(security.getDaclAces(stagedDir), FAKE_USER_SID, true)).toBeNull()
+  } finally {
+    locked.clear()
+    copied.length = 0
     resetWindowsSecurityLoadForTests()
     Object.defineProperty(process, 'platform', platform)
     rmSync(root, { recursive: true, force: true })

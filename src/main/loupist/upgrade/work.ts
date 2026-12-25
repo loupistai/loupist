@@ -1,8 +1,8 @@
 import { join } from 'node:path'
 import { verify } from '../../../shared/loupist/upgrade/compatibility'
-import { entry, list, type ProfilePlan } from '../../../shared/loupist/upgrade/inventory'
+import { databases, entry, list, type ProfilePlan } from '../../../shared/loupist/upgrade/inventory'
 import { tree } from './plan'
-import { checkedPath, pathFor, secureDirectory } from './snapshot'
+import { checkedPath, pathFor, secureDirectory, secureFile } from './snapshot'
 
 // Keep adapter paths short without changing persisted profile IDs, scope keys or journal names.
 export function workingTree(root: string, profiles: ProfilePlan[]) {
@@ -67,17 +67,37 @@ export async function protectDatabaseParents(dir: string) {
     return
   }
   const data = join(dir, 'loupist')
+  const assetCache = join(dir, 'loupist-asset-cache')
   const parents = [dir]
+  const dbFiles = [
+    join(dir, databases.investment[0]),
+    join(dir, databases.knowledge[0]),
+    join(dir, databases.execution[0]),
+    join(dir, databases.assetCache[0])
+  ]
   if (entry(data, true)) {
     parents.push(data)
     for (const name of list(data)) {
       if (/^world-[a-f0-9]{64}$/.test(name)) {
-        parents.push(join(data, name))
+        const worldDir = join(data, name)
+        parents.push(worldDir)
+        dbFiles.push(join(worldDir, 'changes.sqlite'))
       }
     }
+  }
+  if (entry(assetCache, true)) {
+    parents.push(assetCache)
   }
   for (const parent of parents) {
     verify(entry(parent, true))
     await secureDirectory(parent)
+  }
+  for (const file of dbFiles) {
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      const candidate = file + suffix
+      if (entry(candidate)) {
+        await secureFile(candidate)
+      }
+    }
   }
 }
