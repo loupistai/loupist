@@ -12,28 +12,26 @@ import {
 import type { RuntimeEnvironmentSshBucket } from '../../../store/slices/ssh/runtime-environment-ssh'
 import React from 'react'
 import {
+  Clock,
   Link,
   MessageSquare,
-  MoreHorizontal,
   Pause,
   Pencil,
   Play,
   ShieldCheck,
-  Trash2
+  Trash2,
+  Zap
 } from 'lucide-react'
+import {
+  chartSignalOnly,
+  hasAutomationSchedule
+} from '../../../../../shared/automation-event-triggers'
+import { Badge } from '@/components/ui/badge'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { MenuItem, MenuRunItem, MenuSeparator } from './AutomationListRowContextMenuItems'
 import { pendingAutomationSetupReviewFromSummary } from '../authoring/automation-setup-review'
 import type { SetupTrustMismatch } from '../../../../../shared/worktree/create-types'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
-import { preloadAutomationsEditorDialog } from '../LazyAutomationsPageEditorDialog'
-import { Button } from '@/components/ui/button'
+import { AutomationRowActions } from './AutomationRowQuickActions'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AgentIcon } from '@/components/agent/icons/AgentIcon'
 import { cn } from '@/lib/class-names'
@@ -185,24 +183,6 @@ export const AutomationListLocalRow = React.memo(function AutomationListLocalRow
   const copyUrl = automationWebhookUrlCopy(automation, bots)
   const copyUrlLabel = t('bots.webhooks.copyUrl', 'Copy URL')
 
-  const dropdownRunItem = (
-    <DropdownMenuItem
-      disabled={!canRunNow}
-      onSelect={() => {
-        if (canRunNow) {
-          onRunNow(row)
-        }
-      }}
-    >
-      <Play className="size-3.5" />
-      <span className="min-w-0 truncate">
-        {automationRunAvailability.canRunNow
-          ? t('auto.components.automations.AutomationsPage.2faecab10b', 'Run Now')
-          : automationRunAvailability.message}
-      </span>
-    </DropdownMenuItem>
-  )
-
   const actionItems = (
     <>
       <MenuRunItem
@@ -280,6 +260,7 @@ export const AutomationListLocalRow = React.memo(function AutomationListLocalRow
           className={cn(
             automationsTableGridClass(showHost),
             LIST_TABLE_ROW_CLASS,
+            'group/row',
             isSelected && LIST_TABLE_ROW_SELECTED_CLASS
           )}
         >
@@ -298,14 +279,32 @@ export const AutomationListLocalRow = React.memo(function AutomationListLocalRow
                 {agentTooltipLabel}
               </TooltipContent>
             </Tooltip>
-            <span className="flex min-w-0 flex-col">
-              <span className="min-w-0 truncate font-medium">{automation.name}</span>
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="flex min-w-0 items-center gap-1.5">
+                {automation.enabled ? (
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-status-success"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                <span className="min-w-0 truncate font-medium">{automation.name}</span>
+                {!automation.enabled ? (
+                  <Badge variant="compactMuted" className="shrink-0">
+                    {t('auto.components.automations.enablement.paused', 'Paused')}
+                  </Badge>
+                ) : null}
+              </span>
               <AutomationWontFireMark automation={automation} bots={bots} />
               <span
-                className="min-w-0 truncate text-xs text-muted-foreground"
+                className="inline-flex min-w-0 items-center gap-1 text-xs tabular-nums text-muted-foreground"
                 title={scheduleLabel}
               >
-                {scheduleLabel}
+                {chartSignalOnly(automation) || !hasAutomationSchedule(automation) ? (
+                  <Zap className="size-3 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Clock className="size-3 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">{scheduleLabel}</span>
               </span>
             </span>
           </span>
@@ -326,67 +325,26 @@ export const AutomationListLocalRow = React.memo(function AutomationListLocalRow
             setupSkipped={Boolean(setupReview)}
           />
           <AutomationListLastRunCell snapshot={lastRunSnapshot} now={relativeNow} />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost-muted"
-                size="icon-toolbar"
-                className="justify-self-end"
-                aria-label={t(
-                  'auto.components.automations.AutomationListLocalRows.c92c9463c6',
-                  'Automation actions'
-                )}
-                onPointerEnter={preloadAutomationsEditorDialog}
-                onFocus={preloadAutomationsEditorDialog}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <MoreHorizontal className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-              {automationRunAvailability.canRunNow ? (
-                dropdownRunItem
-              ) : (
-                <div title={automationRunAvailability.message}>{dropdownRunItem}</div>
-              )}
-              <DropdownMenuItem disabled={!allows(row, 'edit')} onSelect={() => onEdit(row)}>
-                <Pencil className="size-3.5" />
-                {t('auto.components.automations.AutomationsPage.f4612e3f78', 'Edit')}
-              </DropdownMenuItem>
-              {copyUrl ? (
-                <DropdownMenuItem onSelect={copyUrl}>
-                  <Link className="size-3.5" />
-                  {copyUrlLabel}
-                </DropdownMenuItem>
-              ) : null}
-              <DropdownMenuItem disabled={!allows(row, 'toggle')} onSelect={() => onToggle(row)}>
-                {automation.enabled ? (
-                  <Pause className="size-3.5" />
-                ) : (
-                  <Play className="size-3.5" />
-                )}
-                {automation.enabled
-                  ? t('auto.components.automations.AutomationsPage.b457436d6a', 'Pause')
-                  : t('auto.components.automations.AutomationsPage.376631ef2b', 'Resume')}
-              </DropdownMenuItem>
-              {reviewContent ? (
-                <DropdownMenuItem onSelect={() => onReviewSetup?.(row, reviewContent)}>
-                  <ShieldCheck className="size-3.5" />
-                  {reviewSetupLabel}
-                </DropdownMenuItem>
-              ) : null}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={!allows(row, 'delete')}
-                onSelect={() => onDelete(row)}
-              >
-                <Trash2 className="size-3.5" />
-                {t('auto.components.automations.AutomationsPage.15e0bfb13b', 'Delete')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <AutomationRowActions
+            row={row}
+            enabled={automation.enabled}
+            canRunNow={canRunNow}
+            runAvailabilityMessage={
+              automationRunAvailability.canRunNow ? undefined : automationRunAvailability.message
+            }
+            canEdit={allows(row, 'edit')}
+            canToggle={allows(row, 'toggle')}
+            canDelete={allows(row, 'delete')}
+            copyUrl={copyUrl}
+            copyUrlLabel={copyUrlLabel}
+            reviewContent={reviewContent}
+            reviewSetupLabel={reviewSetupLabel}
+            onRunNow={onRunNow}
+            onEdit={onEdit}
+            onToggle={onToggle}
+            onDelete={onDelete}
+            onReviewSetup={onReviewSetup}
+          />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-48">{actionItems}</ContextMenuContent>

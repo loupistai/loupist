@@ -112,7 +112,6 @@
       "scheduleExample": "*/5 * * * * or 5m",
       "commandExample": "Example · python3",
       "argsExample": "Example · collector.py",
-      "native": "Agent automations",
       "paper": "Paper",
       "live": "Live trading",
       "data": "Data",
@@ -153,11 +152,9 @@
       "emptyLog": "No output yet",
       "add": "Add code",
       "title": "My code",
-      "hint": "Review the code and choose when it runs.",
       "here": "This workspace",
       "all": "All",
       "searchEmpty": "No programs match your search.",
-      "empty": "No programs registered in this workspace yet.",
       "cancelled": "Approval cancelled. No new run started.",
       "focusRequired": "Return to the Loupist window and try again.",
       "changed": "The program changed. Check its details before trying again.",
@@ -217,8 +214,35 @@
       "drawerDescription": "Inspect controls, targets and logs for this program without leaving chat.",
       "approveRestart": "Approve & restart",
       "linkedTargets": "Linked targets",
-      "commandDetails": "Command",
-      "confirmModified": "Approve the changed code and run this program?"
+      "confirmModified": "Approve the changed code and run this program?",
+      "logsCopied": "Copied output logs.",
+      "logsCopyFailed": "Could not copy logs.",
+      "copyLogs": "Copy",
+      "fileChangedBadge": "File changed · Review required",
+      "subtitle": "Personal scripts and local tools that run directly on your computer — separate from Bots and AI schedules.",
+      "emptyHeading": "No local scripts in this workspace yet",
+      "emptyBody": "Register Python, Node, or shell scripts to collect custom market feeds, sync local CSV exports, or run scheduled screeners.",
+      "addScript": "Add local script",
+      "highlightLocalTitle": "Runs locally, not a Bot",
+      "highlightLocalDesc": "Direct execution on your machine with full control and live output logs.",
+      "highlightVerifyTitle": "Verified before auto-start",
+      "highlightVerifyDesc": "Approved script files are checked for changes before running automatically.",
+      "highlightLinksTitle": "Links to Charts & Portfolio",
+      "highlightLinksDesc": "Attach scripts as quick shortcuts on specific charts or portfolios.",
+      "nameExample": "e.g. KRX Price Collector",
+      "formDesc": "Register a local script from this workspace. It saves as a stopped draft until you review and start it.",
+      "modifiedDetail": "The script file changed since your last approval. Review the code before approving and restarting.",
+      "autoStartDesc": "Checks approved script files automatically before each launch.",
+      "runOptionsAndDetails": "Run options & details",
+      "autoStartOnShort": "Auto-start on",
+      "autoStartOffShort": "Manual start",
+      "backgroundOnShort": "Runs after quit",
+      "moreActions": "More actions",
+      "confirmRemovePrompt": "Stop and remove this script from My code?",
+      "noLinkedTargets": "No linked charts or portfolios",
+      "editLinks": "Edit links",
+      "linkTargetsAction": "Link",
+      "errorBanner": "The last run exited with an error. Check logs before starting again."
     },
     "version": "v{{number}}",
     "watch": "Watchlist",
@@ -537,7 +561,6 @@
       "watch": "watch",
       "symbols": "symbols"
     },
-    "addAction": "Add",
     "addCustomInline": "Add \"{{name}}\" as a manual label",
     "addShort": "Add",
     "citeInChat": "Cite in chat",
@@ -547,7 +570,6 @@
     "kind": {
       "chart": "Chart"
     },
-    "noHoldingsTitle": "No portfolio holdings yet",
     "openChartForAsset": "Open chart",
     "searching": "Checking local records…",
     "viewOptions": "View options",
@@ -611,7 +633,9 @@
         "delta": "Update",
         "legacy": "Imported",
         "revertedFrom": "From version {{revision}}",
-        "restored": "Restored"
+        "restored": "Restored",
+        "updatedCount": "{{count}} updated",
+        "removedCount": "{{count}} removed"
       },
       "historyLoading": "Loading history…",
       "historyEmpty": "No recorded changes yet.",
@@ -642,9 +666,43 @@
       "recordInBook": "Use portfolio ID {{id}}.",
       "changeFailed": "Could not save the change. Check the latest portfolio and try again.",
       "version": "Version {{revision}}",
-      "sharedAcrossProjects": "Portfolios are shared across all projects in this profile."
+      "sharedAcrossProjects": "Portfolios are shared across all projects in this profile.",
+      "liveModeHint": "Real holdings, read-only",
+      "paperModeHint": "Simulated practice book",
+      "costBasis": "Cost basis",
+      "weight": "Weight",
+      "recordUpdate": "Record update",
+      "noCashRecorded": "No cash recorded",
+      "excludesCash": "Excludes cash balances",
+      "holdingAndCashMeta": "{{holdings}} holdings, {{cash}} cash",
+      "currencyCount": "{{count}} currencies tracked",
+      "allocationByCurrency": "Allocation by currency",
+      "noFxConversion": "Exact native totals — currencies are never combined",
+      "investedLabel": "Invested",
+      "activityTitle": "Activity & change history",
+      "emptyHeroTitle": "Track your holdings in one place",
+      "emptyHeroDesc": "Create live or paper portfolios across any market and currency (USD, KRW, JPY, EUR, TWD, and more). Update holdings through chat, CSV exports, or read-only connections — Loupist never places trades automatically.",
+      "emptyCreateDesc": "Start a named live or paper book to organize positions and cash.",
+      "emptyRecordDesc": "Paste shares, cash, or a broker summary and review before saving.",
+      "emptyConnectDesc": "Set up a read-only CSV or MCP sync with your agent.",
+      "reviewPrompt": "Summarize my recorded Loupist portfolio positions, cash balances, currency exposure, and any pending updates. Report facts only without recommending trades.",
+      "subtitle": "Track holdings, cash, and unrealized P&L across global markets and currencies — shared across projects in this profile.",
+      "subtitleReadOnly": "Review holdings, cash balances, and unrealized P&L across global markets and currencies.",
+      "updateViaChat": "Update via chat",
+      "askReview": "Ask agent to review portfolio",
+      "singleHoldingAndCashMeta": "1 holding, {{cash}} cash",
+      "proposal": {
+        "added": "Added",
+        "updated": "Updated",
+        "removed": "Removed",
+        "addedCount": "+{{count}} added",
+        "updatedCount": "{{count}} updated",
+        "removedCount": "−{{count}} removed",
+        "unchanged": "{{count}} unchanged",
+        "reviewHint": "Review position changes before saving. History is kept.",
+        "technicalDetails": "Technical details"
+      }
     },
-    "portfolioEmptyHint": "Create a portfolio, record holdings in chat, or connect a read-only CSV or MCP source.",
     "portfolioHeading": "Portfolio",
     "knowledgeHub": {
       "chatKnowledgeHint": "Chats can save and reuse World and Lens entries here, read entries from other local workspaces with Knowledge on, and send passages to a World model you choose. You can turn Knowledge off per chat.",
@@ -659,7 +717,9 @@
       "configureAction": "Apply change",
       "extractAction": "Review before sending",
       "external": "Open in external browser",
-      "settingsFailed": "Could not save this setting. Try again."
+      "settingsFailed": "Could not save this setting. Try again.",
+      "extractHint": "Nothing is sent until you review and confirm this passage.",
+      "viewPassage": "Show full passage"
     },
     "lens": {
       "adjusted": "Non-GAAP / Adjusted",
@@ -737,9 +797,6 @@
       "resetClock": "Approval resets the book event time. History is retained.",
       "superseded": "Superseded by revision {{revision}}. Submit a new proposal against the latest book.",
       "review": "Pending review",
-      "before": "Current positions",
-      "after": "Proposed positions",
-      "frame": "Full change",
       "apply": "Apply changes",
       "discard": "Discard",
       "revision": "Revision",
@@ -898,7 +955,6 @@
         "promptPlaceholder": "Summarize overnight price moves, filings, and key news for this watchlist.",
         "precheckPlaceholder": "python3 scripts/check_updates.py"
       },
-      "templatesSubtitle": "Choose a template to schedule recurring research briefs or monitoring.",
       "templates": {
         "watchlistBrief": {
           "category": "Watchlist",
@@ -932,7 +988,14 @@
       "folderRuns": "Separate runs can change the same files in this folder.",
       "folder": "Folder",
       "label": "Automation",
-      "drawerDescription": "Inspect schedule, runs and controls for this automation without leaving chat."
+      "drawerDescription": "Inspect schedule, runs and controls for this automation without leaving chat.",
+      "starterPickHint": "Pick a starter template to pre-fill a schedule, then adjust the prompt and cadence.",
+      "customSchedule": "Create custom schedule",
+      "heroTitle": "Automate recurring research and monitoring",
+      "heroDescription": "Schedule agents to check your watchlist, filings, World evidence, or portfolio on any cadence — or trigger runs automatically from chart signals and workspace events.",
+      "starterTemplatesTitle": "Starter templates",
+      "templatesClickHint": "Click any card to customize",
+      "summaryCue": "Recurring schedules and event triggers"
     },
     "watchMissing": "This item is no longer on the watchlist.",
     "watchInvalidQuery": "Enter up to 256 characters without control or invisible formatting characters.",
@@ -1380,7 +1443,8 @@
       "suggestionSplitProposal": "Suggested review to split this page.",
       "suggestionDuplicateMerge": "Possible duplicate page needs your review.",
       "acceptSuggestion": "Apply suggestion",
-      "dismissSuggestion": "Dismiss"
+      "dismissSuggestion": "Dismiss",
+      "conflictHint": "Your notes stay intact. Compare the changes before accepting."
     },
     "exchange": {
       "choose": "Choose a file up to 8 MiB.",
@@ -26440,7 +26504,6 @@
         "needsYouCount": "{{count}} needs you",
         "newQuestions_one": "{{count}} new worker question waiting on you",
         "newQuestions_other": "{{count}} new worker questions waiting on you",
-        "waitingOnYouName": "{{name}} · Waiting on you",
         "moreQuestions": "{{count}} more waiting on you",
         "questions": "{{count}} waiting on you",
         "queuedQuestions": "Queued worker questions",
@@ -26475,7 +26538,8 @@
         "elsewhereSpoken_other": "{{count}} workers running in other chats",
         "otherChats": "Other chats",
         "untitledChat": "Untitled chat",
-        "unknownAgent": "Agent"
+        "unknownAgent": "Agent",
+        "waitingOnYouName": "{{name}} · Waiting on you"
       },
       "webhookSetup": {
         "heading": "Set up a webhook",

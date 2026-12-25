@@ -5423,9 +5423,6 @@
   "investment.data.failed": {
     "ko": "워크스페이스 데이터를 불러오지 못했습니다. 새로고침 후 다시 시도하세요."
   },
-  "investment.portfolioEmptyHint": {
-    "ko": "새 포트폴리오를 만들거나 대화로 보유 자산을 기록하거나 읽기 전용 CSV·MCP 소스를 연결하세요."
-  },
   "investment.portfolioView.connectGuide": {
     "ko": "대화, CSV 또는 읽기 전용 MCP 연결로 보유 자산을 가져올 수 있습니다."
   },
@@ -5564,9 +5561,6 @@
   "investment.programs.searchEmpty": {
     "ko": "검색 조건과 일치하는 로컬 프로그램이 없습니다."
   },
-  "investment.programs.empty": {
-    "ko": "이 워크스페이스에 아직 등록된 로컬 프로그램이 없습니다."
-  },
   "investment.automations.scopeLabel": {
     "ko": "자동화 범위"
   },
@@ -5578,9 +5572,6 @@
   },
   "investment.automations.editor.precheckPlaceholder": {
     "ko": "python3 scripts/check_updates.py"
-  },
-  "investment.automations.templatesSubtitle": {
-    "ko": "에이전트로 정기 리서치 브리핑과 모니터링 일정을 예약하세요."
   },
   "investment.automations.templates.watchlistBrief.category": {
     "ko": "관심 자산"

@@ -39,7 +39,12 @@ export function AutomationListNextRunCell({
   }
   if (!enabled) {
     return (
-      <span className={cn(CELL_CLASS, 'inline-flex items-center gap-1.5 text-muted-foreground')}>
+      <span
+        className={cn(
+          CELL_CLASS,
+          'inline-flex items-center gap-1.5 tabular-nums text-muted-foreground'
+        )}
+      >
         <span
           aria-hidden="true"
           className="size-1.5 shrink-0 rounded-full border border-muted-foreground"

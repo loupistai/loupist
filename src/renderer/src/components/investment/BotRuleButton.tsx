@@ -247,6 +247,39 @@ function BotRuleDialog({
   )
 }
 
+export function useBotRulesAvailable(workspace?: string): boolean {
+  const bots = useBotsEnabled()
+  return Boolean(workspace && window.api?.loupist?.botRules && bots)
+}
+
+export function BotRuleDialogHost({
+  workspace,
+  open,
+  onOpenChange,
+  ...props
+}: Omit<Props, 'compact' | 'disabled'> & {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}): React.JSX.Element | null {
+  const available = useBotRulesAvailable(workspace)
+  const post = window.api?.loupist?.botRules
+  if (!available || !workspace || !post) {
+    return null
+  }
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open ? (
+        <BotRuleDialog
+          {...props}
+          selector={`id:${workspace}`}
+          post={post}
+          close={() => onOpenChange(false)}
+        />
+      ) : null}
+    </Dialog>
+  )
+}
+
 export function BotRuleButton({ workspace, ...props }: Props) {
   const bots = useBotsEnabled()
   const post = window.api?.loupist?.botRules

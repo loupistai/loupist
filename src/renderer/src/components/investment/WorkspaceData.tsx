@@ -1,8 +1,10 @@
 import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
 import { useEffect, useState } from 'react'
+import { FileText, Sparkles } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import type { Access, Domain, ResearchDraft } from '../../../../shared/loupist/bridge'
 import type { PortfolioSnapshot } from '../../../../shared/loupist/portfolio'
+import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { SecuritySurface } from '../ui/security-surface'
 import { useProcessingLabels } from './world-processor/labels'
@@ -132,49 +134,93 @@ export function KnowledgeRequests({ workspace }: { workspace: string }) {
           )}
         </p>
       )}
-      {pending?.map((item) => (
-        <SecuritySurface key={item.id}>
-          <section className="space-y-2 rounded-md border border-border bg-card p-3 text-card-foreground">
-            <h2 className="font-medium">
-              {item.operation === 'configure'
-                ? t(
-                    'investment.knowledgeHub.configureRequest',
-                    'Change the AI extraction model for World?'
-                  )
-                : t(
-                    'investment.knowledgeHub.extractRequest',
-                    'Review a passage for extraction into World'
+      {pending?.map((item) => {
+        const isConfigure = item.operation === 'configure'
+        const isLongPassage =
+          !isConfigure && (item.summary.length > 240 || item.summary.split('\n').length > 4)
+        const Icon = isConfigure ? Sparkles : FileText
+        return (
+          <SecuritySurface key={item.id}>
+            <section className="overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs">
+              <div className="flex flex-wrap items-start gap-2.5 px-4 py-3.5">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <Icon className="size-3.5" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold text-foreground">
+                      {isConfigure
+                        ? t(
+                            'investment.knowledgeHub.configureRequest',
+                            'Change the AI extraction model for World?'
+                          )
+                        : t(
+                            'investment.knowledgeHub.extractRequest',
+                            'Review a passage for extraction into World'
+                          )}
+                    </h2>
+                    <Badge variant="warning" compact>
+                      {t('investment.data.review', 'Pending review')}
+                    </Badge>
+                  </div>
+                  {!isConfigure ? (
+                    <p className="text-2xs text-muted-foreground">
+                      {t(
+                        'investment.knowledgeHub.extractHint',
+                        'Nothing is sent until you review and confirm this passage.'
+                      )}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+              <div className="px-4 pb-3.5">
+                <div className="rounded-lg border border-border/60 bg-muted/25 px-3.5 py-2.5">
+                  {isConfigure ? (
+                    <ProcessingChange {...item} />
+                  ) : isLongPassage ? (
+                    <div className="space-y-2">
+                      <p className="line-clamp-4 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">
+                        {item.summary}
+                      </p>
+                      <details className="text-2xs text-muted-foreground">
+                        <summary className="cursor-pointer font-medium hover:text-foreground">
+                          {t('investment.knowledgeHub.viewPassage', 'Show full passage')}
+                        </summary>
+                        <pre className="scrollbar-sleek mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 p-2 font-sans text-xs text-foreground">
+                          {item.summary}
+                        </pre>
+                      </details>
+                    </div>
+                  ) : (
+                    <pre className="scrollbar-sleek max-h-48 overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-foreground">
+                      {item.summary}
+                    </pre>
                   )}
-            </h2>
-            {item.operation === 'configure' ? (
-              <ProcessingChange {...item} />
-            ) : (
-              <pre className="scrollbar-sleek max-h-48 overflow-auto whitespace-pre-wrap break-words">
-                {item.summary}
-              </pre>
-            )}
-            <div className="flex gap-1.5">
-              <Button
-                size="xs"
-                disabled={busy || !!item.blocked}
-                onClick={() => void decide(item.id, 'accept')}
-              >
-                {item.operation === 'configure'
-                  ? t('investment.knowledgeHub.configureAction', 'Apply change')
-                  : t('investment.knowledgeHub.extractAction', 'Review before sending')}
-              </Button>
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => void decide(item.id, 'reject')}
-              >
-                {t('investment.data.discard', 'Discard')}
-              </Button>
-            </div>
-          </section>
-        </SecuritySurface>
-      ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-4 py-2.5">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void decide(item.id, 'reject')}
+                >
+                  {t('investment.data.discard', 'Discard')}
+                </Button>
+                <Button
+                  size="xs"
+                  disabled={busy || !!item.blocked}
+                  onClick={() => void decide(item.id, 'accept')}
+                >
+                  {isConfigure
+                    ? t('investment.knowledgeHub.configureAction', 'Apply change')
+                    : t('investment.knowledgeHub.extractAction', 'Review before sending')}
+                </Button>
+              </div>
+            </section>
+          </SecuritySurface>
+        )
+      })}
     </div>
   )
 }

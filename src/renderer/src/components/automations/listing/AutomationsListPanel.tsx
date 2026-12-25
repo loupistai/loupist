@@ -56,6 +56,7 @@ import type { AutomationHostCatalogEntry } from '../hosts/automation-host-catalo
 import { useAutomationListFocusRecovery } from './use-automation-list-focus-recovery'
 import { useTranslate } from '@/i18n/use-translate'
 import { AutomationTemplateEmptyState } from '../authoring/AutomationTemplateEmptyState'
+import { AutomationListSummaryBar } from './AutomationListSummaryBar'
 import { AutomationListToolbar } from './AutomationListToolbar'
 import { useAutomationListGroups } from './use-automation-list-groups'
 import { useScrolledUnder } from '@/lib/list-interaction/use-scrolled-under'
@@ -344,7 +345,7 @@ export function AutomationsListPanel(props: AutomationsListPanelProps): React.JS
           className="scrollbar-sleek min-h-0 flex-1 overflow-auto"
         >
           {showTemplateWorkspace ? (
-            <div className="flex w-full flex-col gap-6 px-(--rail-page-gutter) pt-3 pb-6">
+            <div className="flex w-full flex-col gap-5 px-(--rail-page-gutter) pt-5 pb-8">
               {emptyState.kind === 'all-hosts-empty' ? null : (
                 <AutomationListEmptyView
                   {...emptyStateInput}
@@ -356,7 +357,10 @@ export function AutomationsListPanel(props: AutomationsListPanelProps): React.JS
               <div className="-mx-(--rail-page-gutter)">{props.programs}</div>
             </div>
           ) : (
-            <>
+            <div className="@container flex min-w-full flex-col pb-8">
+              {hasFilteredListItems ? (
+                <AutomationListSummaryBar groups={groups} onOpenCreate={openCreateDialog} />
+              ) : null}
               <AutomationsListTableContent
                 hasFilteredListItems={hasFilteredListItems}
                 hasPrograms={Boolean(props.programs)}
@@ -379,7 +383,7 @@ export function AutomationsListPanel(props: AutomationsListPanelProps): React.JS
                 onRecoverHost={(action) => onRecoverHost(action)}
               />
               {props.programs}
-            </>
+            </div>
           )}
         </RailPageScroll>
       </RailPageBody>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { Loader2, RefreshCw } from 'lucide-react'
+import { Copy, Loader2, RefreshCw } from 'lucide-react'
+import { toast } from 'sonner'
 import { useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
 import { installWindowVisibilityInterval } from '@/lib/window-activity/window-visibility-interval'
@@ -191,28 +192,56 @@ export function ProgramLogsPanel({
     program.last?.exitCode !== 0 &&
     (program.last?.exitCode != null || program.last?.signal != null)
 
+  const copyLogs = async () => {
+    if (!tail) {
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(tail)
+      toast.success(t('investment.programs.logsCopied', 'Copied output logs.'))
+    } catch {
+      toast.error(t('investment.programs.logsCopyFailed', 'Could not copy logs.'))
+    }
+  }
+
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
+    <div className="overflow-hidden rounded-lg border border-border/70 bg-card">
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2 text-2xs font-medium text-muted-foreground">
+          {running ? (
+            <span className="size-1.5 shrink-0 rounded-full bg-status-success" aria-hidden />
+          ) : null}
           <span className="uppercase tracking-wider">{t('investment.programs.logs', 'Logs')}</span>
           {ended && exitValue !== undefined ? (
-            <span className={cn('font-mono tabular-nums', failedExit && 'text-destructive')}>
+            <span
+              className={cn(
+                'rounded-full border border-border/70 bg-background px-1.5 py-0.5 font-mono text-3xs tabular-nums',
+                failedExit && 'border-destructive/40 text-destructive'
+              )}
+            >
               {t('investment.programs.exit', 'Exit')} {exitValue ?? '—'}
             </span>
           ) : null}
         </div>
-        <Button type="button" size="xs" variant="ghost" disabled={refreshing} onClick={refresh}>
-          <RefreshCw
-            className={cn('size-3', refreshing && 'animate-spin motion-reduce:animate-none')}
-            aria-hidden
-          />
-          {t('investment.programs.refreshLogs', 'Refresh')}
-        </Button>
+        <div className="flex items-center gap-1">
+          {tail ? (
+            <Button type="button" size="xs" variant="ghost" onClick={() => void copyLogs()}>
+              <Copy className="size-3" aria-hidden />
+              {t('investment.programs.copyLogs', 'Copy')}
+            </Button>
+          ) : null}
+          <Button type="button" size="xs" variant="ghost" disabled={refreshing} onClick={refresh}>
+            <RefreshCw
+              className={cn('size-3', refreshing && 'animate-spin motion-reduce:animate-none')}
+              aria-hidden
+            />
+            {t('investment.programs.refreshLogs', 'Refresh')}
+          </Button>
+        </div>
       </div>
       <div
         className={cn(
-          'scrollbar-sleek overflow-auto rounded-md border border-border/60 bg-muted/50 px-2.5 py-2 font-mono text-xs text-foreground',
+          'scrollbar-sleek overflow-auto bg-muted/30 px-3 py-2.5 font-mono text-xs text-foreground',
           compact ? 'max-h-48' : 'max-h-72'
         )}
       >

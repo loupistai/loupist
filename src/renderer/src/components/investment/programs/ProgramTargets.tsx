@@ -133,11 +133,13 @@ export function ProgramTargets({
   selector,
   value = empty,
   disabled,
+  compact = false,
   onSave
 }: {
   selector: string
   value?: Targets
   disabled: boolean
+  compact?: boolean
   onSave: (targets: Targets) => void
 }) {
   const t = useTranslate()
@@ -181,9 +183,13 @@ export function ProgramTargets({
     >
       <PopoverTrigger asChild>
         <Button type="button" size="xs" variant="ghost" disabled={disabled}>
-          <Link2 className="size-3.5" />
-          {t('investment.programs.links', 'Link charts and portfolios')}
-          {value.length > 0 && (
+          <Link2 className={compact ? 'size-3' : 'size-3.5'} />
+          {compact
+            ? value.length > 0
+              ? t('investment.programs.editLinks', 'Edit links')
+              : t('investment.programs.linkTargetsAction', 'Link')
+            : t('investment.programs.links', 'Link charts and portfolios')}
+          {!compact && value.length > 0 && (
             <span className="tabular-nums text-muted-foreground">{value.length}</span>
           )}
         </Button>
@@ -316,6 +322,12 @@ export function ProgramTargetSummary({ targets = empty }: { targets?: Targets })
       <MoreTargets targets={targets} />
     </div>
   )
+}
+
+export function useProgramTargetLabel(): (target: ProgramTarget, index: number) => string {
+  const names = useContext(Names)
+  const t = useTranslate()
+  return (target, index) => names.get(key(target)) ?? fallback(t, target, index)
 }
 
 export function ProgramTargetChips({

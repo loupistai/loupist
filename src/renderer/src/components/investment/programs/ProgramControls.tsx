@@ -2,7 +2,6 @@ import { type MouseEvent, type ReactNode, useState } from 'react'
 import { RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslate } from '@/i18n/use-translate'
-import { cn } from '@/lib/class-names'
 import { useAppStore } from '@/store'
 import { appStoreActions } from '@/store/actions'
 import { activateAndRevealWorkspace } from '@/lib/workspace/activation/worktree-activation'
@@ -18,6 +17,20 @@ import { SwitchIndicator } from '../../ui/switch'
 import { useMountedRef } from '@/hooks/useMountedRef'
 import { labels } from './ProgramForm'
 export { ProgramCommand } from './ProgramCommand'
+export {
+  programActionFlags,
+  programIsRunning,
+  ProgramAttentionBanner,
+  ProgramPrimaryAction,
+  ProgramStatus,
+  scriptDisplayPath
+} from './ProgramVerificationPanel'
+export {
+  programRunOptionsSummary,
+  ProgramExecutionOptions,
+  ProgramOptionsDisclosure
+} from './ProgramOptionsDisclosure'
+import { programIsRunning } from './ProgramVerificationPanel'
 
 const loadEditor = () => import('../../file-actions/quick-open/quick-open-file-navigation')
 
@@ -40,38 +53,6 @@ export function revealProgramWorkspace(workspace: string) {
   if (state.activeView === 'automations') {
     appStoreActions.setActiveView('terminal')
   }
-}
-
-export function programIsRunning(p: Program) {
-  return p.status === 'running' || (!!p.last && p.last.ended === undefined)
-}
-
-export function ProgramStatus({ p }: { p: Program }) {
-  const t = useTranslate()
-  return (
-    <span
-      role="status"
-      className={cn(
-        'inline-flex min-w-0 items-center gap-1.5 text-xs wrap-anywhere text-muted-foreground',
-        p.status === 'modified' && 'text-status-warning-text',
-        p.status === 'error' && 'text-destructive'
-      )}
-    >
-      <span
-        aria-hidden
-        className={cn(
-          'size-2 shrink-0 rounded-full',
-          p.status === 'stopped' && 'bg-muted-foreground/60',
-          (p.status === 'running' || p.status === 'waiting') && 'bg-status-success',
-          p.status === 'modified' && 'bg-status-warning',
-          p.status === 'error' && 'bg-destructive'
-        )}
-      />
-      {p.paused && !programIsRunning(p)
-        ? t('investment.programs.paused', 'Paused')
-        : labels(t)[p.status]}
-    </span>
-  )
 }
 
 type ProgramProps = {
@@ -176,6 +157,8 @@ export function useProgramActions({ p, workspace }: ProgramProps) {
   return { busy, control, perform, open }
 }
 
+export type ProgramActions = ReturnType<typeof useProgramActions>
+
 export function ProgramControls(props: ProgramProps) {
   const actions = useProgramActions(props)
   return (
@@ -188,8 +171,12 @@ export function ProgramControls(props: ProgramProps) {
 export function ProgramActionBar({
   p,
   actions,
-  children
-}: Omit<ProgramProps, 'workspace'> & { actions: ReturnType<typeof useProgramActions> }) {
+  children,
+  hideSwitches = false
+}: Omit<ProgramProps, 'workspace'> & {
+  actions: ProgramActions
+  hideSwitches?: boolean
+}) {
   const t = useTranslate()
   const { busy, control, perform, open } = actions
   const canAutoStart = p.canAutoStart ?? !!p.file
@@ -296,7 +283,8 @@ export function ProgramActionBar({
             {t('investment.programs.run', 'Run now')}
           </Button>
         )}
-        {!active &&
+        {!hideSwitches &&
+          !active &&
           !uncertain &&
           !p.autoStart &&
           canAutoStart &&
@@ -326,46 +314,53 @@ export function ProgramActionBar({
           </Button>
         )}
         {children}
-        <Button
-          type="button"
-          role="switch"
-          aria-checked={!!p.autoStart}
-          size="xs"
-          variant="ghost"
-          className="ml-auto text-left wrap-anywhere"
-          disabled={busy || (!p.autoStart && (!canAutoStart || uncertain))}
-          onClick={control(
-            p.autoStart
-              ? 'disable-auto-start'
-              : startServer
-                ? 'start-and-enable'
-                : 'enable-auto-start'
-          )}
-        >
-          {independent
-            ? t('investment.programs.autoConnect', 'Connect on launch')
-            : startServer && !p.autoStart
-              ? t('investment.programs.startAuto', 'Start and enable auto-start')
-              : t('investment.programs.autoStart', 'Auto-start on launch')}
-          <SwitchIndicator size="compact" checked={!!p.autoStart} />
-        </Button>
-        {(p.background || (p.backgroundAvailable && canAutoStart)) && (
-          <Button
-            type="button"
-            role="switch"
-            aria-checked={!!p.background}
-            size="xs"
-            variant="ghost"
-            className="text-left wrap-anywhere"
-            disabled={busy || (!p.background && uncertain)}
-            onClick={control(p.background ? 'disable-background' : 'enable-background')}
-          >
-            {t('investment.programs.runBackground', 'Keep running after quit and resume at login')}
-            <SwitchIndicator size="compact" checked={!!p.background} />
-          </Button>
+        {!hideSwitches && (
+          <>
+            <Button
+              type="button"
+              role="switch"
+              aria-checked={!!p.autoStart}
+              size="xs"
+              variant="ghost"
+              className="ml-auto text-left wrap-anywhere"
+              disabled={busy || (!p.autoStart && (!canAutoStart || uncertain))}
+              onClick={control(
+                p.autoStart
+                  ? 'disable-auto-start'
+                  : startServer
+                    ? 'start-and-enable'
+                    : 'enable-auto-start'
+              )}
+            >
+              {independent
+                ? t('investment.programs.autoConnect', 'Connect on launch')
+                : startServer && !p.autoStart
+                  ? t('investment.programs.startAuto', 'Start and enable auto-start')
+                  : t('investment.programs.autoStart', 'Auto-start on launch')}
+              <SwitchIndicator size="compact" checked={!!p.autoStart} />
+            </Button>
+            {(p.background || (p.backgroundAvailable && canAutoStart)) && (
+              <Button
+                type="button"
+                role="switch"
+                aria-checked={!!p.background}
+                size="xs"
+                variant="ghost"
+                className="text-left wrap-anywhere"
+                disabled={busy || (!p.background && uncertain)}
+                onClick={control(p.background ? 'disable-background' : 'enable-background')}
+              >
+                {t(
+                  'investment.programs.runBackground',
+                  'Keep running after quit and resume at login'
+                )}
+                <SwitchIndicator size="compact" checked={!!p.background} />
+              </Button>
+            )}
+          </>
         )}
       </div>
-      {!canAutoStart && (
+      {!hideSwitches && !canAutoStart && (
         <p className="text-xs text-muted-foreground">
           {t(
             'investment.programs.fileRequired',

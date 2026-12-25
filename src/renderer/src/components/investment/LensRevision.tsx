@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { GitCompareArrows } from 'lucide-react'
 import { MultiFileDiff } from '@pierre/diffs/react'
 import { useTranslate, useIntlLocale } from '@/i18n/use-translate'
 import type { LensPage, LensSuggestion, PageDraft } from '../../../../shared/loupist/lens-page'
@@ -9,6 +10,7 @@ import {
   useNativeChatDiffHighlighterReady,
   warmNativeChatDiffHighlighter
 } from '../native-chat/tools/diffs/native-chat-diff-worker-pool'
+import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { lensHistoryLimit } from '../../../../shared/loupist/lens-request'
 import { loadHistory, loadRevision, useLensRead, type LensCall, type LensDetail } from './lens-api'
@@ -113,56 +115,88 @@ export function LensSuggestionBanner({
     body = undefined
   }
   return (
-    <section className="space-y-2 rounded-md border bg-muted/30 p-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-1">
-        <h3 className="font-medium">{heading}</h3>
+    <section className="overflow-hidden rounded-xl border border-border bg-card text-xs shadow-xs">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 px-4 py-3.5">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <GitCompareArrows className="size-3.5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-foreground">{heading}</h3>
+              <Badge variant="warning" compact>
+                {t('investment.data.review', 'Pending review')}
+              </Badge>
+            </div>
+            <p className="text-2xs text-muted-foreground">
+              {t(
+                'investment.wiki.conflictHint',
+                'Your notes stay intact. Compare the changes before accepting.'
+              )}
+            </p>
+            {suggestion.rationale ? (
+              <p dir="auto" className="text-xs text-foreground">
+                {suggestion.rationale}
+              </p>
+            ) : null}
+            {suggestion.summary && suggestion.summary !== suggestion.rationale ? (
+              <p dir="auto" className="text-xs text-foreground">
+                {suggestion.summary}
+              </p>
+            ) : null}
+          </div>
+        </div>
         <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open
             ? t('investment.wiki.hideDiff', 'Hide changes')
             : t('investment.wiki.review', 'Review changes')}
         </Button>
       </div>
-      {suggestion.rationale && <p dir="auto">{suggestion.rationale}</p>}
-      {suggestion.summary && suggestion.summary !== suggestion.rationale && (
-        <p dir="auto">{suggestion.summary}</p>
-      )}
-      {open && (
-        <>
+      {open ? (
+        <div className="space-y-2.5 px-4 pb-3.5">
           <LensDiff
             before={diffText(page)}
             after={diffText({ ...suggestion.draft, body: body ?? suggestion.draft.body })}
           />
-          {suggestion.citations.map((c) => (
-            <blockquote key={c.id} className="border-l-2 pl-2" dir="auto">
-              {c.title} · {c.quote}
-            </blockquote>
-          ))}
+          {suggestion.citations.length > 0 ? (
+            <div className="space-y-1.5">
+              {suggestion.citations.map((c) => (
+                <blockquote
+                  key={c.id}
+                  className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs text-muted-foreground"
+                  dir="auto"
+                >
+                  <span className="font-medium text-foreground">{c.title}</span> · {c.quote}
+                </blockquote>
+              ))}
+            </div>
+          ) : null}
           {stale || body === undefined ? (
-            <p>
+            <p className="text-xs text-status-warning-text">
               {t(
                 'investment.wiki.stale',
                 'This edit can no longer be applied. Copy any changes you want to keep.'
               )}
             </p>
           ) : null}
-          <div className="flex gap-1">
-            <Button
-              size="xs"
-              disabled={busy || stale || body === undefined}
-              onClick={() => resolve(true)}
-            >
-              {isReview
-                ? t('investment.wiki.acceptSuggestion', 'Apply suggestion')
-                : t('investment.wiki.accept', 'Accept edit')}
-            </Button>
-            <Button size="xs" variant="ghost" disabled={busy} onClick={() => resolve(false)}>
-              {isReview
-                ? t('investment.wiki.dismissSuggestion', 'Dismiss')
-                : t('investment.wiki.dismiss', 'Keep mine')}
-            </Button>
-          </div>
-        </>
-      )}
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-4 py-2.5">
+        <Button size="xs" variant="ghost" disabled={busy} onClick={() => resolve(false)}>
+          {isReview
+            ? t('investment.wiki.dismissSuggestion', 'Dismiss')
+            : t('investment.wiki.dismiss', 'Keep mine')}
+        </Button>
+        <Button
+          size="xs"
+          disabled={busy || stale || body === undefined}
+          onClick={() => resolve(true)}
+        >
+          {isReview
+            ? t('investment.wiki.acceptSuggestion', 'Apply suggestion')
+            : t('investment.wiki.accept', 'Accept edit')}
+        </Button>
+      </div>
     </section>
   )
 }

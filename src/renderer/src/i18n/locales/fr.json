@@ -24743,7 +24743,6 @@
         "newQuestions_one": "{{count}} nouvelle question d’un worker attend votre réponse",
         "newQuestions_other": "{{count}} nouvelles questions de workers attendent votre réponse",
         "newQuestions_many": "{{count}} nouvelles questions de workers attendent votre réponse",
-        "waitingOnYouName": "{{name}} · En attente de votre réponse",
         "moreQuestions": "Autres questions en attente de votre réponse : {{count}}",
         "questions": "En attente de votre réponse : {{count}}",
         "queuedQuestions": "Questions de workers en file d’attente",
@@ -24790,7 +24789,8 @@
         "subagentsAndCommandsRegion": "Sous-agents et commandes en arrière-plan",
         "allMixedRegion": "Workers, sous-agents et commandes en arrière-plan",
         "subagentCount_many": "{{count}} sous-agents",
-        "unknownAgent": "Agent"
+        "unknownAgent": "Agent",
+        "waitingOnYouName": "{{name}} · En attente de votre réponse"
       },
       "webhookSetup": {
         "heading": "Configurer un webhook",
@@ -36745,14 +36745,15 @@
       "extractRequest": "Vérifier un extrait pour l’extraction dans World",
       "configureAction": "Appliquer la modification",
       "extractAction": "Vérifier avant l’envoi",
-      "external": "Ouvrir dans un navigateur externe"
+      "external": "Ouvrir dans un navigateur externe",
+      "extractHint": "Rien n’est envoyé tant que vous n’avez pas vérifié et confirmé ce passage.",
+      "viewPassage": "Afficher le passage complet"
     },
     "programs": {
       "autoStart": "Démarrer à l’ouverture",
       "links": "Lier des graphiques et des portefeuilles",
       "title": "Mon code",
       "searchEmpty": "Aucun programme local ne correspond à votre recherche.",
-      "empty": "Aucun programme local enregistré dans cet espace de travail pour le moment.",
       "view": "Voir dans Automatisations",
       "more": "+{{count}} autres",
       "less": "Afficher moins",
@@ -36767,7 +36768,6 @@
       "scheduleExample": "*/5 * * * * ou 5m",
       "commandExample": "Exemple · python3",
       "argsExample": "Exemple · collector.py",
-      "native": "Automatisations des agents",
       "paper": "Simulation",
       "live": "Trading réel",
       "data": "Données",
@@ -36807,7 +36807,6 @@
       "remove": "Supprimer",
       "emptyLog": "Aucune sortie pour le moment",
       "add": "Ajouter du code",
-      "hint": "Vérifiez le code et choisissez quand l’exécuter.",
       "here": "Cet espace de travail",
       "all": "Tout",
       "cancelled": "Autorisation annulée. Aucune nouvelle exécution n’a démarré.",
@@ -36871,8 +36870,35 @@
       "drawerDescription": "Consultez les commandes, cibles et journaux de ce programme sans quitter la discussion.",
       "approveRestart": "Approuver et redémarrer",
       "linkedTargets": "Cibles liées",
-      "commandDetails": "Commande",
-      "confirmModified": "Approuver le code modifié et exécuter ce programme ?"
+      "confirmModified": "Approuver le code modifié et exécuter ce programme ?",
+      "logsCopied": "Journaux de sortie copiés.",
+      "logsCopyFailed": "Impossible de copier les journaux.",
+      "copyLogs": "Copier",
+      "fileChangedBadge": "Fichier modifié · Vérification requise",
+      "subtitle": "Scripts personnels et outils locaux exécutés directement sur votre ordinateur — distincts des Bots et des tâches IA.",
+      "emptyHeading": "Aucun script local dans cet espace de travail",
+      "emptyBody": "Enregistrez des scripts Python, Node ou shell pour collecter vos données de marché, synchroniser des CSV ou lancer des filtres.",
+      "addScript": "Ajouter un script local",
+      "highlightLocalTitle": "Exécution locale, pas un Bot",
+      "highlightLocalDesc": "Exécution directe sur votre machine avec contrôle complet et journaux en direct.",
+      "highlightVerifyTitle": "Vérifié avant le démarrage auto",
+      "highlightVerifyDesc": "Les fichiers approuvés sont contrôlés avant chaque lancement automatique.",
+      "highlightLinksTitle": "Lié aux Graphiques et Portefeuilles",
+      "highlightLinksDesc": "Associez des scripts comme raccourcis sur des graphiques ou portefeuilles précis.",
+      "nameExample": "ex. Collecteur de cours KRX",
+      "formDesc": "Enregistrez un script local de cet espace. Il reste en brouillon arrêté jusqu’à votre vérification.",
+      "modifiedDetail": "Le script a changé depuis la dernière approbation. Vérifiez le code avant de relancer.",
+      "autoStartDesc": "Vérifie automatiquement les fichiers approuvés avant chaque lancement.",
+      "runOptionsAndDetails": "Options d’exécution et détails",
+      "autoStartOnShort": "Démarrage auto activé",
+      "autoStartOffShort": "Démarrage manuel",
+      "backgroundOnShort": "Actif après fermeture",
+      "moreActions": "Plus d’actions",
+      "confirmRemovePrompt": "Arrêter et supprimer ce script de Mon code ?",
+      "noLinkedTargets": "Aucun graphique ni portefeuille lié",
+      "editLinks": "Modifier les liens",
+      "linkTargetsAction": "Lier",
+      "errorBanner": "La dernière exécution s’est terminée par une erreur. Consultez les journaux avant de relancer."
     },
     "automations": {
       "scopeLabel": "Portée de l’automatisation",
@@ -36881,7 +36907,6 @@
         "promptPlaceholder": "Résumez les variations de cours nocturnes, dépôts réglementaires et actualités clés de cette liste de suivi.",
         "precheckPlaceholder": "python3 scripts/check_updates.py"
       },
-      "templatesSubtitle": "Planifiez des synthèses de recherche récurrentes et un suivi avec un agent.",
       "templates": {
         "watchlistBrief": {
           "category": "Liste de suivi",
@@ -36915,7 +36940,14 @@
       "folderRuns": "Des exécutions distinctes peuvent modifier les mêmes fichiers dans ce dossier.",
       "folder": "Dossier",
       "label": "Automatisation",
-      "drawerDescription": "Consultez la planification, les exécutions et les commandes de cette automatisation sans quitter la discussion."
+      "drawerDescription": "Consultez la planification, les exécutions et les commandes de cette automatisation sans quitter la discussion.",
+      "starterPickHint": "Choisissez un modèle pour préremplir la planification puis ajustez le prompt et la cadence.",
+      "customSchedule": "Créer une planification",
+      "heroTitle": "Automatisez vos recherches et suivis récurrents",
+      "heroDescription": "Planifiez des agents pour suivre votre liste, vos dépôts, World ou votre portefeuille selon votre rythme — ou déclenchez sur signaux et événements.",
+      "starterTemplatesTitle": "Modèles de départ",
+      "templatesClickHint": "Cliquez sur une carte pour personnaliser",
+      "summaryCue": "Planifications et déclencheurs d’événements"
     },
     "lens": {
       "forecasts": {
@@ -37129,9 +37161,6 @@
       "resetClock": "L’approbation réinitialise l’heure de l’événement du registre. L’historique est conservé.",
       "superseded": "Remplacé par la version {{revision}}. Soumettez une nouvelle proposition à partir de la dernière version du registre.",
       "review": "À vérifier",
-      "before": "Positions actuelles",
-      "after": "Positions proposées",
-      "frame": "Modification complète",
       "apply": "Appliquer les modifications",
       "revision": "Version",
       "failed": "Données de l’espace de travail indisponibles. Actualisez et réessayez.",
@@ -37244,7 +37273,6 @@
       "watch": "suivre",
       "symbols": "symboles"
     },
-    "addAction": "Ajouter",
     "addCustomInline": "Ajouter « {{name}} » comme étiquette manuelle",
     "addShort": "Ajouter",
     "citeInChat": "Citer dans la discussion",
@@ -37254,7 +37282,6 @@
     "kind": {
       "chart": "Graphique"
     },
-    "noHoldingsTitle": "Aucune position dans le portefeuille",
     "openChartForAsset": "Ouvrir le graphique",
     "searching": "Vérification des données locales…",
     "watchAppendedShort": "Ajouté au brouillon",
@@ -37317,7 +37344,9 @@
         "legacy": "Importé",
         "restored": "Restauré",
         "revertedFrom": "Depuis la version {{revision}}",
-        "snapshot": "Mise à jour complète"
+        "snapshot": "Mise à jour complète",
+        "updatedCount": "{{count}} mises à jour",
+        "removedCount": "{{count}} retirées"
       },
       "historyLoading": "Chargement de l’historique…",
       "historyEmpty": "Aucun changement enregistré.",
@@ -37348,9 +37377,43 @@
       "version": "Version {{revision}}",
       "sharedAcrossProjects": "Les portefeuilles sont partagés entre tous les projets de ce profil.",
       "missingBook": "Le portefeuille {{id}} est indisponible.",
-      "staleTotals": "Les totaux incluent des positions obsolètes. Mettez à jour toutes les positions de chaque portefeuille signalé."
+      "staleTotals": "Les totaux incluent des positions obsolètes. Mettez à jour toutes les positions de chaque portefeuille signalé.",
+      "liveModeHint": "Positions réelles, lecture seule",
+      "paperModeHint": "Portefeuille simulé",
+      "costBasis": "Prix de revient",
+      "weight": "Poids",
+      "recordUpdate": "Enregistrer une mise à jour",
+      "noCashRecorded": "Aucune liquidité enregistrée",
+      "excludesCash": "Hors liquidités",
+      "holdingAndCashMeta": "{{holdings}} lignes, {{cash}} liquidités",
+      "currencyCount": "{{count}} devises suivies",
+      "allocationByCurrency": "Répartition par devise",
+      "noFxConversion": "Totaux natifs exacts — aucune conversion de devises",
+      "investedLabel": "Investi",
+      "activityTitle": "Activité et historique des modifications",
+      "emptyHeroTitle": "Suivez vos avoirs au même endroit",
+      "emptyHeroDesc": "Créez des portefeuilles réels ou simulés sur tous les marchés et devises (USD, KRW, JPY, EUR, TWD, etc.). Mettez à jour par chat, CSV ou connexion en lecture seule — Loupist ne passe jamais d’ordres automatiquement.",
+      "emptyCreateDesc": "Créez un portefeuille réel ou simulé pour organiser positions et liquidités.",
+      "emptyRecordDesc": "Collez vos quantités, liquidités ou relevés et vérifiez avant d’enregistrer.",
+      "emptyConnectDesc": "Planifiez une connexion CSV ou MCP en lecture seule avec votre agent.",
+      "reviewPrompt": "Résumez mes positions Loupist enregistrées, mes liquidités, mon exposition par devise et les mises à jour en attente. Rapportez uniquement les faits sans recommandation.",
+      "subtitle": "Suivez positions, liquidités et P&L latente sur les marchés et devises mondiaux — partagés entre les projets de ce profil.",
+      "subtitleReadOnly": "Consultez positions, liquidités et P&L latente sur les marchés et devises mondiaux.",
+      "updateViaChat": "Mettre à jour via chat",
+      "askReview": "Demander une revue à l’agent",
+      "singleHoldingAndCashMeta": "1 ligne, {{cash}} liquidités",
+      "proposal": {
+        "added": "Ajouté",
+        "updated": "Modifié",
+        "removed": "Supprimé",
+        "addedCount": "+{{count}} ajoutés",
+        "updatedCount": "{{count}} modifiés",
+        "removedCount": "−{{count}} supprimés",
+        "unchanged": "{{count}} inchangés",
+        "reviewHint": "Vérifiez les changements de positions avant d’enregistrer. L’historique est conservé.",
+        "technicalDetails": "Détails techniques"
+      }
     },
-    "portfolioEmptyHint": "Créez un portefeuille, enregistrez des positions dans la discussion ou connectez une source CSV ou MCP en lecture seule.",
     "portfolioHeading": "Portefeuille",
     "watchCustomCurrencyPlaceholder": "Par ex. KRW",
     "watchCustomExchangePlaceholder": "Code du marché",
@@ -37708,11 +37771,6 @@
       "signalIncomplete": "Impossible de vérifier les signaux jusqu’à {{time}}."
     },
     "wiki": {
-      "unsavedIdentityChange": "Brouillon non enregistré. Vérifiez la page existante avant d’appliquer vos modifications.",
-      "curation": "Suggestions de l’IA",
-      "curationFailed": "Impossible d’enregistrer les paramètres de révision.",
-      "curationHelp": "En période d’inactivité, le texte public et les extraits de World cités sont envoyés au modèle choisi pour trois pages par jour au maximum. Vous vérifiez chaque modification. Vos notes restent privées.",
-      "curationSetup": "Activez les connaissances et choisissez un modèle en arrière-plan dans World pour recevoir des suggestions.",
       "bindingDisabled": "World est désactivé. Activez-le pour actualiser les liens.",
       "bindingSetup": "Configurez World pour actualiser les liens.",
       "bindingUnavailable": "Les liens World sont indisponibles. Vous pouvez continuer à lire cette page.",
@@ -37795,6 +37853,11 @@
       "timeline": "Évolution et historique",
       "noHeadings": "Ajoutez des titres pour naviguer dans cette page.",
       "noCitations": "Aucune source citée sur cette page.",
+      "unsavedIdentityChange": "Brouillon non enregistré. Vérifiez la page existante avant d’appliquer vos modifications.",
+      "curation": "Suggestions de l’IA",
+      "curationFailed": "Impossible d’enregistrer les paramètres de révision.",
+      "curationHelp": "En période d’inactivité, le texte public et les extraits de World cités sont envoyés au modèle choisi pour trois pages par jour au maximum. Vous vérifiez chaque modification. Vos notes restent privées.",
+      "curationSetup": "Activez les connaissances et choisissez un modèle en arrière-plan dans World pour recevoir des suggestions.",
       "suggestionDismissed": "Suggestion ignorée.",
       "suggestionWorldDistillation": "Mise à jour suggérée à partir de preuves récentes de World.",
       "suggestionStaleRefresh": "Actualisation suggérée pour un élément obsolète ou à revoir.",
@@ -37802,7 +37865,8 @@
       "suggestionSplitProposal": "Examen suggéré pour scinder cette page.",
       "suggestionDuplicateMerge": "Un doublon potentiel nécessite votre examen.",
       "acceptSuggestion": "Appliquer la suggestion",
-      "dismissSuggestion": "Ignorer"
+      "dismissSuggestion": "Ignorer",
+      "conflictHint": "Vos notes restent intactes. Comparez les modifications avant d’accepter."
     },
     "exchange": {
       "choose": "Choisissez un fichier de 8 Mio maximum.",

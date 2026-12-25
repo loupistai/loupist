@@ -37,8 +37,8 @@ export function PortfolioBookSwitcher({
             data-portfolio-tab={book.book}
             className="max-w-full flex-none"
           >
-            <span className="max-w-36 truncate">{book.name}</span>
-            <Badge variant={book.mode === 'paper' ? 'secondary' : 'outline'}>
+            <span className="max-w-56 truncate">{book.name}</span>
+            <Badge variant={book.mode === 'paper' ? 'secondary' : 'outline'} compact>
               {book.mode === 'paper'
                 ? t('investment.programs.paper', 'Paper')
                 : t('investment.chart.status.live', 'Live')}
@@ -49,7 +49,7 @@ export function PortfolioBookSwitcher({
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent className="mt-2" key={selectedBookId ?? ''} value={selectedBookId ?? ''}>
+      <TabsContent className="mt-4" key={selectedBookId ?? ''} value={selectedBookId ?? ''}>
         {children}
       </TabsContent>
     </Tabs>

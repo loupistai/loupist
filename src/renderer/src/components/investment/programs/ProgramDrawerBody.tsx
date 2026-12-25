@@ -7,8 +7,9 @@ import { Button } from '../../ui/button'
 import { SecuritySurface } from '../../ui/security-surface'
 import { SheetTitle } from '../../ui/sheet'
 import {
-  ProgramCommand,
-  ProgramControls,
+  ProgramActionBar,
+  ProgramAttentionBanner,
+  ProgramOptionsDisclosure,
   ProgramStatus,
   programWorkspaceInfo,
   useProgramActions
@@ -34,15 +35,18 @@ function ProgramDrawerContent({
 }): React.JSX.Element {
   const t = useTranslate()
   const locale = useIntlLocale()
-  const { busy, perform } = useProgramActions({ p: program, workspace })
+  const actions = useProgramActions({ p: program, workspace })
+  const { busy, perform } = actions
   const selector = `id:${workspace}`
   const time = (ms: number) =>
     new Date(ms).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })
 
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
-        <ProgramControls p={program} workspace={workspace} />
+      <div className="space-y-3">
+        <ProgramAttentionBanner p={program} actions={actions} />
+        <ProgramActionBar key={program.revision} p={program} actions={actions} hideSwitches />
+        <ProgramOptionsDisclosure key={program.revision} p={program} actions={actions} />
       </div>
 
       {program.next || program.last ? (
@@ -88,13 +92,6 @@ function ProgramDrawerContent({
           </ProgramTargetNames>
         </section>
       ) : null}
-
-      <section className="space-y-2">
-        <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-          {t('investment.programs.commandDetails', 'Command')}
-        </h3>
-        <ProgramCommand p={program} />
-      </section>
 
       <section className="border-t border-border/60 pt-4">
         <ProgramLogsPanel selector={selector} program={program} />

@@ -168,7 +168,9 @@ function Surface({
                 objectRef.kind === 'lens' ||
                 objectRef.kind === 'setup'
               ? 'flex h-full min-h-0 w-full flex-col wrap-anywhere'
-              : 'mx-auto flex max-w-4xl flex-col gap-5 p-4 wrap-anywhere @md:p-6'
+              : objectRef.kind === 'portfolio'
+                ? 'mx-auto flex max-w-5xl flex-col gap-5 p-4 wrap-anywhere @md:p-6'
+                : 'mx-auto flex max-w-4xl flex-col gap-5 p-4 wrap-anywhere @md:p-6'
         }
       >
         <header className={hasOwnHeader ? 'sr-only' : 'space-y-0.5'}>

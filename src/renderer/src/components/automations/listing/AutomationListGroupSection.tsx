@@ -34,11 +34,10 @@ export function AutomationListGroupSection({
     >
       <div
         id={labelId}
-        className="sticky left-0 w-fit px-(--rail-page-gutter) pb-1 pt-3 text-xs font-semibold text-muted-foreground"
+        className="sticky left-0 flex w-fit items-center gap-1.5 px-(--rail-page-gutter) pb-1.5 pt-3 text-2xs font-semibold uppercase tracking-wider text-muted-foreground"
       >
-        {t(label.key, label.fallback)}
-        <span className="ml-1.5 font-normal tabular-nums">
-          <span aria-hidden="true">· </span>
+        <span>{t(label.key, label.fallback)}</span>
+        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-3xs font-medium tabular-nums text-muted-foreground">
           {group.items.length}
         </span>
       </div>

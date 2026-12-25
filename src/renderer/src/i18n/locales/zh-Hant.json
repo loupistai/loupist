@@ -24760,7 +24760,6 @@
         "failedCount": "{{count}} 個失敗",
         "needsYouCount": "{{count}} 個需要你",
         "newQuestions_other": "{{count}} 個新的工作者問題等待你回覆",
-        "waitingOnYouName": "{{name}} · 等待你處理",
         "moreQuestions": "還有 {{count}} 個等待你處理",
         "questions": "{{count}} 個等待你處理",
         "queuedQuestions": "排隊的工作者問題",
@@ -24804,7 +24803,8 @@
         "elsewhereRow_one": "{{chat}}，{{count}} 個工作者正在執行，開啟聊天",
         "elsewhereRowStatic_one": "{{chat}}，{{count}} 個工作者正在執行",
         "elsewhereSpoken_one": "其他聊天中有 {{count}} 個工作者正在執行",
-        "unknownAgent": "代理程式"
+        "unknownAgent": "代理程式",
+        "waitingOnYouName": "{{name}} · 等待你處理"
       },
       "webhookSetup": {
         "heading": "設定 Webhook",
@@ -36109,14 +36109,15 @@
       "extractRequest": "檢查要擷取到 World 的段落",
       "configureAction": "套用變更",
       "extractAction": "傳送前檢查",
-      "external": "在外部瀏覽器開啟"
+      "external": "在外部瀏覽器開啟",
+      "extractHint": "在您檢視並確認此段落前，不會傳送任何內容。",
+      "viewPassage": "顯示完整段落"
     },
     "programs": {
       "autoStart": "應用程式啟動時自動執行",
       "links": "連結圖表和投資組合",
       "title": "我的程式碼",
       "searchEmpty": "沒有符合搜尋條件的本機程式。",
-      "empty": "此工作區尚未註冊任何本機程式。",
       "view": "在自動化中檢視",
       "more": "另有 {{count}} 項",
       "less": "收起",
@@ -36131,7 +36132,6 @@
       "scheduleExample": "*/5 * * * * 或 5m",
       "commandExample": "示例 · python3",
       "argsExample": "示例 · collector.py",
-      "native": "智慧體自動化",
       "paper": "模擬交易",
       "live": "實盤交易",
       "data": "資料",
@@ -36171,7 +36171,6 @@
       "remove": "移除",
       "emptyLog": "暫無輸出",
       "add": "新增程式碼",
-      "hint": "檢查程式碼並選擇執行時間。",
       "here": "當前工作區",
       "all": "全部",
       "cancelled": "已取消授權，未啟動新的執行。",
@@ -36235,8 +36234,35 @@
       "drawerDescription": "無須離開對話即可檢視此程式的控制項、關聯目標與日誌。",
       "approveRestart": "核准並重新啟動",
       "linkedTargets": "關聯目標",
-      "commandDetails": "指令",
-      "confirmModified": "是否核准變更後的程式碼並執行此程式？"
+      "confirmModified": "是否核准變更後的程式碼並執行此程式？",
+      "logsCopied": "已複製輸出記錄。",
+      "logsCopyFailed": "無法複製記錄。",
+      "copyLogs": "複製",
+      "fileChangedBadge": "檔案已變更 · 需重新確認",
+      "subtitle": "直接在你電腦上執行的個人指令碼與本機工具，與機器人及 AI 排程彼此獨立。",
+      "emptyHeading": "此工作區尚無本機指令碼",
+      "emptyBody": "註冊 Python、Node 或 Shell 指令碼，用於收集自訂行情、同步本機 CSV 檔案或執行排程篩選。",
+      "addScript": "新增本機指令碼",
+      "highlightLocalTitle": "本機執行，而非機器人",
+      "highlightLocalDesc": "直接在你的裝置上執行，完整掌控執行狀態與即時輸出記錄。",
+      "highlightVerifyTitle": "自動啟動前進行驗證",
+      "highlightVerifyDesc": "自動執行前檢查已核准的指令碼檔案是否有變更。",
+      "highlightLinksTitle": "連結圖表與投資組合",
+      "highlightLinksDesc": "將指令碼作為捷徑連結至特定圖表或投資組合。",
+      "nameExample": "例如：KRX 行情收集器",
+      "formDesc": "註冊此工作區中的本機指令碼。在你檢視並啟動之前，將儲存為已停止的草稿。",
+      "modifiedDetail": "自上次核准以來，指令碼檔案已變更。請先檢視程式碼，再核准並重新啟動。",
+      "autoStartDesc": "每次啟動前自動檢查已核准的指令碼檔案。",
+      "runOptionsAndDetails": "執行選項與詳情",
+      "autoStartOnShort": "自動啟動已開啟",
+      "autoStartOffShort": "手動啟動",
+      "backgroundOnShort": "結束後繼續執行",
+      "moreActions": "更多操作",
+      "confirmRemovePrompt": "要停止此腳本並從我的程式碼中移除嗎？",
+      "noLinkedTargets": "未連結圖表或投資組合",
+      "editLinks": "編輯連結",
+      "linkTargetsAction": "連結",
+      "errorBanner": "上次執行因錯誤結束。重新啟動前請查看記錄。"
     },
     "automations": {
       "scopeLabel": "自動化範圍",
@@ -36245,7 +36271,6 @@
         "promptPlaceholder": "摘要此追蹤清單的隔夜價格變動、申報公告與重點新聞。",
         "precheckPlaceholder": "python3 scripts/check_updates.py"
       },
-      "templatesSubtitle": "使用代理程式排程定期研究簡報與監控任務。",
       "templates": {
         "watchlistBrief": {
           "category": "追蹤清單",
@@ -36279,7 +36304,14 @@
       "folderRuns": "不同的執行可能會更改此資料夾中的同一檔案。",
       "folder": "資料夾",
       "label": "自動化",
-      "drawerDescription": "無須離開對話即可檢視此自動化的排程、執行紀錄與控制項。"
+      "drawerDescription": "無須離開對話即可檢視此自動化的排程、執行紀錄與控制項。",
+      "starterPickHint": "選擇入門範本即可預填排程，再依需求調整提示詞與頻率。",
+      "customSchedule": "建立自訂排程",
+      "heroTitle": "自動化定期研究與監控",
+      "heroDescription": "依任意週期安排代理檢查觀察清單、公告、World 證據或投資組合，也可由圖表訊號與工作區事件自動觸發。",
+      "starterTemplatesTitle": "入門範本",
+      "templatesClickHint": "點擊任一張卡片即可自訂",
+      "summaryCue": "定期排程與事件觸發器"
     },
     "lens": {
       "forecasts": {
@@ -36493,9 +36525,6 @@
       "resetClock": "批准後會重置投資組合的事件時間。歷史記錄將保留。",
       "superseded": "已被版本 {{revision}} 取代。請基於最新的投資組合重新提交變更建議。",
       "review": "待稽核",
-      "before": "當前持倉",
-      "after": "擬變更後的持倉",
-      "frame": "完整變更",
       "apply": "應用更改",
       "revision": "版本",
       "failed": "工作區資料不可用。請重新整理後重試。",
@@ -36608,7 +36637,6 @@
       "watch": "關注",
       "symbols": "代號"
     },
-    "addAction": "新增",
     "addCustomInline": "將“{{name}}”新增為自定義標籤",
     "addShort": "新增",
     "citeInChat": "在聊天中引用",
@@ -36618,7 +36646,6 @@
     "kind": {
       "chart": "圖表"
     },
-    "noHoldingsTitle": "投資組合中暫無持倉",
     "openChartForAsset": "開啟圖表",
     "searching": "正在檢查本地記錄…",
     "watchAppendedShort": "已新增到草稿",
@@ -36681,7 +36708,9 @@
         "legacy": "已匯入",
         "restored": "已恢復",
         "revertedFrom": "從版本 {{revision}} 恢復",
-        "snapshot": "全量更新"
+        "snapshot": "全量更新",
+        "updatedCount": "{{count}} 項已更新",
+        "removedCount": "{{count}} 項已移除"
       },
       "historyLoading": "正在載入歷史記錄…",
       "historyEmpty": "暫無變動記錄。",
@@ -36712,9 +36741,43 @@
       "version": "版本 {{revision}}",
       "sharedAcrossProjects": "此個人資料的所有專案共享投資組合。",
       "missingBook": "投資組合 {{id}} 不可用。",
-      "staleTotals": "彙總包含過期持倉。請更新每個標記的投資組合中的全部持倉。"
+      "staleTotals": "彙總包含過期持倉。請更新每個標記的投資組合中的全部持倉。",
+      "liveModeHint": "實際持股 · 唯讀",
+      "paperModeHint": "模擬練習帳本",
+      "costBasis": "成本基礎",
+      "weight": "權重",
+      "recordUpdate": "記錄更新",
+      "noCashRecorded": "尚未記錄現金",
+      "excludesCash": "不含現金餘額",
+      "holdingAndCashMeta": "{{holdings}} 項持股 · {{cash}} 項現金",
+      "currencyCount": "追蹤 {{count}} 種貨幣",
+      "allocationByCurrency": "依貨幣配置",
+      "noFxConversion": "依原幣別精確彙總 · 不進行跨幣別換算",
+      "investedLabel": "已投資",
+      "activityTitle": "活動與變更歷史",
+      "emptyHeroTitle": "集中追蹤你的持股",
+      "emptyHeroDesc": "建立支援 USD、KRW、JPY、EUR、TWD 等任意市場與貨幣的實盤或模擬組合。透過聊天、CSV 或唯讀連線更新，Loupist 不會自動下單。",
+      "emptyCreateDesc": "建立實盤或模擬投資組合以整理持股與現金。",
+      "emptyRecordDesc": "貼上股數、現金或券商摘要，檢視確認後再儲存。",
+      "emptyConnectDesc": "與代理一起規劃唯讀 CSV 或 MCP 連線。",
+      "reviewPrompt": "請彙總我已記錄的 Loupist 投資組合持股、現金餘額、貨幣分佈與待檢視更新。僅陳述事實，請勿提供交易建議。",
+      "subtitle": "跨全球市場與貨幣追蹤持股、現金與未實現損益，並於此設定檔的所有專案中共用。",
+      "subtitleReadOnly": "檢視全球市場與貨幣的持股、現金餘額與未實現損益。",
+      "updateViaChat": "透過聊天更新",
+      "askReview": "請代理檢視投資組合",
+      "singleHoldingAndCashMeta": "1 項持股 · {{cash}} 項現金",
+      "proposal": {
+        "added": "新增",
+        "updated": "更新",
+        "removed": "移除",
+        "addedCount": "+{{count}} 新增",
+        "updatedCount": "{{count}} 更新",
+        "removedCount": "−{{count}} 移除",
+        "unchanged": "{{count}} 項未變更",
+        "reviewHint": "儲存前請核對部位變動。歷史紀錄會保留。",
+        "technicalDetails": "技術詳情"
+      }
     },
-    "portfolioEmptyHint": "建立投資組合，在聊天中記錄持倉，或連線只讀 CSV 或 MCP 資料來源。",
     "portfolioHeading": "投資組合",
     "watchCustomCurrencyPlaceholder": "例如 KRW",
     "watchCustomExchangePlaceholder": "市場程式碼",
@@ -37072,11 +37135,6 @@
       "signalIncomplete": "無法驗證截至 {{time}} 的訊號。"
     },
     "wiki": {
-      "unsavedIdentityChange": "草稿未儲存。請先檢查現有頁面，再套用變更。",
-      "curation": "AI 審閱建議",
-      "curationFailed": "無法儲存審閱設定。",
-      "curationHelp": "閒置時，會將公開頁面文字和引用的 World 摘錄傳送給所選模型，每天最多三頁。每項變更均由你審核。我的筆記不會傳送。",
-      "curationSetup": "若要接收建議，請啟用知識功能並在 World 中選擇背景模型。",
       "bindingDisabled": "World 已關閉。請開啟以重新整理連結。",
       "bindingSetup": "請設定 World 以重新整理連結。",
       "bindingUnavailable": "World 連結無法使用。你仍可繼續閱讀此頁。",
@@ -37159,6 +37217,11 @@
       "timeline": "演變與歷史記錄",
       "noHeadings": "新增標題可方便地瀏覽此頁面。",
       "noCitations": "此頁面尚未引用任何來源。",
+      "unsavedIdentityChange": "草稿未儲存。請先檢查現有頁面，再套用變更。",
+      "curation": "AI 審閱建議",
+      "curationFailed": "無法儲存審閱設定。",
+      "curationHelp": "閒置時，會將公開頁面文字和引用的 World 摘錄傳送給所選模型，每天最多三頁。每項變更均由你審核。我的筆記不會傳送。",
+      "curationSetup": "若要接收建議，請啟用知識功能並在 World 中選擇背景模型。",
       "suggestionDismissed": "已忽略建議。",
       "suggestionWorldDistillation": "依據近期 World 證據的更新建議。",
       "suggestionStaleRefresh": "針對已過時或待複核項目的更新建議。",
@@ -37166,7 +37229,8 @@
       "suggestionSplitProposal": "建議審核是否拆分此頁面。",
       "suggestionDuplicateMerge": "可能存在重複頁面，需要你審核。",
       "acceptSuggestion": "套用建議",
-      "dismissSuggestion": "忽略"
+      "dismissSuggestion": "忽略",
+      "conflictHint": "您的筆記將保持不變。接受前請比較變更。"
     },
     "exchange": {
       "choose": "請選擇不超過 8 MiB 的檔案。",

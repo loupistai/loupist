@@ -85,32 +85,42 @@ export function PortfolioHistoryList({
     minute: '2-digit'
   })
   return (
-    <div data-portfolio-history="true" className="space-y-1.5 border-t border-border pt-2.5">
+    <div data-portfolio-history="true" className="space-y-2 border-t border-border/70 pt-3">
+      <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+        {t('investment.portfolioView.activityTitle', 'Activity & change history')}
+      </h3>
       {entries.length > 0 && (
-        <div className="scrollbar-sleek max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border bg-background/60">
+        <div className="scrollbar-sleek max-h-56 divide-y divide-border/70 overflow-y-auto rounded-lg border border-border/70 bg-muted/20">
           {entries.map((commit) => {
             const timestampUs = commit.committedUs ?? commit.observedUs
             const formattedTime =
               timestampUs > 0 ? timeFormat.format(Math.floor(timestampUs / 1000)) : ''
+            const summaryParts = [
+              commit.upserts > 0
+                ? t('investment.portfolioView.history.updatedCount', '{{count}} updated', {
+                    count: commit.upserts
+                  })
+                : null,
+              commit.removed > 0
+                ? t('investment.portfolioView.history.removedCount', '{{count}} removed', {
+                    count: commit.removed
+                  })
+                : null
+            ].filter(Boolean)
             return (
               <div
                 key={commit.revision}
-                className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-2xs"
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-2xs"
               >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono font-medium text-foreground">
-                    {t('investment.portfolioView.version', 'Version {{revision}}', {
-                      revision: commit.revision
-                    })}
-                  </span>
-                  <Badge variant="outline">{commitActionLabel(commit.action, t)}</Badge>
-                  {commit.upserts > 0 || commit.removed > 0 ? (
-                    <span className="font-mono text-muted-foreground">
-                      +{commit.upserts} / -{commit.removed}
-                    </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" compact>
+                    {commitActionLabel(commit.action, t)}
+                  </Badge>
+                  {summaryParts.length > 0 ? (
+                    <span className="tabular-nums text-foreground">{summaryParts.join(' · ')}</span>
                   ) : null}
                   {commit.revertedRevision !== undefined ? (
-                    <span className="font-mono text-muted-foreground">
+                    <span className="tabular-nums text-muted-foreground">
                       {t(
                         'investment.portfolioView.history.revertedFrom',
                         'From version {{revision}}',
@@ -120,6 +130,9 @@ export function PortfolioHistoryList({
                       )}
                     </span>
                   ) : null}
+                  <span className="font-mono text-3xs tabular-nums text-muted-foreground">
+                    v{commit.revision}
+                  </span>
                 </div>
                 {formattedTime ? (
                   <span className="font-mono tabular-nums text-muted-foreground">

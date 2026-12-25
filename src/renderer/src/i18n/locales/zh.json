@@ -23341,7 +23341,6 @@
         "failedCount": "{{count}} 个失败",
         "needsYouCount": "{{count}} 个需要你",
         "newQuestions_other": "{{count}} 个新的工作者问题等待你回答",
-        "waitingOnYouName": "{{name}} · 等待你处理",
         "moreQuestions": "另有 {{count}} 个等待你处理",
         "questions": "{{count}} 个等待你处理",
         "queuedQuestions": "排队中的工作者问题",
@@ -23385,7 +23384,8 @@
         "elsewhereRow_one": "{{chat}}，有 {{count}} 个工作智能体正在运行，点击打开聊天",
         "elsewhereRowStatic_one": "{{chat}}，有 {{count}} 个工作智能体正在运行",
         "elsewhereSpoken_one": "其他聊天中有 {{count}} 个工作智能体正在运行",
-        "unknownAgent": "智能体"
+        "unknownAgent": "智能体",
+        "waitingOnYouName": "{{name}} · 等待你处理"
       },
       "webhookSetup": {
         "heading": "设置 Webhook",
@@ -36109,14 +36109,15 @@
       "extractRequest": "检查要提取到 World 的段落",
       "configureAction": "应用更改",
       "extractAction": "发送前检查",
-      "external": "在外部浏览器中打开"
+      "external": "在外部浏览器中打开",
+      "extractHint": "在您审阅并确认此段落前，不会发送任何内容。",
+      "viewPassage": "显示完整段落"
     },
     "programs": {
       "autoStart": "应用启动时自动运行",
       "links": "关联图表和投资组合",
       "title": "我的代码",
       "searchEmpty": "没有与搜索匹配的本地程序。",
-      "empty": "此工作区尚未注册本地程序。",
       "view": "在自动化中查看",
       "more": "另有 {{count}} 项",
       "less": "收起",
@@ -36131,7 +36132,6 @@
       "scheduleExample": "*/5 * * * * 或 5m",
       "commandExample": "示例 · python3",
       "argsExample": "示例 · collector.py",
-      "native": "智能体自动化",
       "paper": "模拟交易",
       "live": "实盘交易",
       "data": "数据",
@@ -36171,7 +36171,6 @@
       "remove": "移除",
       "emptyLog": "暂无输出",
       "add": "添加代码",
-      "hint": "检查代码并选择运行时间。",
       "here": "当前工作区",
       "all": "全部",
       "cancelled": "已取消授权，未启动新的运行。",
@@ -36235,8 +36234,35 @@
       "drawerDescription": "无需离开对话即可查看此程序的控制项、关联目标和日志。",
       "approveRestart": "批准并重启",
       "linkedTargets": "关联目标",
-      "commandDetails": "命令",
-      "confirmModified": "是否批准更改后的代码并运行此程序？"
+      "confirmModified": "是否批准更改后的代码并运行此程序？",
+      "logsCopied": "已复制输出日志。",
+      "logsCopyFailed": "无法复制日志。",
+      "copyLogs": "复制",
+      "fileChangedBadge": "文件已更改 · 需重新确认",
+      "subtitle": "直接在你电脑上运行的个人脚本和本地工具，与机器人和 AI 定时任务相互独立。",
+      "emptyHeading": "此工作区尚无本地脚本",
+      "emptyBody": "注册 Python、Node 或 Shell 脚本，用于采集自定义行情、同步本地 CSV 文件或运行定时筛选。",
+      "addScript": "添加本地脚本",
+      "highlightLocalTitle": "本地运行，而非机器人",
+      "highlightLocalDesc": "直接在你的设备上执行，完全掌控运行与实时输出日志。",
+      "highlightVerifyTitle": "自动启动前进行验证",
+      "highlightVerifyDesc": "自动运行前检查已批准脚本文件是否发生更改。",
+      "highlightLinksTitle": "关联图表与投资组合",
+      "highlightLinksDesc": "将脚本作为快捷入口关联到指定图表或投资组合。",
+      "nameExample": "例如：KRX 行情采集器",
+      "formDesc": "注册此工作区中的本地脚本。在你审阅并启动之前，它会保存为已停止的草稿。",
+      "modifiedDetail": "自上次批准以来，脚本文件已发生更改。请先检查代码，再批准并重启。",
+      "autoStartDesc": "每次启动前自动检查已批准脚本文件。",
+      "runOptionsAndDetails": "运行选项与详情",
+      "autoStartOnShort": "自动启动已开启",
+      "autoStartOffShort": "手动启动",
+      "backgroundOnShort": "退出后继续运行",
+      "moreActions": "更多操作",
+      "confirmRemovePrompt": "要停止此脚本并从我的代码中移除吗？",
+      "noLinkedTargets": "未关联图表或投资组合",
+      "editLinks": "编辑关联",
+      "linkTargetsAction": "关联",
+      "errorBanner": "上次运行因错误退出。重新启动前请查看日志。"
     },
     "automations": {
       "scopeLabel": "自动化范围",
@@ -36245,7 +36271,6 @@
         "promptPlaceholder": "总结此关注列表的隔夜价格变动、公告申报与重点新闻。",
         "precheckPlaceholder": "python3 scripts/check_updates.py"
       },
-      "templatesSubtitle": "使用智能体定期安排研究简报与监控任务。",
       "templates": {
         "watchlistBrief": {
           "category": "关注列表",
@@ -36279,7 +36304,14 @@
       "folderRuns": "不同的运行可能会更改此文件夹中的同一文件。",
       "folder": "文件夹",
       "label": "自动化",
-      "drawerDescription": "无需离开对话即可查看此自动化的计划、运行记录和控制项。"
+      "drawerDescription": "无需离开对话即可查看此自动化的计划、运行记录和控制项。",
+      "starterPickHint": "选择入门模板即可预填计划，然后按需调整提示词和频率。",
+      "customSchedule": "创建自定义计划",
+      "heroTitle": "自动化定期研究与监控",
+      "heroDescription": "按任意周期安排智能体检查自选列表、公告、World 证据或投资组合，也可通过图表信号和工作区事件自动触发。",
+      "starterTemplatesTitle": "入门模板",
+      "templatesClickHint": "点击卡片即可自定义",
+      "summaryCue": "定期计划与事件触发器"
     },
     "lens": {
       "forecasts": {
@@ -36493,9 +36525,6 @@
       "resetClock": "批准后会重置投资组合的事件时间。历史记录将保留。",
       "superseded": "已被版本 {{revision}} 取代。请基于最新的投资组合重新提交变更建议。",
       "review": "待审核",
-      "before": "当前持仓",
-      "after": "拟变更后的持仓",
-      "frame": "完整变更",
       "apply": "应用更改",
       "revision": "版本",
       "failed": "工作区数据不可用。请刷新后重试。",
@@ -36608,7 +36637,6 @@
       "watch": "关注",
       "symbols": "代码"
     },
-    "addAction": "添加",
     "addCustomInline": "将“{{name}}”添加为自定义标签",
     "addShort": "添加",
     "citeInChat": "在聊天中引用",
@@ -36618,7 +36646,6 @@
     "kind": {
       "chart": "图表"
     },
-    "noHoldingsTitle": "投资组合中暂无持仓",
     "openChartForAsset": "打开图表",
     "searching": "正在检查本地记录…",
     "watchAppendedShort": "已添加到草稿",
@@ -36681,7 +36708,9 @@
         "legacy": "已导入",
         "restored": "已恢复",
         "revertedFrom": "从版本 {{revision}} 恢复",
-        "snapshot": "全量更新"
+        "snapshot": "全量更新",
+        "updatedCount": "{{count}} 项已更新",
+        "removedCount": "{{count}} 项已移除"
       },
       "historyLoading": "正在加载历史记录…",
       "historyEmpty": "暂无变动记录。",
@@ -36712,9 +36741,43 @@
       "version": "版本 {{revision}}",
       "sharedAcrossProjects": "此个人资料的所有项目共享投资组合。",
       "missingBook": "投资组合 {{id}} 不可用。",
-      "staleTotals": "汇总包含过期持仓。请更新每个标记的投资组合中的全部持仓。"
+      "staleTotals": "汇总包含过期持仓。请更新每个标记的投资组合中的全部持仓。",
+      "liveModeHint": "真实持仓 · 只读",
+      "paperModeHint": "模拟练习账本",
+      "costBasis": "成本基础",
+      "weight": "权重",
+      "recordUpdate": "记录更新",
+      "noCashRecorded": "未记录现金",
+      "excludesCash": "不含现金余额",
+      "holdingAndCashMeta": "{{holdings}} 项持仓 · {{cash}} 项现金",
+      "currencyCount": "追踪 {{count}} 种货币",
+      "allocationByCurrency": "按货币分布",
+      "noFxConversion": "按原币种精确汇总 · 不做跨币种换算",
+      "investedLabel": "已投资",
+      "activityTitle": "活动与变更历史",
+      "emptyHeroTitle": "集中管理你的持仓",
+      "emptyHeroDesc": "创建支持 USD、KRW、JPY、EUR、TWD 等任意市场和货币的实盘或模拟组合。通过聊天、CSV 或只读连接更新持仓，Loupist 不会自动下单。",
+      "emptyCreateDesc": "新建实盘或模拟投资组合以整理持仓与现金。",
+      "emptyRecordDesc": "粘贴股数、现金或券商摘要，确认后再保存。",
+      "emptyConnectDesc": "与智能体一起规划只读 CSV 或 MCP 连接。",
+      "reviewPrompt": "请汇总我已记录的 Loupist 投资组合持仓、现金余额、货币分布和待审阅更新。仅陈述事实，不要提出交易建议。",
+      "subtitle": "跨全球市场和货币追踪持仓、现金与未实现盈亏，并在此配置文件的所有项目中共享。",
+      "subtitleReadOnly": "查看全球市场和货币的持仓、现金余额与未实现盈亏。",
+      "updateViaChat": "通过聊天更新",
+      "askReview": "让智能体检查组合",
+      "singleHoldingAndCashMeta": "1 项持仓 · {{cash}} 项现金",
+      "proposal": {
+        "added": "新增",
+        "updated": "更新",
+        "removed": "移除",
+        "addedCount": "+{{count}} 新增",
+        "updatedCount": "{{count}} 更新",
+        "removedCount": "−{{count}} 移除",
+        "unchanged": "{{count}} 项未变更",
+        "reviewHint": "保存前请核对持仓变动。历史记录会保留。",
+        "technicalDetails": "技术详情"
+      }
     },
-    "portfolioEmptyHint": "创建投资组合，在聊天中记录持仓，或连接只读 CSV 或 MCP 数据源。",
     "portfolioHeading": "投资组合",
     "watchCustomCurrencyPlaceholder": "例如 KRW",
     "watchCustomExchangePlaceholder": "市场代码",
@@ -37072,11 +37135,6 @@
       "signalIncomplete": "无法验证截至 {{time}} 的信号。"
     },
     "wiki": {
-      "unsavedIdentityChange": "草稿未保存。请先核对已有页面，再应用更改。",
-      "curation": "AI 审阅建议",
-      "curationFailed": "无法保存审阅设置。",
-      "curationHelp": "空闲时，将公开页面正文和引用的 World 摘录发送给所选模型，每天最多三页。每项更改均由你审核。不会发送我的笔记。",
-      "curationSetup": "要接收建议，请开启知识功能并在 World 中选择后台模型。",
       "bindingDisabled": "World 已关闭。请开启以刷新链接。",
       "bindingSetup": "请设置 World 以刷新链接。",
       "bindingUnavailable": "World 链接不可用。你仍可继续阅读此页。",
@@ -37159,6 +37217,11 @@
       "timeline": "演变与历史记录",
       "noHeadings": "添加标题可方便地浏览此页面。",
       "noCitations": "此页面尚未引用任何来源。",
+      "unsavedIdentityChange": "草稿未保存。请先核对已有页面，再应用更改。",
+      "curation": "AI 审阅建议",
+      "curationFailed": "无法保存审阅设置。",
+      "curationHelp": "空闲时，将公开页面正文和引用的 World 摘录发送给所选模型，每天最多三页。每项更改均由你审核。不会发送我的笔记。",
+      "curationSetup": "要接收建议，请开启知识功能并在 World 中选择后台模型。",
       "suggestionDismissed": "已忽略建议。",
       "suggestionWorldDistillation": "基于近期 World 依据的更新建议。",
       "suggestionStaleRefresh": "针对已过时或待复核条目的更新建议。",
@@ -37166,7 +37229,8 @@
       "suggestionSplitProposal": "建议审核是否拆分此页面。",
       "suggestionDuplicateMerge": "可能存在重复页面，需要你审核。",
       "acceptSuggestion": "应用建议",
-      "dismissSuggestion": "忽略"
+      "dismissSuggestion": "忽略",
+      "conflictHint": "您的笔记将保持不变。接受前请比较更改。"
     },
     "exchange": {
       "choose": "请选择不超过 8 MiB 的文件。",

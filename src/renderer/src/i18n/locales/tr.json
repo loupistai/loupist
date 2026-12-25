@@ -24787,7 +24787,6 @@
         "needsYouCount": "{{count}} sizi bekliyor",
         "newQuestions_one": "Sizi bekleyen {{count}} yeni çalışan sorusu",
         "newQuestions_other": "Sizi bekleyen {{count}} yeni çalışan sorusu",
-        "waitingOnYouName": "{{name}} · Sizi bekliyor",
         "moreQuestions": "{{count}} tane daha sizi bekliyor",
         "questions": "{{count}} sizi bekliyor",
         "queuedQuestions": "Kuyruktaki çalışan soruları",
@@ -24828,7 +24827,8 @@
         "subagentCount_other": "{{count}} alt ajan",
         "subagentsAndCommandsRegion": "Alt ajanlar ve arka plan komutları",
         "allMixedRegion": "Çalışanlar, alt ajanlar ve arka plan komutları",
-        "unknownAgent": "Ajan"
+        "unknownAgent": "Ajan",
+        "waitingOnYouName": "{{name}} · Sizi bekliyor"
       },
       "webhookSetup": {
         "heading": "Webhook kur",
@@ -36109,14 +36109,15 @@
       "extractRequest": "World için bilgi çıkarılacak alıntıyı incele",
       "configureAction": "Değişikliği uygula",
       "extractAction": "Göndermeden önce incele",
-      "external": "Harici tarayıcıda aç"
+      "external": "Harici tarayıcıda aç",
+      "extractHint": "Bu bölümü inceleyip onaylayana kadar hiçbir şey gönderilmez.",
+      "viewPassage": "Tam bölümü göster"
     },
     "programs": {
       "autoStart": "Uygulama açıldığında otomatik başlat",
       "links": "Grafikleri ve portföyleri bağla",
       "title": "Kodum",
       "searchEmpty": "Aramanızla eşleşen yerel program yok.",
-      "empty": "Bu çalışma alanında henüz kayıtlı yerel program yok.",
       "view": "Otomasyonlarda görüntüle",
       "more": "+{{count}} tane daha",
       "less": "Daha az göster",
@@ -36131,7 +36132,6 @@
       "scheduleExample": "*/5 * * * * veya 5m",
       "commandExample": "Örnek · python3",
       "argsExample": "Örnek · collector.py",
-      "native": "Ajan otomasyonları",
       "paper": "Sanal",
       "live": "Gerçek işlemler",
       "data": "Veri",
@@ -36171,7 +36171,6 @@
       "remove": "Kaldır",
       "emptyLog": "Henüz çıktı yok",
       "add": "Kod ekle",
-      "hint": "Kodu inceleyin ve ne zaman çalışacağını seçin.",
       "here": "Bu çalışma alanı",
       "all": "Tümü",
       "cancelled": "Onay iptal edildi. Yeni bir çalıştırma başlatılmadı.",
@@ -36235,8 +36234,35 @@
       "drawerDescription": "Sohbetten ayrılmadan bu programın denetimlerini, hedeflerini ve günlüklerini inceleyin.",
       "approveRestart": "Onayla ve yeniden başlat",
       "linkedTargets": "Bağlı hedefler",
-      "commandDetails": "Komut",
-      "confirmModified": "Değiştirilen kodu onaylayıp bu programı çalıştırmak istiyor musunuz?"
+      "confirmModified": "Değiştirilen kodu onaylayıp bu programı çalıştırmak istiyor musunuz?",
+      "logsCopied": "Çıktı günlükleri kopyalandı.",
+      "logsCopyFailed": "Günlükler kopyalanamadı.",
+      "copyLogs": "Kopyala",
+      "fileChangedBadge": "Dosya değişti · İnceleme gerekli",
+      "subtitle": "Doğrudan bilgisayarınızda çalışan kişisel betikler ve yerel araçlar — Botlardan ve yapay zeka zamanlamalarından ayrıdır.",
+      "emptyHeading": "Bu çalışma alanında henüz yerel betik yok",
+      "emptyBody": "Özel piyasa verileri toplamak, yerel CSV dosyalarını eşitlemek veya zamanlanmış taramalar çalıştırmak için Python, Node veya shell betikleri ekleyin.",
+      "addScript": "Yerel betik ekle",
+      "highlightLocalTitle": "Yerel çalışır, Bot değildir",
+      "highlightLocalDesc": "Tam kontrol ve canlı günlüklerle doğrudan cihazınızda çalışır.",
+      "highlightVerifyTitle": "Otomatik başlatma öncesi doğrulanır",
+      "highlightVerifyDesc": "Onaylanan betik dosyaları otomatik çalışmadan önce değişikliklere karşı kontrol edilir.",
+      "highlightLinksTitle": "Grafik ve Portföye bağlanır",
+      "highlightLinksDesc": "Betikleri belirli grafiklere veya portföylere hızlı kısayol olarak ekleyin.",
+      "nameExample": "örn. KRX Fiyat Toplayıcı",
+      "formDesc": "Bu çalışma alanından bir yerel betik kaydedin. Siz inceleyip başlatana kadar durdurulmuş taslak olarak saklanır.",
+      "modifiedDetail": "Son onayınızdan sonra betik dosyası değişti. Onaylayıp yeniden başlatmadan önce kodu inceleyin.",
+      "autoStartDesc": "Her başlatmadan önce onaylanan betik dosyalarını otomatik kontrol eder.",
+      "runOptionsAndDetails": "Çalıştırma seçenekleri ve ayrıntılar",
+      "autoStartOnShort": "Otomatik başlatma açık",
+      "autoStartOffShort": "Elle başlatma",
+      "backgroundOnShort": "Çıkıştan sonra sürer",
+      "moreActions": "Diğer işlemler",
+      "confirmRemovePrompt": "Bu betiği durdurup Kodlarım bölümünden kaldırmak istiyor musunuz?",
+      "noLinkedTargets": "Bağlı grafik veya portföy yok",
+      "editLinks": "Bağlantıları düzenle",
+      "linkTargetsAction": "Bağla",
+      "errorBanner": "Son çalıştırma hatayla sonlandı. Yeniden başlatmadan önce günlükleri kontrol edin."
     },
     "automations": {
       "scopeLabel": "Otomasyon kapsamı",
@@ -36245,7 +36271,6 @@
         "promptPlaceholder": "Bu izleme listesi için gece fiyat hareketlerini, bildirimleri ve öne çıkan haberleri özetle.",
         "precheckPlaceholder": "python3 scripts/check_updates.py"
       },
-      "templatesSubtitle": "Bir ajan ile düzenli araştırma özetleri ve izleme görevleri planlayın.",
       "templates": {
         "watchlistBrief": {
           "category": "İzleme listesi",
@@ -36279,7 +36304,14 @@
       "folderRuns": "Ayrı çalıştırmalar bu klasördeki aynı dosyaları değiştirebilir.",
       "folder": "Klasör",
       "label": "Otomasyon",
-      "drawerDescription": "Sohbetten ayrılmadan bu otomasyonun zamanlamasını, çalıştırmalarını ve denetimlerini inceleyin."
+      "drawerDescription": "Sohbetten ayrılmadan bu otomasyonun zamanlamasını, çalıştırmalarını ve denetimlerini inceleyin.",
+      "starterPickHint": "Bir başlangıç şablonu seçerek zamanlamayı önceden doldurun, ardından istemi ve sıklığı düzenleyin.",
+      "customSchedule": "Özel zamanlama oluştur",
+      "heroTitle": "Yinelenen araştırma ve izlemeyi otomatikleştirin",
+      "heroDescription": "İzleme listenizi, bildirimleri, World kanıtlarını veya portföyünüzü istediğiniz sıklıkta kontrol etmek için ajanlar zamanlayın ya da grafik sinyalleri ve olaylarla tetikleyin.",
+      "starterTemplatesTitle": "Başlangıç şablonları",
+      "templatesClickHint": "Özelleştirmek için bir karta tıklayın",
+      "summaryCue": "Yinelenen zamanlamalar ve olay tetikleyicileri"
     },
     "lens": {
       "forecasts": {
@@ -36493,9 +36525,6 @@
       "resetClock": "Onay, portföyün olay zamanını sıfırlar. Geçmiş korunur.",
       "superseded": "{{revision}}. sürüm bu önerinin yerini aldı. Portföyün son durumuna göre yeni bir öneri gönderin.",
       "review": "İnceleme bekliyor",
-      "before": "Mevcut pozisyonlar",
-      "after": "Önerilen pozisyonlar",
-      "frame": "Değişikliklerin tamamı",
       "apply": "Değişiklikleri uygula",
       "revision": "Sürüm",
       "failed": "Çalışma alanı verileri kullanılamıyor. Yenileyip tekrar deneyin.",
@@ -36608,7 +36637,6 @@
       "watch": "izle",
       "symbols": "semboller"
     },
-    "addAction": "Ekle",
     "addCustomInline": "\"{{name}}\" adını elle etiket olarak ekle",
     "addShort": "Ekle",
     "citeInChat": "Sohbette atıf yap",
@@ -36618,7 +36646,6 @@
     "kind": {
       "chart": "Grafik"
     },
-    "noHoldingsTitle": "Portföyde henüz varlık yok",
     "openChartForAsset": "Grafiği aç",
     "searching": "Yerel kayıtlar denetleniyor…",
     "watchAppendedShort": "Taslağa eklendi",
@@ -36681,7 +36708,9 @@
         "legacy": "İçe aktarıldı",
         "restored": "Geri yüklendi",
         "revertedFrom": "{{revision}} sürümünden",
-        "snapshot": "Tam güncelleme"
+        "snapshot": "Tam güncelleme",
+        "updatedCount": "{{count}} güncellendi",
+        "removedCount": "{{count}} kaldırıldı"
       },
       "historyLoading": "Geçmiş yükleniyor…",
       "historyEmpty": "Henüz kayıtlı değişiklik yok.",
@@ -36712,9 +36741,43 @@
       "version": "Sürüm {{revision}}",
       "sharedAcrossProjects": "Portföyler bu profildeki tüm projeler arasında paylaşılır.",
       "missingBook": "{{id}} portföyü kullanılamıyor.",
-      "staleTotals": "Toplamlara eski varlık bilgileri de dahildir. İşaretli her portföydeki tüm varlıkları güncelleyin."
+      "staleTotals": "Toplamlara eski varlık bilgileri de dahildir. İşaretli her portföydeki tüm varlıkları güncelleyin.",
+      "liveModeHint": "Gerçek varlıklar, salt okunur",
+      "paperModeHint": "Simüle edilmiş deneme portföyü",
+      "costBasis": "Maliyet temeli",
+      "weight": "Ağırlık",
+      "recordUpdate": "Güncelleme kaydet",
+      "noCashRecorded": "Nakit kaydı yok",
+      "excludesCash": "Nakit bakiyeler hariç",
+      "holdingAndCashMeta": "{{holdings}} varlık, {{cash}} nakit",
+      "currencyCount": "{{count}} para birimi izleniyor",
+      "allocationByCurrency": "Para birimine göre dağılım",
+      "noFxConversion": "Kesin yerel toplamlar — kur çevrimi yapılmaz",
+      "investedLabel": "Yatırılan",
+      "activityTitle": "Etkinlik ve değişiklik geçmişi",
+      "emptyHeroTitle": "Varlıklarınızı tek yerde takip edin",
+      "emptyHeroDesc": "USD, KRW, JPY, EUR, TWD ve daha fazla para biriminde gerçek veya sanal portföyler oluşturun. Sohbet, CSV veya salt okunur bağlantılarla güncelleyin — Loupist asla otomatik emir vermez.",
+      "emptyCreateDesc": "Pozisyonları ve nakdi düzenlemek için gerçek veya sanal portföy oluşturun.",
+      "emptyRecordDesc": "Adetleri, nakdi veya aracı kurum özetini yapıştırıp kaydetmeden önce inceleyin.",
+      "emptyConnectDesc": "Ajanınızla salt okunur bir CSV veya MCP bağlantısı planlayın.",
+      "reviewPrompt": "Kayıtlı Loupist portföy pozisyonlarımı, nakit bakiyelerimi, para birimi dağılımımı ve bekleyen güncellemeleri özetle. İşlem önermeden yalnızca gerçekleri raporla.",
+      "subtitle": "Küresel piyasalarda ve para birimlerinde varlıkları, nakdi ve gerçekleşmemiş kâr/zararı takip edin — bu profildeki tüm projelerde paylaşılır.",
+      "subtitleReadOnly": "Küresel piyasalarda ve para birimlerinde varlıkları, nakit bakiyelerini ve gerçekleşmemiş kâr/zararı görüntüleyin.",
+      "updateViaChat": "Sohbetle güncelle",
+      "askReview": "Ajandan portföy incelemesi iste",
+      "singleHoldingAndCashMeta": "1 varlık, {{cash}} nakit",
+      "proposal": {
+        "added": "Eklendi",
+        "updated": "Güncellendi",
+        "removed": "Kaldırıldı",
+        "addedCount": "+{{count}} eklendi",
+        "updatedCount": "{{count}} güncellendi",
+        "removedCount": "−{{count}} kaldırıldı",
+        "unchanged": "{{count}} değişmedi",
+        "reviewHint": "Kaydetmeden önce pozisyon değişikliklerini gözden geçirin. Geçmiş korunur.",
+        "technicalDetails": "Teknik ayrıntılar"
+      }
     },
-    "portfolioEmptyHint": "Bir portföy oluşturun, varlıklarınızı sohbette kaydedin veya salt okunur bir CSV ya da MCP kaynağı bağlayın.",
     "portfolioHeading": "Portföy",
     "watchCustomCurrencyPlaceholder": "Ör. KRW",
     "watchCustomExchangePlaceholder": "Piyasa kodu",
@@ -37072,11 +37135,6 @@
       "signalIncomplete": "{{time}} zamanına kadarki sinyaller doğrulanamadı."
     },
     "wiki": {
-      "unsavedIdentityChange": "Taslak kaydedilmedi. Değişiklikleri uygulamadan önce mevcut sayfayı inceleyin.",
-      "curation": "Yapay zekâ önerileri",
-      "curationFailed": "İnceleme ayarları kaydedilemedi.",
-      "curationHelp": "Boşta kalındığında günde en fazla üç sayfanın herkese açık metni ve World alıntıları seçtiğiniz modele gönderilir. Her değişikliği siz incelersiniz. Notlarım gizli kalır.",
-      "curationSetup": "Öneri almak için Bilgi’yi açın ve World’de bir arka plan modeli seçin.",
       "bindingDisabled": "World kapalı. Bağlantıları yenilemek için World’ü açın.",
       "bindingSetup": "Bağlantıları yenilemek için World’ü kurun.",
       "bindingUnavailable": "World bağlantıları kullanılamıyor. Bu sayfayı okumaya devam edebilirsiniz.",
@@ -37159,6 +37217,11 @@
       "timeline": "Gelişim ve geçmiş",
       "noHeadings": "Sayfada gezinmek için başlıklar ekleyin.",
       "noCitations": "Bu sayfada kaynak gösterilmemiş.",
+      "unsavedIdentityChange": "Taslak kaydedilmedi. Değişiklikleri uygulamadan önce mevcut sayfayı inceleyin.",
+      "curation": "Yapay zekâ önerileri",
+      "curationFailed": "İnceleme ayarları kaydedilemedi.",
+      "curationHelp": "Boşta kalındığında günde en fazla üç sayfanın herkese açık metni ve World alıntıları seçtiğiniz modele gönderilir. Her değişikliği siz incelersiniz. Notlarım gizli kalır.",
+      "curationSetup": "Öneri almak için Bilgi’yi açın ve World’de bir arka plan modeli seçin.",
       "suggestionDismissed": "Öneri kapatıldı.",
       "suggestionWorldDistillation": "Son World kanıtlarına dayalı önerilen güncelleme.",
       "suggestionStaleRefresh": "Eskimiş veya zamanı gelmiş bir öğe için önerilen yenileme.",
@@ -37166,7 +37229,8 @@
       "suggestionSplitProposal": "Bu sayfayı bölme incelemesi önerildi.",
       "suggestionDuplicateMerge": "Olası yinelenen sayfa incelemenizi gerektiriyor.",
       "acceptSuggestion": "Öneriyi uygula",
-      "dismissSuggestion": "Kapat"
+      "dismissSuggestion": "Kapat",
+      "conflictHint": "Notlarınız korunur. Kabul etmeden önce değişiklikleri karşılaştırın."
     },
     "exchange": {
       "choose": "En fazla 8 MiB boyutunda bir dosya seçin.",

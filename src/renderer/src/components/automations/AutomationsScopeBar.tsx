@@ -25,7 +25,7 @@ export function AutomationsScopeBar({
         <div
           role="group"
           aria-label={t('investment.automations.scopeLabel', 'Automation scope')}
-          className="inline-flex shrink-0 items-center rounded-md border border-border bg-muted/40 p-0.5"
+          className="inline-flex shrink-0 items-center rounded-lg bg-muted p-0.5"
         >
           <button
             type="button"
@@ -33,8 +33,8 @@ export function AutomationsScopeBar({
             onClick={() => onSelectWorkspaceOnly(true)}
             className={
               scoped
-                ? 'rounded-sm bg-background px-2 py-0.5 text-xs font-medium text-foreground shadow-xs'
-                : 'rounded-sm px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground'
+                ? 'h-6 rounded-md bg-background px-2.5 text-xs font-medium text-foreground shadow-xs'
+                : 'h-6 rounded-md px-2.5 text-xs font-medium text-foreground/60 transition-colors hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground'
             }
           >
             {t('investment.programs.here', 'This workspace')}
@@ -45,8 +45,8 @@ export function AutomationsScopeBar({
             onClick={() => onSelectWorkspaceOnly(false)}
             className={
               !scoped
-                ? 'rounded-sm bg-background px-2 py-0.5 text-xs font-medium text-foreground shadow-xs'
-                : 'rounded-sm px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground'
+                ? 'h-6 rounded-md bg-background px-2.5 text-xs font-medium text-foreground shadow-xs'
+                : 'h-6 rounded-md px-2.5 text-xs font-medium text-foreground/60 transition-colors hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground'
             }
           >
             {t('investment.programs.all', 'All')}

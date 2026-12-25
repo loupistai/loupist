@@ -23463,7 +23463,6 @@
         "failedCount": "失敗 {{count}} 件",
         "needsYouCount": "要対応 {{count}} 件",
         "newQuestions_other": "ワーカーからの新規質問 {{count}} 件が回答待ちです",
-        "waitingOnYouName": "{{name}} · 対応待ち",
         "moreQuestions": "ほかに対応待ち {{count}} 件",
         "questions": "対応待ち {{count}} 件",
         "queuedQuestions": "ワーカーからの質問（回答待ち）",
@@ -23507,7 +23506,8 @@
         "elsewhereRow_one": "{{chat}}、{{count}} 個のワーカーが実行中、チャットを開く",
         "elsewhereRowStatic_one": "{{chat}}、{{count}} 個のワーカーが実行中",
         "elsewhereSpoken_one": "他のチャットで {{count}} 個のワーカーが実行中",
-        "unknownAgent": "Agent"
+        "unknownAgent": "Agent",
+        "waitingOnYouName": "{{name}} · 対応待ち"
       },
       "webhookSetup": {
         "heading": "Webhook を設定",
@@ -36109,14 +36109,15 @@
       "extractRequest": "World に抽出する箇所を確認",
       "configureAction": "変更を適用",
       "extractAction": "送信前に確認",
-      "external": "外部ブラウザーで開く"
+      "external": "外部ブラウザーで開く",
+      "extractHint": "内容を確認して承認するまで送信されません。",
+      "viewPassage": "全文を表示"
     },
     "programs": {
       "autoStart": "アプリ起動時に自動開始",
       "links": "チャートとポートフォリオをリンク",
       "title": "マイコード",
       "searchEmpty": "検索条件に一致するローカルプログラムはありません。",
-      "empty": "このワークスペースにはまだローカルプログラムが登録されていません。",
       "view": "オートメーションで表示",
       "more": "ほか {{count}} 件",
       "less": "表示を減らす",
@@ -36131,7 +36132,6 @@
       "scheduleExample": "*/5 * * * * または 5m",
       "commandExample": "例 · python3",
       "argsExample": "例 · collector.py",
-      "native": "Agent のオートメーション",
       "paper": "模擬取引",
       "live": "実取引",
       "data": "データ",
@@ -36171,7 +36171,6 @@
       "remove": "削除",
       "emptyLog": "まだ出力はありません",
       "add": "コードを追加",
-      "hint": "コードを確認して、実行するタイミングを選んでください。",
       "here": "このワークスペース",
       "all": "すべて",
       "cancelled": "承認をキャンセルしました。新たな実行は開始されていません。",
@@ -36235,8 +36234,35 @@
       "drawerDescription": "チャットを離れずに、このプログラムの操作・対象・ログを確認します。",
       "approveRestart": "承認して再起動",
       "linkedTargets": "リンクされた対象",
-      "commandDetails": "コマンド",
-      "confirmModified": "変更されたコードを承認してこのプログラムを実行しますか？"
+      "confirmModified": "変更されたコードを承認してこのプログラムを実行しますか？",
+      "logsCopied": "出力ログをコピーしました。",
+      "logsCopyFailed": "ログをコピーできませんでした。",
+      "copyLogs": "コピー",
+      "fileChangedBadge": "ファイル変更あり · 要確認",
+      "subtitle": "このコンピュータ上で直接実行する個人スクリプトとローカルツールです。ボットやAIスケジュールとは別管理です。",
+      "emptyHeading": "このワークスペースにはローカルスクリプトがまだありません",
+      "emptyBody": "Python、Node、シェルスクリプトを登録して、独自の相場取得、CSV同期、定期スクリーニングを実行できます。",
+      "addScript": "ローカルスクリプトを追加",
+      "highlightLocalTitle": "ボットではなくローカル実行",
+      "highlightLocalDesc": "お使いのマシンで直接実行され、ライブ出力ログと動作を完全に制御できます。",
+      "highlightVerifyTitle": "自動起動前にファイルを検証",
+      "highlightVerifyDesc": "自動実行の前に、承認済みスクリプトファイルの変更を確認します。",
+      "highlightLinksTitle": "チャート・ポートフォリオに連携",
+      "highlightLinksDesc": "特定のチャートやポートフォリオからすぐに開けるショートカットを関連付けます。",
+      "nameExample": "例: KRX価格コレクター",
+      "formDesc": "このワークスペースのローカルスクリプトを登録します。確認して開始するまで停止中の下書きとして保存されます。",
+      "modifiedDetail": "前回の承認後にスクリプトファイルが変更されました。コードを確認してから承認・再起動してください。",
+      "autoStartDesc": "起動前に承認済みスクリプトファイルの変更を自動で確認します。",
+      "runOptionsAndDetails": "実行オプションと詳細",
+      "autoStartOnShort": "自動起動オン",
+      "autoStartOffShort": "手動起動",
+      "backgroundOnShort": "終了後も継続",
+      "moreActions": "その他の操作",
+      "confirmRemovePrompt": "このスクリプトを停止してマイコードから削除しますか？",
+      "noLinkedTargets": "リンクされたチャートやポートフォリオはありません",
+      "editLinks": "リンクを編集",
+      "linkTargetsAction": "リンク",
+      "errorBanner": "前回の実行はエラーで終了しました。再起動する前にログを確認してください。"
     },
     "automations": {
       "scopeLabel": "自動化のスコープ",
@@ -36245,7 +36271,6 @@
         "promptPlaceholder": "このウォッチリストの前日比、適時開示、主要ニュースを要約してください。",
         "precheckPlaceholder": "python3 scripts/check_updates.py"
       },
-      "templatesSubtitle": "Agent による定期的な調査ブリーフやモニタリングを予約します。",
       "templates": {
         "watchlistBrief": {
           "category": "ウォッチリスト",
@@ -36279,7 +36304,14 @@
       "folderRuns": "別々に実行した処理がこのフォルダー内の同じファイルを変更する場合があります。",
       "folder": "フォルダー",
       "label": "オートメーション",
-      "drawerDescription": "チャットを離れずに、このオートメーションの予定・実行履歴・操作を確認します。"
+      "drawerDescription": "チャットを離れずに、このオートメーションの予定・実行履歴・操作を確認します。",
+      "starterPickHint": "スターターテンプレートを選ぶとスケジュールが自動入力されます。プロンプトや頻度は自由に調整できます。",
+      "customSchedule": "カスタム予定を作成",
+      "heroTitle": "定期リサーチと監視を自動化",
+      "heroDescription": "ウォッチリスト、開示情報、Worldの根拠、ポートフォリオを任意の間隔で点検したり、チャートシグナルやイベントで自動実行したりできます。",
+      "starterTemplatesTitle": "スターターテンプレート",
+      "templatesClickHint": "カードをクリックしてカスタマイズ",
+      "summaryCue": "定期スケジュールとイベントトリガー"
     },
     "lens": {
       "forecasts": {
@@ -36493,9 +36525,6 @@
       "resetClock": "承認するとポートフォリオのイベント時刻がリセットされます。履歴は残ります。",
       "superseded": "第 {{revision}} 版に更新されました。最新のポートフォリオに対して改めて変更を提案してください。",
       "review": "確認待ち",
-      "before": "現在のポジション",
-      "after": "変更案のポジション",
-      "frame": "変更内容の全体",
       "apply": "変更を適用",
       "revision": "版",
       "failed": "ワークスペースのデータを利用できません。再読み込みしてもう一度お試しください。",
@@ -36608,7 +36637,6 @@
       "watch": "ウォッチ",
       "symbols": "銘柄"
     },
-    "addAction": "追加",
     "addCustomInline": "「{{name}}」を手入力のラベルとして追加",
     "addShort": "追加",
     "citeInChat": "チャットで引用",
@@ -36618,7 +36646,6 @@
     "kind": {
       "chart": "チャート"
     },
-    "noHoldingsTitle": "ポートフォリオに保有銘柄はまだありません",
     "openChartForAsset": "チャートを開く",
     "searching": "ローカルの記録を確認中…",
     "watchAppendedShort": "下書きに追加しました",
@@ -36681,7 +36708,9 @@
         "legacy": "取り込み済み",
         "restored": "復元済み",
         "revertedFrom": "バージョン {{revision}} から復元",
-        "snapshot": "全件更新"
+        "snapshot": "全件更新",
+        "updatedCount": "{{count}}件更新",
+        "removedCount": "{{count}}件削除"
       },
       "historyLoading": "履歴を読み込み中…",
       "historyEmpty": "変更の記録はまだありません。",
@@ -36712,9 +36741,43 @@
       "version": "バージョン {{revision}}",
       "sharedAcrossProjects": "ポートフォリオはこのプロファイル内の全プロジェクトで共有されます。",
       "missingBook": "ポートフォリオ {{id}} を利用できません。",
-      "staleTotals": "合計に古い保有情報が含まれています。マークの付いた各ポートフォリオの全銘柄を更新してください。"
+      "staleTotals": "合計に古い保有情報が含まれています。マークの付いた各ポートフォリオの全銘柄を更新してください。",
+      "liveModeHint": "実保有データ · 読み取り専用",
+      "paperModeHint": "シミュレーション用ブック",
+      "costBasis": "取得原価",
+      "weight": "構成比",
+      "recordUpdate": "更新を記録",
+      "noCashRecorded": "現金の記録なし",
+      "excludesCash": "現金残高を除く",
+      "holdingAndCashMeta": "銘柄 {{holdings}}件 · 現金 {{cash}}件",
+      "currencyCount": "{{count}}通貨を管理中",
+      "allocationByCurrency": "通貨別アロケーション",
+      "noFxConversion": "通貨ごとの実額集計 · 勝手な為替換算なし",
+      "investedLabel": "投資資産",
+      "activityTitle": "アクティビティと変更履歴",
+      "emptyHeroTitle": "保有資産を一か所で管理",
+      "emptyHeroDesc": "USD、KRW、JPY、EUR、TWDなど世界中の市場と通貨で実口座・ペーパートレード用ポートフォリオを作成できます。チャット、CSV、読み取り専用連携で更新でき、Loupistが自動で発注することはありません。",
+      "emptyCreateDesc": "名前付きの実口座またはペーパーブックを作成して銘柄と現金を整理します。",
+      "emptyRecordDesc": "株数、現金、証券会社の要約を貼り付けて確認後に保存します。",
+      "emptyConnectDesc": "Agent と一緒に読み取り専用のCSVまたはMCP連携を設計します。",
+      "reviewPrompt": "記録済みのLoupistポートフォリオの保有銘柄、現金残高、通貨別比率、確認待ちの更新を要約してください。売買推奨は含めず事実のみ報告してください。",
+      "subtitle": "世界の市場と通貨の保有銘柄、現金、含み損益を管理します。このプロファイルの全プロジェクトで共有されます。",
+      "subtitleReadOnly": "世界の市場と通貨の保有銘柄、現金残高、含み損益を確認します。",
+      "updateViaChat": "チャットで更新",
+      "askReview": "Agent に点検を依頼",
+      "singleHoldingAndCashMeta": "銘柄 1件 · 現金 {{cash}}件",
+      "proposal": {
+        "added": "追加",
+        "updated": "変更",
+        "removed": "削除",
+        "addedCount": "+{{count}} 件追加",
+        "updatedCount": "{{count}} 件変更",
+        "removedCount": "−{{count}} 件削除",
+        "unchanged": "変更なし {{count}} 件",
+        "reviewHint": "保存前に銘柄の変更内容を確認してください。履歴は保持されます。",
+        "technicalDetails": "技術的な詳細"
+      }
     },
-    "portfolioEmptyHint": "ポートフォリオを作成するか、チャットで保有銘柄を記録するか、CSV または MCP の読み取り専用ソースに接続してください。",
     "portfolioHeading": "ポートフォリオ",
     "watchCustomCurrencyPlaceholder": "例 · KRW",
     "watchCustomExchangePlaceholder": "市場コード",
@@ -37072,11 +37135,6 @@
       "signalIncomplete": "{{time}} までのシグナルを確認できませんでした。"
     },
     "wiki": {
-      "unsavedIdentityChange": "下書きは保存されませんでした。変更を適用する前に既存のページを確認してください。",
-      "curation": "AIによる見直しの提案",
-      "curationFailed": "見直しの設定を保存できませんでした。",
-      "curationHelp": "アイドル時に、1日最大3ページの公開本文とWorldの引用箇所を選択したモデルに送ります。変更はすべてご自身で確認します。自分のメモは送信されません。",
-      "curationSetup": "提案を受け取るには、ナレッジを有効にしてWorldでバックグラウンドモデルを選択してください。",
       "bindingDisabled": "World がオフです。リンクを更新するにはオンにしてください。",
       "bindingSetup": "リンクを更新するには World を設定してください。",
       "bindingUnavailable": "World のリンクを利用できません。このページは引き続き読めます。",
@@ -37159,6 +37217,11 @@
       "timeline": "変遷と履歴",
       "noHeadings": "見出しを追加すると、ページ内を移動できます。",
       "noCitations": "このページには引用元がありません。",
+      "unsavedIdentityChange": "下書きは保存されませんでした。変更を適用する前に既存のページを確認してください。",
+      "curation": "AIによる見直しの提案",
+      "curationFailed": "見直しの設定を保存できませんでした。",
+      "curationHelp": "アイドル時に、1日最大3ページの公開本文とWorldの引用箇所を選択したモデルに送ります。変更はすべてご自身で確認します。自分のメモは送信されません。",
+      "curationSetup": "提案を受け取るには、ナレッジを有効にしてWorldでバックグラウンドモデルを選択してください。",
       "suggestionDismissed": "提案を閉じました。",
       "suggestionWorldDistillation": "最近の World の根拠に基づく更新提案です。",
       "suggestionStaleRefresh": "古くなった項目や確認時期の項目の更新提案です。",
@@ -37166,7 +37229,8 @@
       "suggestionSplitProposal": "このページの分割を検討する提案です。",
       "suggestionDuplicateMerge": "重複の可能性があるページの確認が必要です。",
       "acceptSuggestion": "提案を適用",
-      "dismissSuggestion": "閉じる"
+      "dismissSuggestion": "閉じる",
+      "conflictHint": "自分のメモはそのまま保持されます。適用前に変更点を比較してください。"
     },
     "exchange": {
       "choose": "8 MiB 以下のファイルを選択してください。",

@@ -138,16 +138,24 @@ export function CreatePortfolioDialog({
             <span className="text-foreground">
               {t('investment.portfolioView.modeLabel', 'Mode')}
             </span>
-            <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/40 p-1">
+            <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-border bg-muted/40 p-1">
               <Button
                 type="button"
                 size="sm"
                 data-portfolio-mode="live"
                 aria-pressed={mode === 'live'}
                 variant={mode === 'live' ? 'outline' : 'ghost-muted'}
+                className="h-auto flex-col items-start text-left whitespace-normal"
                 onClick={() => setMode('live')}
               >
-                {t('investment.chart.status.live', 'Live')}
+                <span className="flex flex-col items-start gap-0.5 py-1.5">
+                  <span className="font-medium text-foreground">
+                    {t('investment.chart.status.live', 'Live')}
+                  </span>
+                  <span className="text-2xs font-normal text-muted-foreground">
+                    {t('investment.portfolioView.liveModeHint', 'Real holdings, read-only')}
+                  </span>
+                </span>
               </Button>
               <Button
                 type="button"
@@ -155,9 +163,17 @@ export function CreatePortfolioDialog({
                 data-portfolio-mode="paper"
                 aria-pressed={mode === 'paper'}
                 variant={mode === 'paper' ? 'outline' : 'ghost-muted'}
+                className="h-auto flex-col items-start text-left whitespace-normal"
                 onClick={() => setMode('paper')}
               >
-                {t('investment.programs.paper', 'Paper')}
+                <span className="flex flex-col items-start gap-0.5 py-1.5">
+                  <span className="font-medium text-foreground">
+                    {t('investment.programs.paper', 'Paper')}
+                  </span>
+                  <span className="text-2xs font-normal text-muted-foreground">
+                    {t('investment.portfolioView.paperModeHint', 'Simulated practice book')}
+                  </span>
+                </span>
               </Button>
             </div>
           </div>

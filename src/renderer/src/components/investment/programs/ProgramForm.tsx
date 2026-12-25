@@ -102,7 +102,13 @@ export function ProgramForm({
     >
       <label className="grid gap-1.5 text-foreground">
         <span className="font-medium">{t('investment.programs.name', 'Name')}</span>
-        <Input autoFocus name="name" required maxLength={100} />
+        <Input
+          autoFocus
+          name="name"
+          placeholder={t('investment.programs.nameExample', 'e.g. KRX Price Collector')}
+          required
+          maxLength={100}
+        />
       </label>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="grid gap-1.5 text-foreground">
@@ -238,7 +244,10 @@ export function AddProgramDialog({
         <DialogHeader>
           <DialogTitle size="compact">{t('investment.programs.add', 'Add code')}</DialogTitle>
           <DialogDescription size="compact">
-            {t('investment.programs.hint', 'Review the code and choose when it runs.')}
+            {t(
+              'investment.programs.formDesc',
+              'Register a local script from this workspace. It saves as a stopped draft until you review and start it.'
+            )}
           </DialogDescription>
           {workspaceName ? (
             <div className="pt-1">

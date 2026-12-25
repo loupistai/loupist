@@ -24120,7 +24120,6 @@
         "newQuestions_one": "{{count}} pregunta nueva de un trabajador espera tu respuesta",
         "newQuestions_other": "{{count}} preguntas nuevas de trabajadores esperan tu respuesta",
         "newQuestions_many": "{{count}} preguntas nuevas de trabajadores esperan tu respuesta",
-        "waitingOnYouName": "{{name}} · Esperando tu respuesta",
         "moreQuestions": "{{count}} más esperando tu respuesta",
         "questions": "{{count}} esperando tu respuesta",
         "queuedQuestions": "Preguntas de trabajadores en cola",
@@ -24167,7 +24166,8 @@
         "subagentsAndCommandsRegion": "Subagentes y comandos en segundo plano",
         "allMixedRegion": "Trabajadores, subagentes y comandos en segundo plano",
         "subagentCount_many": "{{count}} subagentes",
-        "unknownAgent": "Agente"
+        "unknownAgent": "Agente",
+        "waitingOnYouName": "{{name}} · Esperando tu respuesta"
       },
       "webhookSetup": {
         "heading": "Configura un webhook",
@@ -36745,14 +36745,15 @@
       "extractRequest": "Revisar un fragmento para extraer datos en World",
       "configureAction": "Aplicar cambio",
       "extractAction": "Revisar antes de enviar",
-      "external": "Abrir en navegador externo"
+      "external": "Abrir en navegador externo",
+      "extractHint": "No se envía nada hasta que revises y confirmes este fragmento.",
+      "viewPassage": "Mostrar fragmento completo"
     },
     "programs": {
       "autoStart": "Iniciar al abrir la aplicación",
       "links": "Vincular gráficos y carteras",
       "title": "Mi código",
       "searchEmpty": "Ningún programa local coincide con tu búsqueda.",
-      "empty": "Todavía no hay programas locales registrados en este espacio de trabajo.",
       "view": "Ver en Automatizaciones",
       "more": "+{{count}} más",
       "less": "Ver menos",
@@ -36767,7 +36768,6 @@
       "scheduleExample": "*/5 * * * * o 5m",
       "commandExample": "Ejemplo · python3",
       "argsExample": "Ejemplo · collector.py",
-      "native": "Automatizaciones de agentes",
       "paper": "Simulación",
       "live": "Operaciones reales",
       "data": "Datos",
@@ -36807,7 +36807,6 @@
       "remove": "Eliminar",
       "emptyLog": "Aún no hay salida",
       "add": "Añadir código",
-      "hint": "Revisa el código y elige cuándo se ejecuta.",
       "here": "Este espacio de trabajo",
       "all": "Todo",
       "cancelled": "Autorización cancelada. No se inició ninguna ejecución nueva.",
@@ -36871,8 +36870,35 @@
       "drawerDescription": "Consulta controles, destinos y registros de este programa sin salir del chat.",
       "approveRestart": "Aprobar y reiniciar",
       "linkedTargets": "Destinos vinculados",
-      "commandDetails": "Comando",
-      "confirmModified": "¿Aprobar el código modificado y ejecutar este programa?"
+      "confirmModified": "¿Aprobar el código modificado y ejecutar este programa?",
+      "logsCopied": "Registros de salida copiados.",
+      "logsCopyFailed": "No se pudieron copiar los registros.",
+      "copyLogs": "Copiar",
+      "fileChangedBadge": "Archivo modificado · Revisión requerida",
+      "subtitle": "Scripts personales y herramientas locales que se ejecutan directamente en tu equipo, aparte de Bots y tareas de IA.",
+      "emptyHeading": "Aún no hay scripts locales en este espacio de trabajo",
+      "emptyBody": "Registra scripts de Python, Node o shell para recopilar datos propios, sincronizar archivos CSV o ejecutar filtros programados.",
+      "addScript": "Añadir script local",
+      "highlightLocalTitle": "Ejecución local, no es un Bot",
+      "highlightLocalDesc": "Se ejecuta en tu equipo con control total y registros en vivo.",
+      "highlightVerifyTitle": "Verificado antes del inicio automático",
+      "highlightVerifyDesc": "Los archivos aprobados se comprueban en busca de cambios antes de iniciarse automáticamente.",
+      "highlightLinksTitle": "Vinculable a Gráficos y Cartera",
+      "highlightLinksDesc": "Adjunta scripts como accesos rápidos en gráficos o carteras concretas.",
+      "nameExample": "p. ej., Recolector de precios KRX",
+      "formDesc": "Registra un script local de este espacio de trabajo. Se guarda como borrador detenido hasta que lo revises e inicies.",
+      "modifiedDetail": "El archivo del script cambió desde tu última aprobación. Revisa el código antes de aprobar y reiniciar.",
+      "autoStartDesc": "Comprueba automáticamente los archivos aprobados antes de cada inicio.",
+      "runOptionsAndDetails": "Opciones de ejecución y detalles",
+      "autoStartOnShort": "Inicio automático activo",
+      "autoStartOffShort": "Inicio manual",
+      "backgroundOnShort": "Sigue al salir",
+      "moreActions": "Más acciones",
+      "confirmRemovePrompt": "¿Detener y eliminar este script de Mi código?",
+      "noLinkedTargets": "No hay gráficos ni carteras vinculados",
+      "editLinks": "Editar enlaces",
+      "linkTargetsAction": "Vincular",
+      "errorBanner": "La última ejecución terminó con un error. Revisa los registros antes de volver a iniciar."
     },
     "automations": {
       "scopeLabel": "Alcance de automatización",
@@ -36881,7 +36907,6 @@
         "promptPlaceholder": "Resume movimientos de precios nocturnos, presentaciones regulatorias y noticias clave de esta lista de seguimiento.",
         "precheckPlaceholder": "python3 scripts/check_updates.py"
       },
-      "templatesSubtitle": "Programa resúmenes periódicos de análisis y seguimiento con un agente.",
       "templates": {
         "watchlistBrief": {
           "category": "Lista de seguimiento",
@@ -36915,7 +36940,14 @@
       "folderRuns": "Varias ejecuciones pueden modificar los mismos archivos de esta carpeta.",
       "folder": "Carpeta",
       "label": "Automatización",
-      "drawerDescription": "Consulta la programación, ejecuciones y controles de esta automatización sin salir del chat."
+      "drawerDescription": "Consulta la programación, ejecuciones y controles de esta automatización sin salir del chat.",
+      "starterPickHint": "Elige una plantilla inicial para rellenar el horario y ajusta la instrucción y la frecuencia.",
+      "customSchedule": "Crear horario personalizado",
+      "heroTitle": "Automatiza la investigación y el seguimiento recurrentes",
+      "heroDescription": "Programa agentes para revisar tu lista de seguimiento, presentaciones, evidencias de World o cartera en cualquier cadencia, o activa ejecuciones por señales y eventos.",
+      "starterTemplatesTitle": "Plantillas iniciales",
+      "templatesClickHint": "Haz clic en una tarjeta para personalizarla",
+      "summaryCue": "Horarios recurrentes y activadores por eventos"
     },
     "lens": {
       "forecasts": {
@@ -37129,9 +37161,6 @@
       "resetClock": "La aprobación restablece la hora del evento de la cartera. El historial se conserva.",
       "superseded": "La revisión {{revision}} sustituyó esta propuesta. Envía otra con la versión más reciente de la cartera.",
       "review": "Pendiente de revisión",
-      "before": "Posiciones actuales",
-      "after": "Posiciones propuestas",
-      "frame": "Cambio completo",
       "apply": "Aplicar cambios",
       "revision": "Revisión",
       "failed": "Los datos del espacio de trabajo no están disponibles. Actualiza la vista e inténtalo de nuevo.",
@@ -37244,7 +37273,6 @@
       "watch": "seguir",
       "symbols": "símbolos"
     },
-    "addAction": "Añadir",
     "addCustomInline": "Añadir «{{name}}» como etiqueta manual",
     "addShort": "Añadir",
     "citeInChat": "Citar en el chat",
@@ -37254,7 +37282,6 @@
     "kind": {
       "chart": "Gráfico"
     },
-    "noHoldingsTitle": "Aún no hay posiciones en la cartera",
     "openChartForAsset": "Abrir gráfico",
     "searching": "Comprobando los registros locales…",
     "watchAppendedShort": "Añadido al borrador",
@@ -37317,7 +37344,9 @@
         "legacy": "Importado",
         "restored": "Restaurada",
         "revertedFrom": "De la versión {{revision}}",
-        "snapshot": "Actualización completa"
+        "snapshot": "Actualización completa",
+        "updatedCount": "{{count}} actualizadas",
+        "removedCount": "{{count}} eliminadas"
       },
       "historyLoading": "Cargando historial…",
       "historyEmpty": "Aún no hay cambios registrados.",
@@ -37348,9 +37377,43 @@
       "version": "Versión {{revision}}",
       "sharedAcrossProjects": "Las carteras se comparten entre todos los proyectos de este perfil.",
       "missingBook": "La cartera {{id}} no está disponible.",
-      "staleTotals": "Los totales incluyen posiciones desactualizadas. Actualiza todas las posiciones de cada cartera marcada."
+      "staleTotals": "Los totales incluyen posiciones desactualizadas. Actualiza todas las posiciones de cada cartera marcada.",
+      "liveModeHint": "Posiciones reales, solo lectura",
+      "paperModeHint": "Cartera simulada de práctica",
+      "costBasis": "Costo base",
+      "weight": "Peso",
+      "recordUpdate": "Registrar cambio",
+      "noCashRecorded": "Sin efectivo registrado",
+      "excludesCash": "Excluye saldos en efectivo",
+      "holdingAndCashMeta": "{{holdings}} posiciones, {{cash}} efectivo",
+      "currencyCount": "{{count}} divisas seguidas",
+      "allocationByCurrency": "Asignación por divisa",
+      "noFxConversion": "Totales exactos en origen — sin conversión de divisas",
+      "investedLabel": "Invertido",
+      "activityTitle": "Actividad e historial de cambios",
+      "emptyHeroTitle": "Controla tus posiciones en un solo lugar",
+      "emptyHeroDesc": "Crea carteras reales o simuladas en cualquier mercado y divisa (USD, KRW, JPY, EUR, TWD y más). Actualiza por chat, CSV o conexiones de solo lectura; Loupist nunca ejecuta órdenes automáticamente.",
+      "emptyCreateDesc": "Crea una cartera real o simulada para organizar posiciones y efectivo.",
+      "emptyRecordDesc": "Pega acciones, efectivo o un resumen del bróker y revísalo antes de guardar.",
+      "emptyConnectDesc": "Planifica una conexión CSV o MCP de solo lectura con tu agente.",
+      "reviewPrompt": "Resume mis posiciones, saldos en efectivo, exposición por divisa y cambios pendientes registrados en Loupist. Informa solo hechos sin recomendar operaciones.",
+      "subtitle": "Sigue posiciones, efectivo y P&G no realizada en mercados y divisas globales — compartido entre proyectos de este perfil.",
+      "subtitleReadOnly": "Revisa posiciones, saldos en efectivo y P&G no realizada en mercados y divisas globales.",
+      "updateViaChat": "Actualizar por chat",
+      "askReview": "Pedir revisión al agente",
+      "singleHoldingAndCashMeta": "1 posición, {{cash}} efectivo",
+      "proposal": {
+        "added": "Añadido",
+        "updated": "Actualizado",
+        "removed": "Eliminado",
+        "addedCount": "+{{count}} añadidos",
+        "updatedCount": "{{count}} actualizados",
+        "removedCount": "−{{count}} eliminados",
+        "unchanged": "{{count}} sin cambios",
+        "reviewHint": "Revisa los cambios de posiciones antes de guardar. El historial se conserva.",
+        "technicalDetails": "Detalles técnicos"
+      }
     },
-    "portfolioEmptyHint": "Crea una cartera, registra posiciones en el chat o conecta una fuente CSV o MCP de solo lectura.",
     "portfolioHeading": "Cartera",
     "watchCustomCurrencyPlaceholder": "P. ej., KRW",
     "watchCustomExchangePlaceholder": "Código de mercado",
@@ -37708,11 +37771,6 @@
       "signalIncomplete": "No se pudieron verificar las señales hasta las {{time}}."
     },
     "wiki": {
-      "unsavedIdentityChange": "No se guardó el borrador. Revisa la página existente antes de aplicar los cambios.",
-      "curation": "Sugerencias de la IA",
-      "curationFailed": "No se pudo guardar la configuración de revisión.",
-      "curationHelp": "Durante la inactividad se enviarán al modelo elegido el texto público y los fragmentos citados de World de hasta tres páginas al día. Tú revisas cada cambio. Tus notas siguen siendo privadas.",
-      "curationSetup": "Activa Conocimiento y elige un modelo en segundo plano en World para recibir sugerencias.",
       "bindingDisabled": "World está desactivado. Actívalo para actualizar los enlaces.",
       "bindingSetup": "Configura World para actualizar los enlaces.",
       "bindingUnavailable": "Los enlaces de World no están disponibles. Puedes seguir leyendo esta página.",
@@ -37795,6 +37853,11 @@
       "timeline": "Evolución e historial",
       "noHeadings": "Añade encabezados para navegar por esta página.",
       "noCitations": "Esta página no cita ninguna fuente.",
+      "unsavedIdentityChange": "No se guardó el borrador. Revisa la página existente antes de aplicar los cambios.",
+      "curation": "Sugerencias de la IA",
+      "curationFailed": "No se pudo guardar la configuración de revisión.",
+      "curationHelp": "Durante la inactividad se enviarán al modelo elegido el texto público y los fragmentos citados de World de hasta tres páginas al día. Tú revisas cada cambio. Tus notas siguen siendo privadas.",
+      "curationSetup": "Activa Conocimiento y elige un modelo en segundo plano en World para recibir sugerencias.",
       "suggestionDismissed": "Sugerencia descartada.",
       "suggestionWorldDistillation": "Actualización sugerida a partir de evidencia reciente de World.",
       "suggestionStaleRefresh": "Actualización sugerida para un elemento desactualizado o pendiente.",
@@ -37802,7 +37865,8 @@
       "suggestionSplitProposal": "Se sugiere revisar la división de esta página.",
       "suggestionDuplicateMerge": "Una posible página duplicada requiere tu revisión.",
       "acceptSuggestion": "Aplicar sugerencia",
-      "dismissSuggestion": "Descartar"
+      "dismissSuggestion": "Descartar",
+      "conflictHint": "Tus notas permanecen intactas. Compara los cambios antes de aceptar."
     },
     "exchange": {
       "choose": "Elige un archivo de hasta 8 MiB.",

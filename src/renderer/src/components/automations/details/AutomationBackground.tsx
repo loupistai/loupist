@@ -61,10 +61,10 @@ export function AutomationBackground({
     setPending(false)
   }
   return (
-    <div className="grid gap-1">
+    <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/60 bg-card">
       {unconfirmed && automation.overlap === 'latest' ? (
-        <>
-          <p className="text-sm">
+        <div className="space-y-2 px-4 py-3">
+          <p className="text-sm text-foreground">
             {t(
               'automations.reviewBeforeResuming',
               'Loupist could not confirm that the previous run ended. Check its result before resuming.'
@@ -82,10 +82,10 @@ export function AutomationBackground({
               {t('automations.releaseHold', 'I verified it stopped. Resume schedule')}
             </Button>
           </div>
-        </>
+        </div>
       ) : null}
       {replaced != null ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="px-4 py-2.5 text-xs text-muted-foreground tabular-nums">
           {t(
             'automations.replacedSlot',
             'Skipped the time at {{time}} in favor of the latest scheduled run.',
@@ -94,8 +94,8 @@ export function AutomationBackground({
         </p>
       ) : null}
       {hasAutomationSchedule(automation) ? (
-        <>
-          <label className="flex items-center justify-between gap-3 text-sm">
+        <div className="space-y-1 px-4 py-3">
+          <label className="flex items-center justify-between gap-3 text-sm font-medium text-foreground">
             {t('automations.retryUnavailable', 'Retry once if the agent cannot start')}
             <Switch
               checked={automation.retryUnavailable === true}
@@ -109,11 +109,11 @@ export function AutomationBackground({
               'Retries a scheduled run only if the host was unavailable before launch, within its grace period and before the next scheduled run.'
             )}
           </p>
-        </>
+        </div>
       ) : null}
       {available ? (
-        <>
-          <label className="flex items-center justify-between gap-3 text-sm">
+        <div className="space-y-1 px-4 py-3">
+          <label className="flex items-center justify-between gap-3 text-sm font-medium text-foreground">
             {t('automations.background', 'Continue after closing Loupist')}
             <Switch
               checked={runInBackground === true}
@@ -127,10 +127,10 @@ export function AutomationBackground({
               'Resumes at login. Runs can use your agent and precheck while the app is closed. Review this option after editing the automation.'
             )}
           </p>
-        </>
+        </div>
       ) : null}
       {failed ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="px-4 py-2.5 text-xs text-destructive">
           {t(
             'automations.backgroundFailed',
             'Could not save this setting. Refresh the automation and try again.'

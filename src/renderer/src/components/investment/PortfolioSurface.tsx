@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from 'react'
+import { MessageSquarePlus, Plus, Plug, Wallet } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
 import { RecoverableRenderErrorBoundary } from '../error-boundaries/RecoverableRenderErrorBoundary'
@@ -65,7 +66,7 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
 
   return (
     <section
-      className="min-w-0 space-y-4"
+      className="min-w-0 space-y-5"
       onKeyDown={(event) => {
         if (!isImeOwnedKeyboardEvent(event) && event.key === 'Escape' && route) {
           event.stopPropagation()
@@ -77,6 +78,7 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
       <PortfolioHeaderControls
         route={route}
         showCreate={showBooks && !!snapshot}
+        hasBooks={books.length > 0}
         onOpenCreate={() => setCreateOpen(true)}
         onSelectRoute={(next) => {
           setTarget(null)
@@ -128,48 +130,94 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
       {!hasBooks && !route && (!showBooks || snapshot) ? (
         <div
           data-portfolio-empty="true"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-4"
+          className="rounded-xl border border-border bg-card p-6 shadow-xs"
         >
-          <div className="space-y-0.5">
-            <p className="text-sm font-medium text-foreground">
-              {t('investment.noHoldingsTitle', 'No portfolio holdings yet')}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {t(
-                'investment.portfolioEmptyHint',
-                'Create a portfolio, record holdings in chat, or connect a read-only CSV or MCP source.'
-              )}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant={showBooks ? 'outline' : 'default'}
-              className="h-auto min-h-8 max-w-full whitespace-normal"
-              onClick={() => setRoute('record')}
-            >
-              {t('investment.record', 'Describe holdings in chat')}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-auto min-h-8 max-w-full whitespace-normal"
-              onClick={() => setRoute('connect')}
-            >
-              {t('investment.connect', 'Plan a read-only connection')}
-            </Button>
+          <div className="flex flex-col gap-5">
+            <div className="flex items-start gap-3.5">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted/80 text-foreground/80">
+                <Wallet className="size-4.5" aria-hidden />
+              </span>
+              <div className="min-w-0 max-w-2xl space-y-1">
+                <h2 className="text-base font-semibold tracking-tight text-foreground">
+                  {t('investment.portfolioView.emptyHeroTitle', 'Track your holdings in one place')}
+                </h2>
+                <p className="text-sm leading-relaxed text-muted-foreground break-keep">
+                  {t(
+                    'investment.portfolioView.emptyHeroDesc',
+                    'Create live or paper portfolios across any market and currency (USD, KRW, JPY, EUR, TWD, and more). Update holdings through chat, CSV exports, or read-only connections — Loupist never places trades automatically.'
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-3">
+              {showBooks ? (
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(true)}
+                  className="flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border bg-background p-4 text-left transition-colors hover:border-ring/50 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <Plus className="size-4 text-foreground" aria-hidden />
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-medium text-foreground">
+                      {t('investment.portfolioView.createTitle', 'Create portfolio')}
+                    </p>
+                    <p className="text-xs leading-relaxed text-muted-foreground break-keep">
+                      {t(
+                        'investment.portfolioView.emptyCreateDesc',
+                        'Start a named live or paper book to organize positions and cash.'
+                      )}
+                    </p>
+                  </div>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setRoute('record')}
+                className="flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border bg-background p-4 text-left transition-colors hover:border-ring/50 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <MessageSquarePlus className="size-4 text-foreground" aria-hidden />
+                <div className="space-y-0.5">
+                  <p className="text-sm font-medium text-foreground">
+                    {t('investment.record', 'Describe holdings in chat')}
+                  </p>
+                  <p className="text-xs leading-relaxed text-muted-foreground break-keep">
+                    {t(
+                      'investment.portfolioView.emptyRecordDesc',
+                      'Paste shares, cash, or a broker summary and review before saving.'
+                    )}
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoute('connect')}
+                className="flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border bg-background p-4 text-left transition-colors hover:border-ring/50 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <Plug className="size-4 text-foreground" aria-hidden />
+                <div className="space-y-0.5">
+                  <p className="text-sm font-medium text-foreground">
+                    {t('investment.connect', 'Plan a read-only connection')}
+                  </p>
+                  <p className="text-xs leading-relaxed text-muted-foreground break-keep">
+                    {t(
+                      'investment.portfolioView.emptyConnectDesc',
+                      'Set up a read-only CSV or MCP sync with your agent.'
+                    )}
+                  </p>
+                </div>
+              </button>
+            </div>
           </div>
         </div>
       ) : null}
 
-      {(route === 'record' || route === 'connect') && !session ? (
+      {(route === 'record' || route === 'connect' || route === 'review') && !session ? (
         <SessionChoices sessions={model.sessions} choose={setTarget} cancel={cancel} />
       ) : null}
 
-      {(route === 'record' || route === 'connect') && session ? (
-        <div className="space-y-3 rounded-lg border border-border bg-card p-3">
+      {(route === 'record' || route === 'connect' || route === 'review') && session ? (
+        <div className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-medium text-foreground">{session.label}</p>
             <Button variant="ghost" size="xs" onClick={() => setTarget(null)}>
@@ -185,7 +233,7 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
               />
             </label>
           ) : null}
-          {route === 'connect' || statement.trim() ? (
+          {route === 'connect' || route === 'review' || statement.trim() ? (
             <ChatDraft
               model={model}
               session={session}
@@ -204,10 +252,23 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
                     ]
                       .filter(Boolean)
                       .join('\n\n')
-                  : t(
-                      'investment.connectPrompt',
-                      'Help me plan a read-only portfolio connection. Explain the required fields and permissions without requesting secrets, connecting or placing orders.'
-                    )
+                  : route === 'review'
+                    ? [
+                        t(
+                          'investment.portfolioView.reviewPrompt',
+                          'Summarize my recorded Loupist portfolio positions, cash balances, currency exposure, and any pending updates. Report facts only without recommending trades.'
+                        ),
+                        selectedBook &&
+                          t('investment.portfolioView.recordInBook', 'Use portfolio ID {{id}}.', {
+                            id: selectedBook.book
+                          })
+                      ]
+                        .filter(Boolean)
+                        .join('\n\n')
+                    : t(
+                        'investment.connectPrompt',
+                        'Help me plan a read-only portfolio connection. Explain the required fields and permissions without requesting secrets, connecting or placing orders.'
+                      )
               }
             />
           ) : null}
