@@ -19,9 +19,29 @@ import { LensLoading, LensUnavailable } from './LensStatus'
 function content({ title, body, aliases, tags, entities, peers }: PageDraft) {
   return { title, aliases, tags, entities, peers, body }
 }
-function diffText(page: PageDraft) {
-  const { body, ...metadata } = content(page)
-  return `${JSON.stringify(metadata, null, 2)}\n\n${body}`
+function formatEntity(e: PageDraft['entities'][number]) {
+  return e.identifiers ? `${e.name} ${JSON.stringify(e.identifiers)}` : e.name
+}
+function diffText(page: PageDraft, citations?: readonly { id: string; title: string }[]) {
+  const { title, aliases, tags, entities, peers } = content(page)
+  const meta = [
+    `# ${title}`,
+    ...(aliases.length ? [`Aliases: ${aliases.join(', ')}`] : []),
+    ...(tags.length ? [`Tags: ${tags.join(', ')}`] : []),
+    ...(entities.length ? [`Entities: ${entities.map(formatEntity).join(', ')}`] : []),
+    ...(peers.length ? [`Peers: ${peers.map(formatEntity).join(', ')}`] : [])
+  ]
+  let body = page.body
+  if (citations?.length) {
+    const labels = new Map(
+      citations.map((c, i) => [c.id, c.title.trim().slice(0, 40) || String(i + 1)])
+    )
+    body = body.replace(/\[\^([a-f0-9]{64})\]/g, (match, id: string) => {
+      const label = labels.get(id)
+      return label ? `[^${label}]` : match
+    })
+  }
+  return `${meta.join('\n')}\n\n${body}`
 }
 export function LensDiff({ before, after }: { before: string; after: string }) {
   const t = useTranslate()
@@ -155,8 +175,11 @@ export function LensSuggestionBanner({
       {open ? (
         <div className="space-y-2.5 px-4 pb-3.5">
           <LensDiff
-            before={diffText(page)}
-            after={diffText({ ...suggestion.draft, body: body ?? suggestion.draft.body })}
+            before={diffText(page, suggestion.citations)}
+            after={diffText(
+              { ...suggestion.draft, body: body ?? suggestion.draft.body },
+              suggestion.citations
+            )}
           />
           {suggestion.citations.length > 0 ? (
             <div className="space-y-1.5">
