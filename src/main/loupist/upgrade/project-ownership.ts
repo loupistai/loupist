@@ -151,7 +151,9 @@ function attach(
     sources.set(scope, projectId)
     projects.set(address, sources)
     const checkout = workspaceAddress(address, cwd)
-    paths.set(checkout, cwd)
+    if (!paths.has(checkout)) {
+      paths.set(checkout, directory)
+    }
     const entries = checkouts.get(checkout) ?? new Map<string, Checkout>()
     const grant = key('workspace', scope, workspace, instance, directory)
     if (!entries.has(grant)) {
