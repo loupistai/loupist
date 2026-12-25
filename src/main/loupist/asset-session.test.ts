@@ -417,3 +417,95 @@ it('keeps aliases and watch links across enrichment, public lookup and offline r
     await reopened.close()
   }
 })
+
+it('expands NASDAQ/XNAS searches across segment MICs, saves via choiceMatches, and reopens current offline', async () => {
+  const directory = await mkdtemp(join(root, 'nasdaq-'))
+  directories.add(directory)
+  profileStorage(
+    directory,
+    () => new Worker(join(root, 'storage.cjs'), { workerData: { directory } })
+  )
+  const requestedMics: string[] = []
+  const aaplFigi = 'BBG000B9Y5X2'
+  const profile = createAssetProfile(
+    directory,
+    () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } }),
+    undefined,
+    async ({ body }) => {
+      const parsed: unknown = JSON.parse(body)
+      const jobs = Array.isArray(parsed) ? parsed : []
+      const mics = jobs.map((j) =>
+        j && typeof j === 'object' && 'micCode' in j && typeof j.micCode === 'string'
+          ? j.micCode
+          : ''
+      )
+      requestedMics.push(...mics)
+      return {
+        status: 200,
+        body: JSON.stringify(
+          mics.map((micCode) =>
+            micCode === 'XNGS'
+              ? {
+                  data: [
+                    {
+                      figi: aaplFigi,
+                      name: 'APPLE INC',
+                      ticker: 'AAPL',
+                      exchCode: 'UW',
+                      securityType: 'Common Stock',
+                      marketSector: 'Equity',
+                      compositeFIGI: null,
+                      shareClassFIGI: null
+                    }
+                  ]
+                }
+              : { warning: 'No identifier found.' }
+          )
+        )
+      }
+    }
+  )
+  const session = profile.connect({
+    scope,
+    current: () => true,
+    signal: new AbortController().signal,
+    close: () => {}
+  })!
+  try {
+    const found = await session.request({
+      action: 'search',
+      grantId: session.grantId,
+      kind: 'ticker',
+      query: 'AAPL',
+      market: 'NASDAQ',
+      online: true
+    })
+    expect(requestedMics).toEqual(['XNGS', 'XNMS', 'XNCM'])
+    if (found?.action !== 'matches') {
+      throw new Error('Expected matches')
+    }
+    expect(found.lookup).toBe('candidates')
+    expect(found.matches).toHaveLength(1)
+    expect(found.matches[0].candidate.figi).toBe(aaplFigi)
+    const saved = await session.request({
+      action: 'save',
+      grantId: session.grantId,
+      entry: { name: 'APPLE INC', ticker: 'AAPL', market: 'NASDAQ', currency: '' },
+      token: found.matches[0].token
+    })
+    expect(saved).toMatchObject({
+      action: 'list',
+      entries: [{ status: 'current', asset: { ticker: 'AAPL', candidate: { figi: aaplFigi } } }]
+    })
+  } finally {
+    await profile.close()
+  }
+  const reopened = open(directory)
+  try {
+    expect(await reopened.request({ action: 'read' })).toMatchObject({
+      entries: [{ status: 'current', asset: { ticker: 'AAPL', candidate: { figi: aaplFigi } } }]
+    })
+  } finally {
+    await reopened.close()
+  }
+})

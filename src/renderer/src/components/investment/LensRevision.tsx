@@ -74,6 +74,38 @@ export function LensSuggestionBanner({
   const t = useTranslate()
   const [open, setOpen] = useState(false)
   const stale = suggestion.headRevision !== page.revision
+  const isReview = !!suggestion.kind && suggestion.kind !== 'conflict'
+  const heading = (() => {
+    switch (suggestion.kind) {
+      case 'world_distillation':
+      case 'qualitative':
+        return t(
+          'investment.wiki.suggestionWorldDistillation',
+          'Suggested update from recent World evidence.'
+        )
+      case 'stale_refresh':
+        return t(
+          'investment.wiki.suggestionStaleRefresh',
+          'Suggested refresh for an outdated or due item.'
+        )
+      case 'contradiction_review':
+        return t(
+          'investment.wiki.suggestionContradictionReview',
+          'Conflicting evidence needs your review.'
+        )
+      case 'split_proposal':
+      case 'structural':
+        return t('investment.wiki.suggestionSplitProposal', 'Suggested review to split this page.')
+      case 'duplicate_merge':
+        return t(
+          'investment.wiki.suggestionDuplicateMerge',
+          'Possible duplicate page needs your review.'
+        )
+      case 'conflict':
+      case undefined:
+        return t('investment.wiki.conflict', 'An agent edit conflicts with your page.')
+    }
+  })()
   let body: string | undefined
   try {
     body = restoreUserSections(page.body, suggestion.draft.body)
@@ -83,16 +115,17 @@ export function LensSuggestionBanner({
   return (
     <section className="space-y-2 rounded-md border bg-muted/30 p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <h3 className="font-medium">
-          {t('investment.wiki.conflict', 'An agent edit conflicts with your page.')}
-        </h3>
+        <h3 className="font-medium">{heading}</h3>
         <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open
             ? t('investment.wiki.hideDiff', 'Hide changes')
             : t('investment.wiki.review', 'Review changes')}
         </Button>
       </div>
-      {suggestion.summary && <p dir="auto">{suggestion.summary}</p>}
+      {suggestion.rationale && <p dir="auto">{suggestion.rationale}</p>}
+      {suggestion.summary && suggestion.summary !== suggestion.rationale && (
+        <p dir="auto">{suggestion.summary}</p>
+      )}
       {open && (
         <>
           <LensDiff
@@ -118,10 +151,14 @@ export function LensSuggestionBanner({
               disabled={busy || stale || body === undefined}
               onClick={() => resolve(true)}
             >
-              {t('investment.wiki.accept', 'Accept edit')}
+              {isReview
+                ? t('investment.wiki.acceptSuggestion', 'Apply suggestion')
+                : t('investment.wiki.accept', 'Accept edit')}
             </Button>
             <Button size="xs" variant="ghost" disabled={busy} onClick={() => resolve(false)}>
-              {t('investment.wiki.dismiss', 'Keep mine')}
+              {isReview
+                ? t('investment.wiki.dismissSuggestion', 'Dismiss')
+                : t('investment.wiki.dismiss', 'Keep mine')}
             </Button>
           </div>
         </>

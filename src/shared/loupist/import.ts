@@ -30,6 +30,17 @@ export const importPreview = lazyZodSchema(() => {
     subject: z.object({
       name: label,
       symbol: label.nullable(),
+      claim: z
+        .object({
+          ticker: z.string(),
+          venue: z.string(),
+          instrument: z.string(),
+          network: z.string(),
+          isin: z.string(),
+          figi: z.string(),
+          figiLevel: z.string()
+        })
+        .optional(),
       aliases: z.array(z.strictObject({ lang: z.string(), script: z.string(), name: z.string() }))
     }),
     observation: z.object({

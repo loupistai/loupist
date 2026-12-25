@@ -146,6 +146,7 @@ export const KnowledgeParams = lazyZodSchema(() => {
     z.strictObject({
       ...base,
       action: z.literal('ingest'),
+      enrich: z.boolean().optional(),
       title: text.optional(),
       publisher: text.optional(),
       url: z.string().min(1).max(2048).optional(),
@@ -158,6 +159,7 @@ export const KnowledgeParams = lazyZodSchema(() => {
     z.strictObject({
       ...base,
       action: z.literal('world'),
+      recall: z.literal(true).optional(),
       verb: z.enum([
         'list',
         'show',
@@ -174,7 +176,17 @@ export const KnowledgeParams = lazyZodSchema(() => {
         'discard',
         'extract',
         'cancel',
-        'withdraw'
+        'withdraw',
+        'signal.add',
+        'signal.list',
+        'curation.settings',
+        'curation.configure',
+        'identity.merge',
+        'identity.split',
+        'identity.undo',
+        'identity.list-duplicates',
+        'claim.supersede',
+        'restore'
       ]),
       ref: id.optional(),
       expectedRevision: z.int().nonnegative().optional(),

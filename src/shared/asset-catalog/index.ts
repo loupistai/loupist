@@ -12,11 +12,9 @@ export type CatalogAsset = Readonly<{
   retrievedAt: string
 }>
 
-export function searchAssetCatalog(
-  query: string,
-  limit = 20,
-  candidates: readonly CatalogAsset[] = []
-): readonly CatalogAsset[] {
+export function searchAssetCatalog<
+  T extends Pick<CatalogAsset, 'name' | 'ticker'> & Partial<CatalogAsset> = CatalogAsset
+>(query: string, limit = 20, candidates: readonly T[] = []): readonly T[] {
   const normalize = (text: string) =>
     text.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleUpperCase()
   const term = normalize(query)
@@ -48,11 +46,13 @@ export function worldAssetAliases(entries: readonly WatchEntry[]): string[][] {
       asset.ticker,
       candidate?.name,
       candidate?.ticker,
-      candidate?.figi,
-      candidate?.compositeFIGI,
-      candidate?.shareClassFIGI
+      candidate?.marketSector === 'Equity' ? candidate.figi : undefined
     ]) {
-      if (value?.trim()) {
+      if (
+        value?.trim() &&
+        normalize(value) !== 'SOL' &&
+        (!candidate || candidate.marketSector === 'Equity')
+      ) {
         aliases.set(normalize(value), value.trim())
       }
     }

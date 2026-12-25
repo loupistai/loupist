@@ -17,7 +17,8 @@ export class OpenFigiRefresh {
   constructor(
     private readonly store: AssetStorage,
     private readonly transport: OpenFigiTransport | undefined,
-    private readonly now: () => number
+    private readonly now: () => number,
+    private readonly sharedBudget = false
   ) {}
 
   async fetch(items: Item[], check: Check, atomic: boolean): Promise<AssetLookup[]> {
@@ -43,6 +44,11 @@ export class OpenFigiRefresh {
     if (until !== undefined && until > this.now()) {
       return failed('rate-limit', until)
     }
+    const budget = { op: 'hints' as const, scope: items[0].key.scope, bucket: request.url }
+    const { retryAt } = this.sharedBudget ? await this.store.request(budget, check.signal) : {}
+    if (retryAt && retryAt > this.now()) {
+      return failed('rate-limit', retryAt)
+    }
     const signal = AbortSignal.any([check.signal, AbortSignal.timeout(20_000)])
     check.verify()
     let response: Awaited<ReturnType<OpenFigiTransport>>
@@ -62,6 +68,9 @@ export class OpenFigiRefresh {
         at + (delay !== undefined && Number.isFinite(delay) && delay >= 0 ? delay : 60_000)
       )
       this.cooldown.set(request.url, retryAt)
+      if (this.sharedBudget) {
+        await this.store.request({ ...budget, cooldown: retryAt }, check.signal)
+      }
       return failed('rate-limit', retryAt)
     }
     if (response.status !== 200) {

@@ -1,3 +1,4 @@
+import { createCurator } from './curator'
 import { runExtraction, type CatalogRead, type Resolve, type ExtractionPlan } from './run'
 import { articleWindows } from './article-windows'
 import { type Article, articlePrompt, articleFacts } from './article'
@@ -34,8 +35,7 @@ export function createWorldProcessor(
   resolve: Resolve,
   configurationLifetime: (owner: string) => AbortSignal
 ) {
-  const bind = (context: WorldContext) =>
-    binding(context, configurationLifetime(context.scope.owner))
+  const bind = (ctx: WorldContext) => binding(ctx, configurationLifetime(ctx.scope.owner))
   const changing = new Set<string>()
   const queue = createExtractionQueue(bind)
 
@@ -295,7 +295,7 @@ export function createWorldProcessor(
       throw error
     }
   }
-  const { activity, onQueueChanged, clearHistory, cancelChat } = queue
+
   return {
     state,
     reviews,
@@ -303,9 +303,10 @@ export function createWorldProcessor(
     cancel,
     run,
     processArticle,
-    activity,
-    onQueueChanged,
-    clearHistory,
-    cancelChat
+    curate: createCurator(bind, schedule),
+    activity: queue.activity,
+    onQueueChanged: queue.onQueueChanged,
+    clearHistory: queue.clearHistory,
+    cancelChat: queue.cancelChat
   }
 }

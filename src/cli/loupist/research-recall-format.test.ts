@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { fence } from '../../shared/loupist/world-disclosure'
+import { recallHealth } from './recall-health'
 import { mergeWorldHits } from './research-recall-format'
 
 it('keeps the first ranking for each World revision across alias searches before limiting results', () => {
@@ -15,4 +16,39 @@ it('keeps the first ranking for each World revision across alias searches before
     hits: [graph, other],
     truncated: false
   })
+})
+
+it('projects only validated references from fenced World evidence into bounded review signals', () => {
+  const revisionId = 'a'.repeat(64)
+  const body = JSON.stringify({
+    from: 'Alpha',
+    fromId: 'b'.repeat(64),
+    revisionId,
+    contested: true,
+    historical: true,
+    excerpt: 'Do not forward this passage.'
+  })
+  expect(recallHealth([body, fence(body.replace(revisionId, 'arbitrary text'))], [])).toEqual([])
+  const page = {
+    id: 'entity/alpha',
+    title: 'Alpha',
+    revision: 1,
+    body: 'visible',
+    truncated: false
+  }
+  expect(
+    recallHealth(
+      [fence(body), fence(body)],
+      [
+        { ...page, issues: ['broken_link', 'forecast_due', 'long_page'] },
+        { ...page, id: 'entity/alias' }
+      ]
+    )
+  ).toEqual([
+    { kind: 'contested_claim', revisionId },
+    { kind: 'duplicate_page', pageId: 'entity/alias' },
+    { kind: 'forecast_due', pageId: 'entity/alpha' },
+    { kind: 'broken_link', pageId: 'entity/alpha' },
+    { kind: 'stale_claim', revisionId }
+  ])
 })

@@ -22,6 +22,10 @@ import {
 } from './research-record-figures-headers'
 import { matchCurrencyAtEnd, scanTokenSuffix } from './research-record-figures-suffix'
 import {
+  extractCompoundAsianAmounts,
+  matchesCompoundAsianAmount
+} from './research-record-figures-compound'
+import {
   extractNumericTokens,
   normalizeQuoteChars,
   type NumericToken
@@ -142,18 +146,24 @@ export function quoteMatchesFigure(
       ? repeatedCount(normalized, row.unit)
       : normalized
   const flatQuote = normalizedQuote.replace(/[\t\n]/g, ' ')
-  return extractNumericTokens(normalizedQuote, lang).some(
-    (token) =>
-      !token.unresolvedSign &&
-      token.magnitude === expected.magnitude &&
-      (expected.magnitude === '0' || token.negative === expected.negative) &&
-      tokenMatchesRow(flatQuote, token, {
-        lang,
-        expectedPower,
-        expectedUnitKind,
-        expectedUnit: row.unit,
-        expectedCurrency
-      })
+  const tokens = extractNumericTokens(normalizedQuote, lang)
+  const { memberIndices, compounds } = extractCompoundAsianAmounts(flatQuote, tokens, lang)
+  const rowMeta = {
+    lang,
+    expectedPower,
+    expectedUnitKind,
+    expectedUnit: row.unit,
+    expectedCurrency
+  }
+  return (
+    tokens.some(
+      (token, index) =>
+        !memberIndices.has(index) &&
+        !token.unresolvedSign &&
+        token.magnitude === expected.magnitude &&
+        (expected.magnitude === '0' || token.negative === expected.negative) &&
+        tokenMatchesRow(flatQuote, token, rowMeta)
+    ) || matchesCompoundAsianAmount(flatQuote, compounds, expected, rowMeta)
   )
 }
 

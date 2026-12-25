@@ -1,3 +1,4 @@
+import { knowledgeRoom } from './knowledge/room'
 import { randomUUID } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
 import { chartSummary } from './chart-summary'
@@ -6,8 +7,8 @@ import { chartScope } from './investment-storage'
 import { requireThat } from './contract'
 import { hasBotEvent } from './bot-events'
 import { investmentEvents } from './investment-events'
-import { isKnowledgeLookup, isLensLookup } from './context/knowledge-access-policy'
-import { importWorld, initializeWorld, promoteWorld } from './world/publisher'
+import { isLensLookup } from './context/knowledge-access-policy'
+import { initializeWorld, promoteWorld } from './world/publisher'
 import type { PublicWorldCommit } from './world/lifetime'
 import type { RpcContext } from '../runtime/rpc/core'
 import type {
@@ -22,6 +23,7 @@ import type { PortfolioReceipt } from '../../shared/loupist/portfolio'
 import { builtin } from './knowledge/builtin'
 import { importQueue } from './knowledge/ingest'
 import { portfolio } from './portfolio/books'
+import { registerHintHost } from './asset-cache/identity-hints'
 import type { StorageClient } from './storage/client'
 import { desktopReader, lensHost, type Access } from './workspace-access'
 
@@ -36,10 +38,23 @@ export function createWorkspaceRoom(
   }
 ) {
   const readerEpoch = randomUUID()
+  const maintenance = {
+    access: { ...access, readerEpoch },
+    due: Date.now() + 30000,
+    cursor: 0,
+    turn: 0,
+    active: new AbortController()
+  }
+  function dirty() {
+    maintenance.active.abort()
+    maintenance.active = new AbortController()
+    maintenance.due = Date.now() + 30000
+  }
   const { scope, workspace, project } = access
   const { storage, signal } = deps
   const changed = (domain: Domain, revoked = false) => {
     if (domain === 'knowledge') {
+      dirty()
       deps.onKnowledgeChanged(workspace)
     }
     notify({ workspace, domain, revoked })
@@ -64,6 +79,14 @@ export function createWorkspaceRoom(
     })
   )
   const active = () => access.current() && !signal.aborted
+  registerHintHost({
+    workspace,
+    storage,
+    scope: access.data.watch,
+    signal,
+    current: active,
+    notify: publish
+  })
   const events = investmentEvents(workspace, active, access.owner.id)
   const bookChange = (
     receipt: PortfolioReceipt,
@@ -84,44 +107,7 @@ export function createWorkspaceRoom(
     events.portfolio(receipt, newPositionAt)
   }
 
-  async function knowledge(
-    req: KnowledgeRequest,
-    live: () => boolean,
-    lifetime: AbortSignal,
-    desktop: boolean,
-    session: Access['session'],
-    cross: boolean,
-    direct: boolean
-  ) {
-    const epoch = desktop || (direct && session && !cross) ? readerEpoch : undefined
-    const caller = { ...access, current: live, session, readerEpoch: epoch }
-    const guarded = desktopReader(caller, lifetime)
-    const chat = !!session
-    if (req.action === 'ingest') {
-      requireThat(!desktop, 'denied')
-      return imports.run(
-        req,
-        chat,
-        (structured) => guarded('world', (context) => importWorld(context, structured)),
-        live,
-        !cross || direct,
-        lifetime
-      )
-    }
-    const result = await builtin(storage, scope, live, lifetime, publish, session).run(
-      guarded,
-      req,
-      undefined,
-      desktop,
-      chat,
-      (cross && isKnowledgeLookup(req)) || undefined
-    )
-    if (desktop && req.verb === 'configure') {
-      notifyProject()
-    }
-    return result
-  }
-
+  const knowledge = knowledgeRoom(access, readerEpoch, storage, imports, publish, notifyProject)
   async function dispatch(
     req: PortfolioRequest | KnowledgeRequest | LensWorkspaceRequest,
     a: Access,
@@ -163,7 +149,7 @@ export function createWorkspaceRoom(
             req.lens.historyRevision === undefined &&
             req.lens.offset === undefined &&
             req.lens.limit === undefined,
-          passive: (cross && read) || undefined
+          passive: ((cross || req.lens.input?.recall === true) && read && !!ctx) || undefined
         },
         req.lens
       )
@@ -177,6 +163,7 @@ export function createWorkspaceRoom(
           'lensAlert' in result &&
           result.lensAlert === true
         )
+        dirty()
         deps.onKnowledgeChanged(workspace)
         notifyProject(lensAlert)
       }
@@ -261,6 +248,8 @@ export function createWorkspaceRoom(
   return {
     workspace,
     readerEpoch,
+    maintenance,
+    invalidateMaintenance: dirty,
     worldOwner: JSON.stringify(['project', access.projectId]),
     project,
     manage,
@@ -279,6 +268,7 @@ export function createWorkspaceRoom(
       )
     },
     async refreshChecks(cause?: PublicWorldCommit) {
+      dirty()
       events.world(cause)
       // Wait until the writer closes its previous World visibility epoch.
       await setImmediate()

@@ -15,7 +15,8 @@
     "TOKYO": "XTKS",
     "LSE": "XLON",
     "HKEX": "XHKG",
-    "TWSE": "XTAI"
+    "TWSE": "XTAI",
+    "XETRA": "XETR"
   },
   "suffixes": {
     "KS": "XKRX",

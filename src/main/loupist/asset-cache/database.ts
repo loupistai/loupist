@@ -1,48 +1,32 @@
 import { createHash } from 'node:crypto'
-import { chmod, lstat, mkdir, open } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
-import { hardenWindowsCredentialPath } from '../../../shared/secure-storage/windows-credential-file-io'
-import Database from '../../sqlite/sync-database'
+import { lstat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { openCache } from './open-cache'
+import type Database from '../../sqlite/sync-database'
 import { profileFolder } from '../profile-folders'
-import { checkDatabasePath } from '../sqlite-format'
+import { initializeFormat } from '../sqlite-format'
 import { decode, initializeCache } from './format'
-import type { Operation, Reply, Stored } from './store'
+import type { Operation, Reply, Stored, HintOperation, LocalHint } from './store'
 
-async function secure(path: string, directory: boolean) {
-  const stat = await lstat(path)
-  if (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1) {
-    throw new Error('Unsafe asset cache path')
-  }
-  if (process.platform === 'win32') {
-    if (!(await hardenWindowsCredentialPath(path, directory))) {
-      throw new Error('Asset cache permissions unavailable')
-    }
-  } else {
-    await chmod(path, directory ? 0o700 : 0o600)
-  }
-}
-
-async function connect(directory: string) {
-  if (!isAbsolute(directory)) {
-    throw new Error('Missing profile directory')
-  }
-  const folder = profileFolder(directory, 'loupist-asset-cache')
-  await mkdir(folder, { recursive: true, mode: 0o700 })
-  await secure(folder, true)
-  const path = join(folder, 'openfigi-v3.sqlite')
-  checkDatabasePath(path)
+async function connect(directory: string, hints = false) {
+  const db = await openCache(directory, hints ? 'identity-hints-v1.sqlite' : 'openfigi-v3.sqlite')
   try {
-    const file = await open(path, 'wx', 0o600)
-    await file.close()
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
-      throw error
+    if (hints) {
+      initializeFormat(db, {
+        version: 1,
+        application: 0x4c484e54,
+        schema: {
+          hints:
+            'CREATE TABLE hints(scope TEXT NOT NULL, source TEXT NOT NULL, mic TEXT NOT NULL, ticker TEXT NOT NULL, name TEXT NOT NULL, figi TEXT, isin TEXT, expires INTEGER NOT NULL, PRIMARY KEY(scope,source,mic,ticker,name)) STRICT',
+          budget:
+            'CREATE TABLE budget(bucket TEXT PRIMARY KEY,tokens REAL NOT NULL,updated INTEGER NOT NULL,cooldown INTEGER NOT NULL) STRICT'
+        },
+        verify: () => {}
+      })
+      db.pragma('journal_mode=WAL')
+    } else {
+      initializeCache(db)
     }
-  }
-  await secure(path, false)
-  const db = new Database(path, { fileMustExist: true })
-  try {
-    initializeCache(db)
     return db
   } catch (error) {
     db.close()
@@ -56,7 +40,7 @@ function digest(query: string) {
 
 function execute(
   db: Database,
-  input: Operation & { cancelled?: Int32Array },
+  input: Exclude<Operation, HintOperation> & { cancelled?: Int32Array },
   reply: Reply
 ): Stored[] {
   const { scope } = input
@@ -158,16 +142,117 @@ function execute(
   }
 }
 
+function hints(db: Database, input: HintOperation, cancelled?: Int32Array) {
+  const now = Date.now()
+  if (input.bucket) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const row = db.prepare('SELECT * FROM budget WHERE bucket=?').get(input.bucket)
+      const interval = input.bucket.endsWith('/search') ? 15000 : 4000
+      const tokens = Math.min(
+        2,
+        Number(row?.tokens ?? 2) + Math.max(0, now - Number(row?.updated ?? now)) / interval
+      )
+      const cooldown = Math.max(Number(row?.cooldown ?? 0), input.cooldown ?? 0)
+      const retryAt =
+        cooldown > now
+          ? cooldown
+          : tokens < 1
+            ? now + Math.ceil((1 - tokens) * interval)
+            : undefined
+      db.prepare('INSERT OR REPLACE INTO budget VALUES (?,?,?,?)').run(
+        input.bucket,
+        retryAt || input.cooldown ? tokens : tokens - 1,
+        now,
+        cooldown
+      )
+      db.exec('COMMIT')
+      return { retryAt }
+    } finally {
+      if (db.isTransaction) {
+        db.exec('ROLLBACK')
+      }
+    }
+  }
+  if (input.items) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const insert = db.prepare('INSERT OR REPLACE INTO hints VALUES(?,?,?,?,?,?,?,?)')
+      db.prepare('DELETE FROM hints WHERE expires<=?').run(now)
+      for (const h of input.items) {
+        insert.run(
+          input.scope,
+          h.source,
+          h.mic,
+          h.ticker,
+          h.name,
+          h.figi ?? null,
+          h.isin ?? null,
+          now + (h.figi ? 86400000 : 30 * 86400000)
+        )
+      }
+      if (cancelled && Atomics.load(cancelled, 0)) {
+        throw new Error('Cancelled')
+      }
+      db.exec('COMMIT')
+      return {}
+    } finally {
+      if (db.isTransaction) {
+        db.exec('ROLLBACK')
+      }
+    }
+  }
+  const rows = db
+    .prepare(
+      'SELECT name,ticker,mic,source,figi,isin FROM hints WHERE scope=? AND expires>? ORDER BY expires DESC LIMIT 2048'
+    )
+    .all(input.scope, now)
+  return {
+    hints: rows.map(
+      (r) =>
+        ({
+          name: String(r.name),
+          ticker: String(r.ticker),
+          mic: String(r.mic),
+          source: String(r.source),
+          figi: r.figi ? String(r.figi) : undefined,
+          isin: r.isin ? String(r.isin) : undefined
+        }) satisfies LocalHint
+    )
+  }
+}
+
 export function assetDatabase(directory: string) {
   let db: Database | undefined
+  let hintsDb: Database | undefined
   return {
     async run(input: Operation, cancelled?: Int32Array) {
+      if (input.op === 'hints') {
+        if (!hintsDb && !input.bucket && !input.items) {
+          const path = join(
+            profileFolder(directory, 'loupist-asset-cache'),
+            'identity-hints-v1.sqlite'
+          )
+          try {
+            await lstat(path)
+          } catch (e) {
+            if (e instanceof Error && 'code' in e && e.code === 'ENOENT') {
+              return { rows: [], batch: undefined, hints: [] }
+            }
+            throw e
+          }
+        }
+        hintsDb ??= await connect(directory, true)
+        return { rows: [], batch: undefined, ...hints(hintsDb, input, cancelled) }
+      }
       db ??= await connect(directory)
       const reply: Reply = { id: 0 }
       const rows = execute(db, { ...input, cancelled }, reply)
       return { rows, batch: reply.batch }
     },
     close() {
+      hintsDb?.close()
+      hintsDb = undefined
       db?.close()
       db = undefined
     }

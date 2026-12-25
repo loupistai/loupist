@@ -757,6 +757,15 @@
       "restoreHistoryDetail": "Loupist가 현재 권한으로 저장된 출처를 다시 확인합니다. 이 프로젝트에서 접근 권한이 있는 다른 워크스페이스에서도 기록과 초안을 볼 수 있습니다. 권한이 있는 CLI와 채팅 세션에서도 게시된 기록을 읽을 수 있습니다."
     },
     "worldCanvas": {
+      "identitySaved": "이름 연결 결정을 저장했습니다.",
+      "identityFailed": "정확한 이름과 이전 결정을 확인하세요.",
+      "identityTitle": "대상 이름 검토",
+      "identityHelp": "정확한 이름 두 개를 입력하세요. 합치면 근거를 함께 보여 줍니다. 분리하면 이후 자동으로 연결하지 않습니다.",
+      "identityFirst": "첫 번째 이름",
+      "identityOther": "두 번째 이름",
+      "identityMerge": "합치기",
+      "identitySplit": "분리",
+      "clearIdentity": "결정 취소",
       "omitted": "연결 {{count}}개가 생략되었습니다. 검색 범위를 좁혀 보세요.",
       "partial": "일부 연결이 숨겨져 있습니다. 검색 범위를 좁혀 보세요.",
       "legacyPrivate": "비공개 · 채팅에 표시되지 않음",
@@ -1310,6 +1319,11 @@
       "worldSummary": "대상 {{entities}}개 · 사실 {{facts}}건 · 수치 {{observations}}개"
     },
     "wiki": {
+      "unsavedIdentityChange": "초안을 저장하지 않았습니다. 변경 사항을 적용하기 전에 기존 페이지를 확인하세요.",
+      "curation": "AI 검토 제안",
+      "curationFailed": "검토 설정을 저장하지 못했습니다.",
+      "curationHelp": "유휴 시간에 하루 최대 세 페이지의 공개 본문과 인용된 World 발췌문을 선택한 모델에 보냅니다. 모든 변경은 직접 검토하며 내 메모는 전송하지 않습니다.",
+      "curationSetup": "제안을 받으려면 지식을 켜고 World에서 백그라운드 모델을 선택하세요.",
       "bindingDisabled": "World가 꺼져 있습니다. 연결을 새로 고치려면 World를 켜세요.",
       "bindingSetup": "연결을 새로 고치려면 World를 설정하세요.",
       "bindingUnavailable": "World 연결을 불러올 수 없습니다. 이 페이지는 계속 읽을 수 있습니다.",
@@ -1391,7 +1405,15 @@
       "connections": "백링크 및 연결 그래프",
       "timeline": "관점의 변화와 기록",
       "noHeadings": "본문에 제목을 추가하면 여기에서 해당 위치로 이동할 수 있습니다.",
-      "noCitations": "이 페이지에 인용한 출처가 없습니다."
+      "noCitations": "이 페이지에 인용한 출처가 없습니다.",
+      "suggestionDismissed": "제안을 닫았습니다.",
+      "suggestionWorldDistillation": "최근 World 근거를 바탕으로 한 업데이트 제안입니다.",
+      "suggestionStaleRefresh": "오래되었거나 확인 시점이 된 항목의 업데이트 제안입니다.",
+      "suggestionContradictionReview": "상충하는 근거가 있어 검토가 필요합니다.",
+      "suggestionSplitProposal": "이 페이지를 분리할지 검토해 보세요.",
+      "suggestionDuplicateMerge": "중복 가능성이 있는 페이지입니다. 검토해 주세요.",
+      "acceptSuggestion": "제안 적용",
+      "dismissSuggestion": "닫기"
     },
     "botRules": {
       "add": "새 자동화",

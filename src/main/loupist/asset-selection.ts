@@ -3,7 +3,7 @@ import { normalizeAssetQuery } from './asset-cache/openfigi'
 import type { AssetSelection } from '../../shared/asset-selection'
 import type { CatalogAsset } from '../../shared/asset-catalog'
 import type { WatchEntry } from '../../shared/desktop-assets'
-import { listingEvidence, listingQuery } from './asset-cache/public-lookup'
+import { expandPublicQueries, listingEvidence, listingQuery } from './asset-cache/public-lookup'
 import type { SavedAsset } from './asset-watchlist'
 
 export type Choice = {
@@ -27,7 +27,11 @@ export function choiceMatches(chosen: Choice, entry: SavedAsset['entry']) {
     market: entry.market,
     currency: entry.currency
   })
-  return JSON.stringify(requested) === JSON.stringify(query)
+  if (!requested) {
+    return false
+  }
+  const target = JSON.stringify(query)
+  return expandPublicQueries(requested).some((candidate) => JSON.stringify(candidate) === target)
 }
 
 export function savedSelection(

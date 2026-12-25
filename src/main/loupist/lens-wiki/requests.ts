@@ -2,7 +2,7 @@ import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { DatabaseSync } from 'node:sqlite'
-import { citationId } from '../../../shared/loupist/lens-page'
+import { citationId, type LensPage } from '../../../shared/loupist/lens-page'
 import { comparisonInput } from '../../../shared/loupist/lens-request'
 import {
   checkDefinition,
@@ -12,6 +12,9 @@ import {
 } from '../../../shared/loupist/lens-wiki'
 import { compareDecimals } from '../../../shared/loupist/decimal-check'
 import { requireThat } from '../contract'
+import { reviewMetadata } from '../curation/provenance'
+import { recallIssues } from '../curation/hygiene'
+import { curate, lintPages } from './curation'
 import { archivePage, resolveSuggestion } from './authoring'
 import { handleComparison } from './compare'
 import { evaluateCheck, evaluateChecks } from './checks'
@@ -26,6 +29,11 @@ import type { LensLibrary } from './store'
 
 import type { LensWork } from './worker'
 
+function pageEntities(page: LensPage) {
+  return page.entities.length || page.kind !== 'entity'
+    ? page.entities
+    : [{ key: page.id, name: page.title, aliases: page.aliases.slice(0, 64) }]
+}
 export function runRequest(
   lib: LensLibrary,
   db: DatabaseSync,
@@ -40,14 +48,20 @@ export function runRequest(
     isReservedLensId(p.id) ? desktop && readOnly.has(p.id) : desktop || !p.restricted
   )
   const visible = new Set(pages.map((p) => p.id))
-  const checks = lib.checks.filter((c) => visible.has(c.pageId))
+  const batch = request.action === 'worldCommit' ? request.pageIds : undefined
+  const checks = lib.checks.filter(
+    (c) => visible.has(c.pageId) && (!batch || batch.includes(c.pageId))
+  )
   if (work.bindingRefsOnly || work.expectedGeneration !== undefined) {
     const id = 'id' in request && request.id ? (redirects.get(request.id) ?? request.id) : undefined
     const head = pages.find((p) => p.id === id)
     const selected = id
       ? checks.filter((c) => c.pageId === id)
       : checks.filter((c) => c.enabled || request.action !== 'worldCommit')
-    const refs = comparisonPeers(head ?? { entities: [], peers: [] }, selected)
+    const refs = comparisonPeers(
+      head ? { entities: pageEntities(head), peers: head.peers } : { entities: [], peers: [] },
+      selected
+    )
     if (request.action === 'compare') {
       for (const ref of comparisonInput.parse(request.input ?? {}).peers ?? []) {
         refs.set(JSON.stringify(ref), ref)
@@ -136,9 +150,12 @@ export function runRequest(
         )
       const content = { page, citations, evolution: visibleEvolution(lib, head, desktop) }
       if (input?.excerptOnly === true) {
+        if (input.recall === true && !desktop) {
+          return { ...content, issues: recallIssues(active, page, content.evolution) }
+        }
         return content
       }
-      const bindings = [...page.entities, ...page.peers].map((ref) => {
+      const bindings = [...pageEntities(page), ...page.peers].map((ref) => {
         const binding = world.resolveEntity(ref)
         return { key: ref.key, ...(desktop ? binding : { status: binding.status }) }
       })
@@ -157,11 +174,19 @@ export function runRequest(
         })
       }
     }
+    case 'lint':
+      return lintPages(lib, active, work.identityReviews)
+    case 'page.merge':
+    case 'page.split':
+    case 'page.undo':
+    case 'tx.undo':
+      requireThat(desktop || direct, 'denied')
+      return curate(lib, request, actor, work.identityReviews, readOnly)
     case 'page.create':
-      return author(lib, request, actor, direct)
+      return author(lib, request, actor, direct, undefined, work.identityReviews)
     case 'page.patch':
       requireThat(head && !readOnly.has(head.id), 'page_not_found')
-      return author(lib, request, actor, direct, head)
+      return author(lib, request, actor, direct, head, work.identityReviews)
     case 'page.archive':
       requireThat(
         head && !readOnly.has(head.id) && expectedRevision !== undefined,
@@ -181,7 +206,10 @@ export function runRequest(
     case 'suggestion.resolve': {
       requireThat(id && expectedRevision !== undefined, 'denied')
       const item = lib.suggestions.find((s) => s.id === id)
-      requireThat(desktop || (item && activeIds.has(item.pageId)), 'denied')
+      requireThat(
+        desktop || (item && activeIds.has(item.pageId) && !reviewMetadata(lib, item)),
+        'denied'
+      )
       return resolveSuggestion(lib, id, z.boolean().parse(input?.accept), expectedRevision)
     }
     case 'rules.get':

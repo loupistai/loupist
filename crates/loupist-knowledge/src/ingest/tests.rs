@@ -361,6 +361,23 @@ fn disambiguation_is_atomic_and_never_discards_a_conflicting_qualifier() {
         assert!(bad.figures.is_empty());
         assert_eq!(bad.issues[0].row, row);
     }
+    let same = figures_for(
+        "symbol,venue,entity",
+        &["000660,XKRX,SK하이닉스", "000660,XKRX,에스케이하이닉스"],
+    );
+    assert_eq!(same.figures.len(), 2);
+    assert_eq!(
+        same.figures[0].subject.asset_id,
+        same.figures[1].subject.asset_id
+    );
+    let affiliate = figures_for(
+        "symbol,venue,entity",
+        &[
+            "000660,XKRX,SK hynix",
+            "000660,XKRX,SK hynix Semiconductor (China) Ltd.",
+        ],
+    );
+    assert!(affiliate.figures.is_empty());
     let wrong = figures_for("symbol,venue,entity", &["ABC,XNAS,Alpha", "ABC,XNAS,Beta"]);
     assert!(wrong.figures.is_empty());
     assert_eq!(wrong.issues[0].row, 3);

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 const db = new DatabaseSync(':memory:')
 db.exec('PRAGMA trusted_schema=OFF')
 const layouts = []
-for (let version = 1; version <= 6; version++) {
+for (let version = 1; version <= 7; version++) {
   const sql = readFileSync(new URL(`migrations/000${version}.sql`, import.meta.url), 'utf8')
   db.exec(sql.replaceAll('\r\n', '\n'))
   const rows = db

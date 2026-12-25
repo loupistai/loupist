@@ -1,4 +1,4 @@
-import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1.json'
+import { issuerNames, issuerVersion } from '../asset-cache/issuers'
 import { lensListLimit, type LensRequest } from '../../../shared/loupist/lens-request'
 import { requireThat } from '../contract'
 import type { DatabaseSync } from 'node:sqlite'
@@ -8,25 +8,7 @@ import { citationForPage, citationRefs } from './guards'
 import { omitUserSections } from './markdown'
 import type { LensLibrary } from './store'
 
-const key = (text: string) => text.normalize('NFKC').trim().toLowerCase()
-
-const issuerAliasesByTerm = new Map<string, string[]>()
-for (const issuer of issuers) {
-  const all = [
-    ...new Set([
-      ...issuer.aliases.map((alias) => alias.name),
-      ...issuer.listings.flatMap((listing) => [listing.ticker, listing.symbol])
-    ])
-  ]
-  for (const term of all) {
-    const normalized = key(term)
-    if (!normalized || normalized.length < 2) {
-      continue
-    }
-    const existing = issuerAliasesByTerm.get(normalized)
-    issuerAliasesByTerm.set(normalized, existing ? [...new Set([...existing, ...all])] : all)
-  }
-}
+export const linkKey = (text: string) => text.normalize('NFKC').trim().toLowerCase()
 
 function starterAliases(terms: (string | undefined)[]): string[] {
   const expanded = new Set<string>()
@@ -34,7 +16,7 @@ function starterAliases(terms: (string | undefined)[]): string[] {
     if (!raw) {
       continue
     }
-    const matches = issuerAliasesByTerm.get(key(raw))
+    const matches = issuerNames(raw)
     if (matches) {
       for (const alias of matches) {
         expanded.add(alias)
@@ -53,7 +35,7 @@ export function ensureIndex(
   const indexed = pages
     .map(({ updatedAt: _at, updatedBy: _by, revision: _revision, ...page }) => page)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  const fingerprint = `v4:${digest(JSON.stringify(indexed))}:${digest(JSON.stringify(citations))}`
+  const fingerprint = `v5:${issuerVersion}:${digest(JSON.stringify(indexed))}:${digest(JSON.stringify(citations))}`
   if (
     db.prepare("SELECT fingerprint FROM wiki_index WHERE id='v1'").get()?.fingerprint ===
     fingerprint
@@ -63,6 +45,23 @@ export function ensureIndex(
   rebuildIndex(db, { pages, citations }, includePrivate)
   db.prepare("INSERT OR REPLACE INTO wiki_index VALUES ('v1',?)").run(fingerprint)
   return true
+}
+
+export function linkTitles(visible: LensPage[]) {
+  const titles = new Map<string, Set<string>>()
+  for (const page of visible) {
+    for (const title of [
+      page.id,
+      page.title,
+      ...page.aliases,
+      ...starterAliases([page.title, ...page.aliases])
+    ]) {
+      const ids = titles.get(linkKey(title)) ?? new Set()
+      ids.add(page.id)
+      titles.set(linkKey(title), ids)
+    }
+  }
+  return titles
 }
 
 export function rebuildIndex(
@@ -83,15 +82,8 @@ export function rebuildIndex(
       } USING fts5(id UNINDEXED, title, metadata, content, tokenize='trigram');DELETE FROM ${table}`
     )
     const insert = db.prepare(`INSERT INTO ${table} VALUES(?,?,?,?)`)
-    const titles = new Map<string, Set<string>>()
     const visible = pages.filter((page) => !page.archived && (local || !page.restricted))
-    for (const page of visible) {
-      for (const title of [page.id, page.title, ...page.aliases]) {
-        const ids = titles.get(key(title)) ?? new Set()
-        ids.add(page.id)
-        titles.set(key(title), ids)
-      }
-    }
+    const titles = linkTitles(visible)
     for (const page of visible) {
       const body = local ? page.body : omitUserSections(page.body)
       const evidence = citationRefs(body).flatMap((id) => {
@@ -122,12 +114,12 @@ export function rebuildIndex(
       ])
       insert.run(
         page.id,
-        key(page.title),
-        key([page.id, ...page.aliases, ...page.tags, ...names, ...ownAliases].join('\n')),
-        key([body, ...evidence].join('\n'))
+        linkKey(page.title),
+        linkKey([page.id, ...page.aliases, ...page.tags, ...names, ...ownAliases].join('\n')),
+        linkKey([body, ...evidence].join('\n'))
       )
       for (const match of body.matchAll(/\[\[([^\]#|\n]{1,512})(?:[#|][^\]\n]*)?\]\]/g)) {
-        const targets = titles.get(key(match[1]))
+        const targets = titles.get(linkKey(match[1]))
         if (targets?.size === 1) {
           link.run(page.id, [...targets][0], Number(local))
         }
@@ -165,7 +157,7 @@ function matchTerm(db: DatabaseSync, table: string, term: string): Map<string, n
 
 export function searchPages(db: DatabaseSync, query: string, includePrivate = false): string[] {
   const table = includePrivate ? 'local_pages_v2' : 'public_pages_v2'
-  const term = key(query)
+  const term = linkKey(query)
   if (!term) {
     return []
   }

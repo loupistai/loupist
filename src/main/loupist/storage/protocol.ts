@@ -1,5 +1,12 @@
+import type { HealthSignal } from '../../../shared/loupist/curation-signals'
+import type { SignalWork } from '../curation/queue'
 import type { SerializedDomainError } from '../../../shared/loupist/domain-error'
-import type { Operation as AssetOperation, Stored, CacheRead } from '../asset-cache/store'
+import type {
+  Operation as AssetOperation,
+  Stored,
+  CacheRead,
+  LocalHint
+} from '../asset-cache/store'
 import type { Begin, KnowledgeResult, Provision } from '../knowledge-operations'
 import type { LensWork } from '../lens-wiki/worker'
 import type { PortfolioRequest } from '../../../shared/rpc-contract/loupist-params'
@@ -46,6 +53,7 @@ export type BooksResult = {
   change?: PortfolioReceipt
 }
 export type Operation =
+  | { op: 'curation'; input: SignalWork }
   | { op: 'assets'; input: AssetOperation }
   | { op: 'knowledge'; provision: Provision; turn: Omit<Begin, 'revoked'> }
   | { op: 'releaseKnowledge' }
@@ -71,10 +79,11 @@ export type Operation =
     })
 export type Request = { id: number; cancelled?: Int32Array } & Operation
 export type Reply = {
+  signals?: HealthSignal[]
   lens?: unknown
   id: number
   knowledge?: KnowledgeResult
-  assets?: { rows: Stored[]; batch: CacheRead[] | undefined }
+  assets?: { hints?: LocalHint[]; retryAt?: number; rows: Stored[]; batch: CacheRead[] | undefined }
   error?: SerializedDomainError
   row?: Version
   chart?: ChartReply

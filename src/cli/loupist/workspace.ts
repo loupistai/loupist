@@ -8,6 +8,9 @@ import { submitPortfolio } from './portfolio'
 import { recallResearch } from './research-recall'
 import { recordResearch } from './research-record'
 import { readStdin } from './input'
+
+const normalizeDateFlag = (raw: string | undefined) =>
+  raw && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim()) ? `${raw.trim()}T23:59:59.999999Z` : raw
 import {
   maxPortfolioFrameBytes,
   PortfolioParams,
@@ -41,8 +44,14 @@ function handler(path: string[]): CommandHandler {
   const wiki = wikiSpecs.get(path.join(' '))
   return async (context) => {
     const { client, flags, cwd, json } = context
-    const [group, action, verb] =
+    const [group, action, commandName, subcommand] =
       path[0] === 'world' || path[0] === 'lens' ? ['knowledge', ...path] : path
+    const verb =
+      action === 'signal'
+        ? `signal.${commandName}`
+        : action === 'world' && subcommand
+          ? `${commandName}.${subcommand}`
+          : commandName
     if (
       hasAnyChatCallerSignal(process.env) &&
       (client.isRemote || !hasCompleteSameHostChatCallerEnv(process.env))
@@ -144,13 +153,16 @@ function handler(path: string[]): CommandHandler {
     const stdin =
       streaming ||
       ['propose', 'ingest'].includes(action) ||
+      verb === 'signal.add' ||
       verb === 'propose' ||
-      verb === 'extract'
+      ['identity.merge', 'identity.split', 'identity.undo', 'claim.supersede', 'extract'].includes(
+        verb
+      )
     const num = (key: string) => (flag(key) === undefined ? undefined : Number(flag(key)))
     let count = 0
     const submit = async (input?: string) => {
       const requestId = base ? (streaming ? `${base}-${count}` : base) : randomUUID()
-      const params = { selector, requestId, action }
+      const params = { selector, requestId, action: action === 'signal' ? 'world' : action }
       count++
       let result
       if (group === 'portfolio') {
@@ -195,7 +207,9 @@ function handler(path: string[]): CommandHandler {
         const parsed = KnowledgeParams.safeParse({
           ...params,
           ...args,
-          ...(action === 'ingest' ? { input } : {}),
+          ...(action === 'ingest'
+            ? { input, ...(flags.has('enrich') ? { enrich: true } : {}) }
+            : {}),
           ...(action === 'world' && ['graph', 'paths', 'compare', 'search'].includes(verb)
             ? {
                 mode: flag('mode'),
@@ -203,8 +217,8 @@ function handler(path: string[]): CommandHandler {
                 to: flag('to'),
                 communityId: flag('community'),
                 audience: flag('audience'),
-                asOf: flag('as-of'),
-                validAt: flag('valid-at'),
+                asOf: normalizeDateFlag(flag('as-of')),
+                validAt: normalizeDateFlag(flag('valid-at')),
                 limit: num('limit'),
                 cursor: num('cursor'),
                 generation: num('generation'),

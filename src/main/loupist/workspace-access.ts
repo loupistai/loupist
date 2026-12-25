@@ -164,6 +164,11 @@ export function desktopReader(access: Access, signal: AbortSignal) {
       check()
       const context: WorldContext = {
         profileId: profile.id,
+        hints: async () => {
+          const { activeHints } = await import('./asset-cache/identity-hints')
+          const { profileStorage } = await import('./storage/client')
+          return activeHints(profileStorage(access.directory), access.data.watch, lifetime)
+        },
         projectName: access.projectName,
         client,
         signal: lifetime,

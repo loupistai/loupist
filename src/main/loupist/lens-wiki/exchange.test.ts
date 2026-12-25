@@ -414,6 +414,13 @@ it('keeps forecast reviews append-only, respects the recording cutoff and redact
       throw new Error('missing forecast')
     }
     vi.setSystemTime(new Date('2025-06-03T00:00:00Z'))
+    const recalled = () =>
+      run(
+        { action: 'page.show', id, input: { excerptOnly: true, recall: true } },
+        undefined,
+        'agent'
+      )
+    expect(recalled()).toMatchObject({ issues: ['forecast_due'] })
     run(
       {
         action: 'page.patch',
@@ -477,6 +484,7 @@ it('keeps forecast reviews append-only, respects the recording cutoff and redact
       throw new Error('missing page history')
     }
     expect(forecastPreview(shown.evolution, true)).toBeUndefined()
+    expect(recalled()).toMatchObject({ issues: [] })
     expect(() => add({ ...review, revision: 3, citationIds: ['plan'] })).toThrow(
       'forecast_not_found'
     )

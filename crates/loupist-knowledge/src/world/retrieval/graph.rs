@@ -84,7 +84,7 @@ pub(super) struct Selection {
     pub focus: Vec<usize>,
 }
 
-fn dimensions(obs: &ObservationRecord, period: bool) -> Result<String> {
+fn dimensions(obs: &ObservationRecord, fact: &Fact, period: bool) -> Result<String> {
     let m = &obs.measurement;
     crate::json(&(
         &m.metric,
@@ -92,6 +92,10 @@ fn dimensions(obs: &ObservationRecord, period: bool) -> Result<String> {
         &m.denomination,
         &m.basis,
         &m.measurement_scope,
+        fact.citation
+            .cell
+            .as_ref()
+            .and_then(|cell| cell.get("shareClass")),
         period.then_some((m.start_us, m.end_us)),
     ))
 }
@@ -103,20 +107,21 @@ fn conflicts(rows: &mut [Assertion]) -> Result<()> {
         let Some(obs) = &a.fact.observation else {
             continue;
         };
-        let key = (a.from, dimensions(obs, true)?);
+        let key = (a.from, dimensions(obs, &a.fact, true)?);
         let value = crate::journal::numeric(&json!(obs.value))?;
         let (first, disputed) = values.entry(key).or_insert_with(|| (value.clone(), false));
         *disputed |= *first != value;
         let end = obs.measurement.end_us;
         let at = latest
-            .entry((a.from, dimensions(obs, false)?))
+            .entry((a.from, dimensions(obs, &a.fact, false)?))
             .or_insert(end);
         *at = (*at).max(end);
     }
     for a in rows {
         if let Some(obs) = &a.fact.observation {
-            a.contested = values[&(a.from, dimensions(obs, true)?)].1;
-            a.historical = obs.measurement.end_us < latest[&(a.from, dimensions(obs, false)?)];
+            a.contested = values[&(a.from, dimensions(obs, &a.fact, true)?)].1;
+            a.historical =
+                obs.measurement.end_us < latest[&(a.from, dimensions(obs, &a.fact, false)?)];
         }
     }
     Ok(())
@@ -144,6 +149,17 @@ impl AliasGroups {
             }
         }
         for names in workspace {
+            let owners: HashSet<_> = names
+                .iter()
+                .filter_map(|n| crate::ingest::starter_issuer_id(n))
+                .collect();
+            if owners.len() > 1
+                || names
+                    .iter()
+                    .any(|n| crate::identity_review::group_name(&key(n)))
+            {
+                continue;
+            }
             let matches: HashSet<_> = names
                 .iter()
                 .filter_map(|name| by_name.get(&key(name)).copied())
@@ -201,9 +217,153 @@ impl AliasGroups {
     }
 }
 
+fn apply_claims(rows: &mut [Assertion], reviews: &[ClaimPair]) -> Result<()> {
+    use crate::belief::{evaluate, Precision, Publication, Regime, Witness};
+    if reviews.is_empty() {
+        return Ok(());
+    }
+    let index: HashMap<_, _> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.fact.observation.is_none())
+        .map(|(i, a)| (a.fact.citation.revision_id.clone(), i))
+        .collect();
+    for (left, right, old, new) in reviews {
+        let (Some(&x), Some(&y)) = (index.get(left), index.get(right)) else {
+            continue;
+        };
+        let same_target = match (rows[x].to, rows[y].to) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => key(&rows[x].fact.to) == key(&rows[y].fact.to),
+            _ => false,
+        };
+        if rows[x].from != rows[y].from
+            || key(&rows[x].fact.relation) != key(&rows[y].fact.relation)
+            || same_target
+        {
+            continue;
+        }
+        let mut heads = vec![];
+        for (n, id, date) in [(x, left, old), (y, right, new)] {
+            let published = if let Some(day) = date {
+                let earliest_us = micros(&format!("{day}T00:00:00Z"))?;
+                Some(Publication {
+                    precision: Precision::Date,
+                    earliest_us,
+                    until_us: earliest_us + 86_400_000_000,
+                })
+            } else {
+                None
+            };
+            let mut trust = Trust::restricted();
+            trust.rank = rows[n].fact.rank;
+            heads.push(Witness {
+                id,
+                trust,
+                published,
+            });
+        }
+        let result = evaluate(Regime::Claim, &heads)?;
+        for (n, id) in [(x, left), (y, right)] {
+            rows[n].historical |= !result.primary.contains(id.as_str());
+            rows[n].contested |= result.primary.len() > 1
+                || result
+                    .pairs
+                    .values()
+                    .any(|b| matches!(b, crate::belief::Basis::ContestedInferior));
+        }
+    }
+    Ok(())
+}
+
 impl WorldCsr {
-    pub fn build(mut facts: Facts, workspace: &[Vec<String>]) -> Result<Self> {
-        let groups = AliasGroups::new(workspace, &facts)?;
+    #[cfg(test)]
+    pub fn build(facts: Facts, workspace: &[Vec<String>]) -> Result<Self> {
+        Self::reviewed(facts, workspace, &[], &[])
+    }
+    pub fn reviewed(
+        mut facts: Facts,
+        workspace: &[Vec<String>],
+        reviews: &[IdentityPair],
+        claims: &[ClaimPair],
+    ) -> Result<Self> {
+        let mut groups = AliasGroups::new(workspace, &facts)?;
+        let mut isolated = HashSet::new();
+        let mut reviewed = HashMap::<String, String>::new();
+        if !reviews.is_empty() {
+            let visible: HashSet<_> = facts
+                .values()
+                .flat_map(|f| [key(&f.from), key(&f.to)])
+                .collect();
+            let vetoes: Vec<_> = reviews
+                .iter()
+                .filter(|(_, _, op)| *op == crate::IdentityDecision::Split)
+                .map(|(a, b, _)| (key(a), key(b)))
+                .collect();
+            for (l, r) in &vetoes {
+                let same_alias = groups
+                    .by_name
+                    .get(l)
+                    .is_some_and(|g| Some(g) == groups.by_name.get(r));
+                let same_seed = crate::ingest::starter_aliases(l).is_some_and(|(id, _)| {
+                    crate::ingest::starter_aliases(r).is_some_and(|(other, _)| id == other)
+                });
+                if same_alias || same_seed {
+                    isolated.insert(l.max(r).clone());
+                }
+            }
+            let mut join = |l: String, r: String| {
+                if !visible.contains(&l) || !visible.contains(&r) {
+                    return;
+                }
+                let from = reviewed.get(&r).cloned().unwrap_or(r.clone());
+                let to = reviewed.get(&l).cloned().unwrap_or(l.clone());
+                let joined = |label: &String| {
+                    let root = reviewed.get(label).unwrap_or(label);
+                    root == &from || root == &to
+                };
+                if vetoes.iter().any(|(x, y)| joined(x) && joined(y)) {
+                    return;
+                }
+                for v in reviewed.values_mut() {
+                    if *v == from {
+                        v.clone_from(&to)
+                    }
+                }
+                reviewed.insert(r, to.clone());
+                reviewed.insert(l, to);
+            };
+            for (a, b, decision) in reviews {
+                if *decision == crate::IdentityDecision::Merge {
+                    join(key(a), key(b));
+                }
+            }
+            // Carry the rest of a seeded issuer along when a user supplies a new spelling.
+            for (a, b, decision) in reviews {
+                if *decision != crate::IdentityDecision::Merge
+                    || !visible.contains(&key(a))
+                    || !visible.contains(&key(b))
+                {
+                    continue;
+                }
+                for anchor in [key(a), key(b)] {
+                    if isolated.contains(&anchor) {
+                        continue;
+                    }
+                    if let Some((_, names)) = crate::ingest::starter_aliases(&anchor) {
+                        for alias in names.into_iter().map(|name| key(&name)) {
+                            if !isolated.contains(&alias) && alias != anchor {
+                                join(anchor.clone(), alias);
+                            }
+                        }
+                    }
+                }
+            }
+            groups.by_name.retain(|name, _| !isolated.contains(name));
+            for group in &mut groups.groups {
+                group.retain(|n| !isolated.contains(&key(n)));
+            }
+        }
         let mut entities: Vec<Entity> = vec![];
         let mut ids = HashMap::new();
         let mut primary_ids = HashSet::new();
@@ -229,7 +389,10 @@ impl WorldCsr {
                 }
                 extra.retain(|name| *name != f.from && !f.aliases.contains(name));
                 f.aliases.extend(extra);
-                if f.name_only && !groups.names(&f.from).is_empty() {
+                if f.name_only
+                    && (!groups.names(&f.from).is_empty()
+                        || crate::ingest::starter_issuer_id(&f.from).is_some())
+                {
                     continue;
                 }
                 for alias in std::iter::once(&f.from)
@@ -245,12 +408,26 @@ impl WorldCsr {
                 }
             }
         }
+        let text_subjects: HashSet<String> = facts
+            .values()
+            .filter(|f| {
+                f.observation.is_none()
+                    || (f.name_only
+                        && (!groups.names(&f.from).is_empty()
+                            || crate::ingest::starter_issuer_id(&f.from).is_some()))
+            })
+            .map(|f| key(&f.from))
+            .collect();
         for (seq, fact) in facts {
             let i = assertions.len();
             by_seq.insert(seq, i);
             let mut enroll = |name: &str, norm: String, asset: Option<&str>, aliases: &[String]| {
                 let group = groups.names(name);
-                let canonical = group.first().map_or(name, String::as_str);
+                let canonical = if crate::ingest::starter_listing(name) {
+                    name
+                } else {
+                    group.first().map_or(name, String::as_str)
+                };
                 let starter = if asset.is_none() && !assets.contains_key(&norm) {
                     crate::ingest::starter_aliases(canonical)
                 } else {
@@ -263,6 +440,15 @@ impl WorldCsr {
                         || format!("label:{}", key(canonical)),
                         |a| format!("asset:{a}"),
                     );
+                let identity = if asset.is_some() {
+                    identity
+                } else if let Some(root) = reviewed.get(&norm) {
+                    format!("reviewed:{root}")
+                } else if isolated.contains(&norm) {
+                    format!("separate:{norm}")
+                } else {
+                    identity
+                };
                 let n = *ids.entry(identity.clone()).or_insert_with(|| {
                     let id = digest(identity.as_bytes());
                     let n = entities.len();
@@ -313,8 +499,17 @@ impl WorldCsr {
                     )
                 {
                     let alias = key(raw);
+                    if alias != norm && (isolated.contains(&alias) || isolated.contains(&norm)) {
+                        continue;
+                    }
                     if seen_aliases.insert(alias.clone()) {
                         entities[n].aliases.push(raw.to_owned());
+                    }
+                    if asset.is_some()
+                        && matches!(assets.get(&alias), Some(None))
+                        && (alias != norm || text_subjects.contains(&alias))
+                    {
+                        continue;
                     }
                     let slot = lookup.entry(alias).or_insert(Some(n));
                     if *slot != Some(n) {
@@ -326,7 +521,9 @@ impl WorldCsr {
                 }
                 n
             };
-            let named = fact.name_only && !groups.names(&fact.from).is_empty();
+            let named = fact.name_only
+                && (!groups.names(&fact.from).is_empty()
+                    || crate::ingest::starter_issuer_id(&fact.from).is_some());
             let asset = fact
                 .observation
                 .as_ref()
@@ -370,6 +567,7 @@ impl WorldCsr {
             }
         }
         conflicts(&mut assertions)?;
+        apply_claims(&mut assertions, claims)?;
         let mut ordered: Vec<_> = (0..assertions.len()).collect();
         let order = |&a: &usize, &b: &usize| {
             assertions[a]
@@ -653,7 +851,9 @@ impl WorldCsr {
                         .cell
                         .as_ref()
                         .and_then(|cell| cell["shareClass"].as_str());
-                    metrics.entry((dimensions(obs, true)?, class)).or_insert(i);
+                    metrics
+                        .entry((dimensions(obs, &a.fact, true)?, class))
+                        .or_insert(i);
                 }
             }
             Ok((neighbors, relations, metrics))

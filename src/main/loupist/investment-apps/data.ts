@@ -3,57 +3,7 @@ import { cryptoDataTools } from './crypto-data'
 import { isResponseObject, VerificationError, type Context } from './types'
 
 import { tool, type AdapterTool } from './adapter-tool'
-function record(value: unknown) {
-  if (!isResponseObject(value)) {
-    throw new Error('Invalid response.')
-  }
-  return value
-}
-
-async function filings(ctx: Context, cik: string, form: string | undefined, limit: number) {
-  const data = record(
-    await ctx.request(
-      `https://data.sec.gov/submissions/CIK${cik.padStart(10, '0')}.json`,
-      secHeaders(ctx)
-    )
-  )
-  const recent = record(record(data.filings).recent)
-  const column = (key: string): unknown[] => {
-    const values = recent[key]
-    if (!Array.isArray(values)) {
-      throw new Error('Missing filings.')
-    }
-    return values
-  }
-  const results: Record<string, unknown>[] = []
-  for (const [i, type] of column('form').entries()) {
-    if (form && (form === '13F' ? !/^13F-HR(?:\/A)?$/.test(String(type)) : form !== type)) {
-      continue
-    }
-    const accession = column('accessionNumber')[i]
-    const document = column('primaryDocument')[i]
-    if (typeof accession !== 'string' || typeof document !== 'string') {
-      throw new Error('Invalid filing.')
-    }
-    const directory = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replaceAll('-', '')}/`
-    results.push({
-      form: type,
-      accession,
-      filingDate: column('filingDate')[i],
-      reportDate: column('reportDate')[i],
-      primaryDocument: directory + document,
-      index: `${directory + accession}-index.html`
-    })
-    if (results.length === limit) {
-      break
-    }
-  }
-  return { cik, name: data.name, filings: results }
-}
-function secHeaders(ctx: Context) {
-  return { headers: { 'User-Agent': `Loupist Desktop ${ctx.fields.SEC_CONTACT}` } }
-}
-
+import { filings, secHeaders, record } from './sec-filings'
 export function dataTools(ctx: Context): AdapterTool[] {
   const limit = z.number().int().min(1).max(500).default(50)
   const cik = z.string().regex(/^\d{1,10}$/)
@@ -159,6 +109,33 @@ export function dataTools(ctx: Context): AdapterTool[] {
             )
             switch (data.status) {
               case '000':
+                if (Array.isArray(data.list)) {
+                  ctx.hints?.(
+                    data.list.flatMap((r) => {
+                      if (
+                        !isResponseObject(r) ||
+                        typeof r.corp_name !== 'string' ||
+                        typeof r.stock_code !== 'string' ||
+                        typeof r.corp_code !== 'string'
+                      ) {
+                        return []
+                      }
+                      const mic =
+                        r.corp_cls === 'Y' ? 'XKRX' : r.corp_cls === 'K' ? 'XKOS' : undefined
+                      return mic
+                        ? [
+                            {
+                              name: r.corp_name,
+                              ticker: r.stock_code,
+                              mic,
+                              source: `dart:${r.corp_code}`
+                            }
+                          ]
+                        : []
+                    })
+                  )
+                }
+                return data
               case '013':
                 return data
               case '010':
@@ -250,7 +227,22 @@ export function dataTools(ctx: Context): AdapterTool[] {
             const rows = data.OutBlock_1.filter(
               (row) => !p.symbol || record(row).ISU_CD === p.symbol
             )
-            return { total: rows.length, rows: rows.slice(p.offset, p.offset + p.limit) }
+            const selected = rows.slice(p.offset, p.offset + p.limit)
+            ctx.hints?.(
+              selected.flatMap((r) =>
+                isResponseObject(r) && typeof r.ISU_NM === 'string' && typeof r.ISU_CD === 'string'
+                  ? [
+                      {
+                        name: r.ISU_NM,
+                        ticker: r.ISU_CD,
+                        mic: p.market === 'KOSPI' ? 'XKRX' : 'XKOS',
+                        source: 'krx'
+                      }
+                    ]
+                  : []
+              )
+            )
+            return { total: rows.length, rows: selected }
           }
         )
       ]

@@ -1,6 +1,14 @@
 [
-  ["Samsung Electronics", "Samsung", "삼성전자", "005930"],
-  ["SK hynix", "SK하이닉스", "SK 하이닉스", "000660"],
+  ["Samsung Electronics", "삼성전자", "005930"],
+  [
+    "SK hynix",
+    "SK하이닉스",
+    "에스케이하이닉스",
+    "에스케이하이닉스 주식회사",
+    "SK hynix Inc.",
+    "SK 하이닉스",
+    "000660"
+  ],
   ["NAVER", "네이버", "035420"],
   ["NVIDIA", "NVIDIA Corporation", "엔비디아", "エヌビディア", "英伟达", "輝達", "NVDA"],
   ["Amazon", "Amazon.com", "Amazon.com, Inc.", "아마존", "アマゾン", "亚马逊", "亞馬遜", "AMZN"]

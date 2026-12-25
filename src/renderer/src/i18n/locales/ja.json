@@ -36352,6 +36352,15 @@
       "importAlertsOff": "通知を利用できません"
     },
     "worldCanvas": {
+      "identitySaved": "識別の設定を保存しました。",
+      "identityFailed": "正確な名前と以前の設定を確認してください。",
+      "identityTitle": "対象の名前を確認",
+      "identityHelp": "正確な名前を2つ入力します。統合すると根拠をまとめて表示します。分けると今後も自動で統合されません。",
+      "identityFirst": "1つ目の名前",
+      "identityOther": "2つ目の名前",
+      "identityMerge": "統合",
+      "identitySplit": "分けておく",
+      "clearIdentity": "設定を取り消す",
       "omitted": "リンクを {{count}} 件省略しました。検索範囲を絞ってください。",
       "partial": "一部のリンクが非表示です。検索範囲を絞ってください。",
       "legacyPrivate": "非公開 · チャットには表示されません",
@@ -37063,6 +37072,11 @@
       "signalIncomplete": "{{time}} までのシグナルを確認できませんでした。"
     },
     "wiki": {
+      "unsavedIdentityChange": "下書きは保存されませんでした。変更を適用する前に既存のページを確認してください。",
+      "curation": "AIによる見直しの提案",
+      "curationFailed": "見直しの設定を保存できませんでした。",
+      "curationHelp": "アイドル時に、1日最大3ページの公開本文とWorldの引用箇所を選択したモデルに送ります。変更はすべてご自身で確認します。自分のメモは送信されません。",
+      "curationSetup": "提案を受け取るには、ナレッジを有効にしてWorldでバックグラウンドモデルを選択してください。",
       "bindingDisabled": "World がオフです。リンクを更新するにはオンにしてください。",
       "bindingSetup": "リンクを更新するには World を設定してください。",
       "bindingUnavailable": "World のリンクを利用できません。このページは引き続き読めます。",
@@ -37144,7 +37158,15 @@
       "connections": "バックリンクとローカルグラフ",
       "timeline": "変遷と履歴",
       "noHeadings": "見出しを追加すると、ページ内を移動できます。",
-      "noCitations": "このページには引用元がありません。"
+      "noCitations": "このページには引用元がありません。",
+      "suggestionDismissed": "提案を閉じました。",
+      "suggestionWorldDistillation": "最近の World の根拠に基づく更新提案です。",
+      "suggestionStaleRefresh": "古くなった項目や確認時期の項目の更新提案です。",
+      "suggestionContradictionReview": "相反する根拠があり、確認が必要です。",
+      "suggestionSplitProposal": "このページの分割を検討する提案です。",
+      "suggestionDuplicateMerge": "重複の可能性があるページの確認が必要です。",
+      "acceptSuggestion": "提案を適用",
+      "dismissSuggestion": "閉じる"
     },
     "exchange": {
       "choose": "8 MiB 以下のファイルを選択してください。",

@@ -1,3 +1,4 @@
+import { matchIdentity, type IdentityReviews } from '../knowledge/world-binding-adapter'
 import { isReservedLensId } from '../../../shared/loupist/lens-id'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
@@ -39,7 +40,8 @@ export function author(
   request: LensRequest,
   actor: 'agent' | 'user',
   direct: boolean,
-  head?: LensPage
+  head?: LensPage,
+  reviews?: IdentityReviews
 ) {
   const { citations = [], summary = '', sections, addIdentity, ...fields } = request.input ?? {}
   const creating = request.action === 'page.create'
@@ -67,6 +69,23 @@ export function author(
     }
   }
   const draft = pageDraft.parse({ ...(base && pickDraft(base, actor === 'user')), ...fields })
+  if (creating && draft.kind === 'entity' && draft.entities.length <= 1) {
+    const ref = draft.entities[0] ?? { key: draft.id, name: draft.title }
+    const existing = lib.pages.filter(
+      (p) =>
+        !p.archived &&
+        !p.restricted &&
+        p.kind === 'entity' &&
+        p.entities.length <= 1 &&
+        p.id !== draft.id &&
+        matchIdentity(ref, p.entities[0] ?? { key: p.id, name: p.title }, reviews)
+    )
+    requireThat(existing.length <= 1, 'conflict')
+    if (existing.length === 1) {
+      const page = existing[0]
+      return { status: 'duplicate' as const, id: page.id, revision: page.revision, saved: false }
+    }
+  }
   const method = draft.kind === 'method' || head?.kind === 'method'
   requireThat(actor === 'user' || !method || direct, 'denied')
   let append: SectionPatch | undefined

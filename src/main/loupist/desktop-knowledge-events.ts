@@ -1,3 +1,4 @@
+import { worldProcessor } from './knowledge/desktop-processor'
 import { notify } from './desktop-controls'
 import { workspaceKnowledgeClient } from './desktop-knowledge-graph'
 import type { createWorkspaceRoom } from './desktop-room'
@@ -83,4 +84,14 @@ export function watchWorldContent() {
       worldContentCache.clear()
     }
   }
+}
+
+export function watchQueue(rooms: ReadonlyMap<string, ReturnType<typeof createWorkspaceRoom>>) {
+  return worldProcessor.onQueueChanged((owner) => {
+    for (const target of rooms.values()) {
+      if (target.worldOwner === owner && target.current()) {
+        notify({ domain: 'worldQueue', workspace: target.workspace })
+      }
+    }
+  })
 }

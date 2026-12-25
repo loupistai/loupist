@@ -162,6 +162,7 @@ class ProfileDatabase {
           | 'chartSignals'
           | 'chartSignalsWarm'
           | 'lens'
+          | 'curation'
           | 'assets'
           | 'knowledge'
           | 'releaseKnowledge'

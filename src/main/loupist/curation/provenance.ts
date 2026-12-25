@@ -1,0 +1,231 @@
+import { z } from 'zod'
+import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+import {
+  citationSnapshot,
+  lensSuggestion,
+  pageDraft,
+  type CitationSnapshot,
+  type LensPage,
+  type LensSuggestion
+} from '../../../shared/loupist/lens-page'
+import { isPublicSourceUrl } from '../../../shared/loupist/public-source-url'
+import type { WorldHit } from '../../../shared/loupist/world-query'
+import { omitUserSections, restoreUserSections } from '../lens-wiki/markdown'
+import { guardEvidence, citationRefs } from '../lens-wiki/guards'
+import { digest } from '../lens-wiki/files'
+import { pickDraft } from '../lens-wiki/page-input'
+import type { LensLibrary } from '../lens-wiki/store'
+import { requireThat } from '../contract'
+
+export const proposalKinds = [
+  'world_distillation',
+  'contradiction_review',
+  'stale_refresh',
+  'split_proposal',
+  'duplicate_merge'
+] as const
+export type ProposalKind = (typeof proposalKinds)[number]
+const answer = lazyZodSchema(() =>
+  z.strictObject({
+    sentences: z
+      .array(
+        z.strictObject({
+          handle: z.int().min(0).max(5),
+          quote: z.string().min(8).max(800),
+          text: z.string().trim().min(1).max(480)
+        })
+      )
+      .max(6)
+  })
+)
+const structural = (kind: ProposalKind) => kind === 'duplicate_merge' || kind === 'split_proposal'
+export type Passage = Pick<
+  WorldHit,
+  'revisionId' | 'url' | 'title' | 'excerpt' | 'historical' | 'contested' | 'recordedAt'
+>
+export type Topic = {
+  pageId: string
+  revision: number
+  kind: ProposalKind
+  evidence: Passage[]
+  related?: string
+}
+export function evidenceFingerprint(topic: Topic) {
+  const { kind, pageId, evidence, related } = topic
+  if (structural(kind)) {
+    return digest(JSON.stringify([kind, [pageId, related ?? pageId].sort()]))
+  }
+  const sources = evidence.map((s) => JSON.stringify([s.url, s.excerpt, s.contested]))
+  return digest(JSON.stringify([pageId, kind, [...new Set(sources)].sort()]))
+}
+function citation(page: LensPage, source: Passage, quote: string) {
+  requireThat(
+    source.url &&
+      isPublicSourceUrl(source.url) &&
+      source.excerpt.includes(quote) &&
+      quote.trim().length >= 8,
+    'invalid_citation'
+  )
+  return citationSnapshot.parse({
+    id: digest(JSON.stringify([page.id, source.revisionId, quote])),
+    pageIds: [page.id],
+    sourceType: 'article',
+    origin: 'external_source',
+    capturedAt: source.recordedAt,
+    title: source.title,
+    url: source.url,
+    quote
+  })
+}
+function collectCitations(lib: LensLibrary, page: LensPage) {
+  const visible = new Set(citationRefs(omitUserSections(page.body)))
+  const stored = new Map(lib.citations.map((item) => [item.id, item]))
+  const incoming = new Map<string, CitationSnapshot>()
+  function reference(source: Passage, quote: string) {
+    const item = citation(page, source, quote)
+    let id = item.id
+    // A historical or private reference must remain separate from a fresh public citation.
+    for (let index = 1; stored.has(id); index++) {
+      const previous = stored.get(id)!
+      if (
+        visible.has(id) &&
+        previous.pageIds.includes(page.id) &&
+        previous.origin === item.origin &&
+        previous.sourceType === item.sourceType &&
+        previous.url === item.url &&
+        previous.quote === item.quote
+      ) {
+        return id
+      }
+      id = digest(JSON.stringify([item.id, index]))
+    }
+    incoming.set(id, { ...item, id })
+    return id
+  }
+  return { reference, pending: () => [...incoming.values()] }
+}
+function subject(lib: LensLibrary, topic: Topic) {
+  const page = lib.pages.find((p) => p.id === topic.pageId)
+  requireThat(
+    page &&
+      page.revision === topic.revision &&
+      !page.archived &&
+      !page.restricted &&
+      page.updatedBy !== 'import' &&
+      page.kind !== 'method' &&
+      !page.id.startsWith('thesis/migrated-'),
+    'stale'
+  )
+  const veto = evidenceFingerprint(topic)
+  requireThat(
+    lib.suggestions.length < 5 &&
+      !lib.suggestions.some((s) => s.pageId === page.id) &&
+      !lib.receipts.includes(`permanent:${veto}`) &&
+      !lib.receipts.includes(`until_new_evidence:${veto}`) &&
+      !lib.receipts.includes(`accepted:${veto}`),
+    'stale'
+  )
+  return page
+}
+export function preparePacket(lib: LensLibrary, topic: Topic) {
+  const page = subject(lib, topic)
+  const draft = pickDraft(page, false)
+  requireThat(topic.evidence.length > 0 && topic.evidence.length <= 6, 'missing_citation')
+  const citations = collectCitations(lib, page)
+  for (const source of topic.evidence) {
+    citations.reference(source, source.excerpt)
+  }
+  guardEvidence(lib, draft, citations.pending(), false, true)
+  const input = {
+    task: topic.kind,
+    title: page.title,
+    body: draft.body.slice(0, 3000).toWellFormed(),
+    sources: topic.evidence.map(({ excerpt, contested }, handle) => ({
+      handle,
+      excerpt: excerpt.slice(0, 1200).toWellFormed(),
+      contested
+    }))
+  }
+  return JSON.stringify(input)
+}
+
+export function verifyChanges(before: string, after: string) {
+  const refs = new Set(citationRefs(after))
+  requireThat(
+    citationRefs(omitUserSections(before)).every((id) => refs.has(id)),
+    'missing_citation'
+  )
+  requireThat(omitUserSections(after) === after, 'user_owned_section_protected')
+  restoreUserSections(before, after)
+}
+function validSentence(text: string, quote: string, excerpt: string) {
+  requireThat(!/[\p{Cc}\p{Cf}<>[\]`#]/u.test(text) && !/(?:https?:|www\.)/i.test(text), 'invalid')
+  // Preserve the full source line, including accounting signs, currency and scale in any language.
+  if (/\p{N}/u.test(quote)) {
+    requireThat(
+      excerpt.split(/\r?\n/).some((line) => line.trim() === quote.trim()),
+      'invalid'
+    )
+  }
+  if (/\p{N}/u.test(text)) {
+    requireThat(text === quote.trim(), 'invalid')
+  }
+}
+export function stageSuggestion(lib: LensLibrary, topic: Topic, raw: string) {
+  requireThat(Buffer.byteLength(raw) <= 8192, 'invalid')
+  const { sentences } = answer.parse(JSON.parse(raw))
+  if (!sentences.length) {
+    return false
+  }
+  const page = subject(lib, topic)
+  const draft = pickDraft(page, false)
+  requireThat(topic.kind === 'contradiction_review' || sentences.length <= 3, 'invalid')
+  const citations = collectCitations(lib, page)
+  const lines = sentences.map(({ text, handle, quote }) => {
+    const source = topic.evidence[handle]
+    requireThat(source && source.excerpt.slice(0, 1200).includes(quote), 'invalid_citation')
+    validSentence(text, quote, source.excerpt)
+    const id = citations.reference(source, quote)
+    return `- ${text} [^${id}]`
+  })
+  if (topic.kind === 'contradiction_review') {
+    requireThat(
+      topic.evidence.every((s, i) => !s.contested || sentences.some((x) => x.handle === i)),
+      'missing_citation'
+    )
+  }
+  const base = draft.body.trimEnd()
+  const body = base ? `${base}\n\n${lines.join('\n')}\n` : `${lines.join('\n')}\n`
+  verifyChanges(page.body, body)
+  const next = pageDraft.parse({ ...draft, body })
+  const incoming = citations.pending()
+  guardEvidence(lib, next, incoming, false, true)
+  const vetoKey = evidenceFingerprint(topic)
+  const id = digest(JSON.stringify([vetoKey, page.revision, body]))
+  const preview = sentences.map((s) => s.text).join(' ')
+  const summary = Buffer.byteLength(preview) <= 2048 ? preview : sentences[0].text
+  lib.suggestions.push(
+    lensSuggestion.parse({
+      id,
+      pageId: page.id,
+      baseRevision: page.revision,
+      headRevision: page.revision,
+      createdAt: new Date().toISOString(),
+      draft: next,
+      citations: incoming,
+      summary
+    })
+  )
+  lib.receipts.push(['curate1', id, topic.kind, vetoKey].join(':'))
+  return true
+}
+export function reviewMetadata(lib: LensLibrary, item: LensSuggestion) {
+  const row = lib.receipts.find((s) => s.startsWith(`curate1:${item.id}:`))
+  if (!row) {
+    return
+  }
+  const [, , kind, vetoKey] = row.split(':')
+  const value = proposalKinds.find((k) => k === kind)
+  requireThat(value && /^[a-f0-9]{64}$/.test(vetoKey), 'invalid_lens_suggestion')
+  return { kind: value, vetoKey, permanent: structural(value) }
+}

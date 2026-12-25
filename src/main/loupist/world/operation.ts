@@ -1,3 +1,4 @@
+import type { Projection } from '../knowledge/identity-policy'
 import type { WorldPage, WorldQuery, WorldHit } from '../../../shared/loupist/world-query'
 import type { StructuredInput, ImportPreview, ReplayedImport } from '../../../shared/loupist/import'
 import type { Change, PassagePin } from './history'
@@ -8,7 +9,11 @@ import type { ProcessingCommand, ProcessingSnapshot } from '../processing/settin
 import type { Review } from './proposal'
 import { execute } from './journal'
 
-export type RetrievalRequest = WorldQuery & { workspaceAliases?: string[][] }
+export type RetrievalRequest = WorldQuery &
+  Partial<Projection> & {
+    workspaceAliases?: string[][]
+    publicAliases?: string[][]
+  }
 
 export type JournalOperation =
   | { kind: 'manifest' }
@@ -127,6 +132,7 @@ export type AuthorResult = {
   origins?: Record<string, string[]>
   processing?: ProcessingSnapshot
   reviewHead?: string
+  structuredRevisions?: string[]
   revisions: WorldRevision[]
   receipt?: { requestId: string; revisionId: string }
 }

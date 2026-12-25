@@ -12,13 +12,29 @@ export type Observation = {
 export type Stored = Observation & { revision: number }
 
 export type Update = { query: string; observation: Observation; expected?: number }
+export type LocalHint = {
+  name: string
+  ticker: string
+  mic: string
+  source: string
+  figi?: string
+  isin?: string
+}
+export type HintOperation = {
+  op: 'hints'
+  scope: string
+  items?: LocalHint[]
+  bucket?: string
+  cooldown?: number
+}
 export type Operation =
+  | HintOperation
   | { op: 'readBatch'; scope: string; queries: string[] }
   | (CacheKey & { op: 'history'; before: number })
   | { op: 'append'; scope: string; updates: Update[] }
 export type Request = { id: number; cancelled?: Int32Array } & (Operation | { op: 'close' })
 export type CacheRead = { rows: Stored[]; evicted?: number }
-export type Reply = { id: number; rows?: Stored[]; batch?: CacheRead[] }
+export type Reply = { retryAt?: number; id: number; rows?: Stored[]; batch?: CacheRead[] }
 
 export type AssetStorage = Pick<AssetStore, 'request' | 'close'>
 export class AssetStore {
@@ -39,7 +55,10 @@ export class AssetStore {
     })
   }
 
-  async request(input: Operation, signal: AbortSignal) {
+  async request(
+    input: Operation,
+    signal: AbortSignal
+  ): Promise<{ rows: Stored[]; batch?: CacheRead[]; retryAt?: number }> {
     const cancelled = input.op === 'append' ? new Int32Array(new SharedArrayBuffer(4)) : undefined
     const cancel = () => {
       if (cancelled) {
@@ -59,7 +78,7 @@ export class AssetStore {
       if (!reply.rows) {
         throw new Error('Asset cache unavailable')
       }
-      return { rows: reply.rows, batch: reply.batch }
+      return { rows: reply.rows, batch: reply.batch, retryAt: reply.retryAt }
     } finally {
       signal.removeEventListener('abort', cancel)
     }

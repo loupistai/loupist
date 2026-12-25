@@ -1,7 +1,9 @@
+import { reviewMetadata } from '../curation/provenance'
 import { lensHistoryLimit, type LensRequest } from '../../../shared/loupist/lens-request'
 import type { LensPage } from '../../../shared/loupist/lens-page'
 import type { LensLibrary } from './store'
 import { pickDraft } from './page-input'
+import { digest } from './files'
 import { omitUserSections } from './markdown'
 
 export function pageHistory(
@@ -60,7 +62,22 @@ export function suggestionPreviews(
   const items = lib.suggestions.filter((s) => visible.has(s.pageId) && (!id || s.pageId === id))
   const start = request.offset ?? 0
   if (desktop) {
-    return request.limit ? items.slice(start, start + request.limit) : items
+    return (request.limit ? items.slice(start, start + request.limit) : items).map((s) => ({
+      ...s,
+      kind: reviewMetadata(lib, s)?.kind ?? s.kind ?? 'conflict',
+      rationale: s.rationale ?? s.summary,
+      vetoKey:
+        reviewMetadata(lib, s)?.vetoKey ??
+        s.vetoKey ??
+        digest(
+          JSON.stringify([
+            s.pageId,
+            s.headRevision,
+            s.draft.body,
+            s.citations.map((c) => ({ ...c, capturedAt: undefined }))
+          ])
+        )
+    }))
   }
   return items.slice(start, start + (request.limit ?? 10)).map((s) => {
     const current = pages.find((p) => p.id === s.pageId)!

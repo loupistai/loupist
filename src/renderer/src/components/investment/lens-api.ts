@@ -1,3 +1,4 @@
+import { loadCuration } from './LensCuration'
 import { useInvestmentVisible } from './investment-visibility'
 import { knowledgeAccessFailure } from './knowledge-access'
 import { useCallback, useEffect, useEffectEvent, useReducer, useRef, useState } from 'react'
@@ -103,18 +104,25 @@ export async function pageList(request: LensCall, query: LensRequest) {
   }
 }
 
-export async function loadLibrary(request: LensCall) {
-  const [pages, status, alerts] = await Promise.all([
+export async function loadLibrary(request: LensCall, workspace?: string) {
+  const [pages, status, alerts, curation] = await Promise.all([
     pageList(request, { action: 'list' }),
     request({ action: 'status' }).then((r) =>
       z.object({ recoveryRequired: z.boolean().optional(), rulesEnabled: z.boolean() }).parse(r)
     ),
     request({ action: 'check.evaluate', input: { alertsOnly: true } })
       .then((r) => z.array(z.string()).parse(r))
-      .catch(() => undefined)
+      .catch(() => undefined),
+    workspace
+      ? loadCuration(workspace).catch(() => {
+          console.warn('[Loupist] Review settings unavailable')
+          return undefined
+        })
+      : undefined
   ])
   const attention = new Set([
     ...(alerts ?? []),
+    ...(curation?.pages ?? []),
     ...pages.filter((p) => p.suggested).map((p) => p.id)
   ])
   pages.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -134,7 +142,7 @@ export async function loadLibrary(request: LensCall) {
       }
     }
   })
-  return { pages: library, attention, alertsUnavailable: !alerts, ...status }
+  return { pages: library, attention, curation, alertsUnavailable: !alerts, ...status }
 }
 
 function pageForecasts(entries: z.infer<typeof evolutionEntry>[]) {

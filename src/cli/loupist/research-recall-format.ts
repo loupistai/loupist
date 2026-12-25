@@ -1,3 +1,4 @@
+import type { SignalKind } from '../../shared/loupist/curation-signals'
 import { z } from 'zod'
 import {
   assignUrlCitationGroups,
@@ -23,6 +24,7 @@ export type Excerpt = PageRef & {
   body: string
   sources?: Source[]
   recentViews?: Pick<EvolutionEntry, 'recordedAt' | 'revision' | 'summary'>[]
+  issues?: SignalKind[]
   forecasts?: ReturnType<typeof forecastPreview>
   truncated: boolean
 }
@@ -207,7 +209,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function worldPayload(data: string) {
+export function worldPayload(data: string) {
   const payload = /^<<<UNTRUSTED_WORLD_DATA>>>\n([^\n]+)\n<<<END_UNTRUSTED_WORLD_DATA>>>$/.exec(
     data
   )
@@ -249,7 +251,11 @@ export function worldExpansionTerms(hits: string[], query: string): string[] {
         continue
       }
       const trimmed = value.trim()
-      if (!trimmed || /^\d+(\.\d+)?$/.test(trimmed)) {
+      if (
+        !trimmed ||
+        (/^\d+(\.\d+)?$/.test(trimmed) &&
+          !(field === 'ticker' || (field !== 'to' && /^\d{4,6}$/.test(trimmed))))
+      ) {
         continue
       }
       const key = normTerm(trimmed)

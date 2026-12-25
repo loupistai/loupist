@@ -50,6 +50,35 @@ const definitions: Record<string, WikiCommand> = {
     revision: true,
     write: true
   },
+  'lens lint': {
+    summary: 'List broken links, missing citations, long pages and duplicate entities locally.'
+  },
+  'lens page merge': {
+    summary:
+      'Merge public sections from a page. Pipe source and sourceRevision. Private notes stay on each page.',
+    positional: 'id',
+    revision: true,
+    stdin: true,
+    write: true
+  },
+  'lens page split': {
+    summary: 'Move a public section to a new page. Pipe heading, id and title.',
+    positional: 'id',
+    revision: true,
+    stdin: true,
+    write: true
+  },
+  'lens page undo': {
+    summary: 'Restore the preceding public revision, keeping current private notes.',
+    positional: 'id',
+    revision: true,
+    write: true
+  },
+  'lens tx undo': {
+    summary: 'Undo the pages changed by a transaction when their heads still match.',
+    positional: 'id',
+    write: true
+  },
   'lens page archive': {
     summary: 'Archive a page at its expected revision.',
     positional: 'id',

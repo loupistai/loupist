@@ -41,6 +41,13 @@ fn distinct_scripts(a: &str, b: &str) -> bool {
     a_cjk != b_cjk && a.chars().any(char::is_alphabetic) && b.chars().any(char::is_alphabetic)
 }
 
+fn corroborated(a: &str, b: &str) -> bool {
+    match (super::starter_issuer_id(a), super::starter_issuer_id(b)) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => distinct_scripts(a, b),
+        _ => false,
+    }
+}
 impl Entry {
     fn matches(&self, other: &Claim) -> Resolution<bool> {
         let base = &self.claim;
@@ -86,15 +93,15 @@ impl Entry {
             && !self.names.is_empty()
             && !self.names.iter().any(|known| known == &other.entity)
         {
-            let cross_script_listing = base.listed()
+            let qualified_listing = base.listed()
                 && other.listed()
                 && shared(&base.ticker, &other.ticker)
                 && shared(&base.venue, &other.venue);
-            if !cross_script_listing
+            if !qualified_listing
                 || !self
                     .names
                     .iter()
-                    .all(|known| distinct_scripts(known, &other.entity))
+                    .all(|name| corroborated(name, &other.entity))
             {
                 return Err(CONFLICT);
             }

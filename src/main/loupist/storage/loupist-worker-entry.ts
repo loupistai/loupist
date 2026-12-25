@@ -1,3 +1,4 @@
+import type { signalQueue } from '../curation/queue'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { installWorkerSendLedger } from '../../worker-threads/worker-send-ledger'
 import { parentPort, workerData } from 'node:worker_threads'
@@ -10,6 +11,7 @@ import type { createKnowledgeWorker } from '../knowledge-worker'
 installWorkerSendLedger('loupist-storage')
 const port = parentPort
 let closeLens: (() => void) | undefined
+let signals: ReturnType<typeof signalQueue> | undefined
 let assets: ReturnType<typeof assetDatabase> | undefined
 let knowledge: ReturnType<typeof createKnowledgeWorker> | undefined
 async function close() {
@@ -18,6 +20,7 @@ async function close() {
     knowledge = undefined
   } finally {
     try {
+      signals?.close()
       assets?.close()
       closeLens?.()
     } finally {
@@ -42,7 +45,10 @@ port?.on('message', (request: Request) => {
           }
         }
         authorize()
-        if (request.op === 'assets') {
+        if (request.op === 'curation') {
+          signals ??= (await import('../curation/queue')).signalQueue(workerData.directory)
+          reply.signals = await signals.run(request.input, authorize)
+        } else if (request.op === 'assets') {
           const { assetDatabase } = await import('../asset-cache/database')
           assets ??= assetDatabase(workerData.directory)
           reply.assets = await assets.run(request.input, request.cancelled)
@@ -61,6 +67,14 @@ port?.on('message', (request: Request) => {
           reply.computed = computeSignals(request.scope, request.snapshot)
         } else if (request.op === 'lens') {
           const { runLens } = await import('../lens-wiki/worker')
+          if (
+            !['status', 'activeRules', 'hasContent', 'hasEnabledChecks'].includes(
+              request.work.request.action
+            )
+          ) {
+            const { prepareIssuers } = await import('../asset-cache/issuers')
+            await prepareIssuers()
+          }
           closeLens ??= (await import('../lens-wiki/store')).closeLens
           reply.lens = runLens(workerData.directory, request.work, authorize)
         } else {

@@ -36352,6 +36352,15 @@
       "importAlertsOff": "Uyarılar kullanılamıyor"
     },
     "worldCanvas": {
+      "identitySaved": "Eşleştirme kararı kaydedildi.",
+      "identityFailed": "Tam adları ve önceki kararları kontrol edin.",
+      "identityTitle": "Varlık adlarını incele",
+      "identityHelp": "İki tam ad girin. Birleştir seçeneği kanıtları gruplar. Ayrı tut seçeneği ileride otomatik eşleştirmeyi önler.",
+      "identityFirst": "İlk ad",
+      "identityOther": "İkinci ad",
+      "identityMerge": "Birleştir",
+      "identitySplit": "Ayrı tut",
+      "clearIdentity": "Kararı geri al",
       "omitted": "{{count}} bağlantı atlandı. Daha fazlasını görmek için aramayı daraltın.",
       "partial": "Bazı bağlantılar gizli. Daha fazlasını görmek için aramayı daraltın.",
       "legacyPrivate": "Özel · sohbetlerde gizli",
@@ -37063,6 +37072,11 @@
       "signalIncomplete": "{{time}} zamanına kadarki sinyaller doğrulanamadı."
     },
     "wiki": {
+      "unsavedIdentityChange": "Taslak kaydedilmedi. Değişiklikleri uygulamadan önce mevcut sayfayı inceleyin.",
+      "curation": "Yapay zekâ önerileri",
+      "curationFailed": "İnceleme ayarları kaydedilemedi.",
+      "curationHelp": "Boşta kalındığında günde en fazla üç sayfanın herkese açık metni ve World alıntıları seçtiğiniz modele gönderilir. Her değişikliği siz incelersiniz. Notlarım gizli kalır.",
+      "curationSetup": "Öneri almak için Bilgi’yi açın ve World’de bir arka plan modeli seçin.",
       "bindingDisabled": "World kapalı. Bağlantıları yenilemek için World’ü açın.",
       "bindingSetup": "Bağlantıları yenilemek için World’ü kurun.",
       "bindingUnavailable": "World bağlantıları kullanılamıyor. Bu sayfayı okumaya devam edebilirsiniz.",
@@ -37144,7 +37158,15 @@
       "connections": "Geri bağlantılar ve yerel graf",
       "timeline": "Gelişim ve geçmiş",
       "noHeadings": "Sayfada gezinmek için başlıklar ekleyin.",
-      "noCitations": "Bu sayfada kaynak gösterilmemiş."
+      "noCitations": "Bu sayfada kaynak gösterilmemiş.",
+      "suggestionDismissed": "Öneri kapatıldı.",
+      "suggestionWorldDistillation": "Son World kanıtlarına dayalı önerilen güncelleme.",
+      "suggestionStaleRefresh": "Eskimiş veya zamanı gelmiş bir öğe için önerilen yenileme.",
+      "suggestionContradictionReview": "Çelişkili kanıtlar incelemenizi gerektiriyor.",
+      "suggestionSplitProposal": "Bu sayfayı bölme incelemesi önerildi.",
+      "suggestionDuplicateMerge": "Olası yinelenen sayfa incelemenizi gerektiriyor.",
+      "acceptSuggestion": "Öneriyi uygula",
+      "dismissSuggestion": "Kapat"
     },
     "exchange": {
       "choose": "En fazla 8 MiB boyutunda bir dosya seçin.",

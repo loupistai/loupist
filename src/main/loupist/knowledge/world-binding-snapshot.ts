@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
+import { legacyIds, catalog } from './legacy-issuer-ids'
+import { issuerFor, issuerNames, prepareIssuers } from '../asset-cache/issuers'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1.json'
 import { entityRef, type BoundObservation, type EntityRef } from '../../../shared/loupist/lens-wiki'
 import type { WorldHit } from '../../../shared/loupist/world-query'
 import { restricted } from '../../../shared/loupist/world-disclosure'
 import { lookupTerms } from './world-binding-adapter'
-import { marketMic } from '../asset-cache/entity-ref'
 import { KnowledgeFailure } from '../knowledge-boundary'
 import { requireThat } from '../contract'
 import type { Access, desktopReader } from '../workspace-access'
@@ -14,6 +14,7 @@ import { authorized } from '../world/publisher'
 import type { ImportedWorld } from './world-exchange'
 
 export type WorldSubject = {
+  issuerId?: string
   localWorldId: string
   ref: EntityRef
   observations: BoundObservation[]
@@ -41,14 +42,36 @@ export async function worldHits(
   const workspace = await import('../workspace-access')
   const reader = workspace.desktopReader(access, signal)
   if (refs) {
+    if (refs.length) {
+      await prepareIssuers()
+    }
     const terms = new Set<string>()
     for (const term of refs.flatMap(lookupTerms)) {
       terms.add(term)
-      for (const id of catalogIdsByTerm.get(term) ?? []) {
+      for (const id of legacyIds().get(term) ?? []) {
         terms.add(id)
       }
     }
+    const { identityPolicy, bindingLinks } = await import('./identity-policy')
+    const { profileStorage } = await import('../storage/client')
+    const decisions = await identityPolicy(
+      profileStorage(access.directory),
+      access.scope,
+      access.current,
+      signal
+    ).read()
     return reader('world', async (ctx) => {
+      const { aliasHints } = await import('../asset-cache/identity-hints')
+      const publicAliases = ctx.hints ? aliasHints(await ctx.hints()) : []
+      const links = bindingLinks(decisions.identityReviews, publicAliases)
+      for (const term of terms) {
+        const group = links.groups.get(term.normalize('NFKC').toLowerCase())
+        if (group) {
+          for (const name of group) {
+            terms.add(name)
+          }
+        }
+      }
       const { hits } = await authorized(
         ctx,
         {
@@ -56,7 +79,11 @@ export async function worldHits(
           purpose: 'graph',
           passive: true,
           bindingTerms: [...terms],
-          retrieval: { request: { mode: 'neighborhood' }, desktop, chat }
+          retrieval: {
+            request: { mode: 'neighborhood', publicAliases, ...decisions },
+            desktop,
+            chat
+          }
         },
         signal
       )
@@ -101,40 +128,6 @@ export async function authorizedWorldHits(
     } while (cursor !== undefined)
     return rows
   })
-}
-
-// Reconstruct only the public starter pack IDs used by ingest/resolve.rs, never private asset aliases.
-function assetId(level: string, ...parts: string[]) {
-  return createHash('sha256')
-    .update(JSON.stringify(['aie.knowledge.v1', level, parts]))
-    .digest('hex')
-    .slice(0, 32)
-}
-
-const catalog = new Map<string, Omit<EntityRef, 'key'>>()
-for (const issuer of issuers) {
-  const id = assetId('issuer', issuer.lei)
-  const name = issuer.aliases[0].name
-  const aliases = [...new Set(issuer.aliases.map((a) => a.name))]
-  catalog.set(id, { name, aliases, identifiers: { lei: issuer.lei } })
-  for (const listing of issuer.listings) {
-    const { venue, ticker, currency, terms, symbol } = listing
-    const security = assetId('security', id, terms)
-    catalog.set(assetId('listing', security, venue, ticker, currency), {
-      name: symbol,
-      aliases,
-      identifiers: { listing: { mic: marketMic(venue), ticker, currency, shareClass: terms } }
-    })
-  }
-}
-
-const catalogIdsByTerm = new Map<string, string[]>()
-for (const [id, ref] of catalog) {
-  for (const term of new Set(lookupTerms({ key: id, ...ref }))) {
-    const ids = catalogIdsByTerm.get(term) ?? []
-    ids.push(id)
-    catalogIdsByTerm.set(term, ids)
-  }
 }
 
 function periodOf(startUs: number, endUs: number) {
@@ -197,6 +190,16 @@ export function projectWorld(hits: readonly WorldHit[], includeLocal: boolean) {
       localWorldId,
       ref: { key: `e${subjects.size + 1}`, name },
       observations: []
+    }
+    const seed = issuerFor(name)
+    if (seed) {
+      row.issuerId = seed[0]
+      for (const aliasName of issuerNames(name).slice(0, 48)) {
+        alias(row.ref, aliasName)
+      }
+      if (seed[1]) {
+        row.ref.identifiers = { lei: seed[1] }
+      }
     }
     subjects.set(localWorldId, row)
     return row

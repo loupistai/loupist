@@ -1,3 +1,4 @@
+import { maintenance, type Maintenance } from '../curation/maintenance'
 import type { LensRequest } from '../../../shared/loupist/lens-request'
 import type { EntityRef, WorldBindingStatus } from '../../../shared/loupist/lens-wiki'
 import { runRequest } from './requests'
@@ -7,19 +8,25 @@ import { z } from 'zod'
 import type { DatabaseSync } from 'node:sqlite'
 import { isLensLookup, lensWriteAction } from '../context/knowledge-access-policy'
 import { requireThat } from '../contract'
-import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
+import { WorldBindingAdapter, type IdentityReviews } from '../knowledge/world-binding-adapter'
 import { lensRoot } from './files'
 import { authorizedPages } from './access'
 import type { LensSource } from './source'
 import { lensExists, readLens, readRules, writeLens, type LensLibrary } from './store'
 
 export type LensWork = {
+  maintenance?: Maintenance
+  identityReviews?: IdentityReviews
   scopeKey: string
   actor: 'agent' | 'user'
   passive?: true
   request:
     | LensRequest
-    | { action: 'worldCommit'; collectTriggers?: true | { pageId: string; id: string } }
+    | {
+        action: 'worldCommit'
+        pageIds?: string[]
+        collectTriggers?: true | { pageId: string; id: string }
+      }
     | { action: 'hasContent' }
     | { action: 'hasEnabledChecks' }
     | { action: 'activeRules' }
@@ -33,7 +40,11 @@ export type LensWork = {
   world?: ReturnType<WorldBindingAdapter['toSnapshot']>
 }
 
-type LensResult = ReturnType<typeof runRequest> | string | undefined
+type LensResult =
+  | ReturnType<typeof maintenance>
+  | ReturnType<typeof runRequest>
+  | string
+  | undefined
 
 const frameBytes = 8 * 1024 * 1024
 function measureFrame(value: unknown) {
@@ -77,6 +88,10 @@ export function runLens(directory: string, work: LensWork, live: () => void): Le
   live()
   requireThat(/^[a-f0-9]{64}$/.test(work.scopeKey), 'denied')
   const root = join(directory, 'loupist', 'lens', work.scopeKey)
+  if (work.maintenance) {
+    requireThat(work.actor === 'user' && !work.passive, 'denied')
+    return maintenance(root, work.maintenance, live)
+  }
   const { request } = work
   const { action } = request
   if (action === 'status' && !lensRoot(root, false)) {
@@ -92,7 +107,7 @@ export function runLens(directory: string, work: LensWork, live: () => void): Le
   if (action !== 'worldCommit' && work.actor !== 'user' && (work.direct !== true || work.passive)) {
     requireThat(lensWriteAction(request) !== 'source-update', 'denied')
   }
-  const world = new WorldBindingAdapter(...(work.world ?? [[]]))
+  const world = new WorldBindingAdapter(work.world?.[0] ?? [], [], work.identityReviews)
   try {
     const run = (lib: LensLibrary, db: DatabaseSync) => {
       const aliases =

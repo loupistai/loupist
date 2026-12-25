@@ -1,3 +1,4 @@
+import type { SignalWork } from '../curation/queue'
 import { profileWorkerData } from '../profile-path'
 import { PrioritySemaphore } from '../../../shared/concurrency/priority-semaphore'
 import { StorageWorker } from './storage-worker-client'
@@ -74,6 +75,13 @@ export class StorageClient {
     this.chartsWorker = new StorageWorker(factory, this.lifetime.signal)
   }
 
+  async signals(input: SignalWork, current: () => boolean, signal: AbortSignal) {
+    const reply = await this.profile.call({ op: 'curation', input }, current, signal)
+    if (!reply.signals) {
+      throw new Error('unavailable')
+    }
+    return reply.signals
+  }
   async assets(input: AssetOperation, signal: AbortSignal) {
     const { assets } = await this.profile.call(
       { op: 'assets', input },
@@ -125,8 +133,12 @@ export class StorageClient {
       current,
       signal,
       (send) => send(work),
-      isLensLookup(work.request) ||
-        ['activeRules', 'hasContent', 'hasEnabledChecks', 'export'].includes(work.request.action)
+      work.maintenance
+        ? ['scan', 'prepare'].includes(work.maintenance.op)
+        : isLensLookup(work.request) ||
+            ['activeRules', 'hasContent', 'hasEnabledChecks', 'export'].includes(
+              work.request.action
+            )
     )
   }
 

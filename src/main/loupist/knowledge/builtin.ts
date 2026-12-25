@@ -1,6 +1,7 @@
+import { curation } from './curation'
 import { worldProcessor } from './desktop-processor'
 import { draftStore } from './draft-store'
-import { discloseRevisions, discloseWorldPage } from './disclosure'
+import { discloseRevisions } from './disclosure'
 import {
   describeProcessing,
   pendingDrafts,
@@ -12,7 +13,6 @@ import { randomUUID } from 'node:crypto'
 import { requireThat } from '../contract'
 import { journalRequestId } from '../world/structured'
 import { authorized, editWorld, inspectWorld } from '../world/publisher'
-import { readWorldPage } from '../world/refresh'
 import { validateWorldFact } from '../../../shared/loupist/world-relationship'
 import { parseInput } from '../../../shared/loupist/input-issue'
 import { editSchema } from '../world/validation'
@@ -31,6 +31,7 @@ export function builtin(
   session?: string
 ) {
   const store = draftStore(storage, scope, current, signal, notify, session)
+  const curate = curation(storage, scope, current, signal, notify, session)
   const pending = async (reader?: ReturnType<typeof desktopReader>) => {
     const drafts = await store.list(true)
     const result = await pendingDrafts(drafts, reader)
@@ -46,43 +47,9 @@ export function builtin(
     passive?: true
   ) {
     const { verb: operation, ref } = request
-    if (
-      operation === 'graph' ||
-      operation === 'search' ||
-      operation === 'paths' ||
-      operation === 'compare'
-    ) {
-      const { query, from, to, asOf, validAt, communityId, hops, limit, cursor, generation } =
-        request
-      const mode = operation === 'graph' ? (request.mode ?? 'neighborhood') : operation
-      requireThat(
-        (mode !== 'search' || query) &&
-          (mode !== 'ppr' || query || from) &&
-          (!['paths', 'compare'].includes(mode) || (from && to)),
-        'invalid_request'
-      )
-      const pageOptions = { asOf, validAt, communityId, hops, limit, cursor, generation }
-      const options = {
-        mode,
-        query,
-        from,
-        to,
-        viewMode: request.viewMode,
-        canvasLimit: request.canvasLimit,
-        ...pageOptions
-      } as const
-      return reader('world', async (context) => {
-        const project = request.audience === 'project'
-        requireThat(!project || (!desktop && !chat && !session && !passive && asOf), 'denied')
-        const page = await readWorldPage(
-          context,
-          { desktop, request: options, chat: chat || project },
-          passive
-        )
-        context.check()
-        requireThat(page, 'unavailable')
-        return discloseWorldPage(page, desktop, project ? asOf : undefined)
-      })
+    const result = curate(reader, request, desktop, chat, passive)
+    if (result) {
+      return result
     }
     if (operation === 'history' || operation === 'list' || operation === 'show') {
       return reader('world', async (context) => {

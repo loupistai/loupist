@@ -9,6 +9,10 @@ import { searchPages, backlinks } from './index'
 import { omitUserSections } from './markdown'
 import { readRules, withLens } from './store'
 import { upgradeLens } from './upgrade'
+import { curate } from './curation'
+import { prepareIssuers } from '../asset-cache/issuers'
+import { bindingLinks } from '../knowledge/identity-policy'
+import { author } from './page-input'
 import { probeLens } from './probe'
 
 const profiles: string[] = []
@@ -315,4 +319,84 @@ it('finishes a v1 journal once, preserving authored bytes, restricted search and
   expectBytes(page, bytes)
   writeFileSync(manifest, JSON.stringify({ format: 'loupist.lens.v3' }))
   expect(() => withLens(root, () => {})).toThrow(expect.objectContaining({ code: 'newer_data' }))
+})
+
+it('reopens compound receipts and preserves separate private sections across merge, split and Undo', () => {
+  const root = setup()
+  const other = { ...draft, id: 'theme/port', title: 'Port', body: '## Port\nArrival\n' }
+  const secret = (id: string) => `## My Notes\n${id}  \n### Private\n별도\n`
+  for (const page of [draft, other]) {
+    withLens(root, (lib) => savePage(lib, page, 0, [], 'user'))
+    const file = join(root, 'pages', `${page.id}.md`)
+    writeFileSync(file, readFileSync(file, 'utf8') + secret(page.id))
+  }
+  const tx = withLens(root, (lib) =>
+    curate(
+      lib,
+      {
+        action: 'page.merge',
+        id: draft.id,
+        expectedRevision: 2,
+        input: { source: other.id, sourceRevision: 2 }
+      },
+      'agent'
+    )
+  )
+  const assertNotes = () => {
+    for (const page of [draft, other]) {
+      const file = readFileSync(join(root, 'pages', `${page.id}.md`), 'utf8')
+      expect(file.slice(file.indexOf('## My Notes'))).toEqual(secret(page.id))
+    }
+  }
+  assertNotes()
+  expect(() =>
+    withLens(root, (lib) =>
+      curate(lib, { action: 'page.undo', id: draft.id, expectedRevision: 3 }, 'agent')
+    )
+  ).toThrow(expect.objectContaining({ code: 'lens_revision_conflict' }))
+  const undo = withLens(root, (lib) => curate(lib, { action: 'tx.undo', id: tx.tx }, 'agent'))
+  expect(undo.pages).toHaveLength(2)
+  assertNotes()
+  const split = withLens(root, (lib) =>
+    curate(
+      lib,
+      {
+        action: 'page.split',
+        id: draft.id,
+        expectedRevision: 4,
+        input: { id: 'theme/new', title: 'New', heading: 'Schedule' }
+      },
+      'agent'
+    )
+  )
+  assertNotes()
+  withLens(root, (lib) => curate(lib, { action: 'tx.undo', id: split.tx }, 'agent'))
+  assertNotes()
+})
+
+it('respects explicit splits when a legacy page is rediscovered by a different script', async () => {
+  await prepareIssuers()
+  const root = setup()
+  const original = { ...draft, id: 'entity/original', kind: 'entity' as const, title: 'SK hynix' }
+  withLens(root, (lib) => savePage(lib, original, 0, [], 'user'))
+  const create = {
+    action: 'page.create' as const,
+    input: { ...original, id: 'entity/new', title: '에스케이하이닉스' }
+  }
+  expect(withLens(root, (lib) => author(lib, create, 'agent', true))).toMatchObject({
+    status: 'duplicate',
+    id: original.id
+  })
+  expect(
+    withLens(root, (lib) =>
+      author(
+        lib,
+        create,
+        'agent',
+        true,
+        undefined,
+        bindingLinks([['SK hynix', create.input.title, 'split']])
+      )
+    )
+  ).toMatchObject({ status: 'saved' })
 })

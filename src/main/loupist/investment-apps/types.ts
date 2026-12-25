@@ -1,3 +1,4 @@
+import type { LocalHint } from '../asset-cache/store'
 import type { AudienceDecision } from './audience'
 import {
   investmentProblems,
@@ -26,6 +27,7 @@ export class VerificationError extends Error {
 }
 
 export type Context = {
+  hints?: (items: LocalHint[]) => void
   id: string
   environment: 'paper' | 'live'
   fields: Record<string, string>

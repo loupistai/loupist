@@ -1,3 +1,5 @@
+import type { bindingLinks } from './identity-policy'
+import { listingAnchor, ambiguousName, issuerForRef, issuerNames } from '../asset-cache/issuers'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import type {
   BoundEntity,
@@ -28,8 +30,10 @@ function exact(a: Identifiers, b: Identifiers, method: keyof Identifiers) {
         !!y &&
         x.market === y.market &&
         x.ticker === y.ticker &&
-        (!a.listing?.shareClass || a.listing.shareClass === b.listing?.shareClass) &&
-        (!a.listing?.currency || a.listing.currency === b.listing?.currency)
+        (!a.listing?.shareClass ||
+          !b.listing?.shareClass ||
+          a.listing.shareClass === b.listing?.shareClass) &&
+        (!a.listing?.currency || !b.listing?.currency || a.listing.currency === b.listing?.currency)
       )
     }
     case 'instrument': {
@@ -72,7 +76,123 @@ function identifiers(ref: EntityRef) {
 }
 
 export function lookupTerms(ref: EntityRef) {
-  return [...aliases(ref), ...Object.values(identifiers(ref)).filter((v): v is string => !!v)]
+  const issuer = issuerForRef(ref)
+  const listed = ref.identifiers?.listing && listingIdentity(ref.identifiers.listing)
+  return [
+    ...(listed ? [`${listed.market}:${listed.ticker}`] : []),
+    ...aliases(ref),
+    ...(issuer ? [issuer[0], ...issuerNames(issuer[0])] : []),
+    ...Object.values(identifiers(ref)).filter((v): v is string => !!v)
+  ]
+}
+
+export type IdentityReviews = ReturnType<typeof bindingLinks>
+const norm = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')
+export function matchIdentity(a: EntityRef, b: EntityRef, reviews?: IdentityReviews) {
+  const first = norm(a.name),
+    second = norm(b.name)
+  const one = listingAnchor(first),
+    two = listingAnchor(second)
+  if (one && two && one !== two) {
+    return
+  }
+  const separated = reviews?.separated
+  if (reviews?.vetoes.get(first)?.has(second)) {
+    return
+  }
+  if (
+    first !== second &&
+    !reviews?.groups.get(first)?.has(second) &&
+    (separated?.has(first) || separated?.has(second))
+  ) {
+    return
+  }
+  const left = a.identifiers ?? {},
+    right = b.identifiers ?? {}
+  const overlap = precedence.filter((k) => left[k] && right[k])
+  if (overlap.some((k) => !exact(left, right, k))) {
+    return
+  }
+  const security = (x: Identifiers) => !!(x.figi || x.isin || x.listing || x.instrument)
+  if (
+    overlap.includes('listing') &&
+    !overlap.includes('figi') &&
+    !overlap.includes('isin') &&
+    (left.figi || left.isin || right.figi || right.isin)
+  ) {
+    return
+  }
+  if (overlap.some((k) => k !== 'lei')) {
+    return overlap[0]
+  }
+  if (
+    reviews &&
+    !left.instrument &&
+    !right.instrument &&
+    (!left.figi || left.figi.level === 'trading_venue') &&
+    (!right.figi || right.figi.level === 'trading_venue')
+  ) {
+    const keys = (ref: EntityRef) => {
+      const ids = ref.identifiers
+      const listing = ids?.listing && listingIdentity(ids.listing)
+      return [
+        ids?.figi?.value,
+        ids?.isin,
+        ids?.lei,
+        listing && `${listing.market}:${listing.ticker}`,
+        !security(ids ?? {}) && !ids?.lei ? ref.name : undefined
+      ]
+        .filter((v): v is string => !!v)
+        .map(norm)
+    }
+    if (keys(a).some((key) => keys(b).some((other) => reviews.groups.get(key)?.has(other)))) {
+      return 'alias' as const
+    }
+  }
+  if (security(left) && security(right)) {
+    return
+  }
+  if (left.instrument || right.instrument) {
+    return
+  }
+  const x = issuerForRef(a),
+    y = issuerForRef(b)
+  if (x && y && x !== y) {
+    return
+  }
+  if (security(left) || security(right)) {
+    if ((x && x[3].length > 1) || (y && y[3].length > 1)) {
+      return
+    }
+    const [plain, listed] = security(left) ? [b, a] : [a, b]
+    const name = norm(plain.name)
+    if (!plain.identifiers?.lei && !ambiguousName(name) && aliases(listed).includes(name)) {
+      return 'alias' as const
+    }
+    if (x && x === y && x[3].length === 1 && (left.listing || right.listing)) {
+      return 'alias' as const
+    }
+    return
+  }
+  if (overlap.includes('lei')) {
+    return 'lei' as const
+  }
+  if (first === second && !ambiguousName(first)) {
+    return 'alias' as const
+  }
+  if (reviews?.groups.get(first)?.has(second)) {
+    return 'alias' as const
+  }
+  if (x && y && x[0] === y[0]) {
+    return 'alias' as const
+  }
+  if (left.lei || right.lei || x || y) {
+    return
+  }
+  if (ambiguousName(first) || ambiguousName(second)) {
+    return
+  }
+  return aliases(a).includes(second) || aliases(b).includes(first) ? ('alias' as const) : undefined
 }
 
 function importedSubjects(world: ImportedWorld) {
@@ -114,7 +234,11 @@ export class WorldBindingAdapter implements WorldBindingPort {
   private readonly index = new Map<string, WorldSubject[]>()
   private readonly subjects: Map<string, WorldSubject>
 
-  constructor(native: WorldSubject[], imports: ImportedWorld[] = []) {
+  constructor(
+    native: WorldSubject[],
+    imports: ImportedWorld[] = [],
+    private readonly reviews?: IdentityReviews
+  ) {
     const subjects = [...native, ...imports.flatMap(importedSubjects)]
     this.subjects = new Map(subjects.map((row) => [row.localWorldId, row]))
     for (const row of subjects) {
@@ -125,9 +249,9 @@ export class WorldBindingAdapter implements WorldBindingPort {
         this.observations.set(key, bucket)
       }
       for (const term of new Set(lookupTerms(row.ref))) {
-        const bucket = this.index.get(term) ?? []
+        const bucket = this.index.get(norm(term)) ?? []
         bucket.push(row)
-        this.index.set(term, bucket)
+        this.index.set(norm(term), bucket)
       }
     }
     if (this.subjects.size !== subjects.length) {
@@ -140,28 +264,28 @@ export class WorldBindingAdapter implements WorldBindingPort {
   }
 
   resolveEntity(ref: EntityRef): BoundEntity {
-    const ids = ref.identifiers ?? {}
-    const keys = precedence.filter((k) => ids[k])
     const display = ({ localWorldId, ref }: WorldSubject) => ({
       localWorldId,
       displayLabel: ref.name
     })
-    const names = new Set(aliases(ref))
-    const primary = identifiers(ref)[keys[0]]
-    const terms = keys.length ? (primary ? [primary] : []) : [...names]
-    const rows = [...new Set(terms.flatMap((term) => this.index.get(term) ?? []))]
-    const matches = rows.filter(({ ref }) =>
-      keys.length
-        ? keys.every((method) => exact(ids, ref.identifiers ?? {}, method))
-        : aliases(ref).some((name) => names.has(name))
-    )
+    const terms = lookupTerms(ref)
+    const expanded = terms.flatMap((term) => [
+      term,
+      ...(this.reviews?.groups.get(norm(term)) ?? [])
+    ])
+    const rows = [...new Set(expanded.flatMap((term) => this.index.get(norm(term)) ?? []))]
+    const matches = rows.filter((row) => matchIdentity(ref, row.ref, this.reviews))
     if (matches.length > 1) {
       return { status: 'ambiguous', candidates: matches.map(display) }
     }
     if (!matches.length) {
       return { status: 'unbound' }
     }
-    return { status: 'bound', ...display(matches[0]), matchedBy: keys[0] ?? 'alias' }
+    return {
+      status: 'bound',
+      ...display(matches[0]),
+      matchedBy: matchIdentity(ref, matches[0].ref, this.reviews) ?? 'alias'
+    }
   }
 
   getObservations(localWorldId: string, d?: PortableDimension): BoundObservation[] {

@@ -6,6 +6,12 @@ type Entry<Kind extends Prediction['kind']> = EvolutionEntry & {
 }
 type Pair = { forecast: Entry<'forecast'>; review?: Entry<'review'> }
 
+export function hasDueForecast(entries: readonly EvolutionEntry[], now: number) {
+  return forecastPairs(entries, now).some(
+    (p) => !p.review && Date.parse(p.forecast.prediction.dueAt) <= now
+  )
+}
+
 function forecastPairs(entries: readonly EvolutionEntry[], now: number) {
   const pairs = new Map<string, Pair>()
   for (const entry of entries) {

@@ -294,6 +294,7 @@ export async function execute(turn: AuthorTurn): Promise<AuthorResult> {
   }
   return {
     origins,
+    structuredRevisions: history.structuredRevisions(),
     reviewHead: reviewHead(),
     revisions: Array.from(history.records.values(), ({ revision }) => revision).toReversed(),
     ...(previous ? { replayed: true } : {}),

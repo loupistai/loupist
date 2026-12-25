@@ -226,7 +226,22 @@ export const investmentTools: BotManagedToolProvider = {
     if (refusal) {
       return refusal
     }
-    const result = await serveInvestment(call, c, async () => !!session && !check(), !session)
+    const result = await serveInvestment(
+      call,
+      c,
+      async () => !!session && !check(),
+      !session,
+      scope?.workspaceKey && session
+        ? (rows) => {
+            const workspace = scope.workspaceKey
+            if (workspace && !check()) {
+              void import('../asset-cache/identity-hints').then(({ rememberPublic }) =>
+                rememberPublic(workspace, rows, () => !check(), session)
+              )
+            }
+          }
+        : undefined
+    )
     return check() ?? result
   }
 }

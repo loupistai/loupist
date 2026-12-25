@@ -12,6 +12,9 @@ import type { HandlerContext } from '../dispatch/dispatch'
 import { RuntimeClientError } from '../runtime/connection/types'
 import { readStdin } from './input'
 
+const normalizeDateFlag = (raw: string | undefined) =>
+  raw && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim()) ? `${raw.trim()}T23:59:59.999999Z` : raw
+
 function invalid(reason: string): never {
   throw new RuntimeClientError('invalid_argument', reason)
 }
@@ -111,7 +114,10 @@ export async function runWikiCommand(
       input: flags.has('preview')
         ? { previewOnly: true }
         : action === 'forecast.history'
-          ? { asOf: getPresentStringFlag(flags, 'as-of'), brief: flags.has('brief') }
+          ? {
+              asOf: normalizeDateFlag(getPresentStringFlag(flags, 'as-of')),
+              brief: flags.has('brief')
+            }
           : action === 'compare' && flags.has('discover')
             ? { ...stdin, discover: true }
             : stdin,

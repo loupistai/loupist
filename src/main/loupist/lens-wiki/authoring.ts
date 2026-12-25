@@ -1,3 +1,4 @@
+import { reviewMetadata, verifyChanges } from '../curation/provenance'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { isReservedLensId } from '../../../shared/loupist/lens-id'
 import { randomUUID } from 'node:crypto'
@@ -34,6 +35,13 @@ function stage(
 ) {
   const evidence = citations.map((c) => ({ ...c, capturedAt: undefined }))
   const id = digest(JSON.stringify({ draft, baseRevision, headRevision, evidence, summary }))
+  const vetoKey = digest(JSON.stringify([draft.id, headRevision, draft.body, evidence]))
+  if (
+    library.receipts.includes(`until_new_evidence:${vetoKey}`) ||
+    library.receipts.includes(`permanent:${vetoKey}`)
+  ) {
+    return { status: 'dismissed' as const, id }
+  }
   if (!library.suggestions.some((s) => s.id === id)) {
     library.suggestions.push(
       lensSuggestion.parse({
@@ -141,7 +149,7 @@ export function savePage(
   return publish(library, page, citations, summary, merged)
 }
 
-function publish(
+export function publish(
   library: LensLibrary,
   page: LensPage,
   citations: CitationSnapshot[],
@@ -216,6 +224,33 @@ export function resolveSuggestion(
   ) {
     throw new LoupistDomainError('lens_revision_conflict')
   }
+  const review = reviewMetadata(library, suggestion)
+  if (accept && review) {
+    if (head.restricted || head.archived || head.updatedBy === 'import') {
+      throw new LoupistDomainError('denied')
+    }
+    verifyChanges(head.body, suggestion.draft.body)
+    library.receipts.push(`accepted:${review.vetoKey}`)
+  }
+  if (!accept) {
+    const evidence = suggestion.citations.map((c) => ({ ...c, capturedAt: undefined }))
+    const veto =
+      review?.vetoKey ??
+      suggestion.vetoKey ??
+      digest(
+        JSON.stringify([
+          suggestion.pageId,
+          suggestion.headRevision,
+          suggestion.draft.body,
+          evidence
+        ])
+      )
+    library.receipts.push(
+      (review?.permanent || suggestion.kind === 'structural'
+        ? 'permanent:'
+        : 'until_new_evidence:') + veto
+    )
+  }
   const result = accept
     ? savePage(
         library,
@@ -227,6 +262,9 @@ export function resolveSuggestion(
         suggestion.summary
       )
     : { status: 'dismissed' as const, id }
+  if (review) {
+    library.receipts = library.receipts.filter((r) => !r.startsWith(`curate1:${id}:`))
+  }
   library.suggestions = library.suggestions.filter((s) => s.id !== id)
   return result
 }

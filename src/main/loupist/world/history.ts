@@ -225,6 +225,10 @@ export function replay(destination: string, author: string, changes: Change[]) {
     apply,
     receipts,
     records,
+    structuredRevisions: () =>
+      Array.from(records.values())
+        .filter((r) => r.importDigest)
+        .map((r) => r.revision.revisionId),
     candidates,
     hasContent: () => edges.size > 0
   }

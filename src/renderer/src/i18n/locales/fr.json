@@ -36988,6 +36988,15 @@
       "importAlertsOff": "Alertes indisponibles"
     },
     "worldCanvas": {
+      "identitySaved": "Décision enregistrée.",
+      "identityFailed": "Vérifiez les noms exacts et les décisions précédentes.",
+      "identityTitle": "Vérifier les noms des entités",
+      "identityHelp": "Saisissez deux noms exacts. La fusion regroupe les sources. Les garder séparés empêche tout rapprochement automatique ultérieur.",
+      "identityFirst": "Premier nom",
+      "identityOther": "Second nom",
+      "identityMerge": "Fusionner",
+      "identitySplit": "Garder séparés",
+      "clearIdentity": "Annuler la décision",
       "omitted": "{{count}} liens omis. Affinez la recherche pour en voir plus.",
       "partial": "Certains liens sont masqués. Affinez la recherche pour en voir plus.",
       "legacyPrivate": "Privé · masqué dans les chats",
@@ -37699,6 +37708,11 @@
       "signalIncomplete": "Impossible de vérifier les signaux jusqu’à {{time}}."
     },
     "wiki": {
+      "unsavedIdentityChange": "Brouillon non enregistré. Vérifiez la page existante avant d’appliquer vos modifications.",
+      "curation": "Suggestions de l’IA",
+      "curationFailed": "Impossible d’enregistrer les paramètres de révision.",
+      "curationHelp": "En période d’inactivité, le texte public et les extraits de World cités sont envoyés au modèle choisi pour trois pages par jour au maximum. Vous vérifiez chaque modification. Vos notes restent privées.",
+      "curationSetup": "Activez les connaissances et choisissez un modèle en arrière-plan dans World pour recevoir des suggestions.",
       "bindingDisabled": "World est désactivé. Activez-le pour actualiser les liens.",
       "bindingSetup": "Configurez World pour actualiser les liens.",
       "bindingUnavailable": "Les liens World sont indisponibles. Vous pouvez continuer à lire cette page.",
@@ -37780,7 +37794,15 @@
       "connections": "Liens entrants et graphe local",
       "timeline": "Évolution et historique",
       "noHeadings": "Ajoutez des titres pour naviguer dans cette page.",
-      "noCitations": "Aucune source citée sur cette page."
+      "noCitations": "Aucune source citée sur cette page.",
+      "suggestionDismissed": "Suggestion ignorée.",
+      "suggestionWorldDistillation": "Mise à jour suggérée à partir de preuves récentes de World.",
+      "suggestionStaleRefresh": "Actualisation suggérée pour un élément obsolète ou à revoir.",
+      "suggestionContradictionReview": "Des preuves contradictoires nécessitent votre examen.",
+      "suggestionSplitProposal": "Examen suggéré pour scinder cette page.",
+      "suggestionDuplicateMerge": "Un doublon potentiel nécessite votre examen.",
+      "acceptSuggestion": "Appliquer la suggestion",
+      "dismissSuggestion": "Ignorer"
     },
     "exchange": {
       "choose": "Choisissez un fichier de 8 Mio maximum.",

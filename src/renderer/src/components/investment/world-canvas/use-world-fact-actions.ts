@@ -7,14 +7,12 @@ import {
 import type { Translate } from '@/i18n/use-translate'
 import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
 import type { WorkspaceApi } from '../../../../../shared/loupist/bridge'
-import { restricted } from '../../../../../shared/loupist/world-disclosure'
 import type { WorldHit } from '../../../../../shared/loupist/world-query'
-import type { WorldFact, WorldRevision } from '../../../../../shared/world-editor'
+import type { WorldRevision } from '../../../../../shared/world-editor'
 
 export type LastDeletedWorldFact = {
   revisionId: string
   summary: string
-  restore: WorldFact
 }
 
 function hasStringProp<K extends string>(obj: object, key: K): obj is object & Record<K, string> {
@@ -60,8 +58,8 @@ async function withdrawFact(
   t: Translate
 ): Promise<{ undo: LastDeletedWorldFact | null } | undefined> {
   const summary = [hit.from, hit.relation, hit.to].filter(Boolean).join(' · ') || hit.title
-  let restore: WorldFact | undefined
-  if (!hit.observation && !hit.citation.cell && !restricted(hit.originTaintJson)) {
+  let restorable = false
+  if (!hit.observation && !hit.citation.cell) {
     try {
       const shown = await api.knowledge({
         selector,
@@ -77,23 +75,13 @@ async function withdrawFact(
         shown.available &&
         !shown.proposal
       ) {
-        const { title, source, start, end, from, relation, to } = shown
-        restore = {
-          title,
-          source,
-          start,
-          end,
-          from,
-          relation,
-          to,
-          ...(shown.url ? { url: shown.url } : {})
-        }
+        restorable = true
       }
     } catch {
       // A missing restoration copy requires the same consent as an imported observation.
     }
   }
-  if (!restore && !signal.aborted) {
+  if (!restorable && !signal.aborted) {
     const accepted = await confirm?.({
       title: t('investment.worldCanvas.confirmRemoval', 'Remove this fact from World?'),
       description: t(
@@ -121,7 +109,7 @@ async function withdrawFact(
     requestId: createNonSecureContextUuid()
   })
   requireCommit(result)
-  return { undo: restore ? { revisionId: hit.revisionId, summary, restore } : null }
+  return { undo: restorable ? { revisionId: hit.revisionId, summary } : null }
 }
 
 export function useWorldFactActions({
@@ -149,7 +137,7 @@ export function useWorldFactActions({
       const api = window.api?.loupist
       const item = target ?? lastDeleted
       if (
-        !item?.restore ||
+        !item ||
         host !== 'local' ||
         !api ||
         restoringRef.current ||
@@ -164,8 +152,8 @@ export function useWorldFactActions({
         const result = await api.knowledge({
           selector: `id:${workspace}`,
           action: 'world',
-          verb: 'propose',
-          input: JSON.stringify({ ...item.restore, previousRevisionId: item.revisionId }),
+          verb: 'restore',
+          ref: item.revisionId,
           requestId: createNonSecureContextUuid()
         })
         requireCommit(result)

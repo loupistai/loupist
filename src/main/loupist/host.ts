@@ -16,9 +16,10 @@ import { registerDesktopAssets } from './desktop-assets'
 import type { RpcContext } from '../runtime/rpc/core'
 import type { mainProcessState } from '../startup/main-process-state'
 import { bindChatKnowledge } from './desktop-chat-knowledge'
-import { control, notify, worldQueueControl } from './desktop-controls'
+import { control, worldQueueControl } from './desktop-controls'
+import { scheduleCuration } from './curation/tick'
 import { worldProcessor } from './knowledge/desktop-processor'
-import { watchRoomCommits } from './desktop-knowledge-events'
+import { watchRoomCommits, watchQueue } from './desktop-knowledge-events'
 import { bindDesktopCharts } from './desktop-charts'
 import { desktopPrograms } from './desktop-programs'
 import { registerBotRules } from './desktop-bot-rules'
@@ -221,15 +222,15 @@ function bind(
     return target.dispatch(req, a, ctx)
   })
 
+  const unschedule = scheduleCuration(
+    state.core.automations,
+    rooms,
+    storage,
+    () => lifetime.signal,
+    chatKnowledgeHost.maintenanceEnabled
+  )
   const uncommit = watchRoomCommits(rooms)
-  const unsubscribeQueue = worldProcessor.onQueueChanged((owner) => {
-    for (const target of rooms.values()) {
-      if (target.worldOwner === owner && target.current()) {
-        notify({ domain: 'worldQueue', workspace: target.workspace })
-      }
-    }
-  })
-
+  const unsubscribeQueue = watchQueue(rooms)
   rendererRequest('loupist:worldQueue', async (event, input, caller) => {
     const { selector, cancelRunId } = worldQueueControl.parse(input)
     const { a } = await resolve(selector, event)
@@ -279,6 +280,7 @@ function bind(
 
   const signOut = account.onSignOutStarted(reset)
   return async () => {
+    unschedule()
     uncommit()
     unsubscribeQueue()
     bindInvestmentAudience()

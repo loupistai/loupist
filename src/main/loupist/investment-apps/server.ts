@@ -108,7 +108,8 @@ export async function serveInvestment(
   call: ManagedToolCall,
   c: Connection,
   grantActive?: () => Promise<boolean>,
-  probe = false
+  probe = false,
+  hints?: Context['hints']
 ): Promise<Response> {
   if (call.method !== 'POST') {
     return new Response(null, { status: 405 })
@@ -195,7 +196,12 @@ export async function serveInvestment(
       const { external } = await import('./external')
       return reply(scrub(await external(c, fields, call.answer.bearer, signal, protect, target)))
     }
-    const tools = adapterTools(c, context(c, fields, protect, signal), signal, grantActive)
+    const tools = adapterTools(
+      c,
+      { ...context(c, fields, protect, signal), hints },
+      signal,
+      grantActive
+    )
     if (!target) {
       return reply({
         tools: tools.map((t) => ({

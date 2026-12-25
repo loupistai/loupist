@@ -71,11 +71,71 @@ fn starter_issuer(label: &str) -> Option<&'static Issuer> {
         }
         index
     });
-    INDEX.get(&key(label)).copied().flatten()
+    let norm = key(label);
+    if group_name(&norm) {
+        return None;
+    }
+    INDEX.get(&norm).copied().flatten()
+}
+
+#[derive(Deserialize)]
+struct GlobalIssuer(String, String, Vec<String>, Vec<(String, String)>);
+
+static GLOBAL: LazyLock<Vec<GlobalIssuer>> = LazyLock::new(|| {
+    let bytes = include_bytes!("../../data/global_issuers.v2.json.gz");
+    assert_eq!(
+        digest(bytes),
+        include_str!("../../data/global_issuers.v2.json.gz.sha256").trim()
+    );
+    serde_json::from_reader(flate2::read::GzDecoder::new(&bytes[..])).expect("checked issuer pack")
+});
+
+fn global(label: &str) -> Option<&'static GlobalIssuer> {
+    static INDEX: LazyLock<HashMap<String, Option<usize>>> = LazyLock::new(|| {
+        let mut index = HashMap::new();
+        for (i, issuer) in GLOBAL.iter().enumerate() {
+            for name in issuer
+                .2
+                .iter()
+                .chain([&issuer.1])
+                .chain(issuer.3.iter().map(|(_, t)| t))
+            {
+                let norm = key(name);
+                if norm.is_empty() || group_name(&norm) {
+                    continue;
+                }
+                let entry = index.entry(norm).or_insert(Some(i));
+                if *entry != Some(i) {
+                    *entry = None;
+                }
+            }
+        }
+        index
+    });
+    let norm = key(label);
+    let issuer = &GLOBAL[INDEX.get(&norm).copied().flatten()?];
+    let named = issuer.2.iter().any(|a| key(a) == norm);
+    if !named && norm != key(&issuer.1) && (issuer.3.len() != 1 || norm.len() < 4 || norm == "sol")
+    {
+        return None;
+    }
+    Some(issuer)
+}
+
+impl GlobalIssuer {
+    fn issuer_id(&self) -> String {
+        if self.1.is_empty() {
+            id("wikidata", &[&self.0])
+        } else {
+            id("issuer", &[&self.1])
+        }
+    }
 }
 
 pub(crate) fn starter_issuer_id(label: &str) -> Option<String> {
-    starter_issuer(label).map(|issuer| id("issuer", &[&issuer.lei]))
+    starter_issuer(label)
+        .map(|issuer| id("issuer", &[&issuer.lei]))
+        .or_else(|| global(label).map(GlobalIssuer::issuer_id))
 }
 
 pub(crate) fn starter_listing(label: &str) -> bool {
@@ -103,7 +163,18 @@ pub(crate) fn issuer_names(label: &str) -> impl Iterator<Item = &'static String>
 }
 
 pub(crate) fn starter_aliases(label: &str) -> Option<(String, Vec<String>)> {
-    let issuer = starter_issuer(label)?;
+    let Some(issuer) = starter_issuer(label) else {
+        let issuer = global(label)?;
+        let mut names = issuer.2.clone();
+        if !issuer.1.is_empty() {
+            names.push(issuer.1.clone());
+        }
+        if issuer.3.len() == 1 {
+            names.push(issuer.3[0].1.clone());
+        }
+        names.retain(|name| global(name).is_some_and(|other| other.0 == issuer.0));
+        return Some((issuer.issuer_id(), names));
+    };
     let mut aliases: Vec<String> = issuer.aliases.iter().map(|a| a.name.clone()).collect();
     for l in &issuer.listings {
         for code in [&l.ticker, &l.symbol] {
@@ -112,6 +183,19 @@ pub(crate) fn starter_aliases(label: &str) -> Option<(String, Vec<String>)> {
             }
         }
     }
+    if starter_listing(label) {
+        let norm = key(label);
+        let l = issuer
+            .listings
+            .iter()
+            .find(|l| key(&l.ticker) == norm || key(&l.symbol) == norm)?;
+        let sec = security(&id("issuer", &[&issuer.lei]), &l.terms);
+        return Some((
+            id("listing", &[&sec, &l.venue, &l.ticker, &l.currency]),
+            vec![l.ticker.clone(), l.symbol.clone()],
+        ));
+    }
+    aliases.retain(|name| !starter_listing(name) && !group_name(&key(name)));
     Some((id("issuer", &[&issuer.lei]), aliases))
 }
 

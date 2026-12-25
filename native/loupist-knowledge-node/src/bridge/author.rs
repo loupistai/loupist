@@ -18,6 +18,19 @@ pub(super) enum Request {
         version: u32,
         identity: Identity,
     },
+    LocalAssetCandidates {
+        version: u32,
+        identity: Identity,
+        term: String,
+        #[serde(deserialize_with = "decimal")]
+        at_us: i64,
+    },
+    IdentityHistory {
+        version: u32,
+        identity: Identity,
+        first: String,
+        second: String,
+    },
     Journal {
         version: u32,
         identity: Identity,
@@ -46,6 +59,12 @@ impl Request {
     pub(super) fn run(self, store: &mut Store, revoked: &AtomicI32) -> Result<Value, Failure> {
         let (version, identity) = match &self {
             Self::Inspect { version, identity }
+            | Self::LocalAssetCandidates {
+                version, identity, ..
+            }
+            | Self::IdentityHistory {
+                version, identity, ..
+            }
             | Self::Journal {
                 version, identity, ..
             }
@@ -66,6 +85,24 @@ impl Request {
         }
         let ctx = identity.context();
         let ((epoch, revision), pin) = match self {
+            Self::LocalAssetCandidates { term, at_us, .. } => {
+                let candidates = store.local_asset_candidates(&ctx, &term, at_us)?;
+                if !live() {
+                    return Err(Failure::Denied);
+                }
+                return Ok(
+                    json!({"candidates":candidates.iter().map(|a|a.asset_id()).collect::<Vec<_>>()}),
+                );
+            }
+            Self::IdentityHistory { first, second, .. } => {
+                let history = store.identity_history(&ctx, &first, &second)?;
+                if !live() {
+                    return Err(Failure::Denied);
+                }
+                return Ok(
+                    json!({"history":history.into_iter().map(|entry|entry.review).collect::<Vec<_>>()}),
+                );
+            }
             Self::Journal {
                 scope_epoch,
                 config_revision,

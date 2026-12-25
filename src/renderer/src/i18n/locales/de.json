@@ -36352,6 +36352,15 @@
       "importAlertsOff": "Benachrichtigungen nicht verfügbar"
     },
     "worldCanvas": {
+      "identitySaved": "Zuordnung gespeichert.",
+      "identityFailed": "Prüfe die genauen Namen und frühere Zuordnungen.",
+      "identityTitle": "Namen prüfen",
+      "identityHelp": "Gib zwei genaue Namen ein. Zusammenführen bündelt die Belege. Getrennt lassen verhindert die automatische Zuordnung.",
+      "identityFirst": "Erster Name",
+      "identityOther": "Zweiter Name",
+      "identityMerge": "Zusammenführen",
+      "identitySplit": "Getrennt lassen",
+      "clearIdentity": "Zuordnung rückgängig machen",
       "omitted": "{{count}} Verknüpfungen ausgelassen. Grenzen Sie die Suche ein, um mehr zu sehen.",
       "partial": "Einige Verknüpfungen sind ausgeblendet. Grenzen Sie die Suche ein, um mehr zu sehen.",
       "legacyPrivate": "Privat · für Chats verborgen",
@@ -37063,6 +37072,11 @@
       "signalIncomplete": "Signale bis {{time}} konnten nicht bestätigt werden."
     },
     "wiki": {
+      "unsavedIdentityChange": "Entwurf nicht gespeichert. Prüfe vor dem Übernehmen die vorhandene Seite.",
+      "curation": "KI-Vorschläge zur Prüfung",
+      "curationFailed": "Prüfeinstellungen konnten nicht gespeichert werden.",
+      "curationHelp": "Im Leerlauf werden öffentliche Seitentexte und zitierte World-Auszüge für bis zu drei Seiten täglich an das gewählte Modell gesendet. Du prüfst jede Änderung. Meine Notizen bleiben privat.",
+      "curationSetup": "Aktiviere Wissen und wähle in World ein Hintergrundmodell aus, um Vorschläge zu erhalten.",
       "bindingDisabled": "World ist deaktiviert. Aktiviere World, um Verknüpfungen zu aktualisieren.",
       "bindingSetup": "Richte World ein, um Verknüpfungen zu aktualisieren.",
       "bindingUnavailable": "World-Verknüpfungen sind nicht verfügbar. Sie können diese Seite weiterlesen.",
@@ -37144,7 +37158,15 @@
       "connections": "Rückverweise und lokaler Graph",
       "timeline": "Entwicklung und Verlauf",
       "noHeadings": "Füge Überschriften hinzu, um auf dieser Seite zu navigieren.",
-      "noCitations": "Auf dieser Seite sind keine Quellen angegeben."
+      "noCitations": "Auf dieser Seite sind keine Quellen angegeben.",
+      "suggestionDismissed": "Vorschlag verworfen.",
+      "suggestionWorldDistillation": "Vorgeschlagene Aktualisierung auf Basis neuer World-Belege.",
+      "suggestionStaleRefresh": "Vorgeschlagene Aktualisierung für einen veralteten oder fälligen Eintrag.",
+      "suggestionContradictionReview": "Widersprüchliche Belege erfordern deine Prüfung.",
+      "suggestionSplitProposal": "Prüfung zur Aufteilung dieser Seite vorgeschlagen.",
+      "suggestionDuplicateMerge": "Mögliche doppelte Seite erfordert deine Prüfung.",
+      "acceptSuggestion": "Vorschlag anwenden",
+      "dismissSuggestion": "Verwerfen"
     },
     "exchange": {
       "choose": "Wähle eine Datei mit höchstens 8 MiB.",

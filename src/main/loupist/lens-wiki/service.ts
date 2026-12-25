@@ -46,6 +46,29 @@ async function dispatch(host: LensHost, request: LensWork['request']) {
   const { access, actor, scopeKey, passive } = host
   const { profile, installation, projectId } = access
   const owner = JSON.stringify(['project', projectId])
+  const storage = profileStorage(host.profileDir)
+  async function reviews() {
+    if (passive) {
+      return
+    }
+    const { identityPolicy, bindingLinks } = await import('../knowledge/identity-policy')
+    const { activeHints, aliasHints } = await import('../asset-cache/identity-hints')
+    const decisions = await identityPolicy(
+      storage,
+      access.scope,
+      access.current,
+      host.signal
+    ).read()
+    if (decisions.identityReviews.length) {
+      const { prepareIssuers } = await import('../asset-cache/issuers')
+      await prepareIssuers()
+    }
+    const hints = access.data?.watch
+      ? aliasHints(await activeHints(storage, access.data.watch, host.signal))
+      : []
+    check(host)
+    return bindingLinks(decisions.identityReviews, hints)
+  }
   const work = {
     scopeKey,
     actor,
@@ -55,11 +78,19 @@ async function dispatch(host: LensHost, request: LensWork['request']) {
     source: actor === 'user' ? lensSource(installation, profile, projectId, scopeKey) : undefined,
     request
   }
-  const storage = profileStorage(host.profileDir)
   if (
     (request.action !== 'page.show' || request.input?.excerptOnly === true) &&
     !['worldCommit', 'check.evaluate', 'check.upsert', 'compare'].includes(request.action)
   ) {
+    if (['page.create', 'page.merge', 'lint'].includes(request.action) && !passive) {
+      return storage.lensTurn(
+        scopeKey,
+        host.current,
+        host.signal,
+        async (send) => send({ ...work, identityReviews: await reviews() }),
+        request.action === 'lint'
+      )
+    }
     return storage.lens(work, host.current, host.signal)
   }
   if (request.action === 'worldCommit') {
@@ -129,6 +160,7 @@ async function dispatch(host: LensHost, request: LensWork['request']) {
             ...work,
             world,
             worldBindingStatus,
+            identityReviews: await reviews(),
             expectedGeneration: generation,
             expectedRefs: refs
           })
@@ -160,8 +192,8 @@ export async function readLensRules(host: LensHost) {
 export async function hasLensContent(host: LensHost) {
   return (await dispatch(host, { action: 'hasContent' })) === true
 }
-export async function onWorldCommit(host: LensHost) {
-  return (await dispatch(host, { action: 'worldCommit' })) === true
+export async function onWorldCommit(host: LensHost, pageIds?: string[]) {
+  return (await dispatch(host, { action: 'worldCommit', pageIds })) === true
 }
 
 export async function collectLensAlerts(host: LensHost, selected?: { pageId: string; id: string }) {

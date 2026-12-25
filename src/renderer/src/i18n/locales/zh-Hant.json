@@ -36352,6 +36352,15 @@
       "importAlertsOff": "提醒不可用"
     },
     "worldCanvas": {
+      "identitySaved": "已儲存實體比對決定。",
+      "identityFailed": "請確認名稱是否正確，並核對先前的決定。",
+      "identityTitle": "核對實體名稱",
+      "identityHelp": "輸入兩個完整名稱。合併會彙整雙方的佐證，保持分開則可避免日後自動配對。",
+      "identityFirst": "第一個名稱",
+      "identityOther": "第二個名稱",
+      "identityMerge": "合併",
+      "identitySplit": "保持分開",
+      "clearIdentity": "復原決定",
       "omitted": "已略過 {{count}} 個連結。請縮小搜尋範圍以查看更多。",
       "partial": "部分連結已隱藏。請縮小搜尋範圍以查看更多。",
       "legacyPrivate": "私人 · 對聊天隱藏",
@@ -37063,6 +37072,11 @@
       "signalIncomplete": "無法驗證截至 {{time}} 的訊號。"
     },
     "wiki": {
+      "unsavedIdentityChange": "草稿未儲存。請先檢查現有頁面，再套用變更。",
+      "curation": "AI 審閱建議",
+      "curationFailed": "無法儲存審閱設定。",
+      "curationHelp": "閒置時，會將公開頁面文字和引用的 World 摘錄傳送給所選模型，每天最多三頁。每項變更均由你審核。我的筆記不會傳送。",
+      "curationSetup": "若要接收建議，請啟用知識功能並在 World 中選擇背景模型。",
       "bindingDisabled": "World 已關閉。請開啟以重新整理連結。",
       "bindingSetup": "請設定 World 以重新整理連結。",
       "bindingUnavailable": "World 連結無法使用。你仍可繼續閱讀此頁。",
@@ -37144,7 +37158,15 @@
       "connections": "反向連結和區域性圖譜",
       "timeline": "演變與歷史記錄",
       "noHeadings": "新增標題可方便地瀏覽此頁面。",
-      "noCitations": "此頁面尚未引用任何來源。"
+      "noCitations": "此頁面尚未引用任何來源。",
+      "suggestionDismissed": "已忽略建議。",
+      "suggestionWorldDistillation": "依據近期 World 證據的更新建議。",
+      "suggestionStaleRefresh": "針對已過時或待複核項目的更新建議。",
+      "suggestionContradictionReview": "存在相互衝突的證據，需要你審核。",
+      "suggestionSplitProposal": "建議審核是否拆分此頁面。",
+      "suggestionDuplicateMerge": "可能存在重複頁面，需要你審核。",
+      "acceptSuggestion": "套用建議",
+      "dismissSuggestion": "忽略"
     },
     "exchange": {
       "choose": "請選擇不超過 8 MiB 的檔案。",

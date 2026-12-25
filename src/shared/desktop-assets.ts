@@ -54,7 +54,19 @@ export type AssetReply =
       quoteVersion?: number
       reused?: { id: string; token: string }
     })
-  | { action: 'matches'; grantId: string; matches: AssetMatch[]; lookup?: string }
+  | {
+      action: 'matches'
+      grantId: string
+      matches: AssetMatch[]
+      lookup?: string
+      issuers?: readonly {
+        issuerId: string
+        lei?: string
+        name: string
+        ticker: string
+        mic: string
+      }[]
+    }
   | { action: 'changed' | 'unavailable'; grantId: string }
 
 export type DesktopAssets = {

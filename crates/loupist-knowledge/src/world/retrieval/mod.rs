@@ -40,6 +40,8 @@ enum ViewMode {
     Grouped,
 }
 
+type IdentityPair = (String, String, crate::IdentityDecision);
+type ClaimPair = (String, String, Option<String>, Option<String>);
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
@@ -49,6 +51,12 @@ pub struct Request {
     pub(crate) binding_terms: Option<Vec<String>>,
     #[serde(default)]
     workspace_aliases: Vec<Vec<String>>,
+    #[serde(default)]
+    public_aliases: Vec<Vec<String>>,
+    #[serde(default)]
+    identity_reviews: Vec<IdentityPair>,
+    #[serde(default)]
+    claim_reviews: Vec<ClaimPair>,
     mode: Mode,
     query: Option<String>,
     from: Option<String>,
@@ -156,6 +164,8 @@ impl Reader {
 struct Cut {
     grant_epoch: String,
     workspace_aliases: Vec<Vec<String>>,
+    identity_reviews: Vec<IdentityPair>,
+    claim_reviews: Vec<ClaimPair>,
     principal: String,
     scope: String,
     destination: String,
@@ -201,19 +211,31 @@ impl Cache {
     ) -> Result<Value> {
         request.validate(generation)?;
         if (!request.workspace_aliases.is_empty() && reader != Reader::Desktop)
+            || request.public_aliases.len() > 2048
             || request.workspace_aliases.len() > 2048
-            || request.workspace_aliases.iter().any(|group| {
-                group.len() > 32
-                    || group
-                        .iter()
-                        .any(|item| item.trim().is_empty() || item.len() > 2048)
-            })
+            || request
+                .workspace_aliases
+                .iter()
+                .chain(&request.public_aliases)
+                .any(|group| {
+                    group.len() > 32
+                        || group
+                            .iter()
+                            .any(|item| item.trim().is_empty() || item.len() > 2048)
+                })
         {
             return Err(Error::Invalid);
         }
         let cut = Cut {
             grant_epoch: request.grant_epoch.clone(),
-            workspace_aliases: request.workspace_aliases.clone(),
+            workspace_aliases: request
+                .workspace_aliases
+                .iter()
+                .chain(&request.public_aliases)
+                .cloned()
+                .collect(),
+            identity_reviews: request.identity_reviews.clone(),
+            claim_reviews: request.claim_reviews.clone(),
             principal: session.principal.clone(),
             scope: session.scope.clone(),
             destination: destination.into(),
@@ -243,7 +265,12 @@ impl Cache {
                     Some(e) => e.index,
                     None => Index::new()?,
                 };
-                let graph = Arc::new(WorldCsr::build(facts, &cut.workspace_aliases)?);
+                let graph = Arc::new(WorldCsr::reviewed(
+                    facts,
+                    &cut.workspace_aliases,
+                    &cut.identity_reviews,
+                    &cut.claim_reviews,
+                )?);
                 index.update(&graph)?;
                 Entry {
                     cut,

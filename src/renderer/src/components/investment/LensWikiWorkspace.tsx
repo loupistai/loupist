@@ -76,7 +76,10 @@ function Wiki({
   const [error, setError] = useState('')
   const [reset, resetEditor] = useReducer((n) => n + 1, 0)
   const right = useRef<HTMLElement>(null)
-  const library = useLensRead('library', version, () => loadLibrary(request))
+  const local = scope.host === 'local' && scope.kind === 'project'
+  const library = useLensRead('library', version, () =>
+    loadLibrary(request, local ? scope.workspace : undefined)
+  )
   const pages = library?.data?.pages
   const first = pages?.[0]?.id
   useEffect(() => {
@@ -150,12 +153,20 @@ function Wiki({
     setError('')
     try {
       const result = await request(command)
-      if (
-        result &&
-        typeof result === 'object' &&
-        'status' in result &&
-        result.status === 'staged_conflict'
-      ) {
+      const status =
+        result && typeof result === 'object' && 'status' in result ? result.status : undefined
+      if (command.action === 'suggestion.resolve' && status === 'dismissed') {
+        after?.()
+        toast(t('investment.wiki.suggestionDismissed', 'Suggestion dismissed.'))
+      } else if (status === 'duplicate' || status === 'dismissed') {
+        setError(
+          t(
+            'investment.wiki.unsavedIdentityChange',
+            'This draft was not saved. Review the existing page before applying your changes.'
+          ) +
+            (result && typeof result === 'object' && 'id' in result ? ` ${String(result.id)}` : '')
+        )
+      } else if (status === 'staged_conflict') {
         setError(t('investment.wiki.staged', 'This change needs review. Your draft is still here.'))
       } else {
         after?.()
@@ -203,11 +214,7 @@ function Wiki({
   )
   const details = detail && backlinks && (
     <LensSources
-      botWorkspace={
-        scope.host === 'local' && scope.kind === 'project' && !detail.page.restricted && !readOnly
-          ? scope.workspace
-          : undefined
-      }
+      botWorkspace={local && !detail.page.restricted && !readOnly ? scope.workspace : undefined}
       key={key}
       {...{ detail, request, refresh, readOnly, backlinks, select, citation }}
       body={draft?.body ?? detail.page.body}

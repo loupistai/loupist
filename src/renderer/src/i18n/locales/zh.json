@@ -36352,6 +36352,15 @@
       "importAlertsOff": "提醒不可用"
     },
     "worldCanvas": {
+      "identitySaved": "已保存实体匹配决定。",
+      "identityFailed": "请检查名称是否准确，并核对之前的决定。",
+      "identityTitle": "核对实体名称",
+      "identityHelp": "输入两个准确的名称。合并会汇总两者的证据，保持分开可防止日后自动匹配。",
+      "identityFirst": "第一个名称",
+      "identityOther": "第二个名称",
+      "identityMerge": "合并",
+      "identitySplit": "保持分开",
+      "clearIdentity": "撤销决定",
       "omitted": "已省略 {{count}} 条链接。请缩小搜索范围以查看更多。",
       "partial": "部分链接已隐藏。请缩小搜索范围以查看更多。",
       "legacyPrivate": "私密 · 对聊天隐藏",
@@ -37063,6 +37072,11 @@
       "signalIncomplete": "无法验证截至 {{time}} 的信号。"
     },
     "wiki": {
+      "unsavedIdentityChange": "草稿未保存。请先核对已有页面，再应用更改。",
+      "curation": "AI 审阅建议",
+      "curationFailed": "无法保存审阅设置。",
+      "curationHelp": "空闲时，将公开页面正文和引用的 World 摘录发送给所选模型，每天最多三页。每项更改均由你审核。不会发送我的笔记。",
+      "curationSetup": "要接收建议，请开启知识功能并在 World 中选择后台模型。",
       "bindingDisabled": "World 已关闭。请开启以刷新链接。",
       "bindingSetup": "请设置 World 以刷新链接。",
       "bindingUnavailable": "World 链接不可用。你仍可继续阅读此页。",
@@ -37144,7 +37158,15 @@
       "connections": "反向链接和局部图谱",
       "timeline": "演变与历史记录",
       "noHeadings": "添加标题可方便地浏览此页面。",
-      "noCitations": "此页面尚未引用任何来源。"
+      "noCitations": "此页面尚未引用任何来源。",
+      "suggestionDismissed": "已忽略建议。",
+      "suggestionWorldDistillation": "基于近期 World 依据的更新建议。",
+      "suggestionStaleRefresh": "针对已过时或待复核条目的更新建议。",
+      "suggestionContradictionReview": "存在相互冲突的依据，需要你审核。",
+      "suggestionSplitProposal": "建议审核是否拆分此页面。",
+      "suggestionDuplicateMerge": "可能存在重复页面，需要你审核。",
+      "acceptSuggestion": "应用建议",
+      "dismissSuggestion": "忽略"
     },
     "exchange": {
       "choose": "请选择不超过 8 MiB 的文件。",

@@ -40,6 +40,8 @@ fn entry(facts: Facts) -> Entry {
         cut: Cut {
             grant_epoch: "fixture".into(),
             workspace_aliases: vec![],
+            identity_reviews: vec![],
+            claim_reviews: vec![],
             principal: "fixture".into(),
             scope: "local".into(),
             destination: "test".into(),
@@ -486,7 +488,7 @@ fn starter_issuer_id_redirects_only_when_bound_listing_is_unambiguous() {
 fn multilingual_claims_and_listing_figures_fold_before_edges_are_indexed() {
     let watches = vec![vec!["Glacier".into(), "GCR".into(), "氷河".into()]];
     for (ticker, name, alternate) in [
-        ("005930", "삼성전자", "Samsung"),
+        ("005930", "삼성전자", "Samsung Electronics"),
         ("000660", "SK하이닉스", "SK hynix"),
         ("035420", "NAVER", "네이버"),
         ("NVDA", "NVIDIA", "엔비디아"),
@@ -530,4 +532,268 @@ fn a_shared_group_prefix_cannot_choose_between_members() {
     other.to = "Samsung".into();
     let graph = WorldCsr::build(BTreeMap::from([(1, claim), (2, other)]), &[]).unwrap();
     assert_eq!(graph.entities.len(), 3);
+}
+
+#[test]
+fn legacy_labels_reconcile_without_absorbing_affiliates_or_share_classes() {
+    let labels = [
+        "SK하이닉스",
+        "SK hynix",
+        "에스케이하이닉스",
+        "000660",
+        "SK hynix Semiconductor (China) Ltd.",
+        "SK hynix Semiconductor(Chongqing) Ltd.",
+        "005930",
+        "005935",
+        "TSM",
+        "2330.TW",
+        "Samsung",
+    ];
+    let facts = || {
+        labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let mut fact = assertion(i + 1, i, 20);
+                fact.from = (*label).into();
+                (i as i64 + 1, fact)
+            })
+            .collect()
+    };
+    assert_eq!(
+        crate::ingest::starter_issuer_id("AAPL"),
+        crate::ingest::starter_issuer_id("애플")
+    );
+    assert!(crate::ingest::starter_issuer_id("AAPL").is_some());
+    let graph = WorldCsr::build(
+        facts(),
+        &[
+            vec!["Samsung".into(), "SK hynix".into()],
+            vec!["SK hynix".into(), "005935".into()],
+        ],
+    )
+    .unwrap();
+    let ids: Vec<_> = graph.assertions.iter().map(|a| a.from).collect();
+    assert!(ids[..4].iter().all(|id| *id == ids[0]));
+    assert_eq!(
+        ids.into_iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        8
+    );
+    let mut extra = facts();
+    let mut new = assertion(12, 12, 20);
+    new.from = "Workspace alias".into();
+    extra.insert(12, new);
+    let expanded = WorldCsr::reviewed(
+        extra,
+        &[],
+        &[(
+            "Workspace alias".into(),
+            labels[0].into(),
+            crate::IdentityDecision::Merge,
+        )],
+        &[],
+    )
+    .unwrap();
+    assert!(expanded.assertions[..4]
+        .iter()
+        .all(|a| a.from == expanded.assertions.last().unwrap().from));
+    let pairs = vec![
+        (
+            labels[0].into(),
+            labels[1].into(),
+            crate::IdentityDecision::Split,
+        ),
+        (
+            labels[0].into(),
+            labels[2].into(),
+            crate::IdentityDecision::Merge,
+        ),
+        (
+            labels[2].into(),
+            labels[1].into(),
+            crate::IdentityDecision::Merge,
+        ),
+    ];
+    let reviewed = WorldCsr::reviewed(facts(), &[], &pairs, &[]).unwrap();
+    assert_ne!(reviewed.assertions[0].from, reviewed.assertions[1].from);
+    assert_eq!(reviewed.assertions[0].from, reviewed.assertions[2].from);
+}
+
+#[test]
+fn claim_revision_uses_publication_precision_and_preserves_both_witnesses() {
+    let build = |new: Option<String>| {
+        let a = assertion(1, 1, 2);
+        let b = assertion(2, 1, 3);
+        let reviews = [(
+            a.citation.revision_id.clone(),
+            b.citation.revision_id.clone(),
+            Some("2025-01-01".into()),
+            new,
+        )];
+        WorldCsr::reviewed(BTreeMap::from([(1, a), (2, b)]), &[], &[], &reviews).unwrap()
+    };
+    let disputed = build(None);
+    assert!(disputed.assertions.iter().all(|a| a.contested));
+    let transition = build(Some("2026-01-01".into()));
+    assert_eq!(transition.assertions.len(), 2);
+    assert!(transition.assertions.iter().all(|a| !a.contested));
+}
+
+#[test]
+fn claim_supersede_handles_quantity_labels_and_authority_rank() {
+    let quantity = |n: usize, to: &str, rank: AuthorityTier| {
+        let mut f = assertion(n, 1, 2);
+        f.relation = "guides_capex".into();
+        f.to = to.into();
+        f.rank = rank;
+        f
+    };
+    // Distinct quantity labels (both have Assertion.to == None) supersede cleanly.
+    let a = quantity(1, "$1.0B", AuthorityTier::UnverifiedPaste);
+    let b = quantity(2, "$1.4B", AuthorityTier::UnverifiedPaste);
+    let reviews = [(
+        a.citation.revision_id.clone(),
+        b.citation.revision_id.clone(),
+        Some("2025-01-15".into()),
+        Some("2025-04-15".into()),
+    )];
+    let g = WorldCsr::reviewed(BTreeMap::from([(1, a), (2, b)]), &[], &[], &reviews).unwrap();
+    assert!(g.assertions[0].to.is_none() && g.assertions[1].to.is_none());
+    let (h0, h1) = (g.hit(0, 0.0), g.hit(1, 0.0));
+    assert_eq!(h0["historical"], true);
+    assert_eq!(h1["historical"], false);
+    assert!(h0["contested"] == false && h1["contested"] == false);
+
+    // Identical quantity labels are skipped.
+    let c = quantity(3, "$1.0B", AuthorityTier::UnverifiedPaste);
+    let d = quantity(4, "$1.0B", AuthorityTier::UnverifiedPaste);
+    let same_reviews = [(
+        c.citation.revision_id.clone(),
+        d.citation.revision_id.clone(),
+        Some("2025-01-15".into()),
+        Some("2025-04-15".into()),
+    )];
+    let same =
+        WorldCsr::reviewed(BTreeMap::from([(3, c), (4, d)]), &[], &[], &same_reviews).unwrap();
+    assert!((0..2)
+        .map(|i| same.hit(i, 0.0))
+        .all(|h| h["historical"] == false && h["contested"] == false));
+
+    // Higher-authority later filing marks lower-authority claim historical and contested.
+    let low = quantity(5, "$1.0B", AuthorityTier::UnverifiedPaste);
+    let high = quantity(6, "$1.8B", AuthorityTier::OfficialFiling);
+    let auth_reviews = [(
+        low.citation.revision_id.clone(),
+        high.citation.revision_id.clone(),
+        Some("2025-01-15".into()),
+        Some("2025-04-15".into()),
+    )];
+    let ranked = WorldCsr::reviewed(
+        BTreeMap::from([(5, low), (6, high)]),
+        &[],
+        &[],
+        &auth_reviews,
+    )
+    .unwrap();
+    let (r0, r1) = (ranked.hit(0, 0.0), ranked.hit(1, 0.0));
+    assert_eq!(
+        (&r0["historical"], &r0["contested"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(
+        (&r1["historical"], &r1["contested"]),
+        (&json!(false), &json!(true))
+    );
+}
+
+#[test]
+fn multi_listing_asset_collisions_do_not_poison_issuer_lookup() {
+    let obs = |asset_id: &str| {
+        Some(
+            serde_json::from_value(json!({
+                "version": 1, "complete": true, "value": { "value": "10", "scale": 0 },
+                "measurement": { "assetId": asset_id, "metric": "revenue", "startUs": 1, "endUs": 2,
+                    "basis": "reported", "measurementScope": "group", "unit": "money", "denomination": { "currency": "USD" } }
+            }))
+            .unwrap(),
+        )
+    };
+    let lookup_id = |graph: &WorldCsr, name: &str| -> Result<usize> {
+        let req: Request = serde_json::from_value(json!({
+            "mode": "neighborhood",
+            "from": name
+        }))
+        .unwrap();
+        Ok(graph.select(&req, &[])?.focus[0])
+    };
+
+    let mut sk1 = assertion(1, 1, 2);
+    sk1.from = "SK하이닉스".into();
+    let mut sk2 = assertion(2, 2, 3);
+    sk2.from = "에스케이하이닉스".into();
+    let mut sk3 = assertion(3, 3, 4);
+    sk3.from = "SK hynix".into();
+    let mut sk_ticker = assertion(4, 4, 5);
+    sk_ticker.from = "000660".into();
+    sk_ticker.aliases = vec!["SK hynix".into()];
+    sk_ticker.observation = obs("listing-000660");
+    let mut sk_isin = assertion(5, 5, 6);
+    sk_isin.from = "에스케이하이닉스".into();
+    sk_isin.aliases = vec!["SK하이닉스".into(), "SK hynix".into()];
+    sk_isin.observation = obs("isin-KR7000660001");
+
+    let graph = WorldCsr::build(
+        BTreeMap::from([(1, sk1), (2, sk2), (3, sk3), (4, sk_ticker), (5, sk_isin)]),
+        &[],
+    )
+    .unwrap();
+    let issuer = lookup_id(&graph, "SK hynix").unwrap();
+    assert_eq!(lookup_id(&graph, "SK하이닉스").unwrap(), issuer);
+    assert_eq!(lookup_id(&graph, "에스케이하이닉스").unwrap(), issuer);
+    let ticker_node = lookup_id(&graph, "000660").unwrap();
+    assert_ne!(ticker_node, issuer);
+
+    let mut s_ticker = assertion(1, 1, 2);
+    s_ticker.from = "005930".into();
+    s_ticker.aliases = vec!["Samsung Electronics".into()];
+    s_ticker.observation = obs("listing-005930");
+    let mut s_pref = assertion(2, 2, 3);
+    s_pref.from = "005935".into();
+    s_pref.aliases = vec!["Samsung Electronics".into()];
+    s_pref.observation = obs("listing-005935");
+
+    let listings_only = WorldCsr::build(BTreeMap::from([(1, s_ticker), (2, s_pref)]), &[]).unwrap();
+    assert_ne!(
+        lookup_id(&listings_only, "005930").unwrap(),
+        lookup_id(&listings_only, "005935").unwrap()
+    );
+    assert!(matches!(
+        lookup_id(&listings_only, "Samsung Electronics"),
+        Err(Error::EntityNotFound)
+    ));
+
+    let mut s_text = assertion(3, 3, 4);
+    s_text.from = "Samsung Electronics".into();
+    let mut s_ticker2 = assertion(1, 1, 2);
+    s_ticker2.from = "005930".into();
+    s_ticker2.aliases = vec!["Samsung Electronics".into()];
+    s_ticker2.observation = obs("listing-005930");
+    let mut s_pref2 = assertion(2, 2, 3);
+    s_pref2.from = "005935".into();
+    s_pref2.aliases = vec!["Samsung Electronics".into()];
+    s_pref2.observation = obs("listing-005935");
+
+    let with_issuer = WorldCsr::build(
+        BTreeMap::from([(1, s_ticker2), (2, s_pref2), (3, s_text)]),
+        &[],
+    )
+    .unwrap();
+    let samsung_issuer = lookup_id(&with_issuer, "Samsung Electronics").unwrap();
+    let ord = lookup_id(&with_issuer, "005930").unwrap();
+    let pref = lookup_id(&with_issuer, "005935").unwrap();
+    assert_ne!(ord, pref);
+    assert_ne!(ord, samsung_issuer);
+    assert_ne!(pref, samsung_issuer);
 }

@@ -1,3 +1,4 @@
+import { IdentityControls } from './IdentityControls'
 import { useState } from 'react'
 import {
   AlertTriangle,
@@ -90,6 +91,7 @@ export function WorldInspectorPanel({
         model.scope.host === 'local' ? (hit) => void factActions.deleteFact(hit) : undefined
       }
       onUndoDelete={() => void factActions.undoLastDelete()}
+      onIdentityChanged={onRefresh}
       onDismissUndo={factActions.dismissUndo}
     />
   )
@@ -112,6 +114,7 @@ function InspectorDetail({
   onPromote,
   onDeleteFact,
   onUndoDelete,
+  onIdentityChanged,
   onDismissUndo,
   onClearSelection,
   onDrillDownCommunity,
@@ -123,6 +126,7 @@ function InspectorDetail({
   onPromote?: (hit: WorldHit, details: React.ReactNode) => void
   onDeleteFact?: (hit: WorldHit) => void
   onUndoDelete: () => void
+  onIdentityChanged?: () => void
   onDismissUndo: () => void
 }): React.JSX.Element {
   const t = useTranslate()
@@ -298,6 +302,14 @@ function InspectorDetail({
       ) : null}
 
       <WorldInspectorData {...{ page, labels, viewModel, onSelect, onCompareInLens }} />
+      {model.scope.host === 'local' && viewModel.kind === 'entity' && (
+        <IdentityControls
+          key={viewModel.title}
+          workspace={model.scope.workspace}
+          name={viewModel.title}
+          changed={onIdentityChanged}
+        />
+      )}
       {viewModel.contestedGroups.length > 0 || viewModel.contestedStatements.length > 0 ? (
         <section
           data-world-contested-section="true"

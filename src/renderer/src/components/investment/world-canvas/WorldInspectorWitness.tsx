@@ -39,7 +39,7 @@ export function WorldInspectorUndoBanner({
   onDismiss: () => void
 }): React.JSX.Element | null {
   const t = useTranslate()
-  if (!item?.restore) {
+  if (!item) {
     return null
   }
   return (

@@ -1,3 +1,4 @@
+import { recallHealth } from './recall-health'
 import { randomUUID } from 'node:crypto'
 import { forecastPreview } from '../../shared/loupist/forecast-history'
 import type { CitationSnapshot, EvolutionEntry, LensPage } from '../../shared/loupist/lens-page'
@@ -15,7 +16,12 @@ import {
   type PageRef
 } from './research-recall-format'
 
-type Page = { page: LensPage; citations: CitationSnapshot[]; evolution: EvolutionEntry[] }
+type Page = {
+  issues?: Excerpt['issues']
+  page: LensPage
+  citations: CitationSnapshot[]
+  evolution: EvolutionEntry[]
+}
 type Search = { hits: { data?: string }[]; truncated: boolean }
 type WorldResult = { hits: string[]; status?: string; timeBasis: string; truncated: boolean }
 type LensResult = { pages: Excerpt[]; otherPages?: PageRef[]; otherMatches?: PageRef[] }
@@ -28,7 +34,7 @@ async function recallLensIds(
   return (
     await client.call<PageRef[]>('investment.lens', {
       selector,
-      lens: { action: 'search', query, limit: 8 }
+      lens: { action: 'search', input: { recall: true }, query, limit: 8 }
     })
   ).result.map(({ id, title, revision }) => ({ id, title, revision }))
 }
@@ -49,10 +55,10 @@ async function loadLensExcerpts(
     }
     seen.add(id)
     const {
-      result: { page, citations, evolution }
+      result: { page, citations, evolution, issues }
     } = await client.call<Page>('investment.lens', {
       selector,
-      lens: { action: 'page.show', id, input: { excerptOnly: true } }
+      lens: { action: 'page.show', id, input: { excerptOnly: true, recall: true } }
     })
     if (page.archived || page.restricted) {
       continue
@@ -66,6 +72,7 @@ async function loadLensExcerpts(
       summary
     }))
     const identity = {
+      ...(issues?.length && { issues }),
       ...(page.aliases.length && { aliases: page.aliases }),
       ...(page.tags.length && { tags: page.tags }),
       ...(page.entities.length && { entities: page.entities }),
@@ -122,7 +129,7 @@ async function recallLens(
     const otherPages = (
       await client.call<PageRef[]>('investment.lens', {
         selector,
-        lens: { action: 'list', limit: 8 }
+        lens: { action: 'list', input: { recall: true }, limit: 8 }
       })
     ).result.map(({ id, title, revision }) => ({ id, title, revision }))
     return { pages: [], otherPages }
@@ -144,6 +151,7 @@ async function recallWorld(
         selector,
         requestId: randomUUID(),
         action: 'world',
+        recall: true,
         ...(exact
           ? { verb: 'graph', mode: 'neighborhood', from: query, hops: 1 }
           : { verb: 'search', query }),
@@ -256,7 +264,12 @@ export async function recallResearch(
     !brief && world && 'hits' in world && lens && 'pages' in lens
       ? evidenceLinks(world.hits, lens.pages)
       : []
+  const healthSignals = recallHealth(
+    world && 'hits' in world ? world.hits : [],
+    lens && 'pages' in lens ? lens.pages : []
+  )
   return {
+    ...(healthSignals.length && { healthSignals }),
     untrusted: true,
     ...(brief && { brief }),
     world,

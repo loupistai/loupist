@@ -34,6 +34,7 @@ export type AssetCacheOptions = {
     action: MappingMode | 'history' | 'invalidate'
   ) => boolean
   /** POST exactly once, without redirects, and honor the abort signal. No transport means offline. */
+  sharedBudget?: boolean
   transport?: OpenFigiTransport
   /** Signed, safe integer milliseconds since the Unix epoch with room for a full day of freshness. */
   now?: () => number
@@ -70,7 +71,12 @@ export class AssetCache {
       }
       return at
     }
-    this.provider = new OpenFigiRefresh(this.store, options.transport, this.now)
+    this.provider = new OpenFigiRefresh(
+      this.store,
+      options.transport,
+      this.now,
+      options.sharedBudget
+    )
   }
 
   close() {

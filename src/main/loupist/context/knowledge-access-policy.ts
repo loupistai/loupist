@@ -13,6 +13,7 @@ export function isLensLookup(request: {
 }): boolean {
   return [
     'status',
+    'lint',
     'suggestion.list',
     'list',
     'search',
@@ -50,6 +51,10 @@ export function lensWriteAction({ action, input, id }: LensWorkspaceRequest['len
     'world.imports',
     'world.import',
     'page.archive',
+    'page.merge',
+    'page.split',
+    'page.undo',
+    'tx.undo',
     'rules.set',
     'rules.toggle',
     'suggestion.resolve',
@@ -76,7 +81,18 @@ export function linkedKnowledgeAction(
   if (req.verb === 'status' || req.verb === 'models') {
     return 'source-lookup'
   }
-  return ['withdraw', 'extract', 'cancel', 'configure'].includes(req.verb)
+  return [
+    'identity.merge',
+    'identity.split',
+    'identity.undo',
+    'identity.list-duplicates',
+    'claim.supersede',
+    'restore',
+    'withdraw',
+    'extract',
+    'cancel',
+    'configure'
+  ].includes(req.verb)
     ? 'source-update'
     : undefined
 }

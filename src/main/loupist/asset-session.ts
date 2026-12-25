@@ -1,5 +1,6 @@
 import type { NormalizedQuery, OpenFigiTransport } from './asset-cache/openfigi'
-import { listingEvidence, listingQuery, openFigiPost } from './asset-cache/public-lookup'
+import { searchIssuerCatalog } from './asset-cache/issuers'
+import { listingQuery, lookupListingEvidence, openFigiPost } from './asset-cache/public-lookup'
 import { randomUUID } from 'node:crypto'
 import type * as z from 'zod'
 import type {
@@ -77,6 +78,7 @@ export function createAssetProfile(
         throw new Error('Denied')
       }
       cache ??= new AssetCache({
+        sharedBudget: true,
         worker,
         transport,
         authorize: (request, _query, action) =>
@@ -84,13 +86,8 @@ export function createAssetProfile(
       })
       return cache
     }
-    async function lookup(query: NormalizedQuery, online = false) {
-      const result = await assetCache().lookup(grant, query, online ? 'public' : 'local')
-      if (!current()) {
-        throw new Error('Denied')
-      }
-      return listingEvidence(result, query)
-    }
+    const lookup = (query: NormalizedQuery, online = false) =>
+      lookupListingEvidence(assetCache(), grant, query, online, current)
     async function evidence(figi: string, query?: NormalizedQuery) {
       const { listings } = await lookup(
         query ?? { kind: 'figi', value: figi, includeUnlistedEquities: false }
@@ -111,9 +108,10 @@ export function createAssetProfile(
       }
       if (request.action === 'search') {
         const matches: AssetMatch[] = []
+        const issuers = await searchIssuerCatalog(request.query, request.limit)
         const query = listingQuery(request)
         if (!query || (request.limit ?? 1) < 1) {
-          return { action: 'matches', grantId, matches, lookup: 'invalid' }
+          return { action: 'matches', grantId, matches, issuers, lookup: 'invalid' }
         }
         const { listings, status } = await lookup(query, request.online === true && !!request.kind)
         for (const found of listings.slice(0, Math.min(request.limit ?? 50, 50))) {
@@ -121,7 +119,7 @@ export function createAssetProfile(
           const token = remember({ query: request.query.trim(), reference, stale })
           matches.push({ candidate, token, stale: stale || !!found.refreshDue })
         }
-        return { action: 'matches', grantId, matches, lookup: status }
+        return { action: 'matches', grantId, matches, issuers, lookup: status }
       }
 
       let change: ((rows: SavedAsset[]) => void) | undefined

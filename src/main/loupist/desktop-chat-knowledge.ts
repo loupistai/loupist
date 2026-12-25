@@ -30,6 +30,7 @@ import {
 } from './workspace-access'
 
 export type ChatKnowledgeRoom = {
+  invalidateMaintenance?: () => void
   readerEpoch?: string
   current: () => boolean
   close: () => void
@@ -115,6 +116,7 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
       )
     }
     if (request.action !== 'get') {
+      rooms.get(a.scope)?.invalidateMaintenance?.()
       for (const [stop, enabled] of active) {
         if (!enabled()) {
           stop.abort()
@@ -158,6 +160,12 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
         await store.isEnabled(coordinator.workspace, coordinator.session, source.current),
         CHAT_KNOWLEDGE_DISABLED_ERROR
       )
+    }
+    if (
+      !session &&
+      (('recall' in req && req.recall) || ('lens' in req && req.lens.input?.recall === true))
+    ) {
+      requireThat(await store.isEnabled(source.workspace, undefined, source.current), 'disabled')
     }
     if (session) {
       requireThat(source.sessionAuthenticated(), 'denied')
@@ -261,6 +269,7 @@ export function bindChatKnowledge<R extends ChatKnowledgeRoom>(deps: {
   }
 
   return {
+    maintenanceEnabled: (workspace: string) => store.isEnabledCached(workspace) === true,
     dispatchRpc,
     async botKnowledge(source: string, home: string, current: () => boolean) {
       const enabled = () =>

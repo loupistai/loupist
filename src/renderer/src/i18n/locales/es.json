@@ -36988,6 +36988,15 @@
       "importAlertsOff": "Alertas no disponibles"
     },
     "worldCanvas": {
+      "identitySaved": "Se guardó la decisión.",
+      "identityFailed": "Comprueba los nombres exactos y las decisiones anteriores.",
+      "identityTitle": "Revisar nombres de entidades",
+      "identityHelp": "Escribe dos nombres exactos. Combinar agrupa las pruebas. Mantener separados evita que se asocien automáticamente en el futuro.",
+      "identityFirst": "Primer nombre",
+      "identityOther": "Segundo nombre",
+      "identityMerge": "Combinar",
+      "identitySplit": "Mantener separados",
+      "clearIdentity": "Deshacer decisión",
       "omitted": "Se omitieron {{count}} enlaces. Acota la búsqueda para ver más.",
       "partial": "Algunos enlaces están ocultos. Acota la búsqueda para ver más.",
       "legacyPrivate": "Privado · oculto en los chats",
@@ -37699,6 +37708,11 @@
       "signalIncomplete": "No se pudieron verificar las señales hasta las {{time}}."
     },
     "wiki": {
+      "unsavedIdentityChange": "No se guardó el borrador. Revisa la página existente antes de aplicar los cambios.",
+      "curation": "Sugerencias de la IA",
+      "curationFailed": "No se pudo guardar la configuración de revisión.",
+      "curationHelp": "Durante la inactividad se enviarán al modelo elegido el texto público y los fragmentos citados de World de hasta tres páginas al día. Tú revisas cada cambio. Tus notas siguen siendo privadas.",
+      "curationSetup": "Activa Conocimiento y elige un modelo en segundo plano en World para recibir sugerencias.",
       "bindingDisabled": "World está desactivado. Actívalo para actualizar los enlaces.",
       "bindingSetup": "Configura World para actualizar los enlaces.",
       "bindingUnavailable": "Los enlaces de World no están disponibles. Puedes seguir leyendo esta página.",
@@ -37780,7 +37794,15 @@
       "connections": "Enlaces entrantes y grafo local",
       "timeline": "Evolución e historial",
       "noHeadings": "Añade encabezados para navegar por esta página.",
-      "noCitations": "Esta página no cita ninguna fuente."
+      "noCitations": "Esta página no cita ninguna fuente.",
+      "suggestionDismissed": "Sugerencia descartada.",
+      "suggestionWorldDistillation": "Actualización sugerida a partir de evidencia reciente de World.",
+      "suggestionStaleRefresh": "Actualización sugerida para un elemento desactualizado o pendiente.",
+      "suggestionContradictionReview": "Hay evidencia contradictoria que requiere tu revisión.",
+      "suggestionSplitProposal": "Se sugiere revisar la división de esta página.",
+      "suggestionDuplicateMerge": "Una posible página duplicada requiere tu revisión.",
+      "acceptSuggestion": "Aplicar sugerencia",
+      "dismissSuggestion": "Descartar"
     },
     "exchange": {
       "choose": "Elige un archivo de hasta 8 MiB.",

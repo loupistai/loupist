@@ -1,3 +1,4 @@
+import { LensCuration } from './LensCuration'
 import { VirtualRows } from './VirtualRows'
 import { useState } from 'react'
 import {
@@ -179,6 +180,7 @@ export function LensLibrary({
 }) {
   const t = useTranslate()
   const names = useKindNames()
+  const [attentionOnly, setAttentionOnly] = useState(false)
   const { pages } = library
   const attention = pages.filter((p) => library.attention.has(p.id))
   function rows(list: typeof pages) {
@@ -250,33 +252,47 @@ export function LensLibrary({
         )}
         {attention.length > 0 && (
           <section>
-            <h3 className="mb-1 flex items-center gap-1 px-2 text-2xs font-semibold uppercase tracking-wider">
+            <Button
+              size="xs"
+              variant="ghost-inset"
+              className="mb-1 w-full justify-start"
+              aria-pressed={attentionOnly}
+              onClick={() => setAttentionOnly((value) => !value)}
+            >
               <CircleAlert className="size-3" />
               {t('investment.wiki.attention', 'Needs attention')}
-            </h3>
+              <Badge className="ml-auto" variant="compactSubtle">
+                {attention.length}
+              </Badge>
+            </Button>
             {rows(attention)}
           </section>
         )}
-        {Object.entries(names).map(([kind, label]) => {
-          const list = pages.filter((p) => p.kind === kind)
-          return list.length ? (
-            <Collapsible key={kind} defaultOpen>
-              <CollapsibleTrigger asChild>
-                <Button variant="ghost-inset" size="toolbar" className="group w-full justify-start">
-                  <ChevronRight className="size-3 text-muted-foreground group-data-[state=open]:rotate-90" />
-                  <Folder className="size-3.5 text-muted-foreground" />
-                  {label}
-                  <span className="ml-auto pr-1 text-2xs font-normal tabular-nums text-muted-foreground">
-                    {list.length}
-                  </span>
-                </Button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div className="ml-3 border-l pl-1">{rows(list)}</div>
-              </CollapsibleContent>
-            </Collapsible>
-          ) : null
-        })}
+        {(!attentionOnly || !attention.length) &&
+          Object.entries(names).map(([kind, label]) => {
+            const list = pages.filter((p) => p.kind === kind)
+            return list.length ? (
+              <Collapsible key={kind} defaultOpen>
+                <CollapsibleTrigger asChild>
+                  <Button
+                    variant="ghost-inset"
+                    size="toolbar"
+                    className="group w-full justify-start"
+                  >
+                    <ChevronRight className="size-3 text-muted-foreground group-data-[state=open]:rotate-90" />
+                    <Folder className="size-3.5 text-muted-foreground" />
+                    {label}
+                    <span className="ml-auto pr-1 text-2xs font-normal tabular-nums text-muted-foreground">
+                      {list.length}
+                    </span>
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="ml-3 border-l pl-1">{rows(list)}</div>
+                </CollapsibleContent>
+              </Collapsible>
+            ) : null
+          })}
       </div>
       <div className="space-y-1 border-t p-2">
         <div
@@ -300,6 +316,9 @@ export function LensLibrary({
             </Badge>
           </Button>
         </div>
+        {library.curation && (
+          <LensCuration workspace={workspace} settings={library.curation} refresh={refresh} />
+        )}
         <LensExchange workspace={workspace} domain="lens" request={request} refresh={refresh} />
       </div>
     </nav>

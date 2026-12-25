@@ -131,6 +131,23 @@ export const lensSuggestion = lazyZodSchema(() =>
   z.strictObject({
     id: citationId,
     pageId,
+    kind: z
+      .enum([
+        'structural',
+        'qualitative',
+        'conflict',
+        'world_distillation',
+        'contradiction_review',
+        'stale_refresh',
+        'split_proposal',
+        'duplicate_merge'
+      ])
+      .optional(),
+    rationale: utf8(2048).optional(),
+    vetoKey: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     baseRevision: z.int().positive(),
     headRevision: z.int().positive(),
     createdAt: z.iso.datetime(),
