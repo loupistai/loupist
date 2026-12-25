@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { test, vi } from 'vitest'
+import { afterAll, test, vi } from 'vitest'
 import { buildWorker, workerDirectory } from './worker-directory.test-fixture'
 import { key } from './contract'
 import { registerProfileKnowledge, closeProfileReceipts } from './receipt-client'
@@ -11,6 +11,41 @@ import type { WorldContext } from './graph/context'
 import { profileStorage, retireStorage } from './storage/client'
 
 let workerPath: string
+let storageWorkerDir: string | undefined
+let storageWorkerBuild: Promise<string> | undefined
+
+function cleanupStorageWorker() {
+  process.off('exit', cleanupStorageWorker)
+  const dir = storageWorkerDir
+  storageWorkerDir = undefined
+  storageWorkerBuild = undefined
+  if (dir) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+  }
+}
+
+afterAll(async () => {
+  await storageWorkerBuild?.catch(() => undefined)
+  cleanupStorageWorker()
+})
+
+function ensureStorageWorker(): Promise<string> {
+  if (!storageWorkerBuild) {
+    const dir = workerDirectory('loupist-worker-')
+    storageWorkerDir = dir
+    process.once('exit', cleanupStorageWorker)
+    const file = join(dir, 'storage.cjs')
+    storageWorkerBuild = buildWorker('storage/loupist-worker-entry.ts', file).then(
+      () => file,
+      (error) => {
+        cleanupStorageWorker()
+        throw error
+      }
+    )
+  }
+  return storageWorkerBuild
+}
+
 vi.mock(import('../worker-threads/worker-thread-entry-path'), async (original) => ({
   ...(await original()),
   resolveWorkerThreadEntryPath: () => workerPath
@@ -69,8 +104,7 @@ export function fixture(directory = workerDirectory('loupist-world-'), profileId
     }
   }
   async function prepare() {
-    workerPath = join(directory, 'worker.cjs')
-    await buildWorker('storage/loupist-worker-entry.ts', workerPath)
+    workerPath = await ensureStorageWorker()
   }
   async function close() {
     await closeProfileReceipts(directory)
@@ -81,7 +115,6 @@ export function fixture(directory = workerDirectory('loupist-world-'), profileId
 }
 
 export async function openStorage(directory: string) {
-  const worker = join(directory, 'storage.cjs')
-  await buildWorker('storage/loupist-worker-entry.ts', worker)
+  const worker = await ensureStorageWorker()
   return profileStorage(directory, () => new Worker(worker, { workerData: { directory } }))
 }
