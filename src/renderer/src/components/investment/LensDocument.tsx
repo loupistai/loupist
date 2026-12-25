@@ -195,6 +195,7 @@ export function LensDocument({
                     key={s.id}
                     page={page}
                     suggestion={s}
+                    citations={detail.citations}
                     busy={disabled}
                     resolve={(accept) =>
                       void write({

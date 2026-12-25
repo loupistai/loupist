@@ -14,35 +14,9 @@ import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { lensHistoryLimit } from '../../../../shared/loupist/lens-request'
 import { loadHistory, loadRevision, useLensRead, type LensCall, type LensDetail } from './lens-api'
+import { diffText, revisionContent } from './lens-revision-format'
 import { LensLoading, LensUnavailable } from './LensStatus'
 
-function content({ title, body, aliases, tags, entities, peers }: PageDraft) {
-  return { title, aliases, tags, entities, peers, body }
-}
-function formatEntity(e: PageDraft['entities'][number]) {
-  return e.identifiers ? `${e.name} ${JSON.stringify(e.identifiers)}` : e.name
-}
-function diffText(page: PageDraft, citations?: readonly { id: string; title: string }[]) {
-  const { title, aliases, tags, entities, peers } = content(page)
-  const meta = [
-    `# ${title}`,
-    ...(aliases.length ? [`Aliases: ${aliases.join(', ')}`] : []),
-    ...(tags.length ? [`Tags: ${tags.join(', ')}`] : []),
-    ...(entities.length ? [`Entities: ${entities.map(formatEntity).join(', ')}`] : []),
-    ...(peers.length ? [`Peers: ${peers.map(formatEntity).join(', ')}`] : [])
-  ]
-  let body = page.body
-  if (citations?.length) {
-    const labels = new Map(
-      citations.map((c, i) => [c.id, c.title.trim().slice(0, 40) || String(i + 1)])
-    )
-    body = body.replace(/\[\^([a-f0-9]{64})\]/g, (match, id: string) => {
-      const label = labels.get(id)
-      return label ? `[^${label}]` : match
-    })
-  }
-  return `${meta.join('\n')}\n\n${body}`
-}
 export function LensDiff({ before, after }: { before: string; after: string }) {
   const t = useTranslate()
   const ready = useNativeChatDiffHighlighterReady()
@@ -85,11 +59,13 @@ export function LensDiff({ before, after }: { before: string; after: string }) {
 export function LensSuggestionBanner({
   page,
   suggestion,
+  citations,
   busy,
   resolve
 }: {
   page: LensPage
   suggestion: LensSuggestion
+  citations?: readonly { id: string; title: string }[]
   busy: boolean
   resolve: (accept: boolean) => void
 }) {
@@ -175,11 +151,11 @@ export function LensSuggestionBanner({
       {open ? (
         <div className="space-y-2.5 px-4 pb-3.5">
           <LensDiff
-            before={diffText(page, suggestion.citations)}
-            after={diffText(
-              { ...suggestion.draft, body: body ?? suggestion.draft.body },
-              suggestion.citations
-            )}
+            before={diffText(page, [...(citations ?? []), ...suggestion.citations])}
+            after={diffText({ ...suggestion.draft, body: body ?? suggestion.draft.body }, [
+              ...(citations ?? []),
+              ...suggestion.citations
+            ])}
           />
           {suggestion.citations.length > 0 ? (
             <div className="space-y-1.5">
@@ -322,13 +298,16 @@ export function LensHistory({
             {`v${page.revision}`} → {`v${target.revision}`} ·{' '}
             {new Date(target.updatedAt).toLocaleString(locale)}
           </p>
-          <LensDiff before={diffText(page)} after={diffText(target)} />
+          <LensDiff
+            before={diffText(page, detail.citations)}
+            after={diffText(target, detail.citations)}
+          />
           {target.revision !== page.revision && (
             <Button
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() => restore(content(target))}
+              onClick={() => restore(revisionContent(target))}
             >
               {t('investment.wiki.restore', 'Restore as a new revision')}
             </Button>

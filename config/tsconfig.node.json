@@ -31,6 +31,7 @@
     // Chat evidence tests exercise the CLI and renderer with a native profile.
     "../src/cli/runtime/connection/client-error-recovery.ts",
     "../src/cli/loupist/research-client.ts",
+    "../src/cli/loupist/recall-health.ts",
     "../src/cli/loupist/research-recall.ts",
     "../src/cli/loupist/research-recall-format.ts",
     "../src/cli/loupist/research-record.ts",
