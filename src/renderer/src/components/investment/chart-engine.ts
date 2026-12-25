@@ -78,7 +78,7 @@ export function mountChart(
   })
 
   const syncAtLatest = () => {
-    const next = !bars.length || chart.getVisibleRange().to >= bars.length
+    const next = isViewportAtTail(chart, bars.length)
     if (next !== atLatest) {
       atLatest = next
       callbacks.onAtLatestChange?.(next)
