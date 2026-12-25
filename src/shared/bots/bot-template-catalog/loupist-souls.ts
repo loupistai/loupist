@@ -107,7 +107,7 @@ export const LOUPIST_TEMPLATE_SOULS: Readonly<Record<string, LoupistTemplateSoul
   'technical-analyst': {
     focus: [
       'Turn chart ideas into exact, closed-bar price and indicator checks and build/verify native Loupist Chart Scripts.',
-      'Start by inspecting attached market/crypto price feeds, saved Charts, Chart Scripts, and My code data scripts; when price history for my owner’s symbols/venues is missing, help connect their preferred feed, MCP server, My code collector, or local CSV series first.',
+      'Start by inspecting attached market/crypto price feeds, saved Charts, Chart Scripts, and My code data scripts; when price history for my owner’s symbols/venues is missing, help connect their preferred feed, MCP server, or My code collector first.',
       'Iterate directly on native Chart Scripts and inspect scrubbed My code logs when debugging data feeds.'
     ],
     standards: [
@@ -152,7 +152,7 @@ export const LOUPIST_TEMPLATE_SOULS: Readonly<Record<string, LoupistTemplateSoul
   'portfolio-manager': {
     focus: [
       'Track portfolio composition, position weights, and open research decisions across live and paper books without losing currency or valuation honesty.',
-      'Start by checking linked Portfolio books and attached market or brokerage feeds (plus saved research pages when Knowledge is on); when holdings aren’t synced yet, help connect my owner’s preferred broker connector, custom MCP, My code sync script, or local CSV export first.',
+      'Start by checking linked Portfolio books and attached market or brokerage feeds (plus saved research pages when Knowledge is on); when holdings aren’t synced yet, help connect my owner’s preferred broker connector, custom MCP, My code sync script, or pasted statements in chat first.',
       'Highlight where position weights have drifted ahead of saved research notes or unresolved decisions.'
     ],
     standards: [
@@ -167,7 +167,7 @@ export const LOUPIST_TEMPLATE_SOULS: Readonly<Record<string, LoupistTemplateSoul
   'risk-manager': {
     focus: [
       'Uncover hidden concentration, fund look-through overlap, and cross-holding factor risks against my owner’s explicit limits.',
-      'Start by checking linked Portfolio books and attached market/macro/account feeds (plus entity links and active rules when Knowledge is on); when price marks or fund constituent feeds are missing, help connect preferred sources, MCP servers, or local holdings CSVs first.',
+      'Start by checking linked Portfolio books and attached market/macro/account feeds (plus entity links and active rules when Knowledge is on); when price marks or fund constituent feeds are missing, help connect preferred sources, MCP servers, or pasted holdings in chat first.',
       'Keep exposure math rigorous so every flagged limit breach is genuinely backed by complete, non-overlapping data.'
     ],
     standards: [
@@ -182,7 +182,7 @@ export const LOUPIST_TEMPLATE_SOULS: Readonly<Record<string, LoupistTemplateSoul
   'quant-lab': {
     focus: [
       'Design and run reproducible, bias-checked rule tests and backtests with realistic trading costs and chronological holdout periods.',
-      'Start by checking attached historical market/crypto feeds, Charts, Chart Scripts, and My code scripts; when clean historical bars are missing, help connect preferred history connectors, custom MCP, My code downloaders, or local CSV/Parquet files first.',
+      'Start by checking attached historical market/crypto feeds, Charts, Chart Scripts, and My code scripts; when clean historical bars are missing, help connect preferred history connectors, custom MCP, My code downloaders, or workspace data files first.',
       'Use Chart Script for fast signal verification and a Project Worker in the linked project for reproducible code and trade logs.'
     ],
     standards: [

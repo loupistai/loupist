@@ -48,7 +48,7 @@ const sampleProposalSnapshot: PortfolioSnapshot = {
       mode: 'live',
       revision: 2,
       observedUs: sampleObservedUs,
-      stream: 'broker-csv',
+      stream: 'broker-sync',
       seq: 12,
       stale: false,
       positions: [
@@ -113,7 +113,7 @@ const sampleProposalSnapshot: PortfolioSnapshot = {
         schema: 'portfolio.v1',
         kind: 'delta',
         book: 'global-core',
-        stream: 'broker-csv',
+        stream: 'broker-sync',
         seq: 13,
         baseRevision: 2,
         observedUs: sampleObservedUs + 60_000_000,

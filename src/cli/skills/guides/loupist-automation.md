@@ -109,7 +109,7 @@ The managed process receives `LOUPIST_CLI_COMMAND` and `LOUPIST_WORKSPACE_ID`. I
 
 - For quotes, read `loupist skills get loupist-assets` to select the exact listing and `loupist skills get loupist-chart` for `chart stream`, sequencing and backfill.
 - For account sync, follow `loupist skills get loupist-portfolio`. Use a separate live book and independent `portfolio stream --stdin --json` pipe per account in one bridge. After each committed frame, advance `seq` and use the returned revision. Live marks keep the same revision. Add `--marks-only` for a writer that must never change holdings.
-- When Knowledge is enabled and the user wants to record verified findings, send one UTF-8 CSV or JSON artifact of up to 1 MiB as shown below and check the receipt for blocked rows and conflicts.
+- When Knowledge is enabled and the user wants to record verified findings, send one UTF-8 structured JSON or tabular artifact of up to 1 MiB as shown below and check the receipt for blocked rows and conflicts.
 - For an explicit request to call an existing chat, read `loupist skills get loupist-execution`.
 
 ```python
@@ -118,5 +118,5 @@ from pathlib import Path
 
 subprocess.run([os.environ["LOUPIST_CLI_COMMAND"], "knowledge", "ingest",
                 "--workspace", os.environ["LOUPIST_WORKSPACE_ID"], "--stdin", "--json"],
-               input=Path("report.csv").read_bytes(), check=True)
+               input=Path("report.json").read_bytes(), check=True)
 ```

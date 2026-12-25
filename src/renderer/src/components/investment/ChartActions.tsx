@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Ellipsis, FileSpreadsheet, Pencil, Trash2 } from 'lucide-react'
+import { Ellipsis, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ChartMode, ChartSummary } from '../../../../shared/chart'
 import type { ChartCommand } from '../../../../shared/rpc-contract/chart-params'
@@ -34,13 +34,11 @@ type Edit = Extract<ChartCommand, { action: 'rename' | 'delete' | 'mode' }>
 export function ChartActions({
   chart,
   workspace,
-  scopeKey,
-  importFile
+  scopeKey
 }: {
   chart: Chart
   workspace: string
   scopeKey: string
-  importFile?: () => void
 }) {
   const t = useTranslate()
   const [editing, setEditing] = useState<{
@@ -111,12 +109,6 @@ export function ChartActions({
             <Pencil />
             {rename}
           </DropdownMenuItem>
-          {importFile && (
-            <DropdownMenuItem onSelect={importFile}>
-              <FileSpreadsheet />
-              {t('investment.chart.openCsv', 'Open CSV')}
-            </DropdownMenuItem>
-          )}
           <DropdownMenuSeparator />
           <DropdownMenuLabel>{t('investment.chart.mode', 'Update mode')}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={chart.mode}>

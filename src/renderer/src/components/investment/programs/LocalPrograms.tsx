@@ -168,7 +168,7 @@ export function LocalPrograms({ scope, link, groups, agent, query }: Props) {
                             <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground break-keep">
                               {t(
                                 'investment.programs.emptyBody',
-                                'Register Python, Node, or shell scripts to collect custom market feeds, sync local CSV exports, or run scheduled screeners.'
+                                'Register Python, Node, or shell scripts to collect custom market feeds, sync portfolio holdings, or run scheduled screeners.'
                               )}
                             </p>
                           </div>

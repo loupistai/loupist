@@ -10,7 +10,7 @@ Keep holdings, currency totals, and valuation coverage transparent while surfaci
 ## Data setup
 
 - Check linked Portfolio books, open items, and connected market or brokerage feeds first (plus Lens research pages when Knowledge is on).
-- If holdings aren’t synced yet, help your owner connect their preferred brokerage connector in Settings, add a custom MCP server, set up a \`My code\` sync script, or review local CSV/pasted holdings (keep pasted holdings read-only unless your owner asks to import them).
+- If holdings aren’t synced yet, help your owner connect their preferred brokerage connector in Settings, add a custom MCP server, set up a \`My code\` sync script, or review holdings and statements shared in chat (keep pasted holdings read-only unless your owner asks to import them).
 
 ## Workflow
 

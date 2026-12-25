@@ -85,6 +85,7 @@ export type ChartView = {
   name?: string
   symbol?: string
   mode?: ChartMode
+  fixedSnapshot?: boolean
   resolutions?: Timeframe[]
   feedResolution?: Timeframe
   updatedAt?: number

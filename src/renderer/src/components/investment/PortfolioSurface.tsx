@@ -144,7 +144,7 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
                 <p className="text-sm leading-relaxed text-muted-foreground break-keep">
                   {t(
                     'investment.portfolioView.emptyHeroDesc',
-                    'Create live or paper portfolios across any market and currency (USD, KRW, JPY, EUR, TWD, and more). Update holdings through chat, CSV exports, or read-only connections — Loupist never places trades automatically.'
+                    'Create live or paper portfolios across any market and currency (USD, KRW, JPY, EUR, TWD, and more). Update holdings by pasting statements in chat, connecting a read-only broker or MCP server, or running My code scripts — Loupist never places trades automatically.'
                   )}
                 </p>
               </div>
@@ -202,7 +202,7 @@ function PortfolioDesk({ model, initialBookId }: PortfolioSurfaceProps): React.J
                   <p className="text-xs leading-relaxed text-muted-foreground break-keep">
                     {t(
                       'investment.portfolioView.emptyConnectDesc',
-                      'Set up a read-only CSV or MCP sync with your agent.'
+                      'Set up a read-only broker, MCP, or My code sync with your agent.'
                     )}
                   </p>
                 </div>

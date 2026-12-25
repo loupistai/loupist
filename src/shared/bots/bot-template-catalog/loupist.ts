@@ -225,7 +225,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     name: 'Portfolio Manager',
     line: 'See where position weights have drifted from your research and limits.',
     firstChat:
-      'Checks your linked Portfolio books, Lens notes, and connected market or brokerage feeds, helps connect your preferred brokerage, MCP server, or CSV export first, then reviews weights by currency against open research notes.',
+      'Checks your linked Portfolio books, Lens notes, and connected market or brokerage feeds, helps connect your preferred brokerage, MCP server, or pasted statements in chat first, then reviews weights by currency against open research notes.',
     watches: 'Holdings, weights and open decisions',
     does: 'Separates live and paper holdings by currency and links each position to open decisions.',
     example: [
@@ -245,7 +245,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     name: 'Risk Guard',
     line: 'Spot overlapping risks across funds and individual stocks.',
     firstChat:
-      'Checks your linked Portfolio books, World links, My Rules, and connected market or account feeds, helps connect missing price or fund-holdings connectors, MCP servers, or local CSVs first, then checks concentration and overlapping exposure across stocks and funds.',
+      'Checks your linked Portfolio books, World links, My Rules, and connected market or account feeds, helps connect missing price or fund-holdings connectors, MCP servers, or My code loaders first, then checks concentration and overlapping exposure across stocks and funds.',
     watches: 'Exposure limits',
     does: 'Checks concentration against My Rules and identifies gaps in prices or fund holdings.',
     example: [
@@ -265,7 +265,7 @@ export const LOUPIST_BOT_TEMPLATES: readonly LoupistBotTemplate[] = [
     name: 'Quant & Backtest Lab',
     line: 'See whether your rule holds up on unseen data after costs.',
     firstChat:
-      'Checks connected market history feeds, Charts, Chart Scripts, and My code scripts, helps connect historical data sources, APIs, or local CSVs first, then outlines a reproducible rule test with costs and an out-of-sample holdout period.',
+      'Checks connected market history feeds, Charts, Chart Scripts, and My code scripts, helps connect historical data sources, APIs, or My code downloaders first, then outlines a reproducible rule test with costs and an out-of-sample holdout period.',
     watches: 'Strategy tests',
     does: 'Records data, fees and test periods in Lens and checks for use of future information.',
     example: [

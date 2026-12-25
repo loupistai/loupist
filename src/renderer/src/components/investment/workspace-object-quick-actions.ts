@@ -18,7 +18,7 @@ export function getWorkspaceObjectQuickActions(): CmdJQuickAction[] {
         'Open a price chart in the active workspace.'
       ),
       icon: LineChart,
-      verbKeywords: ['open chart', 'chart', 'csv', 'price'],
+      verbKeywords: ['open chart', 'chart', 'price'],
       isAvailable: getWorkspaceScopedActionAvailability,
       run: async (ctx) => {
         const scope = resolveInvestmentContextSnapshot(useAppStore.getState())

@@ -112,7 +112,7 @@ When the user asks for a forecast or revisits one, check the thesis preview for 
 
 Read only the applicable reference with `loupist skills get loupist-research --reference <name>`.
 
-- `imports` before importing original CSV or JSON rows with `loupist knowledge ingest --stdin --json`. Preserve bytes, identity, unit, scale, currency and period. Never manufacture rows from prose.
+- `imports` before ingesting original structured tabular or JSON rows with `loupist knowledge ingest --stdin --json`. Preserve bytes, identity, unit, scale, currency and period. Never manufacture rows from prose.
 - `world` for graph paths, comparisons, history, corrections, retractions or extraction settings and cancellation.
 - `pages` for detailed create and patch examples, backlinks, dated forecasts and outcomes, evolution or automatic methods. A single case cannot establish a general method.
 - `rules` before changing My Rules or recording a user-defined method. Make these changes only at the owner’s request in a direct local chat.

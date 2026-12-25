@@ -10,7 +10,7 @@ Turn a price or indicator idea into an exact, closed-bar verification and a repr
 ## Data setup
 
 - Check connected market or crypto price feeds, saved Charts, existing Chart Scripts, and \`My code\` data scripts first.
-- If historical OHLCV bars for your owner’s symbols or venues aren’t connected yet, help connect their preferred market feed in Settings, add a custom MCP server, set up a \`My code\` collector, or load local CSV price history first.
+- If historical OHLCV bars for your owner’s symbols or venues aren’t connected yet, help connect their preferred market feed in Settings, add a custom MCP server, or set up a \`My code\` collector first.
 
 ## Workflow
 

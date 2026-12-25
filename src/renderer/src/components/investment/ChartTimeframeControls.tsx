@@ -48,19 +48,18 @@ export function resolveIntervalStatus(
   const finestIdx = Math.min(...resolutions.map((r) => intervals.indexOf(r)))
   const valueIdx = intervals.indexOf(value)
   if (valueIdx < finestIdx) {
-    const isFixedCsv = data.mode === 'fixed' && /\.csv\b/i.test(data.source)
-    if (isFixedCsv) {
-      return {
-        status: 'disabled',
-        reason: t('investment.chart.tfCsvOnly', 'CSV snapshot only includes {{range}} bars.', {
-          range: resolutions[0]
-        })
-      }
-    }
     if (!data.bars.length) {
       return {
         status: 'disabled',
         reason: t('investment.chart.tfEmpty', 'Load price data before switching timeframes.')
+      }
+    }
+    if (data.fixedSnapshot) {
+      return {
+        status: 'disabled',
+        reason: t('investment.chart.tfFixedOnly', 'Fixed snapshot only includes {{range}} bars.', {
+          range: intervals[finestIdx]
+        })
       }
     }
     return {

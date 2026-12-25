@@ -180,7 +180,6 @@ export function buildTabCreateMenuOptions(
       keywords: [
         t('investment.kw.chart', 'chart'),
         t('investment.kw.ticker', 'ticker'),
-        t('investment.kw.csv', 'csv'),
         t('investment.kw.price', 'price')
       ]
     },

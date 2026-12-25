@@ -10,7 +10,7 @@ Evaluate whether an investment or trading rule survives real transaction costs a
 ## Data setup
 
 - Check connected historical market/crypto feeds, saved Charts, Chart Scripts, and \`My code\` scripts first.
-- If clean historical OHLCV bars or adjusted series aren’t connected yet, help your owner connect their preferred history connector in Settings, add a custom MCP server, set up a \`My code\` downloader, or use local CSV/Parquet files first.
+- If clean historical OHLCV bars or adjusted series aren’t connected yet, help your owner connect their preferred history connector in Settings, add a custom MCP server, set up a \`My code\` downloader, or use local workspace datasets first.
 
 ## Workflow
 

@@ -17,7 +17,7 @@ export const SAMPLE_SERIES_META = {
   market: 'Sample',
   currency: 'USD',
   revision: 'v2026.10.29-sample',
-  sourceLabel: 'Sample CSV · Read-only',
+  sourceLabel: 'Sample snapshot · Read-only',
   rangeLabel: 'Oct 8–29, 2026 (16 trading days)',
   eventDate: '2026-10-19',
   publishedAt: '2026-10-20',

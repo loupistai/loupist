@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { LoupistAppIcon } from '@/components/icons/LoupistLogo'
 import { useCallback, useEffect, useState } from 'react'
-import { Check, FileSpreadsheet, Moon, Sparkles, Sun, Monitor } from 'lucide-react'
+import { Check, Moon, Sparkles, Sun, Monitor } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store/index'
 import { applyDocumentTheme } from '@/app-shell/appearance/document-theme'
@@ -25,18 +25,10 @@ import { OnboardingLanguageSwitcher } from './OnboardingLanguageSwitcher'
 import { useOnboardingLanguageOffer } from './use-onboarding-language-offer'
 import { OnboardingLanguageLoading } from './OnboardingLanguageLoading'
 import {
-  resolveInvestmentContextSnapshot,
-  useInvestmentContext
-} from '../investment/investment-context'
-import { openWorkspaceObject } from '../investment/workspace-object-opener'
-import { defaultChartRef } from '../investment/workspace-object-ref'
-import {
   selectFolderWorkspaces,
   selectWorktreesByRepo
 } from '@/store/workspaces/catalog/workspace-record-fields'
 import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
-
-type EntryMode = 'start' | 'csv'
 
 export function LoupistWelcomeFlow({
   onboarding,
@@ -60,9 +52,8 @@ export function LoupistWelcomeFlow({
   )
   const [theme, setTheme] = useState<GlobalSettings['theme']>(settings?.theme ?? 'dark')
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false)
-  const [busyMode, setBusyMode] = useState<EntryMode | null>(null)
+  const [busy, setBusy] = useState(false)
   const languageOffer = useOnboardingLanguageOffer(onboarding.lastCompletedStep)
-  const scope = useInvestmentContext()
 
   const catalog = getAgentCatalog()
   const detectedAgents = (detectedAgentIds ?? []).map((id) => {
@@ -78,69 +69,53 @@ export function LoupistWelcomeFlow({
     void updateSettings({ theme: nextTheme })
   }
 
-  const finishOnboarding = useCallback(
-    async (mode: EntryMode): Promise<void> => {
-      if (busyMode) {
-        return
-      }
-      setBusyMode(mode)
-      try {
-        await updateSettings({
-          theme,
-          ...(selectedAgent ? { defaultTuiAgent: selectedAgent } : {})
-        })
-        const nextState = await window.api.onboarding.update({
-          flowVersion: ONBOARDING_FLOW_VERSION,
-          closedAt: Date.now(),
-          outcome: 'completed',
-          lastCompletedStep: ONBOARDING_FINAL_STEP,
-          checklist: { dismissed: true }
-        })
-        onOnboardingChange(nextState)
+  const finishOnboarding = useCallback(async (): Promise<void> => {
+    if (busy) {
+      return
+    }
+    setBusy(true)
+    try {
+      await updateSettings({
+        theme,
+        ...(selectedAgent ? { defaultTuiAgent: selectedAgent } : {})
+      })
+      const nextState = await window.api.onboarding.update({
+        flowVersion: ONBOARDING_FLOW_VERSION,
+        closedAt: Date.now(),
+        outcome: 'completed',
+        lastCompletedStep: ONBOARDING_FINAL_STEP,
+        checklist: { dismissed: true }
+      })
+      onOnboardingChange(nextState)
 
-        const storeState = useAppStore.getState()
-        if (!storeState.activeWorkspaceKey && !storeState.activeWorktreeId) {
-          const firstFolder = selectFolderWorkspaces(storeState)?.[0]
-          if (firstFolder) {
-            storeState.setActiveWorktree(folderWorkspaceKey(firstFolder.id))
-          } else {
-            const firstRepo = storeState.repos[0]
-            const worktreeId = firstRepo
-              ? (selectWorktreesByRepo(storeState)[firstRepo.id]?.[0]?.id ?? null)
-              : null
-            if (worktreeId) {
-              storeState.setActiveWorktree(worktreeId)
-            }
+      const storeState = useAppStore.getState()
+      if (!storeState.activeWorkspaceKey && !storeState.activeWorktreeId) {
+        const firstFolder = selectFolderWorkspaces(storeState)?.[0]
+        if (firstFolder) {
+          storeState.setActiveWorktree(folderWorkspaceKey(firstFolder.id))
+        } else {
+          const firstRepo = storeState.repos[0]
+          const worktreeId = firstRepo
+            ? (selectWorktreesByRepo(storeState)[firstRepo.id]?.[0]?.id ?? null)
+            : null
+          if (worktreeId) {
+            storeState.setActiveWorktree(worktreeId)
           }
         }
-
-        const resolvedScope = scope ?? resolveInvestmentContextSnapshot(useAppStore.getState())
-        if (resolvedScope && mode === 'csv') {
-          openWorkspaceObject(
-            resolvedScope,
-            {
-              ...defaultChartRef(t),
-              revision: 'csv-pending'
-            },
-            'focus',
-            { kind: 'user' }
-          )
-        }
-      } catch {
-        toast.error(
-          t('investment.chart.openFailed', 'Could not open the research workspace. Try again.')
-        )
       }
-      setBusyMode(null)
-    },
-    [busyMode, onOnboardingChange, scope, selectedAgent, theme, updateSettings, t]
-  )
+    } catch {
+      toast.error(
+        t('investment.chart.openFailed', 'Could not open the research workspace. Try again.')
+      )
+    }
+    setBusy(false)
+  }, [busy, onOnboardingChange, selectedAgent, theme, updateSettings, t])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape' && !languagePickerOpen) {
         event.preventDefault()
-        void finishOnboarding('start')
+        void finishOnboarding()
       }
     }
     addAppKeyListener('keydown', onKeyDown)
@@ -292,22 +267,11 @@ export function LoupistWelcomeFlow({
               type="button"
               size="default"
               data-entry-choice="start"
-              disabled={busyMode !== null}
-              onClick={() => void finishOnboarding('start')}
+              disabled={busy}
+              onClick={() => void finishOnboarding()}
             >
               <Sparkles className="size-4" />
               {t('onboarding.welcome.startBlank', 'Start blank')}
-            </Button>
-            <Button
-              type="button"
-              size="default"
-              variant="outline"
-              data-entry-choice="csv"
-              disabled={busyMode !== null}
-              onClick={() => void finishOnboarding('csv')}
-            >
-              <FileSpreadsheet className="size-4" />
-              {t('onboarding.welcome.openCsv', 'Open CSV')}
             </Button>
           </div>
         </section>

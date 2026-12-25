@@ -1,6 +1,6 @@
 ## Import original rows
 
-Import UTF-8 CSV or JSON with `loupist knowledge ingest --request-id <id> --stdin --title "<title>" --url "<url>" --publisher "<speaker>" --json` (up to 1 MiB), or pass quantitative rows directly via `figures` in `loupist knowledge record`. Preserve the original bytes and source provenance (`--title`, `--url`, `--publisher` attach source context to each saved observation and enable duplicate detection across retries). Choose a fresh request ID for each import and keep it for exact retries. A committed import stores measurements as structured evidence for World and Lens. Compare peers with matching periods, scope, basis, share class, unit and currency. Enabled owner chats can reuse the resulting measurements in World and Lens. Raw rows stay private. CLI input cannot assign a connector or authority.
+Import original UTF-8 JSON or tabular records with `loupist knowledge ingest --request-id <id> --stdin --title "<title>" --url "<url>" --publisher "<speaker>" --json` (up to 1 MiB), or pass quantitative rows directly via `figures` in `loupist knowledge record`. Preserve the original bytes and source provenance (`--title`, `--url`, `--publisher` attach source context to each saved observation and enable duplicate detection across retries). Choose a fresh request ID for each import and keep it for exact retries. A committed import stores measurements as structured evidence for World and Lens. Compare peers with matching periods, scope, basis, share class, unit and currency. Enabled owner chats can reuse the resulting measurements in World and Lens. Raw rows stay private. CLI input cannot assign a connector or authority.
 
 Import time-series rows from each relevant table together, keeping earlier periods for comparison. Skip an unchanged table you already saved. Preserve revised figures and independent sources. Keep price bars in Charts and exclude scratch calculations from World.
 
@@ -13,21 +13,60 @@ Import time-series rows from each relevant table together, keeping earlier perio
 
 ### Check the figures
 
-Use the exact CSV headers or JSON keys shown here. Each identity field must fit on one line within 256 UTF-8 bytes. Optional identity cells can be empty in mixed CSV tables. Include `period` (YYYY, YYYY-Q1 through YYYY-Q4 or YYYY-MM) or `date` (YYYY-MM-DD), plus `metric`, `value`, `unit`, `scope` and `basis`. Keep decimal digits intact. Include `currency` for money and per-share figures and omit it for nonmonetary units. Optional `lang` defaults to `en`. Specify it for regional `scale` values such as Korean `억`.
+Use the exact JSON keys or table headers shown here. Each identity field must fit on one line within 256 UTF-8 bytes. Optional identity fields can be empty in mixed tables. Include `period` (YYYY, YYYY-Q1 through YYYY-Q4 or YYYY-MM) or `date` (YYYY-MM-DD), plus `metric`, `value`, `unit`, `scope` and `basis`. Keep decimal digits intact (supply decimals and leading-zero tickers as JSON strings). Include `currency` for money and per-share figures and omit it for nonmonetary units. Optional `lang` defaults to `en`. Specify it for regional `scale` values such as Korean `억`.
 
 Wide tables can use supported metric headings in place of `metric` and `value`. Explicit `metric` and `value` rows accept any valid snake_case custom metric code (starting with a lowercase ASCII letter, using only lowercase letters, digits and underscores, up to 64 characters; placeholders like `unknown`, `null`, `n/a`, `mixed`, `true` and `false` are rejected), even without an `instrument` category. Keep `value` as the unscaled original number when referencing a `quote` in `knowledge record`.
 
 These are separate synthetic inputs.
 
-```csv
-entity,ticker,venue,period,metric,value,unit,currency,scope,basis,lang,scale
-주성엔지니어링,036930,XKOS,2024-Q1,매출액,1.250,통화,KRW,group,reported,ko,억
-SK하이닉스,000660,XKRX,2024-Q1,매출액,2.500,통화,KRW,group,reported,ko,억
+```json
+[
+  {
+    "entity": "주성엔지니어링",
+    "ticker": "036930",
+    "venue": "XKOS",
+    "period": "2024-Q1",
+    "metric": "매출액",
+    "value": "1.250",
+    "unit": "통화",
+    "currency": "KRW",
+    "scope": "group",
+    "basis": "reported",
+    "lang": "ko",
+    "scale": "억"
+  },
+  {
+    "entity": "SK하이닉스",
+    "ticker": "000660",
+    "venue": "XKRX",
+    "period": "2024-Q1",
+    "metric": "매출액",
+    "value": "2.500",
+    "unit": "통화",
+    "currency": "KRW",
+    "scope": "group",
+    "basis": "reported",
+    "lang": "ko",
+    "scale": "억"
+  }
+]
 ```
 
-```csv
-instrument,symbol,network,date,metric,value,unit,currency,scope,basis
-crypto,SOL,Solana,2025-01-01,tvl,42,USD,USD,network,reported
+```json
+[
+  {
+    "instrument": "crypto",
+    "symbol": "SOL",
+    "network": "Solana",
+    "date": "2025-01-01",
+    "metric": "tvl",
+    "value": "42",
+    "unit": "USD",
+    "currency": "USD",
+    "scope": "network",
+    "basis": "reported"
+  }
+]
 ```
 
-Check the receipt for conflicts. An `incomplete` status means no rows were saved. Read the first `issues` entry for the failing `row` and `reason` when available. CSV counts the header as row 1. JSON counts records from 1. A positive `unresolved` signals an identity problem and may cover only the first failure. Report the row and ask for a corrected original with the missing or conflicting details resolved. Never guess a mapping or rewrite the evidence.
+Check the receipt for conflicts. An `incomplete` status means no rows were saved. Read the first `issues` entry for the failing `row` and `reason` when available. Tabular inputs count the header as row 1. JSON counts records from 1. A positive `unresolved` signals an identity problem and may cover only the first failure. Report the row and ask for a corrected original with the missing or conflicting details resolved. Never guess a mapping or rewrite the evidence.

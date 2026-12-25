@@ -1,5 +1,5 @@
-import { Copy, FileSpreadsheet } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { Copy } from 'lucide-react'
+import { useEffect, useMemo } from 'react'
 import { useAppStore } from '@/store'
 import { appStoreActions } from '@/store/actions'
 import { cn } from '@/lib/class-names'
@@ -203,9 +203,7 @@ export function ChartHeader({
   state,
   program,
   pinned,
-  run,
-  load,
-  openCsvOnMount
+  run
 }: {
   model: InvestmentModel
   data: ChartView
@@ -213,12 +211,9 @@ export function ChartHeader({
   program?: Pick<BoundChart, 'programId' | 'programStatus'>
   pinned: boolean
   run: RunChart
-  load: (file: File) => Promise<void>
-  openCsvOnMount: boolean
 }) {
   const t = useTranslate()
   const locale = useIntlLocale()
-  const input = useRef<HTMLInputElement>(null)
   const mode = pinned || state.sample ? 'fixed' : (state.mode ?? (state.feed ? 'live' : 'fixed'))
   const rawStatus = pinned
     ? 'Snapshot'
@@ -263,20 +258,7 @@ export function ChartHeader({
         {!pinned && (
           <>
             <ChartReplay model={model} state={state} run={run} />
-            <input
-              type="file"
-              accept=".csv,.json"
-              className="hidden"
-              ref={input}
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                e.target.value = ''
-                if (f) {
-                  void load(f)
-                }
-              }}
-            />
-            {state.cursor > 0 && !openCsvOnMount && !state.sample ? (
+            {state.cursor > 0 && !state.sample ? (
               <ChartActions
                 workspace={workspace}
                 scopeKey={state.scopeKey}
@@ -286,18 +268,8 @@ export function ChartHeader({
                   mode,
                   cursor: state.cursor
                 }}
-                importFile={() => input.current?.click()}
               />
-            ) : (
-              <Button
-                size="toolbar"
-                variant={openCsvOnMount ? 'default' : 'ghost'}
-                onClick={() => input.current?.click()}
-              >
-                <FileSpreadsheet />
-                {t('investment.chart.openCsv', 'Open CSV')}
-              </Button>
-            )}
+            ) : null}
           </>
         )}
       </div>

@@ -34,6 +34,7 @@ export function view(stored: StoredChart, tf: Timeframe, author?: Actor): ChartS
     synthetic: resolved.synthetic,
     feedResolution: stored.resolution,
     mode: stored.mode,
+    fixedSnapshot: (stored.mode === 'fixed' && !stored.acceptFirstFeed) || undefined,
     headline: resolveChartHeadline(stored)
   }
 }

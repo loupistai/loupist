@@ -15,7 +15,6 @@ import { ChartStudyLegends } from './ChartStudyLegends'
 import { ChartDataWindow } from './ChartDataWindow'
 import type { PaneBounds } from './chart-viewport'
 import { ChartHeader } from './ChartTitle'
-import { useChartImport } from './ChartImport'
 import type { InvestmentModel } from './investment-context'
 import { useStudyPanels } from './use-study-panels'
 import { useChart } from './use-chart'
@@ -31,28 +30,25 @@ const Canvas = lazy(() => import('./ChartCanvas'))
 export function ChartSurface({
   model,
   symbol,
-  revision,
-  openCsvOnMount = false
+  revision
 }: {
   model: InvestmentModel
   symbol: string
   revision?: string
-  openCsvOnMount?: boolean
 }) {
   const t = useTranslate()
   const { workspace, host } = model.scope
   const api = host === 'local' ? window.api?.assets : undefined
-  const pinned = openCsvOnMount ? undefined : revision
+  const pinned = revision
   const [paneTf, setPaneTf] = useState<Timeframe | undefined>(undefined)
   const canvasControls = useRef<ChartCanvasControls | null>(null)
-  const { state, program, deleted, stale, retry, error, setError, selector, run } = useChart(
+  const { state, program, deleted, stale, retry, error, setError, run } = useChart(
     api,
     workspace,
     symbol,
     pinned,
     paneTf
   )
-  const { load, confirmation } = useChartImport(model, api, selector, setError)
   const [table, setTable] = useState(false)
   const [dataWindow, setDataWindow] = useState(false)
   const [panes, setPanes] = useState<Record<string, PaneBounds>>({})
@@ -115,17 +111,7 @@ export function ChartSurface({
     )
   }
   if (isEmptyChartObjectId(symbol)) {
-    return (
-      <>
-        <ChartEmptyState
-          model={model}
-          openCsvOnMount={openCsvOnMount}
-          error={error}
-          onSelectFile={(file) => void load(file)}
-        />
-        {confirmation}
-      </>
-    )
+    return <ChartEmptyState model={model} error={error} />
   }
   if (deleted) {
     return (
@@ -191,10 +177,7 @@ export function ChartSurface({
         program={program}
         pinned={!!pinned}
         run={run}
-        load={load}
-        openCsvOnMount={openCsvOnMount}
       />
-      {confirmation}
       <ChartToolbar
         model={model}
         program={program}

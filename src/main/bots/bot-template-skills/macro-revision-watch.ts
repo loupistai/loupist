@@ -10,7 +10,7 @@ Show how official economic data and prior-period revisions change the picture fo
 ## Data setup
 
 - Check connected economic and market feeds plus linked Watchlist and Portfolio exposures first (and existing World macro records when Knowledge is on).
-- If official statistical or central-bank feeds for your owner’s target economies aren’t connected yet, help connect their preferred macro connectors in Settings, add a custom MCP server, set up a \`My code\` fetcher, or read local CSV/Excel tables first.
+- If official statistical or central-bank feeds for your owner’s target economies aren’t connected yet, help connect their preferred macro connectors in Settings, add a custom MCP server, set up a \`My code\` fetcher, or read local files and statements shared in chat first.
 
 ## Workflow
 

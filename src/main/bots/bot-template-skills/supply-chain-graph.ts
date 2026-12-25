@@ -10,7 +10,7 @@ Expose where suppliers, customers, and direct peers tell conflicting stories by 
 ## Data setup
 
 - Check connected filing, market, or transcript feeds first (plus existing World entities/relationships and Lens peer pages when Knowledge is on).
-- If primary disclosures or peer feeds aren’t connected yet, help your owner connect their preferred filings/market connectors in Settings, add a custom MCP server, set up a \`My code\` collector, or read local filings and CSV tables first.
+- If primary disclosures or peer feeds aren’t connected yet, help your owner connect their preferred filings/market connectors in Settings, add a custom MCP server, set up a \`My code\` collector, or read local filings and tables shared in chat first.
 
 ## Workflow
 

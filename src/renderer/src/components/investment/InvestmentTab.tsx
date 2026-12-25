@@ -15,8 +15,7 @@ type Props = Omit<
 export function InvestmentTab({ item, actions, ...props }: Props) {
   const t = useTranslate()
   const parsed = parseInvestmentEntityId(item.entityId)
-  const displayRevision =
-    parsed?.ref.revision && parsed.ref.revision !== 'csv-pending' ? parsed.ref.revision : undefined
+  const displayRevision = parsed?.ref.revision
   const baseLabel =
     (!item.customLabel &&
       localizedWorkspaceObjectKindLabel(parsed?.ref.kind, t, parsed?.ref.objectId)) ||

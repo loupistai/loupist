@@ -1,7 +1,7 @@
 import { appStoreActions } from '@/store/actions'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { useEffect, useEffectEvent, useMemo, useState } from 'react'
-import { AlertTriangle, ExternalLink, FileSpreadsheet, FolderPlus, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, ExternalLink, FolderPlus, Sparkles, X } from 'lucide-react'
 import { useAppStore } from '../../../store/index'
 import type { Repo } from '../../../../../shared/repository/repo-types'
 import {
@@ -20,9 +20,6 @@ import {
   LandingShortcutList,
   type LandingShortcutItem
 } from './landing-layout'
-import { resolveInvestmentContextSnapshot } from '../../investment/investment-context'
-import { openWorkspaceObject } from '../../investment/workspace-object-opener'
-import { defaultChartRef } from '../../investment/workspace-object-ref'
 import {
   selectFolderWorkspaces,
   selectWorktreesByRepo
@@ -140,7 +137,7 @@ export default function Landing(): React.JSX.Element {
     t
   ])
 
-  const openInDefaultWorkspace = (mode: 'csv' | 'blank'): void => {
+  const openInDefaultWorkspace = (): void => {
     const state = useAppStore.getState()
     if (!state.activeWorkspaceKey && !state.activeWorktreeId) {
       const firstFolder = selectFolderWorkspaces(state)?.[0]
@@ -155,18 +152,6 @@ export default function Landing(): React.JSX.Element {
           setActiveWorktree(worktreeId)
         }
       }
-    }
-    const scope = resolveInvestmentContextSnapshot(useAppStore.getState())
-    if (scope && mode === 'csv') {
-      openWorkspaceObject(
-        scope,
-        {
-          ...defaultChartRef(t),
-          revision: 'csv-pending'
-        },
-        'focus',
-        { kind: 'user' }
-      )
     }
   }
 
@@ -184,30 +169,15 @@ export default function Landing(): React.JSX.Element {
                   'auto.components.Landing.9c00bd4adf',
                   'Select a workspace from the sidebar to begin.'
                 )
-              : t(
-                  'landing.welcomeSubtitle',
-                  'Start researching with an agent, open a local CSV, or open a folder.'
-                )}
+              : t('landing.welcomeSubtitle', 'Start researching with an agent or open a folder.')}
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             {hasProjects ? (
-              <>
-                <button
-                  className={LANDING_ACTION_BUTTON_CLASS}
-                  onClick={() => openInDefaultWorkspace('csv')}
-                >
-                  <FileSpreadsheet className="size-3.5" />
-                  {t('onboarding.welcome.openCsv', 'Open CSV')}
-                </button>
-                <button
-                  className={LANDING_ACTION_BUTTON_CLASS}
-                  onClick={() => openInDefaultWorkspace('blank')}
-                >
-                  <Sparkles className="size-3.5" />
-                  {t('onboarding.welcome.startBlank', 'Start blank')}
-                </button>
-              </>
+              <button className={LANDING_ACTION_BUTTON_CLASS} onClick={openInDefaultWorkspace}>
+                <Sparkles className="size-3.5" />
+                {t('onboarding.welcome.startBlank', 'Start blank')}
+              </button>
             ) : null}
             <button className={LANDING_ACTION_BUTTON_CLASS} onClick={() => openModal('add-repo')}>
               <FolderPlus className="size-3.5" />

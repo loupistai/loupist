@@ -169,7 +169,11 @@ export function parseInvestmentEntityId(entityId: string): ParsedInvestmentEntit
       ref: {
         kind: objectKind,
         objectId,
-        ...(typeof revision === 'string' && revision ? { revision } : {}),
+        ...(typeof revision === 'string' &&
+        revision &&
+        !(objectKind === 'chart' && isEmptyChartObjectId(objectId))
+          ? { revision }
+          : {}),
         ...(typeof viewId === 'string' &&
         viewId &&
         !(

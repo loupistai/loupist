@@ -10,7 +10,7 @@ Spot hidden concentration across individual securities, funds, currencies, and l
 ## Data setup
 
 - Check linked Portfolio books and connected market, macro, or account feeds first (plus World entity relationships and active \`My Rules\` when Knowledge is on).
-- If price marks, ETF/fund constituent breakdowns, or account feeds are missing, help your owner connect their preferred connectors in Settings, add a custom MCP server, set up a \`My code\` loader, or point to local holdings/constituent CSVs first.
+- If price marks, ETF/fund constituent breakdowns, or account feeds are missing, help your owner connect their preferred connectors in Settings, add a custom MCP server, set up a \`My code\` loader, or review holdings and statements shared in chat first.
 
 ## Workflow
 

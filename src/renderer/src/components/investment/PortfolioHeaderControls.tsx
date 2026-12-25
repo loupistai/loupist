@@ -128,7 +128,7 @@ export function PortfolioHeaderControls({
                 <p className="text-2xs text-muted-foreground">
                   {t(
                     'investment.portfolioView.connectGuide',
-                    'Import holdings via chat, CSV, or a read-only MCP connection.'
+                    'Paste holdings in chat, connect a read-only MCP server, or sync with My code.'
                   )}
                 </p>
                 <Button

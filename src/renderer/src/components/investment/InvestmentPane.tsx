@@ -189,7 +189,6 @@ function Surface({
             model={model}
             symbol={objectRef.objectId}
             revision={objectRef.revision}
-            openCsvOnMount={objectRef.revision === 'csv-pending'}
           />
         ) : objectRef.kind === 'knowledge' ? (
           <KnowledgeHub key="knowledge" model={model} initialTab="world" />

@@ -27,7 +27,7 @@ it('does not accept command, upload or scope overrides from a transcript', () =>
     'mcp/add',
     'mcp/enter-key',
     'portfolio/live/delete',
-    'chart/LUMA/csv-pending',
+    'chart/LUMA/pending-import',
     'chart/%00',
     'chart/%ZZ',
     'world?workspace=other',
