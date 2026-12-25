@@ -90,11 +90,11 @@ export function useChart(
       }
     )
     const readCursor = { scope: '', cursor: -1 }
-    let templates = 0,
-      attempts = 0
-    const canRetry = () => ++attempts <= 2
+    let templates = 0
+    const retryState = { count: 0 }
+    const canRetry = () => (retryState.count += 1) <= 2
     retry.current = () => {
-      attempts = 0
+      retryState.count = 0
       void refresh()
     }
     async function refresh() {
@@ -122,7 +122,7 @@ export function useChart(
         }
         const latest = result.current ?? result.state
         if (result.scopeKey !== readCursor.scope || latest.cursor > readCursor.cursor) {
-          attempts = 0
+          retryState.count = 0
           Object.assign(readCursor, { scope: result.scopeKey, cursor: latest.cursor })
         }
         if (!pinned && !result.deleted && latest.cursor <= (removed.get(result.scopeKey) ?? -1)) {
@@ -160,7 +160,7 @@ export function useChart(
             readFailed()
           }
         } else {
-          attempts = 0
+          retryState.count = 0
         }
       } catch {
         pending = false

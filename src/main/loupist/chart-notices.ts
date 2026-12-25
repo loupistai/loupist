@@ -1,5 +1,5 @@
 import type { ChartNotice, ChartTail } from '../../shared/chart'
-import type { ChartBar, Timeframe } from '../../shared/rpc-contract/chart-params'
+import { intervals, type ChartBar, type Timeframe } from '../../shared/rpc-contract/chart-params'
 import { sendToAllFullWindows } from '../window/app-window-routing'
 const notices = new Map<string, { notice: ChartNotice; timer: NodeJS.Timeout }>()
 
@@ -35,9 +35,10 @@ function mergeSiblings(old: ChartTail, tail: ChartTail): ChartTail['siblings'] {
     return undefined
   }
   const merged: Partial<Record<Timeframe, ChartBar[]>> = {}
-  for (const [tf, oldBars] of Object.entries(old.siblings) as [Timeframe, ChartBar[]][]) {
+  for (const tf of intervals) {
+    const oldBars = old.siblings[tf]
     const tailBars = tail.siblings[tf]
-    if (!tailBars) {
+    if (!oldBars || !tailBars) {
       continue
     }
     const combined = mergeSiblingBars(oldBars, tailBars)
