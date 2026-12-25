@@ -48,7 +48,9 @@ export function pricePrecision(bars: ChartBar[], start = 0, minimum = 2) {
       }
       const [mantissa, exponent] = String(value).split('e')
       const decimals = (mantissa.split('.')[1]?.length ?? 0) - Number(exponent ?? 0)
-      precision = Math.max(precision, Math.min(16, decimals))
+      const abs = Math.abs(value)
+      const cap = abs >= 1000 ? 2 : abs >= 100 ? 4 : abs >= 1 ? 6 : 16
+      precision = Math.max(precision, Math.min(cap, decimals))
     }
   }
   return precision

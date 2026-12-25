@@ -1,7 +1,9 @@
 import type { ScriptCommand } from './chart-actions'
-import { bucket, type ChartState, type ChartTemplate } from '../../shared/chart'
+import { chartCoverage, bucket, type ChartState, type ChartTemplate } from '../../shared/chart'
 import { resolveChartHeadline } from '../../shared/chart-headline'
+import { resolveTailBars } from '../../shared/chart-tail'
 import {
+  aggregationTimezone,
   normalizeSessionTimezone,
   resolveChartSeries,
   supportsTimeframe
@@ -14,12 +16,65 @@ import {
   replayId,
   replaySource
 } from '../../shared/chart-sample'
-import type { ChartCommand, Timeframe } from '../../shared/rpc-contract/chart-params'
+import {
+  intervals,
+  type ChartCommand,
+  type Timeframe
+} from '../../shared/rpc-contract/chart-params'
 import { captureRange } from './chart-observations'
 import { editDrawings, visibleChart, type StoredChart } from './chart-drawings'
 import { editStudies, paneLayout, type Actor } from './chart-layout'
-import { applyFrames, refreshFeedQuote } from './chart-feed'
+import { applyFrames, chartTail, refreshFeedQuote } from './chart-feed'
 import { requireThat } from './contract'
+
+export function streamPayload(
+  state: StoredChart,
+  next: StoredChart,
+  result: ChartState,
+  c: Extract<ChartCommand, { action: 'stream' }>
+) {
+  const before = state.resolution === next.resolution ? view(state, result.tf) : undefined
+  const feedEvicted =
+    state.resolution === next.resolution &&
+    state.bars.length > 0 &&
+    next.bars.length > 0 &&
+    next.bars[0].timestamp > state.bars[0].timestamp
+  const baseLastTs =
+    result.resolution !== next.resolution
+      ? next.series?.[result.resolution]?.bars.at(-1)?.timestamp
+      : undefined
+  const evicted =
+    feedEvicted &&
+    result.resolution !== next.resolution &&
+    (baseLastTs === undefined ||
+      bucket(
+        next.bars[0].timestamp,
+        result.resolution,
+        aggregationTimezone(next.resolution, next.sessionTimezone)
+      ) >= baseLastTs)
+  const full = evicted || c.frames.some((f) => f.type === 'correct')
+  const coverage = chartCoverage(result.bars, full ? undefined : before?.bars)
+  const tail = !full && before ? chartTail(before, result, c, coverage) : undefined
+  if (tail && !feedEvicted && next.revision !== state.revision && next.bars.length > 0) {
+    const minChangedTs = state.bars.length
+      ? Math.min(state.bars.at(-1)!.timestamp, next.bars.at(-1)!.timestamp)
+      : next.bars[0].timestamp
+    const siblings: NonNullable<typeof tail.siblings> = {}
+    for (const tf of intervals) {
+      if (tf === result.tf || !supportsTimeframe(next, tf)) {
+        continue
+      }
+      const bars = resolveTailBars(next, tf, minChangedTs)
+      if (bars !== undefined) {
+        siblings[tf] = bars
+      }
+    }
+    if (Object.keys(siblings).length) {
+      tail.siblings = siblings
+    }
+  }
+  return { coverage, tail }
+}
 
 export function view(stored: StoredChart, tf: Timeframe, author?: Actor): ChartState {
   const resolved = resolveChartSeries(stored, tf)

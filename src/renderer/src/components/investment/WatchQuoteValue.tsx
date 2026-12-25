@@ -48,7 +48,7 @@ export function WatchQuoteValue({
             )}
           >
             {value.deltaText}
-            {basisTag && (
+            {!compact && basisTag && (
               <span className="ml-1 font-sans text-3xs text-muted-foreground">{basisTag}</span>
             )}
           </span>

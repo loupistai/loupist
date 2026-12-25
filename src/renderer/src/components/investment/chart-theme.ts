@@ -15,6 +15,47 @@ export function colors(node: HTMLElement) {
     amber: token('status-warning')
   }
 }
+function lastPriceMarkStyle(node: HTMLElement, headlineDir?: HeadlineDirection) {
+  const { up, down, muted, bg } = colors(node)
+  const direction = { upColor: up, downColor: down, noChangeColor: muted }
+  const priceLabel = { color: bg, family: 'Geist', paddingLeft: 8, paddingRight: 8 }
+  const lastBadgeColor =
+    headlineDir === 'up'
+      ? up
+      : headlineDir === 'down'
+        ? down
+        : headlineDir === 'flat'
+          ? muted
+          : undefined
+  return lastBadgeColor
+    ? {
+        upColor: lastBadgeColor,
+        downColor: lastBadgeColor,
+        noChangeColor: lastBadgeColor,
+        compareRule: 'previous_close' as const,
+        text: priceLabel
+      }
+    : {
+        ...direction,
+        compareRule: 'previous_close' as const,
+        text: priceLabel
+      }
+}
+
+export function updateLastPriceMark(
+  chart: Chart,
+  node: HTMLElement,
+  headlineDir?: HeadlineDirection
+) {
+  chart.setStyles({
+    candle: {
+      priceMark: {
+        last: lastPriceMarkStyle(node, headlineDir)
+      }
+    }
+  })
+}
+
 export function style(
   chart: Chart,
   node: HTMLElement,
@@ -31,7 +72,6 @@ export function style(
     heikin: 'candle_solid'
   } as const
   const { up, down, ink, muted, grid, bg, blue } = colors(node)
-  const direction = { upColor: up, downColor: down, noChangeColor: muted }
   const bar: CandleBarColorCallback = ({ current }) => {
     const tint = typeof current?.studyIndex === 'number' ? barColor(current.studyIndex) : undefined
     const color =
@@ -60,27 +100,7 @@ export function style(
         return coord >= halfWidth && coord + halfWidth <= bounding.width
       })
   })
-  const lastBadgeColor =
-    headlineDir === 'up'
-      ? up
-      : headlineDir === 'down'
-        ? down
-        : headlineDir === 'flat'
-          ? muted
-          : undefined
-  const lastPriceMark = lastBadgeColor
-    ? {
-        upColor: lastBadgeColor,
-        downColor: lastBadgeColor,
-        noChangeColor: lastBadgeColor,
-        compareRule: 'previous_close' as const,
-        text: priceLabel
-      }
-    : {
-        ...direction,
-        compareRule: 'previous_close' as const,
-        text: priceLabel
-      }
+  const lastPriceMark = lastPriceMarkStyle(node, headlineDir)
   chart.setStyles({
     grid: {
       horizontal: { color: grid, style: 'solid' },

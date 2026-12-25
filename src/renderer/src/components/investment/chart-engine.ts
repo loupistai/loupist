@@ -6,8 +6,9 @@ import { studyLead } from '../../../../shared/chart-compute/ta-kernel'
 import { pricePrecision } from './chart-labels'
 import { chartMarks } from './chart-marks'
 import { studyPlots } from './chart-study-plots'
-import { style } from './chart-theme'
+import { style, updateLastPriceMark } from './chart-theme'
 import { chartPanes } from './chart-panes'
+import { captureScrollAnchor, isViewportAtTail, restoreViewportScroll } from './chart-scroll'
 import {
   PERIOD_TYPES,
   balancedBarSpace,
@@ -58,6 +59,9 @@ export function mountChart(
   let studies: StudyInstance[] = []
   let layout: ChartLayout = {}
   let fittedSpace = chart.getBarSpace().bar
+  let restoring = false
+  let lastWidth = node.clientWidth
+  let lastHeight = node.clientHeight
   let push: ((bar: KLineData) => void) | undefined
   chart.setDataLoader({
     getBars: ({ callback }) =>
@@ -74,7 +78,7 @@ export function mountChart(
   })
 
   const syncAtLatest = () => {
-    const next = !bars.length || chart.getVisibleRange().to >= bars.length - 1
+    const next = !bars.length || chart.getVisibleRange().to >= bars.length
     if (next !== atLatest) {
       atLatest = next
       callbacks.onAtLatestChange?.(next)
@@ -108,20 +112,28 @@ export function mountChart(
     }
   })
   chart.subscribeAction('onVisibleRangeChange', () => {
-    syncHover()
-    syncAtLatest()
+    if (!restoring) {
+      syncHover()
+      syncAtLatest()
+    }
   })
   node.addEventListener('mouseleave', clearCrosshair)
   const resize = new ResizeObserver(() => {
-    if (node.clientWidth && node.clientHeight) {
-      const atTail = chart.getVisibleRange().to >= bars.length
-      chart.resize()
-      if (atTail) {
-        fitTail()
-      }
-      panes.measure()
-      syncAtLatest()
+    const { clientWidth: width, clientHeight: height } = node
+    if (!width || !height || (width === lastWidth && height === lastHeight)) {
+      return
     }
+    const widthChanged = width !== lastWidth
+    lastWidth = width
+    lastHeight = height
+    const atTail = isViewportAtTail(chart, bars.length)
+    chart.resize()
+    if (widthChanged && atTail && chart.getBarSpace().bar === fittedSpace) {
+      fittedSpace = balancedBarSpace(width, bars.length, projection, !!line)
+      chart.setBarSpace(fittedSpace)
+    }
+    panes.measure()
+    syncAtLatest()
   })
   resize.observe(node)
   const theme = new MutationObserver(() => {
@@ -140,16 +152,10 @@ export function mountChart(
         change = 'reset'
       }
       layout = nextLayout
-      const old = chart.getVisibleRange()
-      const atTail = !bars.length || old.to >= bars.length
-      const right =
-        !atTail && bars.length
-          ? bars[Math.min(bars.length - 1, Math.max(0, old.to - 1))]?.timestamp
-          : undefined
+      const anchor = captureScrollAnchor(chart, bars)
       const format = line !== nextLine
       const timeframe = tf !== data.tf
       const nextDir = headlineDirection(data)
-      const countChanged = bars.length !== display.length
       const nextTz = isIntraday(data.tf)
         ? (normalizeSessionTimezone(data.sessionTimezone) ?? 'UTC')
         : 'UTC'
@@ -171,11 +177,14 @@ export function mountChart(
       if (timeframe || format) {
         clearCrosshair()
       }
-      if (format || switching || lastDirection !== nextDir) {
+      if (format || switching) {
         line = nextLine
         lastDirection = nextDir
         chart.setLayoutOptions({ barSpaceLimit: { max: line ? 1024 : 50 } })
         style(chart, node, series, barColor, lastDirection)
+      } else if (lastDirection !== nextDir) {
+        lastDirection = nextDir
+        updateLastPriceMark(chart, node, lastDirection)
       }
       const symbol = chart.getSymbol()
       const precision =
@@ -190,40 +199,41 @@ export function mountChart(
       if (!symbolChanged && symbol && precision !== symbol.pricePrecision) {
         symbol.pricePrecision = precision
       }
-      if (symbolChanged) {
-        chart.setSymbol({ ticker: data.objectRef.id, pricePrecision: precision })
-      }
-      if (timeframe) {
-        tf = data.tf
-        chart.setPeriod({ type: PERIOD_TYPES[tf], span: Number.parseInt(tf, 10) })
-      } else if (!symbolChanged && change !== 'same') {
-        offset = pushOrResetBars(chart, bars, change, roll, push, offset)
-      }
       const lead = data.studyValues ? 0 : Math.max(0, ...nextStudies.map(studyLead))
       const projected = projection !== lead
       projection = lead
-      if (timeframe && !atTail && right !== undefined && display.length) {
-        if (right >= display[0].timestamp && right <= display.at(-1)!.timestamp) {
-          chart.scrollToTimestamp(right, 0)
-        } else {
-          fitTail(true)
-          chart.scrollToRealTime(0)
-          if (right < display[0].timestamp) {
-            callbacks.onRangeClamped?.(data.tf, display[0].timestamp)
-          }
+      restoring = true
+      try {
+        if (symbolChanged) {
+          chart.setSymbol({ ticker: data.objectRef.id, pricePrecision: precision })
         }
-      } else if (format || timeframe || (atTail && (projected || (line && countChanged)))) {
-        fitTail(format || timeframe)
-      } else if (
-        right !== undefined &&
-        symbol?.ticker === data.objectRef.id &&
-        (format || change === 'reset' || symbolChanged)
-      ) {
-        chart.scrollToTimestamp(right, 0)
+        if (timeframe) {
+          tf = data.tf
+          chart.setPeriod({ type: PERIOD_TYPES[tf], span: Number.parseInt(tf, 10) })
+        } else if (!symbolChanged && change !== 'same') {
+          offset = pushOrResetBars(chart, bars, change, roll, push, offset)
+        }
+        restoreViewportScroll({
+          chart,
+          anchor,
+          display,
+          timeframe,
+          format,
+          symbolChanged,
+          resetScroll:
+            symbol?.ticker === data.objectRef.id && (change === 'reset' || symbolChanged),
+          projected,
+          fitTail,
+          onRangeClamped: callbacks.onRangeClamped,
+          tf: data.tf
+        })
+      } finally {
+        restoring = false
       }
       studies = nextStudies
       plots.update(studies, symbolChanged, layout.leftAxis, data.bars)
       panes.update(studies, layout)
+      syncHover()
       syncAtLatest()
     },
     zoomToRange(fromMs, toMs) {
@@ -262,24 +272,18 @@ export function mountChart(
     paint: marks.paint,
     timestamp(x, y) {
       for (const paneId of panes.ids()) {
-        const pane = chart.getSize(paneId, 'main')
-        if (
-          !pane ||
-          x < pane.left ||
-          x >= pane.left + pane.width ||
-          y < pane.top ||
-          y >= pane.top + pane.height
-        ) {
+        const p = chart.getSize(paneId, 'main')
+        if (!p || x < p.left || x >= p.left + p.width || y < p.top || y >= p.top + p.height) {
           continue
         }
-        const points = chart.convertFromPixel([{ x: x - pane.left }], {
+        const pts = chart.convertFromPixel([{ x: x - p.left }], {
           paneId,
           yAxisId: panes.axisId(paneId),
           absolute: true
         })
-        const index = (Array.isArray(points) ? points[0] : points)?.dataIndex
-        if (index != null) {
-          return bars[Math.max(0, Math.min(bars.length - 1, index))]?.timestamp
+        const i = (Array.isArray(pts) ? pts[0] : pts)?.dataIndex
+        if (i != null) {
+          return bars[Math.max(0, Math.min(bars.length - 1, i))]?.timestamp
         }
       }
       return undefined

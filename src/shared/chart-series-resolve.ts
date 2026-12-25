@@ -75,7 +75,7 @@ export function mergeChartEvents(
   return merged
 }
 
-function firstBucketMatch(
+export function firstBucketMatch(
   bars: ChartBar[],
   target: number,
   tf: Timeframe,
@@ -201,7 +201,7 @@ export function pickFreshestIntradayBars(stored: SeriesCollection): ChartBar[] |
   return best?.bars
 }
 
-function pickFinerSeries(
+export function pickFinerSeries(
   stored: SeriesCollection,
   baseResolution: Timeframe,
   baseBars: ChartBar[],

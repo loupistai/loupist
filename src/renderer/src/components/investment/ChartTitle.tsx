@@ -13,6 +13,7 @@ import { isChartReplay } from '../../../../shared/chart-sample'
 import { LinkedPrograms } from './programs/LinkedPrograms'
 import { ChartActivity } from './ChartActivity'
 import {
+  boundedFractionDigits,
   formatFreshnessStamp,
   formatHeadlineBasisTag,
   formatHeadlineTooltip,
@@ -40,7 +41,7 @@ function HeadlineQuoteReadout({ data }: { data: ChartView }) {
   }
   const priceText = headline.price.toLocaleString(locale, {
     minimumFractionDigits: 2,
-    maximumFractionDigits: 12
+    maximumFractionDigits: boundedFractionDigits(headline.price)
   })
   const hasChange = headline.changePercent !== undefined && Number.isFinite(headline.changePercent)
   const direction =
@@ -77,7 +78,9 @@ function HeadlineQuoteReadout({ data }: { data: ChartView }) {
             </span>
           )}
           {basisTag && (
-            <span className="font-sans text-3xs font-medium text-muted-foreground">{basisTag}</span>
+            <span className="rounded bg-muted/70 px-1 py-0.5 font-sans text-3xs font-medium text-muted-foreground">
+              {basisTag}
+            </span>
           )}
         </span>
       </TooltipTrigger>

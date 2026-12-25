@@ -292,3 +292,122 @@ it('reports a method-only edit without recalculating frozen evidence with the ne
     store.close()
   }
 })
+
+it('applies streaming ChartTail updates to pane-local aggregated and stitched timeframes without refresh', () => {
+  const store = new ChartStore(':memory:')
+  const run = (command: ChartCommand) => store.run('a', { ...target, command }, 'agent')
+  const day = 86_400_000
+  const dec23 = Date.UTC(2026, 11, 23)
+  const dec24 = Date.UTC(2026, 11, 24)
+  try {
+    run({
+      action: 'load',
+      source: 'Daily',
+      tf: '1D',
+      bars: [
+        { timestamp: dec23, open: 100, high: 105, low: 98, close: 102, volume: 1000 },
+        { timestamp: dec24, open: 102, high: 104, low: 101, close: 103, volume: 500 }
+      ]
+    })
+    const base1m = Date.UTC(2026, 11, 24, 0, 0)
+    run({
+      action: 'load',
+      source: 'Live 1m',
+      tf: '1m',
+      mode: 'live',
+      bars: [
+        { timestamp: base1m, open: 102, high: 103, low: 101, close: 103, volume: 10 },
+        { timestamp: base1m + 60_000, open: 103, high: 104, low: 102, close: 104, volume: 15 }
+      ]
+    })
+    let pane15m = {
+      ...run({ action: 'read-selection', tf: '15m' }).state!,
+      scopeKey: 'a'
+    }
+    let pane1D = {
+      ...run({ action: 'read-selection', tf: '1D' }).state!,
+      scopeKey: 'a'
+    }
+    let pane1W = {
+      ...run({ action: 'read-selection', tf: '1W' }).state!,
+      scopeKey: 'a'
+    }
+
+    const step1 = run({
+      action: 'stream',
+      streamId: 's',
+      seq: 1,
+      tf: '1m',
+      frames: [{ type: 'tick', atMs: base1m + 120_000, price: 108, size: 5 }]
+    })
+    const notice1 = {
+      workspace: 'work',
+      scopeKey: 'a',
+      objectRef: step1.state!.objectRef,
+      cursor: step1.stream!.cursor,
+      tail: step1.stream!.tail
+    }
+    pane15m = applyChartTail(pane15m, notice1)!
+    pane1D = applyChartTail(pane1D, notice1)!
+    pane1W = applyChartTail(pane1W, notice1)!
+
+    expect(pane15m.bars).toEqual(run({ action: 'read-selection', tf: '15m' }).state!.bars)
+    expect(pane1D.bars).toEqual(run({ action: 'read-selection', tf: '1D' }).state!.bars)
+    expect(pane1W.bars).toEqual(run({ action: 'read-selection', tf: '1W' }).state!.bars)
+    expect(pane1D.bars.at(-1)).toMatchObject({
+      timestamp: dec24,
+      high: 108,
+      close: 108,
+      volume: 500
+    })
+
+    // Second tick inside the same 1m/15m bucket, then roll into the next 15m bucket and next UTC day.
+    const step1b = run({
+      action: 'stream',
+      streamId: 's',
+      seq: 2,
+      tf: '1m',
+      frames: [{ type: 'tick', atMs: base1m + 150_000, price: 106, size: 3 }]
+    })
+    const notice1b = {
+      workspace: 'work',
+      scopeKey: 'a',
+      objectRef: step1b.state!.objectRef,
+      cursor: step1b.stream!.cursor,
+      tail: step1b.stream!.tail
+    }
+    pane15m = applyChartTail(pane15m, notice1b)!
+    pane1D = applyChartTail(pane1D, notice1b)!
+    pane1W = applyChartTail(pane1W, notice1b)!
+    expect(pane15m.bars).toEqual(run({ action: 'read-selection', tf: '15m' }).state!.bars)
+    expect(pane1D.bars).toEqual(run({ action: 'read-selection', tf: '1D' }).state!.bars)
+    expect(pane1W.bars).toEqual(run({ action: 'read-selection', tf: '1W' }).state!.bars)
+
+    const step2 = run({
+      action: 'stream',
+      streamId: 's',
+      seq: 3,
+      tf: '1m',
+      frames: [{ type: 'tick', atMs: dec24 + day + 60_000, price: 112, size: 7 }]
+    })
+    const notice2 = {
+      workspace: 'work',
+      scopeKey: 'a',
+      objectRef: step2.state!.objectRef,
+      cursor: step2.stream!.cursor,
+      tail: step2.stream!.tail
+    }
+    pane15m = applyChartTail(pane15m, notice2)!
+    pane1D = applyChartTail(pane1D, notice2)!
+    pane1W = applyChartTail(pane1W, notice2)!
+
+    expect(pane15m.bars).toEqual(run({ action: 'read-selection', tf: '15m' }).state!.bars)
+    expect(pane1D.bars).toEqual(run({ action: 'read-selection', tf: '1D' }).state!.bars)
+    expect(pane1W.bars).toEqual(run({ action: 'read-selection', tf: '1W' }).state!.bars)
+    expect(pane1D.bars.at(-1)).toMatchObject({ timestamp: dec24 + day, close: 112, volume: 7 })
+    expect(pane15m.delta?.from).toBeGreaterThanOrEqual(0)
+    expect(pane1D.delta?.from).toBeGreaterThanOrEqual(0)
+  } finally {
+    store.close()
+  }
+})

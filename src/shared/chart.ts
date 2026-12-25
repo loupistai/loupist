@@ -151,6 +151,7 @@ export type ChartTail = {
   first?: ChartBar
   from: number
   bars: ChartBar[]
+  siblings?: Partial<Record<Timeframe, ChartBar[]>>
 }
 export type ChartStream = Pick<
   ChartState,

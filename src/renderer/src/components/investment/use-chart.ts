@@ -89,12 +89,10 @@ export function useChart(
         recheckOwner = true
       }
     )
-    let templates = 0
-    let attempts = 0
-    const canRetry = () => {
-      attempts += 1
-      return attempts <= 2
-    }
+    const readCursor = { scope: '', cursor: -1 }
+    let templates = 0,
+      attempts = 0
+    const canRetry = () => ++attempts <= 2
     retry.current = () => {
       attempts = 0
       void refresh()
@@ -123,6 +121,10 @@ export function useChart(
           templates = 0
         }
         const latest = result.current ?? result.state
+        if (result.scopeKey !== readCursor.scope || latest.cursor > readCursor.cursor) {
+          attempts = 0
+          Object.assign(readCursor, { scope: result.scopeKey, cursor: latest.cursor })
+        }
         if (!pinned && !result.deleted && latest.cursor <= (removed.get(result.scopeKey) ?? -1)) {
           setDeleted(true)
           setState(undefined)
@@ -210,9 +212,9 @@ export function useChart(
             selector,
             symbol,
             prev.scopeKey,
-            (scopeKey, nextTemplates, templateVersion) => {
-              if (live && current.current?.scopeKey === scopeKey) {
-                accept({ ...current.current, templates: nextTemplates, templateVersion })
+            (sk, nextTemplates, tv) => {
+              if (live && current.current?.scopeKey === sk) {
+                accept({ ...current.current, templates: nextTemplates, templateVersion: tv })
               }
             },
             () => {
@@ -259,9 +261,8 @@ export function useChart(
     }
     setError('')
     const id = generation.current
-    void api
-      .chart({ selector, objectId: symbol, expectedScope: state?.scopeKey, command })
-      .then((result) => {
+    void api.chart({ selector, objectId: symbol, expectedScope: state?.scopeKey, command }).then(
+      (result) => {
         if (id !== generation.current) {
           return
         }
@@ -279,14 +280,13 @@ export function useChart(
           }
         }
         onSuccess?.(result)
-      })
-      .catch((e: unknown) => {
+      },
+      (e: unknown) => {
         if (id === generation.current) {
-          const message = chartFailure(t, command, e)
-          const report = onFailure ?? setError
-          report(message)
+          ;(onFailure ?? setError)(chartFailure(t, command, e))
         }
-      })
+      }
+    )
   }
 
   return {

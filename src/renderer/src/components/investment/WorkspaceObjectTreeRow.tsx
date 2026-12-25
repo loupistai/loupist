@@ -31,7 +31,7 @@ export function WorkspaceObjectTreeRow({
       aria-expanded={row.expandable ? row.expandable.expanded : undefined}
       tabIndex={row.selected || defaultTabStop ? 0 : -1}
       className={cn(
-        'group flex items-center rounded-md',
+        'group flex items-center rounded-md pr-1',
         nested && 'pl-3',
         row.selected
           ? 'bg-worktree-sidebar-accent text-worktree-sidebar-accent-foreground'
@@ -76,22 +76,42 @@ export function WorkspaceObjectTreeRow({
         <span className="min-w-0 flex-1 truncate">{row.label}</span>
         {row.busy && <LoadingSpinner className="size-3.5" />}
         {row.delta ? (
-          <span
-            title={row.delta.title}
-            className={cn(
-              'shrink-0 text-right font-mono text-2xs tabular-nums',
-              row.delta.flat
-                ? 'text-worktree-sidebar-foreground/80'
-                : row.delta.positive
-                  ? 'text-[color-mix(in_srgb,var(--status-success)_85%,var(--worktree-sidebar-foreground))]'
-                  : 'text-[color-mix(in_srgb,var(--destructive)_80%,var(--worktree-sidebar-foreground))]'
-            )}
-          >
-            {row.delta.text}
-            {row.delta.basisTag && (
-              <span className="ml-0.5 font-sans text-3xs opacity-70">{row.delta.basisTag}</span>
-            )}
-          </span>
+          row.delta.title ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  data-workspace-object-delta=""
+                  className={cn(
+                    'shrink-0 text-right font-mono text-2xs tabular-nums',
+                    row.delta.flat
+                      ? 'text-worktree-sidebar-foreground/80'
+                      : row.delta.positive
+                        ? 'text-[color-mix(in_srgb,var(--status-success)_85%,var(--worktree-sidebar-foreground))]'
+                        : 'text-[color-mix(in_srgb,var(--destructive)_80%,var(--worktree-sidebar-foreground))]'
+                  )}
+                >
+                  {row.delta.text}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={4}>
+                {row.delta.title}
+              </TooltipContent>
+            </Tooltip>
+          ) : (
+            <span
+              data-workspace-object-delta=""
+              className={cn(
+                'shrink-0 text-right font-mono text-2xs tabular-nums',
+                row.delta.flat
+                  ? 'text-worktree-sidebar-foreground/80'
+                  : row.delta.positive
+                    ? 'text-[color-mix(in_srgb,var(--status-success)_85%,var(--worktree-sidebar-foreground))]'
+                    : 'text-[color-mix(in_srgb,var(--destructive)_80%,var(--worktree-sidebar-foreground))]'
+              )}
+            >
+              {row.delta.text}
+            </span>
+          )
         ) : row.meta ? (
           <span className="shrink-0 font-mono text-2xs tabular-nums text-worktree-sidebar-foreground/80">
             {row.meta}
@@ -106,7 +126,7 @@ export function WorkspaceObjectTreeRow({
               <Button
                 type="button"
                 variant="ghost-muted-inset"
-                size="icon-sm"
+                size="icon-xs"
                 aria-label={sideLabel}
                 onClick={row.onOpenBeside}
               >

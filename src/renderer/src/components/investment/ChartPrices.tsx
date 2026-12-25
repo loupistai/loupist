@@ -5,7 +5,12 @@ import type { ChartReadout } from './chart-studies'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { isIntraday, priceChangePercent, type ChartView } from '../../../../shared/chart'
 import { Button } from '../ui/button'
-import { formatChartTime, formatSignedDelta, shortTimezoneLabel } from './chart-headline-format'
+import {
+  boundedFractionDigits,
+  formatChartTime,
+  formatSignedDelta,
+  shortTimezoneLabel
+} from './chart-headline-format'
 import { chartFieldLabels } from './chart-labels'
 const fields = ['open', 'high', 'low', 'close', 'volume'] as const
 
@@ -104,22 +109,33 @@ export function Legend({ data, readout }: { data: ChartView; readout: ChartReado
   const color = !delta ? 'text-foreground' : delta > 0 ? 'text-status-success' : 'text-destructive'
   const intraday = isIntraday(data.tf)
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 font-mono text-2xs tabular-nums">
-      <span className="text-muted-foreground">
+    <div className="flex flex-nowrap items-center gap-x-3 overflow-x-auto whitespace-nowrap px-3 py-1 font-mono text-2xs tabular-nums scrollbar-none">
+      <span className="shrink-0 text-muted-foreground">
         {formatChartTime(bar.timestamp, data.tf, data.sessionTimezone)}
         {intraday ? ` ${shortTimezoneLabel(bar.timestamp, data.sessionTimezone)}` : ''}
       </span>
-      {fields.map((key) => (
-        <span key={key} className={key === 'volume' ? 'text-foreground' : color}>
-          <span className="text-muted-foreground">{key[0].toUpperCase()} </span>
-          {bar[key]?.toLocaleString(locale, {
-            maximumFractionDigits: 16,
-            minimumFractionDigits: key === 'volume' ? 0 : 2
-          }) ?? '—'}
-        </span>
-      ))}
+      {fields.map((key) => {
+        const val = bar[key]
+        const formatted =
+          val == null
+            ? '—'
+            : val.toLocaleString(locale, {
+                maximumFractionDigits:
+                  key === 'volume' ? (Math.abs(val) >= 100 ? 2 : 4) : boundedFractionDigits(val),
+                minimumFractionDigits: key === 'volume' ? 0 : 2
+              })
+        return (
+          <span
+            key={key}
+            className={key === 'volume' ? 'shrink-0 text-foreground' : `shrink-0 ${color}`}
+          >
+            <span className="text-muted-foreground">{key[0].toUpperCase()} </span>
+            {formatted}
+          </span>
+        )
+      })}
       {delta != null && (
-        <span data-chart-bar-delta="" className={color}>
+        <span data-chart-bar-delta="" className={`shrink-0 ${color}`}>
           <span className="text-muted-foreground">{data.tf} Δ </span>
           {formatSignedDelta(delta, percent, locale)}
         </span>

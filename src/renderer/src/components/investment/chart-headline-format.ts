@@ -168,14 +168,30 @@ export function formatHeadlineTooltip(
   return parts.join(' · ')
 }
 
+export function boundedFractionDigits(value: number, maxCap = 8): number {
+  const abs = Math.abs(value)
+  if (!Number.isFinite(abs) || abs === 0 || abs >= 100) {
+    return 2
+  }
+  if (abs >= 1) {
+    return 4
+  }
+  if (abs >= 0.01) {
+    return 6
+  }
+  return maxCap
+}
+
 export function formatSignedDelta(
   delta: number,
   percent: number | undefined,
   locale: string
 ): string {
-  const amount = Number(delta.toPrecision(12)).toLocaleString(locale, {
+  const maxDigits = boundedFractionDigits(delta)
+  const rounded = Number(delta.toFixed(maxDigits))
+  const amount = rounded.toLocaleString(locale, {
     minimumFractionDigits: 2,
-    maximumFractionDigits: 16,
+    maximumFractionDigits: maxDigits,
     signDisplay: 'exceptZero'
   })
   if (percent == null || !Number.isFinite(percent)) {

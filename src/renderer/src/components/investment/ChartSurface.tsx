@@ -229,14 +229,14 @@ export function ChartSurface({
           )}
         </p>
       )}
-      <div className="flex flex-wrap items-center">
+      <div className="flex flex-nowrap items-center overflow-x-auto scrollbar-none">
         {data.synthetic && (
-          <Badge variant="compactOutline" className="ml-3">
+          <Badge variant="compactOutline" className="ml-3 shrink-0">
             {t('investment.chart.syntheticData', 'Synthetic data')}
           </Badge>
         )}
         {!table && layout.series === 'heikin' && (
-          <Badge variant="compactOutline" className="ml-3">
+          <Badge variant="compactOutline" className="ml-3 shrink-0">
             {t('investment.chart.synthetic', 'Heikin Ashi · Synthetic candles, raw OHLC')}
           </Badge>
         )}

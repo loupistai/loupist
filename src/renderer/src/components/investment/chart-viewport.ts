@@ -214,6 +214,17 @@ export function studyKey(study: StudyInstance, includeStyles = false) {
   return (values[index] = JSON.stringify([formula, params, includeStyles ? styles : null]))
 }
 
+function sameBar(a: ChartBar, b: ChartBar): boolean {
+  return (
+    a.timestamp === b.timestamp &&
+    (a.open ?? null) === (b.open ?? null) &&
+    (a.high ?? null) === (b.high ?? null) &&
+    (a.low ?? null) === (b.low ?? null) &&
+    a.close === b.close &&
+    (a.volume ?? null) === (b.volume ?? null)
+  )
+}
+
 export function barChange(previous: ChartView | undefined, next: ChartView): BarChange {
   if (
     !previous ||
@@ -226,7 +237,10 @@ export function barChange(previous: ChartView | undefined, next: ChartView): Bar
     return 'reset'
   }
   const n = previous.bars.length
-  if (previous.revision === next.revision && n === next.bars.length) {
+  if (
+    previous.bars === next.bars ||
+    (previous.revision === next.revision && n === next.bars.length)
+  ) {
     return 'same'
   }
   const from = chartTailStart(previous, next)
@@ -236,7 +250,20 @@ export function barChange(previous: ChartView | undefined, next: ChartView): Bar
     (from === n ||
       (from === n - 1 && previous.bars[from]?.timestamp === next.bars[from]?.timestamp))
   ) {
-    return from
+    return from === n && next.bars.length === n ? 'same' : from
+  }
+  if (n > 0 && next.bars.length >= n) {
+    for (let i = n - 2; i >= 0; i--) {
+      if (!sameBar(previous.bars[i], next.bars[i])) {
+        return 'reset'
+      }
+    }
+    if (sameBar(previous.bars[n - 1], next.bars[n - 1])) {
+      return next.bars.length === n ? 'same' : n
+    }
+    if (previous.bars[n - 1].timestamp === next.bars[n - 1].timestamp) {
+      return n - 1
+    }
   }
   return 'reset'
 }

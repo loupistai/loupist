@@ -2,12 +2,7 @@ import { LoupistDomainError } from '../../shared/loupist/domain-error'
 import { BoundedMap } from '../../shared/collections/bounded-map'
 import Database from '../sqlite/sync-database'
 import { chartAndRecordTables, citationViews } from './storage/table-schema'
-import {
-  chartCoverage,
-  scopeChartCitation,
-  type CitationSnapshot,
-  type ChartResult
-} from '../../shared/chart'
+import { scopeChartCitation, type CitationSnapshot, type ChartResult } from '../../shared/chart'
 import { supportsTimeframe } from '../../shared/chart-series-resolve'
 import type { ChartRequest } from '../../shared/rpc-contract/chart-params'
 import { compareObservations, studyPage } from './chart-observations'
@@ -22,7 +17,6 @@ import { isScriptCommand, isScriptWrite } from './chart-actions'
 import { scriptCommand } from './chart-script'
 import { retainScriptVersions, scriptHash, scriptVersion } from './chart-script-store'
 import { chartStream } from './chart-receipt'
-import { chartTail } from './chart-feed'
 import {
   advanceChartSignals,
   prepareSignalSnapshot,
@@ -32,7 +26,7 @@ import {
 } from './chart-signals'
 import { requireThat } from './contract'
 import { chartSummary } from './chart-summary'
-import { update, view } from './chart-commands'
+import { streamPayload, update, view } from './chart-commands'
 import type { StoredChart } from './chart-drawings'
 import {
   chartRows,
@@ -270,15 +264,7 @@ export class ChartStore {
       this.db.exec('COMMIT')
       this.hot.set(cacheKey, { ...rows, state: next, version })
       if (c.action === 'stream') {
-        const before = state.resolution === next.resolution ? view(state, result.tf) : undefined
-        const evicted =
-          result.resolution !== next.resolution &&
-          state.bars.length > 0 &&
-          next.bars.length > 0 &&
-          next.bars[0].timestamp > state.bars[0].timestamp
-        const full = evicted || c.frames.some((f) => f.type === 'correct')
-        const coverage = chartCoverage(result.bars, full ? undefined : before?.bars)
-        const tail = !full && before ? chartTail(before, result, c, coverage) : undefined
+        const { coverage, tail } = streamPayload(state, next, result, c)
         return {
           objects: [],
           state: result,

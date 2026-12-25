@@ -212,8 +212,10 @@ export function chartMarks(
         prev.t === marks.t &&
         prev.data.tf === data.tf &&
         prev.data.sessionTimezone === data.sessionTimezone &&
-        prev.data.drawings === data.drawings &&
-        prev.data.events === data.events &&
+        ((prev.data.drawings === data.drawings && prev.data.events === data.events) ||
+          (prev.data.layoutRevision === data.layoutRevision &&
+            prev.data.drawings.length === data.drawings.length &&
+            prev.data.events.length === data.events.length)) &&
         prev.data.bars[0]?.timestamp === data.bars[0]?.timestamp &&
         prev.data.bars.at(-1)?.timestamp === data.bars.at(-1)?.timestamp &&
         decimals === precision &&

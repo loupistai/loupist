@@ -187,7 +187,7 @@ export function WorkspaceObjectTree({
           ref={treeRef}
           role="tree"
           className={cn(
-            'scrollbar-sleek worktree-sidebar-scrollbar space-y-0.5 overflow-y-auto',
+            'scrollbar-sleek space-y-0.5 overflow-y-auto',
             normalizedSaved !== null || isResizing ? 'min-h-0 flex-1' : 'max-h-[34vh]'
           )}
           onKeyDown={handleTreeKeyDown}
