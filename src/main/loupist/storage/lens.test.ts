@@ -17,6 +17,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { beforeAll, afterAll, it, expect } from 'vitest'
+import { secureDirectory } from '../upgrade/snapshot'
 import { workerDirectory } from '../worker-directory.test-fixture'
 import { profileStorage, retireStorage } from './client'
 let root: string
@@ -181,6 +182,7 @@ nativeTest(
   'retains contested witnesses in an exact Lens comparison from a multilingual CSV',
   async () => {
     const directory = await mkdtemp(join(root, 'offline-'))
+    await secureDirectory(directory)
     const storage = open(directory)
     const addon = createRequire(import.meta.url)(addonPath)
     const session = randomUUID()

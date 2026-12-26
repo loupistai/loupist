@@ -22,7 +22,12 @@ function userDataPath(): string {
 
 afterAll(() => {
   if (userData) {
-    rmSync(userData, { recursive: true, force: true })
+    rmSync(userData, {
+      recursive: true,
+      force: true,
+      maxRetries: process.platform === 'win32' ? 5 : 0,
+      retryDelay: 100
+    })
   }
 })
 

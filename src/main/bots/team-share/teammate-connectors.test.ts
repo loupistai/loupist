@@ -92,8 +92,10 @@ function fake<T>(value: unknown): T {
 }
 
 beforeEach(() => {
-  runtime = new OrcaRuntimeService(fake({ getBots: () => [AGENT], getSettings: () => ({}) }))
-  vi.spyOn(runtime.bots, 'list').mockReturnValue([AGENT])
+  // Add the agent after startup so journal recovery never opens an unrelated items database.
+  const bots: Bot[] = []
+  runtime = new OrcaRuntimeService(fake({ getBots: () => bots, getSettings: () => ({}) }))
+  bots.push(AGENT)
   const composio = composioBotsOf(runtime)
   vi.spyOn(composio, 'connections').mockResolvedValue({
     connections: SIGN_INS,
@@ -104,6 +106,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  runtime.botItems.dispose()
   vi.restoreAllMocks()
 })
 
