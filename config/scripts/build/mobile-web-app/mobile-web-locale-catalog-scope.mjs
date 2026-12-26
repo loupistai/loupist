@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { mergeLocaleCatalogs } from '../../../../src/shared/i18n/catalog-merge.ts'
 import { collectKeyLiterals } from '../../localization/source-extraction/verify-localization-extraction.mjs'
 import { sha256Hex } from './mobile-web-bundle-manifest.mjs'
 
@@ -61,6 +62,17 @@ export function scopeLocaleCatalog(catalog, keep, prefix = '') {
   return scoped
 }
 
+// Dynamic Loupist template keys must survive the page's static key filter in both transports.
+async function readPageCatalog(path, keep) {
+  const overlay = join(dirname(path), '..', 'loupist-locales', basename(path))
+  const [base, overrides] = await Promise.all([readFile(path, 'utf8'), readFile(overlay, 'utf8')])
+  const catalog = JSON.parse(base)
+  return mergeLocaleCatalogs(
+    keep ? scopeLocaleCatalog(catalog, keep) : catalog,
+    JSON.parse(overrides)
+  )
+}
+
 /** Loads each non-English catalog in `catalogDir` scoped by `keep`; English is the page's inline fallback. */
 export function localeCatalogScopePlugin(catalogDir, keep) {
   return {
@@ -72,8 +84,7 @@ export function localeCatalogScopePlugin(catalogDir, keep) {
         if (!dirs.has(dirname(path)) || basename(path) === 'en.json') {
           return undefined
         }
-        const catalog = JSON.parse(await readFile(path, 'utf8'))
-        return { contents: JSON.stringify(scopeLocaleCatalog(catalog, keep)), loader: 'json' }
+        return { contents: JSON.stringify(await readPageCatalog(path, keep)), loader: 'json' }
       })
     }
   }
@@ -89,9 +100,8 @@ export async function readLocaleCatalogs(directory, keep = null) {
   return Promise.all(
     names.map(async (name) => {
       // Minify: the host sends and the phone keeps the parsed object, not the source layout.
-      const catalog = JSON.parse(await readFile(join(directory, name), 'utf8'))
       const bytes = Buffer.from(
-        JSON.stringify(keep ? scopeLocaleCatalog(catalog, keep) : catalog),
+        JSON.stringify(await readPageCatalog(join(directory, name), keep)),
         'utf8'
       )
       const sha256 = sha256Hex(bytes)

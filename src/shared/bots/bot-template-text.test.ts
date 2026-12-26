@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { mergeLocaleCatalogs } from '../i18n/catalog-merge'
+import { isCatalogObject } from '../i18n/i18n-catalog-object'
 import { BOT_TEMPLATES } from './bot-templates'
 import { BOT_TEMPLATE_SKILL_LINES } from './bot-template-view'
 import { botTemplateBotName, botTemplatePartWords, botTemplateTextKeys } from './bot-template-text'
@@ -18,8 +20,10 @@ describe('template words in the English catalogs', () => {
     ])
   ])
 
-  const catalogWords = (catalog: string): Record<string, string> => {
-    const bots = JSON.parse(readFileSync(join(process.cwd(), catalog), 'utf8')).bots
+  const catalogWords = (directory: string): Record<string, string> => {
+    const read = (layer: string) =>
+      JSON.parse(readFileSync(join(process.cwd(), directory, layer, 'en.json'), 'utf8')).bots
+    const bots = mergeLocaleCatalogs(read('locales'), read('loupist-locales'))
     const words: Record<string, string> = {}
     const walk = (node: unknown, path: string): void => {
       if (typeof node === 'string') {
@@ -36,11 +40,13 @@ describe('template words in the English catalogs', () => {
         walk(node, `templates.${id}`)
       }
     }
-    walk(bots.templateSkills?.lines, 'templateSkills.lines')
+    if (isCatalogObject(bots.templateSkills)) {
+      walk(bots.templateSkills.lines, 'templateSkills.lines')
+    }
     return words
   }
 
-  it.each(['src/renderer/src/i18n/locales/en.json', 'mobile/src/i18n/locales/en.json'])(
+  it.each(['src/renderer/src/i18n', 'mobile/src/i18n'])(
     '%s holds exactly the templates’ English',
     (catalog) => {
       expect(catalogWords(catalog)).toEqual(expected)

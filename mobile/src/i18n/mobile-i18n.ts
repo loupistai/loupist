@@ -1,14 +1,21 @@
 import i18next, { type i18n, type TOptions } from 'i18next'
+import { mergeLocaleCatalogs } from '../../../src/shared/i18n/catalog-merge'
 import { resolvePluralFamilyKey } from '../../../src/shared/i18n/i18n-plural-family'
 import { brandCatalog, productTranslationDefaults } from '../../../src/shared/i18n/product-copy'
 import { pseudoLocalizeString } from '../../../src/shared/i18n/pseudo-localization'
 import { DEFAULT_UI_LOCALE, type SupportedUiLocale } from '../../../src/shared/i18n/ui-locale'
 import enRuntimeRequired from './en-runtime-required.json'
 import { importLocaleCatalog, onLocaleCatalogArrival } from './locale-catalog-imports'
+import loupistEnRuntimeRequired from './loupist-en-runtime-required.json'
+import loupistEn from './loupist-locales/en.json'
 
 export type Translate = (key: string, fallback: string, options?: TOptions) => string
 
 export const mobileI18n: i18n = i18next.createInstance()
+const english = mergeLocaleCatalogs(
+  brandCatalog(enRuntimeRequired),
+  mergeLocaleCatalogs(loupistEn, loupistEnRuntimeRequired)
+)
 
 void mobileI18n.init({
   lng: DEFAULT_UI_LOCALE,
@@ -17,7 +24,7 @@ void mobileI18n.init({
   load: 'currentOnly',
   initAsync: false,
   // Inline fallbacks carry English; the runtime subset keeps plural families and non-literal defaults.
-  resources: { en: { translation: brandCatalog(enRuntimeRequired) } },
+  resources: { en: { translation: english } },
   partialBundledLanguages: true,
   returnEmptyString: false,
   interpolation: { escapeValue: false }

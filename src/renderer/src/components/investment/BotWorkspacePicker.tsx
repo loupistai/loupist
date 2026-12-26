@@ -107,7 +107,7 @@ function WorkspaceChoices({ bot, close }: { bot: Bot; close: () => void }) {
     return (
       <div className="space-y-2 p-3 text-xs">
         <p role="alert" className="text-destructive">
-          {failure === 'list'
+          {!post || failure === 'list'
             ? t('investment.tree.sourceUnavailable', 'Could not load project choices. Try again.')
             : t('investment.tree.sourceNotSaved', 'Could not save this link. Try again.')}
         </p>
