@@ -10,7 +10,7 @@ impl WorldCsr {
             .ok_or(Error::EntityNotFound)
     }
 
-    pub fn select(&self, q: &Request, matches: &[Match]) -> Result<Selection> {
+    pub fn select(&self, q: &Request, matches: &mut [Match]) -> Result<Selection> {
         let mut result = Selection::default();
         let mut seeds = vec![];
         if let Some(from) = &q.from {
@@ -25,13 +25,15 @@ impl WorldCsr {
         let hops = q
             .hops
             .unwrap_or(if q.mode == Mode::Neighborhood { 1 } else { 4 });
-        let facts: Vec<_> = matches
-            .iter()
-            .map(|m| (self.by_seq[&m.seq], m.score))
-            .collect();
         result.focus.clone_from(&seeds);
         match q.mode {
-            Mode::Search => result.rows = facts,
+            Mode::Search => {
+                self.rerank(matches, &seeds, hops);
+                result.rows = matches
+                    .iter()
+                    .map(|m| (self.by_seq[&m.seq], m.score))
+                    .collect();
+            }
             Mode::Paths | Mode::Compare => {
                 let a = self.resolve(q.from.as_deref().ok_or(Error::Invalid)?)?;
                 let b = self.resolve(q.to.as_deref().ok_or(Error::Invalid)?)?;
@@ -44,16 +46,20 @@ impl WorldCsr {
             }
             Mode::Ppr => {
                 let mut restart: Vec<_> = seeds.iter().map(|&n| (n, 1.)).collect();
-                restart.extend(facts.iter().map(|&(i, w)| (base + i, 30. * w)));
-                self.ppr(&restart, hops, &mut result);
+                restart.extend(
+                    matches
+                        .iter()
+                        .map(|m| (base + self.by_seq[&m.seq], 30. * m.score)),
+                );
+                self.ppr(&restart, hops, 131_072, &mut result);
             }
             Mode::Neighborhood => {
                 if let Some(id) = &q.community_id {
                     let group = self.groups.find(id)?;
                     seeds.extend_from_slice(&group.members);
                 }
-                for (i, _) in facts {
-                    let a = &self.assertions[i];
+                for m in matches {
+                    let a = &self.assertions[self.by_seq[&m.seq]];
                     seeds.push(a.from);
                     seeds.extend(a.to);
                 }
@@ -192,8 +198,54 @@ impl WorldCsr {
         Ok(())
     }
 
+    // Sort the lexical matches themselves to keep each BM25 pair attached through pagination.
+    fn rerank(&self, matches: &mut [Match], subjects: &[usize], hops: usize) {
+        let mut related = Selection::default();
+        if matches.len() > 1 {
+            let mut restart: Vec<_> = subjects.iter().map(|&n| (n, 1.)).collect();
+            if restart.is_empty() {
+                restart.extend(
+                    matches
+                        .iter()
+                        .take(16)
+                        .map(|m| (self.entities.len() + self.by_seq[&m.seq], m.score)),
+                );
+            }
+            self.ppr(&restart, hops, 8192, &mut related);
+        }
+        let peak = related.rows.first().map_or(1., |row| row.1);
+        let affinity: HashMap<_, _> = related.rows.into_iter().collect();
+        for m in matches.iter_mut() {
+            let i = self.by_seq[&m.seq];
+            let a = &self.assertions[i];
+            let status = if a.historical {
+                0.80
+            } else if a.contested {
+                1.18
+            } else {
+                1.05
+            };
+            let authority = 1.0 + (a.fact.rank as u8 as f64) * 0.002;
+            // A six percent ceiling favors nearby ties without overwhelming stronger evidence.
+            let boost = affinity
+                .get(&i)
+                .map_or(0., |score| 0.06 * (score / peak).sqrt());
+            m.score *= status * authority * (1. + boost);
+        }
+        matches.sort_unstable_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| {
+                    self.assertions[self.by_seq[&a.seq]]
+                        .priority()
+                        .cmp(&self.assertions[self.by_seq[&b.seq]].priority())
+                })
+                .then(a.seq.cmp(&b.seq))
+        });
+    }
+
     // Compact the bounded reachable subgraph. Return omitted and hub-damped mass to the seeds.
-    fn ppr(&self, seeds: &[(usize, f64)], hops: usize, result: &mut Selection) {
+    fn ppr(&self, seeds: &[(usize, f64)], hops: usize, arc_limit: usize, result: &mut Selection) {
         if seeds.is_empty() {
             return;
         }
@@ -217,7 +269,7 @@ impl WorldCsr {
                 break;
             }
             for &target in &self.targets[self.offsets[node]..self.offsets[node + 1]] {
-                if arcs.len() >= 131_072 {
+                if arcs.len() >= arc_limit {
                     result.truncated = true;
                     break 'expand;
                 }
@@ -236,11 +288,26 @@ impl WorldCsr {
         let start = self.entities.len();
         for ((node, _), score) in queue.into_iter().zip(rank) {
             if (start..start + self.assertions.len()).contains(&node) {
-                result.rows.push((node - start, score));
+                let idx = node - start;
+                let a = &self.assertions[idx];
+                let weighted = if a.contested && !a.historical {
+                    score * 1.15
+                } else if a.historical {
+                    score * 0.82
+                } else {
+                    score
+                };
+                result.rows.push((idx, weighted));
             }
         }
-        result
-            .rows
-            .sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        result.rows.sort_unstable_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| {
+                    self.assertions[a.0]
+                        .priority()
+                        .cmp(&self.assertions[b.0].priority())
+                })
+                .then(a.0.cmp(&b.0))
+        });
     }
 }

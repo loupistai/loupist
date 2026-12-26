@@ -309,7 +309,7 @@ fn field<'a>(v: &'a Value, name: &str) -> Result<&'a str> {
 impl Entry {
     fn page(&self, q: &Request) -> Result<Value> {
         let graph = &self.graph;
-        let matches = match &q.query {
+        let mut matches = match &q.query {
             Some(text) => self.index.search(
                 text,
                 if q.mode == Mode::Search {
@@ -320,7 +320,7 @@ impl Entry {
             )?,
             None => vec![],
         };
-        let mut result = graph.select(q, &matches)?;
+        let mut result = graph.select(q, &mut matches)?;
         let offset = q.cursor.unwrap_or(0);
         let limit = graph.page_limit(q, &result, offset);
         result.shared.truncate(limit);

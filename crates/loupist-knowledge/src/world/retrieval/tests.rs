@@ -287,10 +287,10 @@ fn warm_world_pages() {
     eprintln!("cold FTS + CSR {:?}", start.elapsed());
     assert_eq!(e.graph.entities.len(), n);
     assert_eq!(e.graph.assertions.len(), 2 * n);
-    for mode in ["neighborhood", "ppr"] {
+    for mode in ["neighborhood", "ppr", "search"] {
         let mut samples = vec![];
         for i in 0..101 {
-            let query = if mode == "ppr" {
+            let query = if mode != "neighborhood" {
                 json!({"mode":mode,"query":format!("Issuer{}",i*397)})
             } else {
                 json!({"mode":mode})
@@ -726,7 +726,7 @@ fn multi_listing_asset_collisions_do_not_poison_issuer_lookup() {
             "from": name
         }))
         .unwrap();
-        Ok(graph.select(&req, &[])?.focus[0])
+        Ok(graph.select(&req, &mut [])?.focus[0])
     };
 
     let mut sk1 = assertion(1, 1, 2);
@@ -796,4 +796,70 @@ fn multi_listing_asset_collisions_do_not_poison_issuer_lookup() {
     assert_ne!(ord, pref);
     assert_ne!(ord, samsung_issuer);
     assert_ne!(pref, samsung_issuer);
+}
+
+#[test]
+fn search_preserves_both_current_witnesses_above_historical_observations() {
+    let make_obs = |n: usize, year: i64, val: &str, rank: AuthorityTier| {
+        let mut f = assertion(n, 1, 0);
+        f.relation = "margin".into();
+        f.excerpt = "alpha margin report".into();
+        f.rank = rank;
+        f.recorded_at = format!("2026-0{}-01T00:00:00Z", if year == 2024 { 1 } else { 6 });
+        f.observation = Some(
+            serde_json::from_value(json!({
+                "version": 1, "complete": true, "value": { "value": val, "scale": 0 },
+                "measurement": { "assetId": "asset1", "metric": "margin", "startUs": year, "endUs": year + 1,
+                "basis": "GAAP", "measurementScope": "group", "unit": "ratio", "denomination": "nonMonetary" }
+            }))
+            .unwrap(),
+        );
+        f
+    };
+    let e = entry(BTreeMap::from([
+        (1, make_obs(1, 2024, "15", AuthorityTier::UnverifiedPaste)),
+        (2, make_obs(2, 2025, "21", AuthorityTier::OfficialFiling)),
+        (3, make_obs(3, 2025, "17", AuthorityTier::UnverifiedPaste)),
+    ]));
+    let hits = read(&e, json!({"mode":"search","query":"alpha margin report"}))["hits"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let rev = |n: usize| format!("{n:064x}");
+    assert_eq!(hits[0]["revisionId"], rev(2));
+    assert_eq!(hits[0]["contested"], true);
+    assert_eq!(hits[0]["historical"], false);
+    assert_eq!(hits[1]["revisionId"], rev(3));
+    assert_eq!(hits[2]["revisionId"], rev(1));
+    assert_eq!(hits[2]["historical"], true);
+    assert!(hits[0]["bm25"][1].is_number());
+    assert!(hits[2]["bm25"][1].is_number());
+}
+
+#[test]
+fn search_uses_authorized_graph_affinity_without_inventing_matches() {
+    let mut decoy = assertion(1, 4, 5);
+    decoy.excerpt = "Issuer1".into();
+    let mut related = assertion(2, 2, 3);
+    related.excerpt = "Issuer1 details".into();
+    let e = entry(BTreeMap::from([
+        (1, decoy),
+        (2, related),
+        (3, assertion(3, 1, 2)),
+        (4, assertion(4, 3, 6)),
+    ]));
+    let page = |hops| read(&e, json!({"mode":"search","query":"Issuer1","hops":hops}));
+    let direct = page(1);
+    let expanded = page(4);
+    assert_eq!(direct["hits"][1]["from"], "Issuer4");
+    assert_eq!(expanded["hits"].as_array().unwrap().len(), 3);
+    assert_eq!(expanded["hits"][0]["from"], "Issuer1");
+    assert_eq!(expanded["hits"][1]["from"], "Issuer2");
+    assert_ne!(direct["hits"][1]["bm25"], direct["hits"][2]["bm25"]);
+    assert_eq!(expanded["hits"][1]["bm25"], direct["hits"][2]["bm25"]);
+    let last = read(
+        &e,
+        json!({"mode":"search","query":"Issuer1","cursor":2,"limit":1}),
+    );
+    assert_eq!(last["hits"][0], direct["hits"][1]);
 }

@@ -770,3 +770,94 @@ fn journal_enforces_urlless_identity_third_name_conflict_and_durable_receipts() 
     );
     assert_eq!(final_dup["existingRevisions"], json!(["b".repeat(64)]));
 }
+
+#[test]
+fn chat_paths_and_ppr_keep_four_project_hops_without_desktop_shortcuts() {
+    let (_dir, mut store, input) = fixture();
+    let ctx = &input.context;
+    let head = store.author_head(ctx, || true).unwrap();
+    let mut run = |operation| {
+        store
+            .journal(
+                ctx,
+                head,
+                Journal {
+                    destination: "d".repeat(64),
+                    view: "world".into(),
+                    operation,
+                },
+                || true,
+            )
+            .unwrap()
+    };
+    run(Operation::Import {
+        source: String::new(),
+        digest: format!("{:x}", Sha256::digest(b"")),
+    });
+    for (id, from, to, chat) in [
+        ("1", "Aster", "Beryl", true),
+        ("2", "Beryl", "Cobalt", true),
+        ("3", "Cobalt", "Delta", true),
+        ("4", "Delta", "Ember", true),
+        ("5", "Aster", "Ember", false),
+    ] {
+        let manifest = run(Operation::Manifest {});
+        let source = format!("{from} supplies {to}.");
+        run(Operation::Commit {
+            desktop: !chat,
+            promote: false,
+            chat,
+            generation: manifest["generation"].as_i64().unwrap(),
+            stamp: manifest["stamp"].as_str().unwrap().into(),
+            fingerprint: id.repeat(64),
+            restricted: true,
+            capture: Some(Capture {
+                object: ObjectRef {
+                    source_id: id.repeat(64),
+                    object_id: id.repeat(64),
+                    revision: id.repeat(64),
+                    representation: "text".into(),
+                },
+                selection: Selection {
+                    start: 0,
+                    end: source.len() as u32,
+                },
+            }),
+            change: json!({"author":ctx.viewer_id,"recordedAt":"2025-01-01T00:00:00Z","edit":{
+                "op":"save","requestId":id,"reviewed":true,"available":true,"title":"Supply",
+                "source":source,"from":from,"relation":"supplies","to":to
+            }}),
+        });
+    }
+    let paths = |desktop, hops| Operation::Query {
+        desktop,
+        chat: !desktop,
+        request: serde_json::from_value(
+            json!({"mode":"paths","from":"Aster","to":"Ember","hops":hops}),
+        )
+        .unwrap(),
+    };
+    assert_eq!(run(paths(true, 1))["hits"][0]["revisionId"], "5".repeat(64));
+    assert_eq!(run(paths(false, 3))["hits"], json!([]));
+    let path = run(paths(false, 4));
+    assert_eq!(path["hits"].as_array().unwrap().len(), 4);
+    for (i, row) in path["hits"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(
+            row["citation"]["revisionId"],
+            (i + 1).to_string().repeat(64)
+        );
+        assert_eq!(row["originTaintJson"], json!(["chat_authored"]));
+    }
+    let recall = |chat| Operation::Query {
+        desktop: false,
+        chat,
+        request: serde_json::from_value(json!({"mode":"ppr","query":"Aster","hops":4})).unwrap(),
+    };
+    let ranked = run(recall(true));
+    let hits = ranked["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 4);
+    assert!(hits
+        .iter()
+        .any(|row| row["revisionId"] == "4".repeat(64) && row["score"].as_f64().unwrap() > 0.));
+    assert_eq!(run(recall(false))["hits"], json!([]));
+}
