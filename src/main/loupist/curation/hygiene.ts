@@ -23,16 +23,13 @@ export function recallIssues(pages: LensPage[], page: LensPage, history: Evoluti
   if (hasDueForecast(history, Date.now())) {
     issues.push('forecast_due')
   }
-  if (page.body.length > 12000) {
+  const body = omitUserSections(page.body)
+  if (body.length > 12000) {
     issues.push('long_page')
   }
-  if (pages.length <= 4096 && page.body.includes('[[')) {
+  if (body.includes('[[')) {
     const ids = new Set(pages.map((p) => p.id))
-    let checked = 0
-    for (const [, target] of page.body.slice(0, 8192).matchAll(links)) {
-      if (checked++ >= 32) {
-        break
-      }
+    for (const [, target] of body.matchAll(links)) {
       if (target.includes('/') && !ids.has(target)) {
         issues.push('broken_link')
         break
@@ -114,13 +111,10 @@ export function hygiene(
 ) {
   const pages = lib.pages.filter(eligible)
   const selected = pages.slice(cursor, cursor + 5)
-  const first = pages.find((p) => priority.includes(p.id))
-  if (first) {
-    if (selected.includes(first)) {
-      selected.splice(selected.indexOf(first), 1)
-    }
+  const indexed = new Map(pages.map((page) => [page.id, page]))
+  const first = priority.map((id) => indexed.get(id)).find(Boolean)
+  if (first && !selected.includes(first)) {
     selected.unshift(first)
-    selected.length = Math.min(selected.length, 5)
   }
   const issues: HealthSignal[] = []
   const titles = linkTitles(pages)

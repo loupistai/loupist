@@ -16,7 +16,7 @@ import { binding } from '../processing/binding'
 import type { StorageClient } from '../storage/client'
 import type { hygiene } from './hygiene'
 import type { Maintenance } from './maintenance'
-import { curationPrompt, topicFor } from './topic'
+import { curationPrompt, selectSubject, topicFor } from './topic'
 import { curationPolicy, approved } from './policy'
 
 type Scan = ReturnType<typeof hygiene>
@@ -79,18 +79,9 @@ export async function maintain(
       ? prior.findLast((i) => !i.pageId && !!i.revisionId)
       : undefined
   const manual = priority.find((s) => !s.pageId && s.revisionId) ?? oldest
-  const actionable = (c: (typeof subjects)[number]) =>
-    !c.pending &&
-    (!!c.duplicate ||
-      issues.some(
-        (i) =>
-          i.pageId === c.pageId && ['forecast_due', 'relative_date', 'long_page'].includes(i.kind)
-      ))
   const subject = manual
     ? undefined
-    : (subjects.find((c) => priority.some((s) => s.pageId === c.pageId)) ??
-      subjects.find(actionable) ??
-      subjects[(turn + Math.floor(prevCursor / 5)) % Math.max(1, subjects.length)])
+    : selectSubject(subjects, [...issues, ...prior], priority, turn, prevCursor)
   const read = desktopReader(access, signal)
   let hits: WorldHit[] = []
   let worldReady = false
@@ -124,7 +115,7 @@ export async function maintain(
           chat: false,
           request: {
             mode: 'neighborhood',
-            limit: 32,
+            limit: subject ? 500 : 32,
             ...decisions,
             publicAliases,
             from,
@@ -184,7 +175,8 @@ export async function maintain(
   }
   const drain = priority.filter((i) =>
     i.pageId
-      ? pages.includes(i.pageId)
+      ? subject?.pageId === i.pageId ||
+        (pages.includes(i.pageId) && !subjects.some((c) => c.pageId === i.pageId))
       : i === reviewed || hits.some((h) => h.revisionId === i.revisionId)
   )
   const refreshed = hits.map((h) => h.revisionId)
@@ -223,7 +215,7 @@ export async function maintain(
   if (!subject || subject.pending || scan.pending >= 5 || !worldReady) {
     return
   }
-  const topic = topicFor(subject, hits, issues)
+  const topic = topicFor(subject, hits, issues, decisions.claimReviews)
   if (!topic) {
     return
   }
