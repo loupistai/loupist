@@ -2,6 +2,7 @@ import { matchCurrencyAtEnd, scanTokenSuffix } from './research-record-figures-s
 import {
   CJK_CHAR_RE,
   COMMA_DECIMAL_LANGS,
+  RATE_CADENCE_RE,
   SYMBOL_PREFIX_CHARS,
   canonicalDecimal,
   isRateTokenUnit
@@ -125,9 +126,6 @@ type PrevTokenState = {
   closedParen: boolean
   openUnresolvedParen: boolean
 }
-
-const RATE_CADENCE_RE =
-  /^ *(?:\n *)?(?:[mqy]\/[mqy]|[mqy]-o-[mqy]|[mqy]o[mqy]|p\.a\.)(?![\p{L}\p{M}\p{N}])/iu
 
 // Keep currency/% prefixes bound to a trailing minus attached to the next token.
 function hasSignedPrefix(gap: string, symbol: string, afterHasCurrency: boolean): boolean {

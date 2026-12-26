@@ -39,6 +39,10 @@ export function figureLanguage(tag: string) {
 
 export const COMMA_DECIMAL_LANGS = new Set(['de', 'fr', 'es'])
 export const CJK_CHAR_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af\u1100-\u11ff]/
+// A change to CJK script marks a word boundary even without whitespace.
+const WORD_CHAR = String.raw`(?!${CJK_CHAR_RE.source})[\p{L}\p{M}\p{N}]`
+export const WORD_START = `(?<!${WORD_CHAR})`
+export const WORD_END = `(?!${WORD_CHAR})`
 export const SYMBOL_PREFIX_CHARS = new Set(['$', '€', '£', '₩', '₹', '¥'])
 
 const CURRENCY_MARKERS: readonly [string, readonly string[]][] = [
@@ -179,6 +183,11 @@ const CURRENCY_MARKERS: readonly [string, readonly string[]][] = [
 
 export const SORTED_CURRENCY_MARKERS = [...CURRENCY_MARKERS].sort(
   (a, b) => b[0].length - a[0].length
+)
+
+export const RATE_CADENCE_RE = new RegExp(
+  String.raw`^ *(?:\n *)?(?:[mqy]/[mqy]|[mqy]-o-[mqy]|[mqy]o[mqy]|p\.a\.)(?:에서|부터|から|至|到)?${WORD_END}`,
+  'iu'
 )
 
 export const TOKEN_UNIT_PATTERNS: readonly [RegExp, TokenUnit][] = [

@@ -2,11 +2,17 @@ import {
   CJK_CHAR_RE,
   SORTED_CURRENCY_MARKERS,
   SYMBOL_PREFIX_CHARS,
+  WORD_END,
+  WORD_START,
   isRateTokenUnit,
   type TokenUnit,
   type UnitKind
 } from './research-record-figures-tables'
-import { scaleEntriesForLang } from './research-record-figures-suffix'
+import {
+  matchUnitAtStart,
+  scaleEntriesForLang,
+  scanTokenSuffix
+} from './research-record-figures-suffix'
 import { escapeRegex } from '../../shared/text/regex-escaping'
 
 const HEADER_UNIT_PATTERNS: readonly [RegExp, TokenUnit][] = [
@@ -28,17 +34,29 @@ const HEADER_UNIT_PATTERNS: readonly [RegExp, TokenUnit][] = [
   ]
 ]
 
-const UNIT_PREFIX =
-  /(?:(?:단위|単位|单位|單位)\s*[:：]?|(?<![\p{L}\p{M}\p{N}])(?:units?|unidad(?:es)?|unités?|einheit(?:en)?)\s*[:：])\s*/iu
-const IN_PREFIX = /(?<![\p{L}\p{M}\p{N}])(?:in|en)\s+/iu
+const CJK_UNIT = /(?:단위|単位|单位|單位)/
+const UNIT_PREFIX = new RegExp(
+  String.raw`(?:${CJK_UNIT.source}|${WORD_START}(?:units?|unidad(?:es)?|unités?|einheit(?:en)?))\s*[:：]\s*`,
+  'iu'
+)
 const UNIT_HEADER_RE = new RegExp(UNIT_PREFIX.source + String.raw`([^\n,;()|]{1,40})`, 'giu')
-const IN_HEADER_RE = new RegExp(
-  IN_PREFIX.source +
-    String.raw`([\p{L}\p{M}.$€£₩₹¥%’']{1,24}(?:\s+[\p{L}\p{M}.$€£₩₹¥%’']{1,24}){0,5})`,
+const IMPLICIT_PREFIX = new RegExp(
+  String.raw`(?:${WORD_START}(?:in|en)\s+|${CJK_UNIT.source}(?!\s*[:：])\s*)`,
   'giu'
 )
-const WORD_START = String.raw`(?<![\p{L}\p{M}\p{N}])`
-const WORD_END = String.raw`(?![\p{L}\p{M}\p{N}])`
+
+// Without an explicit label, only consume recognized tokens directly after the prefix.
+function* implicitHeaders(quote: string) {
+  for (const match of quote.matchAll(IMPLICIT_PREFIX)) {
+    const start = match.index + match[0].length
+    const header = scanTokenSuffix(quote.slice(start, start + 80), 'en')
+    const connector = header.scale && /^ +(?:(?:of|de) +|d['’])/i.exec(header.rest)
+    if (connector && !header.unit) {
+      header.unit = matchUnitAtStart(header.rest.slice(connector[0].length))?.unit
+    }
+    yield header
+  }
+}
 
 export function headerScales(quote: string, lang: string): number[] {
   const found = new Set<number>()
@@ -54,7 +72,7 @@ export function headerScales(quote: string, lang: string): number[] {
     const suffix = /[\p{Script=Latin}\p{N}]$/u.test(word) ? WORD_END : ''
     const token = `${prefix}${escapeRegex(word)}${suffix}`
     const re = new RegExp(
-      `(?:(?:${IN_PREFIX.source}|${UNIT_PREFIX.source})${token}|\\([^)]*${token}[^)]*\\))`,
+      `(?:(?:${IMPLICIT_PREFIX.source}|${UNIT_PREFIX.source})${token}|\\([^)]*${token}[^)]*\\))`,
       'iu'
     )
     if (re.test(remaining)) {
@@ -97,7 +115,10 @@ function matchSegmentCurrency(segment: string): readonly string[] | undefined {
 
 function headerCurrencies(quote: string): (readonly string[])[] {
   const found: (readonly string[])[] = []
-  const patterns = [/\(\s*([^()]{1,80})\s*\)/g, IN_HEADER_RE, UNIT_HEADER_RE]
+  for (const header of implicitHeaders(quote)) {
+    found.push(...header.currencies, ...header.reportingCurrencies)
+  }
+  const patterns = [/\(\s*([^()]{1,80})\s*\)/g, UNIT_HEADER_RE]
   for (const re of patterns) {
     for (const match of quote.matchAll(re)) {
       const segment = (match[1] ?? '').trim()
@@ -142,12 +163,15 @@ function headerUnits(quote: string): TokenUnit[] {
       found.add(unit)
     }
   }
-  for (const re of [UNIT_HEADER_RE, IN_HEADER_RE]) {
-    for (const match of quote.matchAll(re)) {
-      const unit = matchSegmentUnit(match[1].trim(), true)
-      if (unit) {
-        found.add(unit)
-      }
+  for (const match of quote.matchAll(UNIT_HEADER_RE)) {
+    const unit = matchSegmentUnit(match[1].trim(), true)
+    if (unit) {
+      found.add(unit)
+    }
+  }
+  for (const { unit } of implicitHeaders(quote)) {
+    if (unit) {
+      found.add(unit)
     }
   }
   return [...found]

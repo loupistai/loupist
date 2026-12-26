@@ -4,9 +4,14 @@ import {
   SCALE_ABBREVIATIONS,
   SORTED_CURRENCY_MARKERS,
   TOKEN_UNIT_PATTERNS,
+  WORD_END,
+  WORD_START,
   isRateTokenUnit,
   type TokenUnit
 } from './research-record-figures-tables'
+
+const AT_LEFT_BOUNDARY = new RegExp(`${WORD_START}$`, 'u')
+const AT_RIGHT_BOUNDARY = new RegExp(`^${WORD_END}`, 'u')
 
 export function matchCurrencyAtEnd(
   text: string
@@ -21,7 +26,7 @@ export function matchCurrencyAtEnd(
     }
     const startIdx = trimmedEnd.length - marker.length
     if (/^[a-z]/i.test(marker)) {
-      if (/[\p{L}\p{M}\p{N}]$/u.test(trimmedEnd.slice(0, startIdx))) {
+      if (!AT_LEFT_BOUNDARY.test(trimmedEnd.slice(0, startIdx))) {
         continue
       }
       if (/^[A-Z]{3,}$/.test(marker) && trailingSpaces === 0) {
@@ -47,7 +52,7 @@ function matchCurrencyAtStart(
       continue
     }
     if (/[a-z]$/i.test(marker)) {
-      if (/^[\p{L}\p{M}\p{N}]/u.test(trimmedStart.slice(marker.length))) {
+      if (!AT_RIGHT_BOUNDARY.test(trimmedStart.slice(marker.length))) {
         continue
       }
       if (/^[A-Z]{3,}$/.test(marker)) {
@@ -79,7 +84,7 @@ function matchScaleInDict(
     if (!lower.startsWith(word)) {
       continue
     }
-    if (/^[a-z]/i.test(word) && /^[\p{L}\p{M}\p{N}]/u.test(trimmedStart.slice(word.length))) {
+    if (/^[a-z]/i.test(word) && !AT_RIGHT_BOUNDARY.test(trimmedStart.slice(word.length))) {
       continue
     }
     return { power, length: leadingSpaces + word.length, word }
@@ -124,7 +129,7 @@ function matchScaleAtStart(
   for (const [abbr, power] of Object.entries(SCALE_ABBREVIATIONS).sort(
     (a, b) => b[0].length - a[0].length
   )) {
-    if (!lower.startsWith(abbr) || /^[\p{L}\p{M}\p{N}]/u.test(trimmedStart.slice(abbr.length))) {
+    if (!lower.startsWith(abbr) || !AT_RIGHT_BOUNDARY.test(trimmedStart.slice(abbr.length))) {
       continue
     }
     return { power, length: leadingSpaces + abbr.length }
@@ -168,7 +173,7 @@ function matchUnresolvedTenScale(text: string, lang: string): number | undefined
   return match[0].length + trailing.length
 }
 
-function matchUnitAtStart(text: string): { unit: TokenUnit; length: number } | undefined {
+export function matchUnitAtStart(text: string): { unit: TokenUnit; length: number } | undefined {
   for (const [re, unit] of TOKEN_UNIT_PATTERNS) {
     const match = re.exec(text)
     if (match) {

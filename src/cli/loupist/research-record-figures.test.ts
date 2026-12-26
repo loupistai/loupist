@@ -51,7 +51,10 @@ it('binds multilingual table headers to the exact scale, currency and unit', () 
     ['es', 'Ingresos en mil millones de euros | 12', 'mil millones', 'EUR'],
     ['de', 'Umsatz in Mio. EUR | 12', 'Mio.', 'EUR'],
     ['ko', '단위: 백만 원 | 매출 12', '백만', 'KRW'],
+    ['ko', '단위: 백만USD | 매출 12', '백만', 'USD'],
+    ['ko', '단위 백만USD | 매출 12', '백만', 'USD'],
     ['ja', '単位：百万円 | 売上 12', '百万', 'JPY'],
+    ['ja', '単位：百万JPY | 売上 12', '百万', 'JPY'],
     ['zh-CN', '单位：百万美元 | 收入 12', '百万', 'USD'],
     ['zh-TW', '單位：百萬美元 | 收入 12', '百萬', 'USD']
   ]) {
@@ -66,4 +69,50 @@ it('binds multilingual table headers to the exact scale, currency and unit', () 
     quoteMatchesFigure('en millones de acciones | 12', { ...shares, unit: 'EUR', currency: 'EUR' })
   ).toBe(false)
   expect(quoteMatchesFigure('RéfÉ12', { value: '12', unit: 'shares' })).toBe(false)
+})
+
+it('keeps scale abbreviations and ISO currencies attached at CJK script boundaries', () => {
+  const krw = { value: '120', unit: 'KRW', currency: 'KRW', lang: 'ko', scale: '백만' }
+  const usd = { value: '120', unit: 'USD', currency: 'USD' }
+  for (const quote of ['매출은 120M원이다.', '매출은 120 million원이다.']) {
+    expect(quoteMatchesFigure(quote, krw), quote).toBe(true)
+    expect(quoteMatchesFigure(quote, usd), quote).toBe(false)
+    expect(quoteMatchesFigure(quote, { ...usd, scale: 'million' }), quote).toBe(false)
+  }
+  for (const quote of ['매출은 120 USD이다.', '売上は120 USDです。', '売上はUSD120です。']) {
+    expect(quoteMatchesFigure(quote, usd), quote).toBe(true)
+    expect(quoteMatchesFigure(quote, { value: '120', unit: 'EUR', currency: 'EUR' }), quote).toBe(
+      false
+    )
+  }
+  expect(quoteMatchesFigure('RéfÉUSD120', usd)).toBe(false)
+  expect(quoteMatchesFigure('120Métriques', { ...usd, scale: 'million' })).toBe(false)
+})
+
+it('reads unit headers without treating nearby prose as units', () => {
+  const en = 'Changes in corporate actions (in millions of USD): 12'
+  const ko = '사업 단위별 비중은 15%이며 매출(단위: 백만 원)은 120이다.'
+  const usd = { value: '12', unit: 'USD', currency: 'USD', scale: 'million' }
+  const krw = { value: '120', unit: 'KRW', currency: 'KRW', lang: 'ko', scale: '백만' }
+  expect(quoteMatchesFigure(en, usd)).toBe(true)
+  expect(quoteMatchesFigure(en, { ...usd, unit: 'shares', currency: undefined })).toBe(false)
+  expect(quoteMatchesFigure(ko, krw)).toBe(true)
+  expect(quoteMatchesFigure(ko, { ...krw, unit: 'USD', currency: 'USD' })).toBe(false)
+  expect(
+    quoteMatchesFigure('en millions d’actions | 12', {
+      lang: 'fr',
+      value: '12',
+      unit: 'actions',
+      scale: 'million'
+    })
+  ).toBe(true)
+  expect(quoteMatchesFigure('en millions d’actions | 12', usd)).toBe(false)
+})
+
+it('keeps the sign of a range endpoint after a cadence with a CJK postposition', () => {
+  for (const quote of ['3% YoY에서 – 4% YoY까지', '3% YoYから – 4% YoYまで']) {
+    expect(quoteMatchesFigure(quote, { value: '4', unit: '%' }), quote).toBe(true)
+    expect(quoteMatchesFigure(quote, { value: '-4', unit: '%' }), quote).toBe(false)
+  }
+  expect(quoteMatchesFigure('3% YoY는 -4%로 감소', { value: '-4', unit: '%' })).toBe(true)
 })
