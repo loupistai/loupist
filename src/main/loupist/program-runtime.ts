@@ -224,29 +224,27 @@ export function programRuntime(
       retry(pending, 'unavailable', Date.now())
     }
   })
-  let ticking = false
   async function tick(now = Date.now()) {
-    if (ticking || closed || draining()) {
+    if (closed || draining()) {
       return
     }
-    ticking = true
-    try {
-      await Promise.all(
-        [...active.values()].map((entry) =>
-          enqueue(entry.owner, async () => {
-            try {
-              await due(entry, now)
-            } catch {
-              if (get(entry.owner, entry.item.id) === entry) {
-                await haltAndRecord(entry)
-              }
+    watchers.prune()
+    const ready = [...active.values()].filter(
+      (entry) => (!entry.child && entry.next && entry.next <= now) || !entry.owner.current()
+    )
+    await Promise.all(
+      ready.map((entry) =>
+        enqueue(entry.owner, async () => {
+          try {
+            await due(entry, now)
+          } catch {
+            if (get(entry.owner, entry.item.id) === entry) {
+              await haltAndRecord(entry)
             }
-          })
-        )
+          }
+        })
       )
-    } finally {
-      ticking = false
-    }
+    )
   }
   async function stopAll(entries: Active[], foregroundOnly = false) {
     const targets = foregroundOnly ? entries.filter((entry) => !entry.item.background) : entries
@@ -282,13 +280,14 @@ export function programRuntime(
     restore,
     arm,
     tick,
+    wake: () => (active.size || watchers.watching()) && clock.wake(),
     forget,
     async close(queues: Map<string, Promise<unknown>>) {
       closed = true
       watchers.close()
       clock.close()
       for (const entry of active.values()) {
-        void entry.child?.stop()
+        void entry.child?.retire()
       }
       try {
         await Promise.allSettled(queues.values())

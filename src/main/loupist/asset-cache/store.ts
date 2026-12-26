@@ -28,6 +28,7 @@ export type HintOperation = {
   cooldown?: number
 }
 export type Operation =
+  | { op: 'issuers'; terms: string[] }
   | HintOperation
   | { op: 'readBatch'; scope: string; queries: string[] }
   | (CacheKey & { op: 'history'; before: number })

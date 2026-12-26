@@ -1,3 +1,4 @@
+import { useLatestHandler } from '@/lib/use-latest-handler'
 import { useMemo, useState } from 'react'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { Button } from '../ui/button'
@@ -62,17 +63,16 @@ export function WatchEditor({
     if (prefs.sortBy === 'added') {
       return assets
     }
-    return [...assets].sort((left, right) => {
-      const leftDisplay = resolveWatchDisplay(left.asset, locale)
-      const rightDisplay = resolveWatchDisplay(right.asset, locale)
-      if (prefs.sortBy === 'symbol') {
-        return (leftDisplay.ticker || leftDisplay.primaryName).localeCompare(
-          rightDisplay.ticker || rightDisplay.primaryName,
-          locale
-        )
-      }
-      return leftDisplay.primaryName.localeCompare(rightDisplay.primaryName, locale)
-    })
+    const collator = new Intl.Collator(locale)
+    return assets
+      .map((entry) => {
+        const display = resolveWatchDisplay(entry.asset, locale)
+        const key =
+          prefs.sortBy === 'symbol' ? display.ticker || display.primaryName : display.primaryName
+        return { entry, key }
+      })
+      .sort((a, b) => collator.compare(a.key, b.key))
+      .map((item) => item.entry)
   }, [assets, locale, prefs.sortBy])
 
   async function runSessionUpdate(operation: Promise<WatchResult | null>): Promise<void> {
@@ -141,7 +141,14 @@ export function WatchEditor({
     setQuery('')
   }
 
-  function handleRemove(id: string): void {
+  const handleRename = useLatestHandler((entry: WatchListItem, name: string, ticker: string) => {
+    if (session && !busy && !needsRead) {
+      const { market, currency } = entry.asset
+      void runSessionUpdate(session.save({ name, ticker, market, currency }, undefined, entry.id))
+    }
+  })
+
+  const handleRemove = useLatestHandler((id: string) => {
     if (needsRead || busy) {
       return
     }
@@ -150,7 +157,7 @@ export function WatchEditor({
     } else {
       actions.removeAsset(id)
     }
-  }
+  })
 
   return (
     <div className="space-y-4">
@@ -229,7 +236,8 @@ export function WatchEditor({
               return (
                 <WatchlistRow
                   key={entry.id}
-                  entry={fallback ? { ...entry, quote: fallback } : entry}
+                  entry={entry}
+                  fallback={fallback}
                   selected={entry.id === initialEntryId}
                   model={model}
                   destination={destination}
@@ -237,23 +245,7 @@ export function WatchEditor({
                   prefs={prefs}
                   busy={busy}
                   disabled={needsRead}
-                  onRename={
-                    session
-                      ? (name, ticker) =>
-                          void runSessionUpdate(
-                            session.save(
-                              {
-                                name,
-                                ticker,
-                                market: entry.asset.market,
-                                currency: entry.asset.currency
-                              },
-                              undefined,
-                              entry.id
-                            )
-                          )
-                      : undefined
-                  }
+                  onRename={session ? handleRename : undefined}
                   onRemove={handleRemove}
                 />
               )

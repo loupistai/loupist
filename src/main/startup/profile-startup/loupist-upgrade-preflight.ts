@@ -1,3 +1,4 @@
+import { isCurrentRoot } from '../../loupist/upgrade/current-root'
 import { upgradeConsent } from './upgrade-consent'
 import { mainProcessState } from '../main-process-state'
 import { handleMainProcessPreflightFailure } from '../main-process-preflight-failure'
@@ -51,7 +52,9 @@ export async function runLoupistUpgradePreflight(
 ) {
   try {
     if (owner !== true) {
-      const reason = await probe(root, owner)
+      const reason = (await isCurrentRoot(root, owner.path, owner.record.nonce))
+        ? undefined
+        : await probe(root, owner)
       admission.assertActive()
       const serve = mainProcessState.isServeMode
       if (reason) {

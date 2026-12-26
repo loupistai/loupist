@@ -1,11 +1,3 @@
-import { workspaceHandlers } from './workspace'
-import { chartHandlers } from './chart'
-import { randomUUID } from 'node:crypto'
-import {
-  InvestmentParams,
-  type InvestmentRequest
-} from '../../shared/rpc-contract/investment-params'
-import { workspaceSelector } from './selector'
 import {
   LoupistExecutionParams,
   type ExecutionRequest
@@ -13,7 +5,7 @@ import {
 import { parseOrcaSessionAddress } from '../../shared/agent-session/identity/orca-session-address'
 import type { CommandHandler } from '../dispatch/dispatch'
 import { RuntimeClientError } from '../runtime/connection/types'
-import { getOptionalStringFlagAllowingEmpty, getRequiredStringFlag } from '../arguments/flags'
+import { getRequiredStringFlag } from '../arguments/flags'
 import { writeStdoutLine } from '../output/stdout-line'
 
 function invalid(): never {
@@ -93,88 +85,7 @@ function handler(action: ExecutionRequest['action']): CommandHandler {
   }
 }
 
-function investment(action: InvestmentRequest['action']): CommandHandler {
-  return async ({ client, flags, cwd, json }) => {
-    const workspace = flags.get('workspace')
-    const revision = flags.get('expected-revision')
-    const params = InvestmentParams.safeParse(
-      action === 'search'
-        ? {
-            action,
-            query: flags.get('query'),
-            market: flags.get('market'),
-            currency: flags.get('currency'),
-            lookup: flags.get('lookup'),
-            ...(typeof workspace === 'string'
-              ? { selector: await workspaceSelector(workspace, cwd, client) }
-              : {})
-          }
-        : {
-            action,
-            selector: await workspaceSelector(
-              typeof workspace === 'string' ? workspace : undefined,
-              cwd,
-              client
-            ),
-            ...(action === 'list'
-              ? {}
-              : {
-                  requestId: randomUUID(),
-                  expectedRevision:
-                    revision === undefined
-                      ? undefined
-                      : typeof revision === 'string' && /^(0|[1-9][0-9]*)$/.test(revision)
-                        ? Number(revision)
-                        : null,
-                  ...(action === 'add'
-                    ? {
-                        name: flags.get('name') ?? flags.get('ticker'),
-                        ticker: flags.get('ticker'),
-                        lookup: flags.get('lookup'),
-                        updateId: flags.get('update-id'),
-                        market: flags.get('market'),
-                        currency: flags.get('currency')
-                      }
-                    : { id: flags.get('id') })
-                })
-          }
-    )
-    if (!params.success) {
-      throw new RuntimeClientError(
-        'invalid_argument',
-        'Invalid investment arguments. Check the command help.'
-      )
-    }
-    const result = await client.call('investment.command', params.data)
-    writeStdoutLine(JSON.stringify(result, null, json ? undefined : 2))
-  }
-}
-
-function source(action: 'source-list' | 'source-set' | 'source-clear'): CommandHandler {
-  return async ({ client, flags, json }) => {
-    const request =
-      action === 'source-set'
-        ? {
-            action,
-            choice: getRequiredStringFlag(flags, 'choice'),
-            remember: getOptionalStringFlagAllowingEmpty(flags, 'remember')
-          }
-        : { action }
-    const result = await client.call('investment.command', request)
-    writeStdoutLine(JSON.stringify(result, null, json ? undefined : 2))
-  }
-}
-
-export const LOUPIST_HANDLERS: Record<string, CommandHandler> = {
-  ...workspaceHandlers,
-  ...chartHandlers,
-  'bot source list': source('source-list'),
-  'bot source set': source('source-set'),
-  'bot source clear': source('source-clear'),
-  'asset search': investment('search'),
-  'watchlist list': investment('list'),
-  'watchlist add': investment('add'),
-  'watchlist remove': investment('remove'),
+export const executionHandlers: Record<string, CommandHandler> = {
   'execution agent call': handler('call'),
   'execution run show': handler('show'),
   'execution run wait': handler('wait'),

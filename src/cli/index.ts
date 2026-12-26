@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import './runtime/app-launch/packaged-cli-interpreter'
+import { printCliVersionIfRequested } from './cli-version'
 
 // The SSH bridge runs here, but ORCA_CLI_CWD carries the remote caller's directory.
 function resolveInvocationCwd(): string {
@@ -26,7 +27,7 @@ if (require.main === module) {
   const cwd = resolveInvocationCwd()
   if (argv[0] === 'mcp' && argv[1] === 'stdio-bridge') {
     void main(argv, cwd)
-  } else {
+  } else if (!printCliVersionIfRequested(argv)) {
     void import('./cli-main.js').then(({ runCliExecutable }) => runCliExecutable(argv, cwd))
   }
 }

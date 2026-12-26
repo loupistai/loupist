@@ -473,7 +473,7 @@ it('clears the provisional process marker after a command fails to spawn', async
   }
 })
 
-// Waits for real fs.watchFile polling (~5s) across three isolated worker profiles.
+// Three isolated profiles launch real child processes and wait for filesystem notifications.
 it('requires fresh approval before restarting or resuming changed code on disk', async () => {
   let allow = true
   const prompts: { status: string; background?: boolean }[] = []
@@ -510,10 +510,9 @@ it('requires fresh approval before restarting or resuming changed code on disk',
     await vi.waitFor(async () => expect(await s.count()).toBe('xx'), { timeout: 5000 })
     expect((await s.read()).autoStart).toBe(true)
 
-    // 2. Running approved daemon edited on disk requires approval immediately before watcher fires.
-    await writeFile(s.file, source.replace("'x'", "'y'"))
     const beforeWatch = await s.read()
     expect(beforeWatch.status).toBe('running')
+    await writeFile(s.file, source.replace("'x'", "'y'"))
     prompts.length = 0
     allow = false
     await expect(

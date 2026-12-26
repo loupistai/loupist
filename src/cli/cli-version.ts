@@ -19,3 +19,18 @@ export function readOrcaCliVersion(runtimeDir = __dirname): string | null {
     ? __ORCA_CLI_VERSION__
     : null
 }
+
+// Version audits should not load the command registry or resolve a user profile.
+export function printCliVersionIfRequested(argv: readonly string[]): boolean {
+  if (argv.length !== 1 || (argv[0] !== '--version' && argv[0] !== '-v')) {
+    return false
+  }
+  const version = readOrcaCliVersion()
+  if (version) {
+    process.stdout.write(`${version}\n`)
+  } else {
+    process.stderr.write('Could not determine the Loupist version for this build.\n')
+    process.exitCode = 1
+  }
+  return true
+}

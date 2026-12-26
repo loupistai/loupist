@@ -21,8 +21,13 @@ export function LensDiff({ before, after }: { before: string; after: string }) {
   const t = useTranslate()
   const ready = useNativeChatDiffHighlighterReady()
   const failed = useNativeChatDiffHighlighterFailed()
-  useEffect(() => warmNativeChatDiffHighlighter('Lens.md'), [])
-  if (before === after) {
+  const changed = before !== after
+  useEffect(() => {
+    if (changed) {
+      return warmNativeChatDiffHighlighter('Lens.md')
+    }
+  }, [changed])
+  if (!changed) {
     return (
       <p className="text-xs text-muted-foreground">
         {t('investment.wiki.noChanges', 'No text changes.')}

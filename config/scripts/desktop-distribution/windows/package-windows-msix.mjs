@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PE_MACHINE, readPeMachine } from '../../native-build/windows/windows-pe-machine.cjs'
 import asar from '@electron/asar'
+import issuerIndex from '../../desktop-build/issuer-index.cjs'
 import { knowledgeDigest } from '../../native-build/build-knowledge.cjs'
 import { resolve7zaPath } from '../../archives/seven-zip/resolve-7za-path.mjs'
 import { markerName } from '../loupist-distribution.cjs'
@@ -64,6 +65,10 @@ export function verifyDistribution(sevenZip, archive, type, expected) {
     !files.some(({ path }) => updaterConfig.test(path.split('/').at(-1))),
     'Unexpected updater config'
   )
+  assert(
+    files.some(({ path }) => path === `resources/${issuerIndex.resource.to}`),
+    'Missing issuer index'
+  )
   const markers = files.filter(({ path }) => path.split('/').at(-1).toLowerCase() === markerName)
   assert.deepEqual(
     markers.map(({ path }) => path),
@@ -111,6 +116,7 @@ async function packageStore() {
       }
     })
     const resources = join(stage, 'resources')
+    issuerIndex.verifyIssuerResource(resources)
     const marker = stampStoreDistribution(resources, version, commit)
     const addon = join(resources, 'loupist/knowledge.node')
     for (const path of [join(stage, 'Loupist.exe'), addon, join(resources, 'bin/loupist.exe')]) {

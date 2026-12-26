@@ -150,7 +150,7 @@ export function indirectFiles(cwd: string, root: string, p: Definition, spec?: s
   return files
 }
 
-export async function hashPath(hash: Hash, p: Definition, path: string) {
+export async function hashPath(hash: Hash, p: Definition, path: string, files: Set<string>) {
   for (const dir of path.split(delimiter).filter(isAbsolute)) {
     const names =
       process.platform === 'win32'
@@ -183,6 +183,7 @@ export async function hashPath(hash: Hash, p: Definition, path: string) {
             String(info.ctimeNs)
           ])
         )
+        files.add(target)
         return join(dir, name)
       }
     }

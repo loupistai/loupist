@@ -8,8 +8,9 @@ import {
   issuerNames,
   ambiguousName,
   listingAnchor,
-  prepareIssuers
-} from '../asset-cache/issuers'
+  issuerBatch,
+  type IssuerLookup
+} from '../asset-cache/issuer-lookup'
 import type { AuthorResult } from '../world/operation'
 import { restricted } from './disclosure'
 
@@ -100,7 +101,6 @@ export function identityPolicy(
       desktop: boolean,
       chat: boolean
     ) {
-      await prepareIssuers()
       const visible = snapshot.revisions.filter(
         (r) =>
           r.available &&
@@ -111,14 +111,17 @@ export function identityPolicy(
       )
       const names = new Set(visible.flatMap((r) => [r.from, r.to]))
       const { version, rows } = await load()
+      const reviews = projectDecisions(rows).identityReviews
+      const lookup = await issuerBatch(storage, signal, [...names, ...reviewTerms(reviews)])
+      requireThat(current() && !signal.aborted, 'denied')
       if (action === 'identity.list-duplicates') {
         const groups = new Map<string, Set<string>>()
-        const separated = bindingLinks(projectDecisions(rows).identityReviews).separated
+        const separated = bindingLinks(reviews, [], lookup).separated
         for (const name of names) {
           if (separated.has(normalize(name))) {
             continue
           }
-          const issuer = issuerFor(name)
+          const issuer = issuerFor(name, lookup)
           if (!issuer) {
             continue
           }
@@ -156,7 +159,8 @@ export function identityPolicy(
           a &&
             b &&
             (normalize(a.from) === normalize(b.from) ||
-              (!!issuerFor(a.from) && issuerFor(a.from) === issuerFor(b.from))) &&
+              (!!issuerFor(a.from, lookup) &&
+                issuerFor(a.from, lookup)?.[0] === issuerFor(b.from, lookup)?.[0])) &&
             normalize(a.relation) === normalize(b.relation) &&
             a.to !== b.to,
           'invalid'
@@ -165,9 +169,7 @@ export function identityPolicy(
         requireThat(names.has(left) && names.has(right), 'stale')
         if (action === 'identity.undo') {
           requireThat(
-            projectDecisions(rows).identityReviews.some(
-              ([l, r]) => pair(l, r) === pair(left, right)
-            ),
+            reviews.some(([l, r]) => pair(l, r) === pair(left, right)),
             'stale'
           )
         }
@@ -179,7 +181,6 @@ export function identityPolicy(
             ),
             'conflict'
           )
-          const reviews = projectDecisions(rows).identityReviews
           const joined = new Set([normalize(left), normalize(right)])
           for (let size = 0; size !== joined.size;) {
             size = joined.size
@@ -191,7 +192,8 @@ export function identityPolicy(
             }
           }
           requireThat(
-            new Set([...joined].map(issuerFor).filter(Boolean)).size <= 1 &&
+            new Set([...joined].map((name) => issuerFor(name, lookup)?.[0]).filter(Boolean)).size <=
+              1 &&
               new Set([...joined].map(listingAnchor).filter(Boolean)).size <= 1 &&
               !reviews.some(
                 ([l, r, op]) =>
@@ -214,7 +216,22 @@ export function identityPolicy(
   }
 }
 
-export function bindingLinks(reviews: Projection['identityReviews'], hints: string[][] = []) {
+const reviewTerms = (reviews: Projection['identityReviews']) => reviews.flatMap(([l, r]) => [l, r])
+export async function readBindingLinks(
+  storage: StorageClient,
+  signal: AbortSignal,
+  reviews: Projection['identityReviews'],
+  hints: string[][]
+) {
+  const lookup = await issuerBatch(storage, signal, reviewTerms(reviews))
+  return bindingLinks(reviews, hints, lookup)
+}
+
+export function bindingLinks(
+  reviews: Projection['identityReviews'],
+  hints: string[][] = [],
+  lookup?: IssuerLookup
+) {
   const separated = new Set<string>()
   const vetoes = new Map<string, Set<string>>()
   const groups = new Map<string, Set<string>>()
@@ -223,8 +240,8 @@ export function bindingLinks(reviews: Projection['identityReviews'], hints: stri
       continue
     }
     const [l, r] = [normalize(a), normalize(b)].sort()
-    const left = issuerFor(l)
-    if (left && left === issuerFor(r)) {
+    const left = issuerFor(l, lookup)
+    if (left && left[0] === issuerFor(r, lookup)?.[0]) {
       separated.add(r)
     }
     for (const [first, second] of [
@@ -268,7 +285,7 @@ export function bindingLinks(reviews: Projection['identityReviews'], hints: stri
     if (op === 'merge') {
       for (const term of [normalize(l), normalize(r)]) {
         if (!separated.has(term) && !listingAnchor(term)) {
-          for (const name of issuerNames(term)) {
+          for (const name of issuerNames(term, lookup)) {
             if (!separated.has(normalize(name)) && !listingAnchor(name)) {
               join([term, name])
             }

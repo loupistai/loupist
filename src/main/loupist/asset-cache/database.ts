@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { closeIssuers, issuerEntries } from './issuers'
 import { openCache } from './open-cache'
 import type Database from '../../sqlite/sync-database'
 import { profileFolder } from '../profile-folders'
@@ -35,7 +36,7 @@ function digest(query: string) {
 
 function execute(
   db: Database,
-  input: Exclude<Operation, HintOperation> & { cancelled?: Int32Array },
+  input: Exclude<Operation, HintOperation | { op: 'issuers' }> & { cancelled?: Int32Array },
   reply: Reply
 ): Stored[] {
   const { scope } = input
@@ -222,6 +223,9 @@ export function assetDatabase(directory: string) {
   let hintsDb: Database | undefined
   return {
     async run(input: Operation, cancelled?: Int32Array) {
+      if (input.op === 'issuers') {
+        return { rows: [], batch: undefined, issuers: await issuerEntries(input.terms) }
+      }
       if (input.op === 'hints') {
         if (!hintsDb && !input.bucket && !input.items) {
           const path = join(
@@ -246,6 +250,7 @@ export function assetDatabase(directory: string) {
       return { rows, batch: reply.batch }
     },
     close() {
+      closeIssuers()
       hintsDb?.close()
       hintsDb = undefined
       db?.close()

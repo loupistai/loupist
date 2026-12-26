@@ -1,11 +1,10 @@
 import { worldSignals, type HealthSignal } from '../../../shared/loupist/curation-signals'
 import type { WorldHit } from '../../../shared/loupist/world-query'
-import { bindingLinks, identityPolicy } from '../knowledge/identity-policy'
+import { readBindingLinks, identityPolicy } from '../knowledge/identity-policy'
 import { worldProcessor } from '../knowledge/desktop-processor'
-import { projectWorld } from '../knowledge/world-binding-snapshot'
+import { projectWorld, worldIssuerBatch } from '../knowledge/world-binding-snapshot'
 import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
-import { activeHints, aliasHints } from '../asset-cache/identity-hints'
-import { prepareIssuers } from '../asset-cache/issuers'
+import { activeHints } from '../asset-cache/identity-hints'
 import { onWorldCommit } from '../lens-wiki/service'
 import { requireThat } from '../contract'
 import { desktopReader, lensHost, type Access } from '../workspace-access'
@@ -55,11 +54,9 @@ export async function maintain(
     )
   const priority = await storage.signals({ op: 'list', scope, manualOnly: true }, current, signal)
   const decisions = await identityPolicy(storage, scope, current, signal).read()
-  const hints = await activeHints(storage, data.watch, signal)
-  await prepareIssuers()
+  const publicAliases = await activeHints(storage, data.watch, signal)
+  const reviews = await readBindingLinks(storage, signal, decisions.identityReviews, publicAliases)
   check()
-  const publicAliases = aliasHints(hints)
-  const reviews = bindingLinks(decisions.identityReviews, publicAliases)
   const scan = await send({
     op: 'scan',
     cursor: slice.cursor,
@@ -134,7 +131,14 @@ export async function maintain(
       reviewed = manual
       hits = result.hits
       if (subject?.ref) {
-        const adapter = new WorldBindingAdapter(projectWorld(hits, false).subjects, [], reviews)
+        const lookup = await worldIssuerBatch(storage, signal, hits, false, subject.ref)
+        check()
+        const adapter = new WorldBindingAdapter(
+          projectWorld(hits, false, lookup).subjects,
+          [],
+          reviews,
+          lookup
+        )
         const match = adapter.resolveEntity(subject.ref)
         if (match.status !== 'bound') {
           if (!result.truncated || match.status === 'ambiguous') {

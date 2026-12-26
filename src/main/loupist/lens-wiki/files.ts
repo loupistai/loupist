@@ -12,7 +12,8 @@ export function directory(path: string, create = true) {
   if (!isAbsolute(path)) {
     throw new LoupistDomainError('invalid_lens_path')
   }
-  if (!stat(path)) {
+  let info = stat(path)
+  if (!info) {
     if (!create) {
       return false
     }
@@ -23,8 +24,9 @@ export function directory(path: string, create = true) {
         throw error
       }
     }
+    info = stat(path)
   }
-  if (!stat(path)?.isDirectory()) {
+  if (!info?.isDirectory()) {
     throw new LoupistDomainError('unsafe_lens_directory')
   }
   return true

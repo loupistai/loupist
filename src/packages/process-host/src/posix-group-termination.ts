@@ -15,7 +15,7 @@ export function createPosixGroupTermination(
   child: ChildProcess,
   onTerminated: () => void,
   waitForGroup = false
-): { stop: () => Promise<boolean>; close: () => void } {
+): { stop: (graceMs?: number) => Promise<boolean>; close: () => void } {
   let stopping = false
   let reported = false
   let attempt: Promise<boolean> | undefined
@@ -32,7 +32,7 @@ export function createPosixGroupTermination(
   }
   const absent = (): boolean => !child.pid || !processGroupExists(child.pid)
   return {
-    stop() {
+    stop(graceMs = PROCESS_EXIT_GRACE_MS) {
       if (attempt) {
         return attempt
       }
@@ -73,7 +73,7 @@ export function createPosixGroupTermination(
             }
             resolveAttempt?.(verified)
           })
-      }, PROCESS_EXIT_GRACE_MS)
+      }, graceMs)
       if (!waitForGroup) {
         grace.unref?.()
       }

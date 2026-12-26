@@ -17,7 +17,8 @@ import type { Access } from '../workspace-access'
 import { snapshotLifetime, worldReadLifetime } from '../world/lifetime'
 import { label, source } from '../../../shared/loupist/world-fields'
 import { WorldBindingAdapter } from './world-binding-adapter'
-import { projectWorld, worldHits } from './world-binding-snapshot'
+import type { IssuerLookup } from '../asset-cache/issuer-lookup'
+import { projectWorld, worldHits, worldIssuerBatch } from './world-binding-snapshot'
 import { portableText } from '../portable-bundle'
 import { maxBytes, maxRecords, parseBundleJson } from './exchange-json'
 
@@ -117,11 +118,13 @@ export async function exportWorld(access: Access, upstream: AbortSignal) {
   const signal = worldReadLifetime(upstream, access.projectId)
   const hits = await worldHits(access, signal, false)
   requireThat(access.current() && !signal.aborted, 'denied')
-  return encodeWorldHits(hits)
+  const lookup = await worldIssuerBatch(profileStorage(access.directory), signal, hits, false)
+  requireThat(access.current() && !signal.aborted, 'denied')
+  return encodeWorldHits(hits, lookup)
 }
 
-export function encodeWorldHits(hits: readonly WorldHit[]) {
-  const { subjects, facts } = projectWorld(hits, false)
+export function encodeWorldHits(hits: readonly WorldHit[], lookup?: IssuerLookup) {
+  const { subjects, facts } = projectWorld(hits, false, lookup)
   return encodeWorldBundle({
     entities: subjects.map((row) => row.ref),
     facts,
@@ -201,7 +204,9 @@ export async function openWorldBinding(
   let native: ReturnType<typeof projectWorld>['subjects'] = []
   try {
     if (refs.length) {
-      native = projectWorld(await worldHits(access, signal, desktop, chat, refs), true).subjects
+      const hits = await worldHits(access, signal, desktop, chat, refs)
+      const lookup = await worldIssuerBatch(profileStorage(access.directory), signal, hits, true)
+      native = projectWorld(hits, true, lookup).subjects
     }
   } catch (error) {
     signal.throwIfAborted()

@@ -50,7 +50,6 @@ export async function releaseKnowledge(directory: string) {
   await stores.get(directory)?.releaseKnowledge()
 }
 
-const maxLensWorkers = 4
 type LensSend = (work: Omit<LensWork, 'scopeKey'>, signal?: AbortSignal) => Promise<unknown>
 
 export class StorageClient {
@@ -61,18 +60,20 @@ export class StorageClient {
   private readonly knowledgeWorker: StorageWorker
   private readonly chartsWorker: StorageWorker
   private readonly pending = new Set<Promise<unknown>>()
-  private readonly lensWorkers: StorageWorker[]
-  private readonly readers = new Map<string, number>()
+  private readonly workers: readonly StorageWorker[]
   private closing?: Promise<void>
 
   constructor(factory: WorkerThreadFactory) {
-    this.lensWorkers = Array.from(
-      { length: maxLensWorkers },
-      () => new StorageWorker(factory, this.lifetime.signal)
-    )
     this.profile = new StorageWorker(factory, this.lifetime.signal)
     this.knowledgeWorker = new StorageWorker(factory, this.lifetime.signal)
     this.chartsWorker = new StorageWorker(factory, this.lifetime.signal)
+    // Keep serial Lens work on one warm index. Concurrent calls can borrow other profile workers.
+    this.workers = [
+      new StorageWorker(factory, this.lifetime.signal),
+      this.profile,
+      this.knowledgeWorker,
+      this.chartsWorker
+    ]
   }
 
   async signals(input: SignalWork, current: () => boolean, signal: AbortSignal) {
@@ -157,34 +158,15 @@ export class StorageClient {
         if (!current()) {
           throw new Error('denied')
         }
-        const readers = this.readers.get(scopeKey) ?? 0
-        const worker =
-          this.lensWorkers[(Number.parseInt(scopeKey.slice(0, 8), 16) + readers) % maxLensWorkers]
-        if (!worker) {
-          throw new Error('denied')
-        }
-        if (readOnly) {
-          this.readers.set(scopeKey, readers + 1)
-        }
-        try {
-          return await run(async (work, live = stop) => {
-            const reply = await worker.call(
-              { op: 'lens', work: { ...work, scopeKey } },
-              current,
-              live
-            )
-            return reply.lens
-          }, stop)
-        } finally {
-          if (readOnly) {
-            const left = this.readers.get(scopeKey)! - 1
-            if (left) {
-              this.readers.set(scopeKey, left)
-            } else {
-              this.readers.delete(scopeKey)
-            }
-          }
-        }
+        return run(async (work, live = stop) => {
+          const worker = this.workers.reduce((best, next) => (next.load < best.load ? next : best))
+          const reply = await worker.call(
+            { op: 'lens', work: { ...work, scopeKey } },
+            current,
+            live
+          )
+          return reply.lens
+        }, stop)
       },
       undefined,
       undefined,
@@ -283,9 +265,7 @@ export class StorageClient {
     this.lifetime.abort()
     await Promise.allSettled(this.pending)
     await awaitRetirements(
-      [this.profile, this.knowledgeWorker, this.chartsWorker, ...this.lensWorkers].map((worker) =>
-        worker.release('close').finally(() => worker.dispose())
-      )
+      this.workers.map((worker) => worker.release('close').finally(() => worker.dispose()))
     )
   }
 }

@@ -1,3 +1,4 @@
+import { decimalFormats } from '../../../../shared/loupist/decimal'
 import type { WatchQuote } from '../../../../shared/desktop-assets'
 
 export type WatchQuoteDirection = 'up' | 'down' | 'flat'
@@ -21,7 +22,8 @@ export function formatWatchQuote(
   if (!quote || typeof quote.price !== 'number' || !Number.isFinite(quote.price)) {
     return null
   }
-  const formattedPrice = quote.price.toLocaleString(locale, { maximumSignificantDigits: 12 })
+  const formats = decimalFormats(locale)
+  const formattedPrice = formats.price.format(quote.price)
   const currency = quote.currency?.trim()
   const priceText = currency ? `${formattedPrice} ${currency}` : formattedPrice
 
@@ -29,11 +31,7 @@ export function formatWatchQuote(
     return { priceText, deltaText: null, direction: null }
   }
   const change = quote.changePercent
-  const deltaText = `${change.toLocaleString(locale, {
-    signDisplay: 'exceptZero',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  })}%`
+  const deltaText = `${formats.change.format(change)}%`
   const direction: WatchQuoteDirection = change > 0 ? 'up' : change < 0 ? 'down' : 'flat'
   return { priceText, deltaText, direction }
 }

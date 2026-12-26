@@ -1,5 +1,4 @@
 import { markdownParserAliases } from './config/build-plugins/markdown-parser-exports'
-import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { defineConfig, type UserConfig } from 'electron-vite'
@@ -60,6 +59,9 @@ const { darkBuildDefines }: { darkBuildDefines: () => Record<string, string> } =
   import.meta.url
 )('./config/dark-build-switches.cjs')
 const DARK_BUILD_DEFINES = darkBuildDefines()
+const { buildIssuerIndex }: { buildIssuerIndex: () => string } = createRequire(import.meta.url)(
+  './config/scripts/desktop-build/issuer-index.cjs'
+)
 
 // Pin official skill installs to the bundled commit on every channel; main installs, renderer prints the command.
 const ORCA_BUILD_COMMIT_LITERAL = JSON.stringify(resolveBuildSourceCommit())
@@ -225,11 +227,7 @@ export const electronViteConfig: UserConfig = {
       }
     },
     define: {
-      LOUPIST_ISSUER_PACK: JSON.stringify(
-        readFileSync(
-          resolve(__dirname, 'crates/loupist-knowledge/data/global_issuers.v2.json.gz')
-        ).toString('base64')
-      ),
+      LOUPIST_ISSUER_SHA256: JSON.stringify(buildIssuerIndex()),
       LOUPIST_UPDATE_REHEARSAL: JSON.stringify(process.env.LOUPIST_UPDATE_REHEARSAL === '1'),
       LOUPIST_MAC_LOCAL_BUILD: 'false',
       LOUPIST_RELEASE_TAG: JSON.stringify(releaseTag()),

@@ -23,10 +23,15 @@ export type ProgramPolicy = {
   backgroundOnly: () => boolean
 }
 
-async function stopServer(owner: Owner, p: StoredProgram) {
+export const PROGRAM_RETIRE_MS = 2000
+
+async function stopServer(owner: Owner, p: StoredProgram, closing: AbortSignal) {
   const id = p.remoteSession
   const target = await programTarget(owner.cwd, p, true)
-  requireThat(id && target.digest === p.controllerDigest && owner.current(), 'stale')
+  requireThat(
+    id && !closing.aborted && target.digest === p.controllerDigest && owner.current(),
+    'stale'
+  )
   let stopped = false
   const child = launch(p, target.cwd, owner.workspace, {
     id,
@@ -35,11 +40,18 @@ async function stopServer(owner: Owner, p: StoredProgram) {
       stopped = state.status === 'stopped'
     }
   })
+  // Allow the managed server its normal reply window, but retire the adapter immediately on quit.
   const deadline = setTimeout(() => void child.stop(), 10000)
+  const retire = () => {
+    clearTimeout(deadline)
+    void child.retire()
+  }
+  closing.addEventListener('abort', retire, { once: true })
   try {
     await child.done
     return stopped && child.snapshot(true).exitCode === 0
   } finally {
+    closing.removeEventListener('abort', retire)
     clearTimeout(deadline)
   }
 }
@@ -50,7 +62,7 @@ export function programControls(
   enqueue: EnqueueProgram,
   approve: Approve | undefined,
   policy: ProgramPolicy | undefined,
-  closed: () => boolean
+  closing: AbortSignal
 ) {
   const reviewing = new Set<string>()
   return async (
@@ -62,7 +74,7 @@ export function programControls(
     const { program, id, revision } = req
     const key = programKey(owner, id)
     const lookup = async () => {
-      requireThat(!closed() && owner.current(), 'denied')
+      requireThat(!closing.aborted && owner.current(), 'denied')
       const { items, save, checkEdit } = await load(owner)
       await checkEdit(id)
       const p = items.find((item) => item.id === id)
@@ -146,7 +158,7 @@ export function programControls(
           delete p.processId
         }
         if (p.remoteSession && !detachOnly) {
-          const stopped = await stopServer(owner, p).catch(() => false)
+          const stopped = await stopServer(owner, p, closing).catch(() => false)
           if (stopped) {
             delete p.remoteSession
             delete p.controllerDigest
@@ -219,7 +231,7 @@ export function programControls(
           await policy.login(true)
         }
         confirm()
-        requireThat(!closed() && owner.current(), 'denied')
+        requireThat(!closing.aborted && owner.current(), 'denied')
         p.file = target.file
         p.mutable = target.mutable
         p.canAutoStart = target.canAutoStart

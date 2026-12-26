@@ -126,6 +126,10 @@ const {
   placeAppImageNodeRuntime,
   verifyAppImageNodeRuntimeServesPty
 } = require('./scripts/desktop-distribution/linux/appimage-node-runtime.cjs')
+const {
+  resource: issuerResource,
+  verifyIssuerResource
+} = require('./scripts/desktop-build/issuer-index.cjs')
 const { buildKnowledge, knowledgeDigest } = require('./scripts/native-build/build-knowledge.cjs')
 const {
   buildElectronBuilderExtraMetadata
@@ -279,6 +283,7 @@ function createPlatformRustHelperResources(platform) {
 }
 
 const commonExtraResources = [
+  issuerResource,
   {
     from: `${journalFileLockBuildDir}/\${arch}`,
     to: 'bin',
@@ -639,6 +644,7 @@ module.exports = {
     if (!existsSync(resourcesDir)) {
       throw new Error(`Missing packaged resources directory: ${resourcesDir}`)
     }
+    verifyIssuerResource(resourcesDir)
     if (['darwin', 'win32'].includes(context.electronPlatformName)) {
       stampDistribution(resourcesDir, distribution, context)
       const addon = join(resourcesDir, 'loupist/knowledge.node')

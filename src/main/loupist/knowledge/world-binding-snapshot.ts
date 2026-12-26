@@ -1,12 +1,18 @@
 import { createHash } from 'node:crypto'
-import { legacyIds, catalog } from './legacy-issuer-ids'
-import { issuerFor, issuerNames, prepareIssuers } from '../asset-cache/issuers'
+import { bindingTerms, catalog } from './legacy-issuer-ids'
+import {
+  issuerFor,
+  issuerNames,
+  issuerBatch,
+  issuerRefTerms,
+  type IssuerLookup
+} from '../asset-cache/issuer-lookup'
+import type { StorageClient } from '../storage/client'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { entityRef, type BoundObservation, type EntityRef } from '../../../shared/loupist/lens-wiki'
 import type { WorldHit } from '../../../shared/loupist/world-query'
 import { restricted } from '../../../shared/loupist/world-disclosure'
-import { lookupTerms } from './world-binding-adapter'
 import { KnowledgeFailure } from '../knowledge-boundary'
 import { requireThat } from '../contract'
 import type { Access, desktopReader } from '../workspace-access'
@@ -42,28 +48,16 @@ export async function worldHits(
   const workspace = await import('../workspace-access')
   const reader = workspace.desktopReader(access, signal)
   if (refs) {
-    if (refs.length) {
-      await prepareIssuers()
-    }
-    const terms = new Set<string>()
-    for (const term of refs.flatMap(lookupTerms)) {
-      terms.add(term)
-      for (const id of legacyIds().get(term) ?? []) {
-        terms.add(id)
-      }
-    }
-    const { identityPolicy, bindingLinks } = await import('./identity-policy')
     const { profileStorage } = await import('../storage/client')
-    const decisions = await identityPolicy(
-      profileStorage(access.directory),
-      access.scope,
-      access.current,
-      signal
-    ).read()
+    const storage = profileStorage(access.directory)
+    const terms = await bindingTerms(storage, signal, refs)
+    const { identityPolicy, readBindingLinks } = await import('./identity-policy')
+    const decisions = await identityPolicy(storage, access.scope, access.current, signal).read()
     return reader('world', async (ctx) => {
-      const { aliasHints } = await import('../asset-cache/identity-hints')
-      const publicAliases = ctx.hints ? aliasHints(await ctx.hints()) : []
-      const links = bindingLinks(decisions.identityReviews, publicAliases)
+      const publicAliases = ctx.hints ? await ctx.hints() : []
+      const reviews = decisions.identityReviews
+      const links = await readBindingLinks(storage, signal, reviews, publicAliases)
+      ctx.check()
       for (const term of terms) {
         const group = links.groups.get(term.normalize('NFKC').toLowerCase())
         if (group) {
@@ -171,7 +165,41 @@ function extendIdentifiers(
   }
 }
 
-export function projectWorld(hits: readonly WorldHit[], includeLocal: boolean) {
+function entityName(hit: WorldHit) {
+  return hit.observation && hit.rawRow?.find((field) => field.name === 'entity')?.value
+}
+
+export function worldIssuerBatch(
+  storage: StorageClient,
+  signal: AbortSignal,
+  hits: readonly WorldHit[],
+  includeLocal: boolean,
+  ref?: EntityRef
+) {
+  const terms = new Set(ref ? issuerRefTerms(ref) : [])
+  for (const hit of hits) {
+    if (!includeLocal && restricted(hit.originTaintJson)) {
+      continue
+    }
+    const name = entityName(hit) || hit.citation.cell?.subjectName || hit.from
+    terms.add(name)
+    if (!hit.observation && hit.toId) {
+      terms.add(hit.to)
+    }
+    if (ref && hit.observation) {
+      const known = catalog.get(hit.observation.measurement.assetId)
+      const identifiers = { ...known?.identifiers, ...hit.identifiers }
+      issuerRefTerms({ name, identifiers }).forEach((term) => terms.add(term))
+    }
+  }
+  return issuerBatch(storage, signal, terms)
+}
+
+export function projectWorld(
+  hits: readonly WorldHit[],
+  includeLocal: boolean,
+  lookup?: IssuerLookup
+) {
   const subjects = new Map<string, WorldSubject>()
   const facts: ImportedWorld['facts'] = []
   function alias(ref: EntityRef, name: string) {
@@ -191,10 +219,10 @@ export function projectWorld(hits: readonly WorldHit[], includeLocal: boolean) {
       ref: { key: `e${subjects.size + 1}`, name },
       observations: []
     }
-    const seed = issuerFor(name)
+    const seed = issuerFor(name, lookup)
     if (seed) {
       row.issuerId = seed[0]
-      for (const aliasName of issuerNames(name).slice(0, 48)) {
+      for (const aliasName of issuerNames(name, lookup).slice(0, 48)) {
         alias(row.ref, aliasName)
       }
       if (seed[1]) {
@@ -214,7 +242,7 @@ export function projectWorld(hits: readonly WorldHit[], includeLocal: boolean) {
       createHash('sha256').update(excerpt).digest('hex') === hit.citation.selectedDigest,
       'invalid_witness'
     )
-    const name = observation && hit.rawRow?.find((field) => field.name === 'entity')?.value
+    const name = entityName(hit)
     const subject = enroll(hit.fromId, name || hit.citation.cell?.subjectName || hit.from)
     if (!observation) {
       const target = hit.toId ? { to: enroll(hit.toId, hit.to).ref.key } : { object: hit.to }

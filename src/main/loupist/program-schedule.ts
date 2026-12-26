@@ -18,39 +18,58 @@ export function nextTime(p: Definition, now: number) {
   return nextAutomationOccurrenceAfter(schedule, now, now)
 }
 
-// Wake for the earliest idle schedule. Back off workspace-lifetime checks while nothing changes.
 export function programClock(
   entries: () => Iterable<{ next?: number; child?: unknown }>,
   tick: () => Promise<void>
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let closed = false
-  function update(delay = 1000) {
+  let checking = false
+  let requested = false
+  function update() {
     clearTimeout(timer)
-    if (closed) {
+    if (closed || checking) {
       return
     }
-    let wait = Infinity
-    const now = Date.now()
+    let next = requested ? Date.now() : Infinity
     for (const entry of entries()) {
-      wait = Math.min(wait, delay)
       if (entry.next && !entry.child) {
-        wait = Math.min(wait, entry.next - now)
+        next = Math.min(next, entry.next)
       }
     }
-    if (!Number.isFinite(wait)) {
+    if (!Number.isFinite(next)) {
       return
     }
+    const wait = Math.max(draining() ? 1000 : 0, next - Date.now())
+    // Longer delays wrap to 1 ms in Node.
     timer = setTimeout(
-      () => {
-        const next = () => update(Math.min(delay * 2, 30000))
-        void tick().then(next, next)
+      async () => {
+        if (Date.now() < next || draining()) {
+          update()
+          return
+        }
+        checking = true
+        requested = false
+        try {
+          await tick()
+        } catch {
+          console.warn('[Loupist] Could not check scheduled programs.')
+        } finally {
+          checking = false
+          update()
+        }
       },
-      Math.max(draining() ? 1000 : 0, wait)
+      Math.min(wait, 2_147_483_647)
     )
   }
   return {
     update,
+    wake() {
+      if (!requested) {
+        requested = true
+        update()
+      }
+    },
     close() {
       closed = true
       clearTimeout(timer)

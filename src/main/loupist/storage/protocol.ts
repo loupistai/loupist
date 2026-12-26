@@ -1,3 +1,4 @@
+import type { IssuerEntry } from '../asset-cache/issuer-lookup'
 import type { HealthSignal } from '../../../shared/loupist/curation-signals'
 import type { SignalWork } from '../curation/queue'
 import type { SerializedDomainError } from '../../../shared/loupist/domain-error'
@@ -83,7 +84,13 @@ export type Reply = {
   lens?: unknown
   id: number
   knowledge?: KnowledgeResult
-  assets?: { hints?: LocalHint[]; retryAt?: number; rows: Stored[]; batch: CacheRead[] | undefined }
+  assets?: {
+    issuers?: Map<string, IssuerEntry>
+    hints?: LocalHint[]
+    retryAt?: number
+    rows: Stored[]
+    batch: CacheRead[] | undefined
+  }
   error?: SerializedDomainError
   row?: Version
   chart?: ChartReply

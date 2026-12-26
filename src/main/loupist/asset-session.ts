@@ -1,5 +1,6 @@
 import type { NormalizedQuery, OpenFigiTransport } from './asset-cache/openfigi'
-import { searchIssuerCatalog } from './asset-cache/issuers'
+import { issuerBatch, catalogMatches } from './asset-cache/issuer-lookup'
+import { profileStorage } from './storage/client'
 import { listingQuery, lookupListingEvidence, openFigiPost } from './asset-cache/public-lookup'
 import { randomUUID } from 'node:crypto'
 import type * as z from 'zod'
@@ -108,7 +109,10 @@ export function createAssetProfile(
       }
       if (request.action === 'search') {
         const matches: AssetMatch[] = []
-        const issuers = await searchIssuerCatalog(request.query, request.limit)
+        const lookupRows = await issuerBatch(profileStorage(directory), route.signal, [
+          request.query
+        ])
+        const issuers = catalogMatches(request.query, request.limit, lookupRows)
         const query = listingQuery(request)
         if (!query || (request.limit ?? 1) < 1) {
           return { action: 'matches', grantId, matches, issuers, lookup: 'invalid' }

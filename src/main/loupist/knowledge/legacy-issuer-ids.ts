@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1.json'
 import { marketMic } from '../asset-cache/entity-ref'
 import type { EntityRef } from '../../../shared/loupist/lens-wiki'
+import type { StorageClient } from '../storage/client'
+import { issuerRefTerms, issuerBatch, type IssuerLookup } from '../asset-cache/issuer-lookup'
 import { lookupTerms } from './world-binding-adapter'
 // Reconstruct only the public starter pack IDs used by ingest/resolve.rs, never private asset aliases.
 function assetId(level: string, ...parts: string[]) {
@@ -29,19 +31,35 @@ for (const issuer of issuers) {
 }
 
 let catalogIds: Map<string, string[]> | undefined
-export function legacyIds() {
+function legacyIds(lookup?: IssuerLookup) {
   if (catalogIds) {
     return catalogIds
   }
   const catalogIdsByTerm = new Map<string, string[]>()
   for (const [id, ref] of catalog) {
-    for (const term of new Set(lookupTerms({ key: id, ...ref }))) {
+    for (const term of new Set(lookupTerms({ key: id, ...ref }, lookup))) {
       const ids = catalogIdsByTerm.get(term) ?? []
       ids.push(id)
       catalogIdsByTerm.set(term, ids)
     }
   }
 
-  catalogIds = catalogIdsByTerm
-  return catalogIds
+  if (lookup) {
+    catalogIds = catalogIdsByTerm
+  }
+  return catalogIdsByTerm
+}
+
+export async function bindingTerms(storage: StorageClient, signal: AbortSignal, refs: EntityRef[]) {
+  const sources = catalogIds ? refs : [...refs, ...catalog.values()]
+  const lookup = await issuerBatch(storage, signal, sources.flatMap(issuerRefTerms))
+  const terms = new Set<string>()
+  const ids = legacyIds(lookup)
+  for (const term of refs.flatMap((ref) => lookupTerms(ref, lookup))) {
+    terms.add(term)
+    for (const id of ids.get(term) ?? []) {
+      terms.add(id)
+    }
+  }
+  return terms
 }

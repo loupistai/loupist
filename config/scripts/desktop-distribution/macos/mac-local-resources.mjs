@@ -17,6 +17,7 @@ import { knowledgeAddonPath } from '../../../../src/shared/loupist/knowledge-add
 import runtime from '../../../packaged-runtime-node-modules.cjs'
 import plugins from '../runtime-verification/verify-packaged-plugin-resources.cjs'
 import { buildDevMenuBarApp } from '../../native-build/macos/build-menu-bar-macos.mjs'
+import issuerIndex from '../../desktop-build/issuer-index.cjs'
 import { bundleId } from './mac-local-archive.mjs'
 
 const target = `darwin-${process.arch}`
@@ -133,6 +134,10 @@ function copyRuntime(resources) {
 }
 
 export function copyLocalResources(root, resources) {
+  const catalog = join(resources, 'loupist')
+  mkdirSync(catalog, { recursive: true })
+  issuerIndex.stageIssuerIndex(catalog)
+  issuerIndex.verifyIssuerResource(resources)
   copyRuntime(resources)
   for (const dir of [
     'skills',

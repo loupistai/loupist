@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
+import issuerIndex from '../../desktop-build/issuer-index.cjs'
 import { build } from 'esbuild'
 import {
   buildOrcadCli,
@@ -287,6 +288,8 @@ for (const [crateName, binName, required] of [
   verifyNativeBinaryFormat(dest, targetPlatform, targetArch, formatOptions)
 }
 
+const issuerHash = issuerIndex.stageIssuerIndex(outDir)
+
 // 3. Build child worker scripts flat beside `orcad` and the bundled `orca` CLI entry.
 await Promise.all([
   ...Object.values(ORCAD_CHILD_ENTRY_POINTS).map((entry) =>
@@ -304,6 +307,7 @@ await Promise.all([
       sourcemap: false,
       define: {
         ...ORCAD_COMMONJS_MODULE_OPTIONS.define,
+        LOUPIST_ISSUER_SHA256: JSON.stringify(issuerHash),
         'process.env.NODE_ENV': '"production"'
       },
       logLevel: 'error'

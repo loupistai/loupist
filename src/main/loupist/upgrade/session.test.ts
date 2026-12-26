@@ -23,6 +23,7 @@ import {
 } from '../../persistence/profile-state/documents/profile-state-documents'
 import Database from '../../sqlite/sync-database'
 import { maintainRoot } from './session'
+import { isCurrentRoot } from './current-root'
 import { compose, digest } from './plan'
 import { objectPath } from './snapshot'
 
@@ -103,6 +104,9 @@ it('restores a committed WAL-only choice and absent backup after failing publica
 it('keeps unfinished upgrades fenced, resumes the sealed set, and leaves a warm root alone', async () => {
   expect(await maintainRoot(fresh())).toEqual({ snapshots: 0, writes: 0, rebuilt: 0 })
   const { root, path, control, index } = fixture()
+  const lock = join(root, 'loupist.lock')
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, nonce: 'held' }))
+  const fast = () => isCurrentRoot(root, lock, 'held')
   await expect(
     maintainRoot(root, {
       progress(phase) {
@@ -115,10 +119,13 @@ it('keeps unfinished upgrades fenced, resumes the sealed set, and leaves a warm 
   expect(() => requireCurrentRoot(root)).toThrow(
     expect.objectContaining({ code: 'upgrade_in_progress' })
   )
+  expect(await fast()).toBe(false)
   const backups = readdirSync(join(control, 'backups'))
   expect(backups).toHaveLength(1)
   expect((await maintainRoot(root)).snapshots).toBe(0)
   expect(readdirSync(join(control, 'backups'))).toEqual(backups)
+  expect(await fast()).toBe(true)
+  expect(await isCurrentRoot(root, lock, 'replaced')).toBe(false)
   const db = new Database(path, { readonly: true })
   try {
     expect(db.pragma('user_version', { simple: true })).toBe(4)
@@ -132,6 +139,7 @@ it('keeps unfinished upgrades fenced, resumes the sealed set, and leaves a warm 
   }
   expect(await maintainRoot(root)).toEqual({ snapshots: 0, writes: 0, rebuilt: 0 })
   writeFileSync(`${index}.bak`, '{"schemaVersion":3}')
+  expect(await fast()).toBe(false)
   expect(() => requireCurrentRoot(root)).toThrow(expect.objectContaining({ code: 'newer_data' }))
 })
 

@@ -1,3 +1,5 @@
+import { rulesFrom, rulesFile } from './rules'
+export { readRules } from './rules'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { closeSync, lstatSync, openSync, readSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,7 +12,6 @@ import {
   citationSnapshot,
   evolutionEntry,
   lensPage,
-  lensRules,
   lensSuggestion,
   pageId,
   type LensPage,
@@ -36,33 +37,9 @@ export type LensLibrary = {
   access?: LensAccess
 }
 
-const rulesFile = 'meta/rules.md'
 const sidecars = ['meta/citations.json', 'meta/checks.json', 'meta/evolution.jsonl']
 const historyFile = (id: string) => `meta/revisions/${digest(id)}.jsonl`
 const suggestionFile = (id: string) => `meta/suggestions/${digest(id)}.json`
-
-function rulesFrom(manifest: ReturnType<typeof readManifest>, text: string | undefined): LensRules {
-  const body = text ?? ''
-  const changed = manifest.ruleHash !== digest(body)
-  return lensRules.parse({
-    enabled: !changed && manifest.enabled,
-    body,
-    revision: manifest.revision + Number(changed)
-  })
-}
-
-export function readRules(root: string) {
-  if (!lensRoot(root, false) || !directory(join(root, 'meta'), false)) {
-    return
-  }
-  if (readFile(join(root, '.transaction.json')) !== undefined) {
-    return
-  }
-  return rulesFrom(
-    readManifest(readFile(join(root, manifestFile))),
-    readFile(join(root, rulesFile))
-  )
-}
 
 export function lensExists(root: string, action: 'hasContent' | 'hasEnabledChecks') {
   if (!lensRoot(root, false)) {

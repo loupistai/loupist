@@ -44,7 +44,7 @@ export async function linkedKnowledge(bot: Bot, session: string, runId?: string)
 export async function readSessionKnowledgePolicy(
   workspaceId: string,
   sessionId?: string,
-  includeContent = true,
+  includeContent: boolean | 'rules' = true,
   terminalRules?: () => Promise<string | undefined>
 ): Promise<{ enabled: boolean; hasContent: boolean; rules?: string }> {
   const port = activePort
@@ -58,7 +58,8 @@ export async function readSessionKnowledgePolicy(
   if (!includeContent) {
     return { enabled, hasContent: false }
   }
-  const hasContent = await port.hasKnowledgeContent(workspaceId).catch(() => false)
+  const hasContent =
+    includeContent === true && (await port.hasKnowledgeContent(workspaceId).catch(() => false))
   const rules = sessionId
     ? await port.readRules?.(workspaceId, sessionId).catch(() => undefined)
     : await terminalRules?.().catch(() => undefined)

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { Copy, Loader2, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslate } from '@/i18n/use-translate'
@@ -9,152 +10,112 @@ import { Button } from '../../ui/button'
 import { programIsRunning } from './ProgramControls'
 
 type LogsState = {
-  targetKey: string
   status: 'idle' | 'loading' | 'ready' | 'error'
   tail: string
   refreshing: boolean
 }
 
-type LogRequestTracker = {
-  seq: number
-  pending: boolean
-  active: boolean
-  loadedTargetKey: string | null
-}
-
-async function fetchProgramLogs({
-  tracker,
-  selector,
-  id,
-  targetKey,
-  manual,
-  setState
-}: {
-  tracker: LogRequestTracker
+type LogTarget = {
   selector: string
   id: string
-  targetKey: string
-  manual: boolean
-  setState: Dispatch<SetStateAction<LogsState>>
-}): Promise<void> {
-  const api = window.api?.loupist
-  if (!api?.programs) {
-    setState({ targetKey, status: 'error', tail: '', refreshing: false })
-    return
+  revision: string
+  runStarted?: number
+  running: boolean
+}
+
+function logStream(targetKey: string, { selector, id, revision, runStarted, running }: LogTarget) {
+  const listeners = new Set<() => void>()
+  let state: LogsState = { status: 'loading', tail: '', refreshing: false }
+  let pending = false
+  let stop: (() => void) | undefined
+  function publish(next: LogsState) {
+    if (
+      state.status !== next.status ||
+      state.tail !== next.tail ||
+      state.refreshing !== next.refreshing
+    ) {
+      state = next
+      listeners.forEach((notify) => notify())
+    }
   }
-  if (!manual && tracker.pending) {
-    return
-  }
-  const seq = ++tracker.seq
-  tracker.pending = true
-  const hasLoaded = tracker.loadedTargetKey === targetKey
-  if (manual || !hasLoaded) {
-    setState((prev) => {
-      const sameTarget = prev.targetKey === targetKey
-      return {
-        targetKey,
-        status: hasLoaded && sameTarget ? prev.status : 'loading',
-        tail: sameTarget ? prev.tail : '',
-        refreshing: manual
+  async function fetchLogs(manual = false) {
+    if (pending) {
+      return
+    }
+    pending = true
+    if (manual) {
+      publish({ ...state, refreshing: true })
+    }
+    try {
+      const [row] = (await window.api?.loupist?.programs({ program: 'logs', selector, id })) ?? []
+      if (row?.id !== id || row.revision !== revision || row.last?.started !== runStarted) {
+        publish({ status: 'error', tail: '', refreshing: false })
+        return
       }
-    })
+      publish({ status: 'ready', tail: row.last?.log ?? '', refreshing: false })
+    } catch {
+      publish({ status: 'error', tail: '', refreshing: false })
+    } finally {
+      pending = false
+    }
   }
-  try {
-    const rows = await api.programs({ program: 'logs', selector, id })
-    if (!tracker.active || tracker.seq !== seq) {
-      return
-    }
-    tracker.loadedTargetKey = targetKey
-    setState({
-      targetKey,
-      status: 'ready',
-      tail: rows[0]?.last?.log ?? '',
-      refreshing: false
-    })
-  } catch {
-    if (!tracker.active || tracker.seq !== seq) {
-      return
-    }
-    setState((prev) => ({
-      targetKey,
-      status: 'error',
-      tail: prev.targetKey === targetKey ? prev.tail : '',
-      refreshing: false
-    }))
-  } finally {
-    if (tracker.seq === seq) {
-      tracker.pending = false
+  return {
+    refresh: () => void fetchLogs(true),
+    snapshot: () => state,
+    subscribe(notify: () => void) {
+      listeners.add(notify)
+      if (listeners.size === 1) {
+        if (running) {
+          stop = installWindowVisibilityInterval({
+            run: () => void fetchLogs(),
+            intervalMs: 1000,
+            slowWhileUnfocused: true
+          })
+        } else {
+          void fetchLogs()
+        }
+      }
+      return () => {
+        listeners.delete(notify)
+        if (!listeners.size) {
+          stop?.()
+          streams.delete(targetKey)
+        }
+      }
     }
   }
 }
+
+const streams = new Map<string, ReturnType<typeof logStream>>()
 
 export function useProgramLogs({
   selector,
   id,
+  revision,
   running,
   enabled,
   runStarted
-}: {
-  selector: string
-  id: string
-  running: boolean
-  enabled: boolean
-  runStarted?: number
-}) {
-  const targetKey = `${selector}\0${id}\0${runStarted ?? ''}`
-  const [state, setState] = useState<LogsState>(() => ({
-    targetKey,
-    status: enabled ? 'loading' : 'idle',
-    tail: '',
-    refreshing: false
-  }))
-  const requestRef = useRef<LogRequestTracker>({
-    seq: 0,
-    pending: false,
-    active: true,
-    loadedTargetKey: null
-  })
-
-  useEffect(() => {
-    const tracker = requestRef.current
-    tracker.active = true
-    if (tracker.loadedTargetKey !== targetKey) {
-      tracker.loadedTargetKey = null
-    }
-    if (!enabled) {
-      return () => {
-        tracker.active = false
-        tracker.pending = false
+}: LogTarget & { enabled: boolean }) {
+  const profile = useAppStoreKey('activeOrcaProfileId')
+  const targetKey = JSON.stringify([profile, selector, id, revision, runStarted, running])
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (!enabled) {
+        return () => {}
       }
-    }
-    void fetchProgramLogs({ tracker, selector, id, targetKey, manual: false, setState })
-    const stop = running
-      ? installWindowVisibilityInterval({
-          run: () =>
-            void fetchProgramLogs({ tracker, selector, id, targetKey, manual: false, setState }),
-          intervalMs: 1000,
-          slowWhileUnfocused: true
-        })
-      : undefined
-    return () => {
-      tracker.active = false
-      tracker.pending = false
-      stop?.()
-    }
-  }, [enabled, running, selector, id, targetKey])
-
-  const refresh = useCallback(() => {
-    void fetchProgramLogs({
-      tracker: requestRef.current,
-      selector,
-      id,
-      targetKey,
-      manual: true,
-      setState
-    })
-  }, [selector, id, targetKey])
-
-  if (state.targetKey !== targetKey) {
+      const stream =
+        streams.get(targetKey) ??
+        logStream(targetKey, { selector, id, revision, runStarted, running })
+      streams.set(targetKey, stream)
+      return stream.subscribe(notify)
+    },
+    [enabled, targetKey, selector, id, revision, runStarted, running]
+  )
+  const state = useSyncExternalStore(subscribe, () =>
+    enabled ? streams.get(targetKey)?.snapshot() : undefined
+  )
+  const refresh = useCallback(() => streams.get(targetKey)?.refresh(), [targetKey])
+  if (!state) {
     return {
       status: enabled ? ('loading' as const) : ('idle' as const),
       tail: '',
@@ -162,7 +123,7 @@ export function useProgramLogs({
       refresh
     }
   }
-  return { status: state.status, tail: state.tail, refreshing: state.refreshing, refresh }
+  return { ...state, refresh }
 }
 
 export function ProgramLogsPanel({
@@ -181,6 +142,7 @@ export function ProgramLogsPanel({
   const { status, tail, refreshing, refresh } = useProgramLogs({
     selector,
     id: program.id,
+    revision: program.revision,
     running,
     enabled,
     runStarted: program.last?.started

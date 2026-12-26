@@ -68,11 +68,13 @@ export function launch(
   }
   const ring = Buffer.alloc(LOG_BYTES)
   let cursor = 0
+  let cachedLog: string | undefined
   let length = 0
   const append = (chunk: Buffer) => {
     if (suppressLogs) {
       return
     }
+    cachedLog = undefined
     const bytes = chunk.subarray(-LOG_BYTES)
     const first = bytes.copy(ring, cursor)
     bytes.copy(ring, 0, first)
@@ -81,7 +83,9 @@ export function launch(
   }
   const started = Date.now()
   let cleanup: Promise<boolean> | undefined
-  const stop = () => (cleanup ??= tree.stop().catch(() => false))
+  const stop = (graceMs?: number) => (cleanup ??= tree.stop(graceMs).catch(() => false))
+  // Leave time for process-group verification and PID persistence before desktop retirement.
+  const retire = () => stop(1200)
   const done = new Promise<void>((resolve) => {
     child.on('error', (error: NodeJS.ErrnoException) => append(Buffer.from(error.code ?? 'EIO')))
     child.once('exit', () => void stop())
@@ -101,10 +105,7 @@ export function launch(
       requireThat(await cleanup, 'termination_failed')
     }
   })
-  const snapshot = (finished = false, includeLog = true): ProgramRun => {
-    if (!includeLog) {
-      return { started, log: '' }
-    }
+  const readLog = () => {
     const tail =
       length < LOG_BYTES
         ? ring.subarray(0, length)
@@ -117,11 +118,17 @@ export function launch(
     if (Buffer.byteLength(log) > LOG_BYTES) {
       log = log.slice(-Math.floor(LOG_BYTES / 3))
     }
+    return log
+  }
+  const snapshot = (finished = false, includeLog = true): ProgramRun => {
+    if (!includeLog) {
+      return { started, log: '' }
+    }
     return {
       started,
-      log,
+      log: (cachedLog ??= readLog()),
       ...(finished ? { ended: Date.now(), exitCode: child.exitCode, signal: child.signalCode } : {})
     }
   }
-  return { snapshot, done, stop, pid: child.pid }
+  return { snapshot, done, stop, retire, pid: child.pid }
 }

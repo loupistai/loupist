@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Package the server separately from its compatibility launcher.
 import { fork, spawnSync } from 'node:child_process'
+import issuerIndex from '../../desktop-build/issuer-index.cjs'
 import { build } from 'esbuild'
 import {
   buildOrcadEntry,
@@ -251,6 +252,8 @@ for (const artifact of ORCAD_COMPUTER_USE_RUNTIME_ARTIFACTS) {
 }
 stageOrcadMobileWebBundle(OUT_DIR)
 
+const issuerHash = issuerIndex.stageIssuerIndex(OUT_DIR)
+
 // Build children individually to land flat beside orcad.js; multi-entry outdir mirrors source directories and breaks runtime resolution.
 function buildForkedChild(entryPoint, outfile) {
   return build({
@@ -268,6 +271,7 @@ function buildForkedChild(entryPoint, outfile) {
     sourcemap: false,
     define: {
       ...ORCAD_COMMONJS_MODULE_OPTIONS.define,
+      LOUPIST_ISSUER_SHA256: JSON.stringify(issuerHash),
       'process.env.NODE_ENV': '"production"'
     },
     logLevel: 'error'

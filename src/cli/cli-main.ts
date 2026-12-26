@@ -9,7 +9,7 @@ import {
   validateCommandAndFlags
 } from './arguments/args'
 import { specPaths } from './discovery/command-spec'
-import { readOrcaCliVersion } from './cli-version'
+import { printCliVersionIfRequested, readOrcaCliVersion } from './cli-version'
 import { dispatch } from './dispatch/dispatch'
 import {
   resolveEnvironmentSelectorForStore,
@@ -52,15 +52,7 @@ export async function runCliMain(
   cwd: string,
   configureExecutable?: (commandPath: readonly string[]) => void
 ): Promise<void> {
-  // Why: version audits use the bundled launcher; Electron intercepts direct binary version flags.
-  if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
-    const version = readOrcaCliVersion()
-    if (!version) {
-      process.stderr.write('Could not determine the Loupist version for this build.\n')
-      process.exitCode = 1
-      return
-    }
-    process.stdout.write(`${version}\n`)
+  if (printCliVersionIfRequested(argv)) {
     return
   }
   if (argv[0] === 'agent-teams-tmux') {

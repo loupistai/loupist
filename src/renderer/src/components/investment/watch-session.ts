@@ -1,3 +1,4 @@
+import { shallow } from '@/store/shallow'
 import { isValidWatchField } from '../../../../shared/watch-listing'
 import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
 import type {
@@ -141,7 +142,10 @@ export function openWatchSession(
       quoteVersion = version
       if (latestQuotes?.grantId === id && latestQuotes.version > quoteVersion) {
         const { quotes, version } = latestQuotes
-        entries = rows.map((entry) => ({ ...entry, quote: quotes[entry.id] }))
+        entries = rows.map((entry) => {
+          const quote = quotes[entry.id]
+          return shallow(entry.quote, quote) ? entry : { ...entry, quote }
+        })
         quoteVersion = version
       }
       update({ session, entries })
@@ -271,7 +275,11 @@ export function openWatchSession(
       remove: (entryId) =>
         updateList({ action: 'remove', expectedRevision: revision, grantId: id, id: entryId })
     }
-    showQuotes = () => display(entries, quoteVersion)
+    showQuotes = () => {
+      if (latestQuotes && latestQuotes.version > quoteVersion) {
+        display(entries, quoteVersion)
+      }
+    }
     display(reply.entries, reply.quoteVersion)
     refreshIfBehind()
   }

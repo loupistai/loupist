@@ -11,22 +11,14 @@ import {
   UpgradeError,
   verify
 } from './compatibility'
+import { databaseHeader, databases, stores } from './inventory-checks'
 import formats from './formats.json'
 
 import { entry, list, metadata, populated, profileIndex } from './paths'
 export { entry, list, metadata, profileIndex } from './paths'
 
-export const databases = {
-  core: ['profile-state.db', 0],
-  investment: ['loupist.sqlite', 0x4c505354],
-  execution: ['loupist/execution-v1.sqlite', 0x41494552],
-  assetCache: ['loupist-asset-cache/openfigi-v3.sqlite', 0x41494546],
-  knowledge: ['loupist/knowledge-v1.sqlite', 0x41494531]
-} as const
+export { databases, stores } from './inventory-checks'
 type Store = keyof typeof databases
-export const stores = Object.keys(databases).filter((name): name is Store =>
-  Object.hasOwn(databases, name)
-)
 
 // A clean header needs no SQLite handle. A committed WAL can supersede page one.
 export function databaseVersion(path: string, kind: Store) {
@@ -63,15 +55,12 @@ export function databaseVersion(path: string, kind: Store) {
     const header = Buffer.alloc(100)
     const fd = openSync(path, 'r')
     try {
-      verify(
-        readSync(fd, header, 0, 100, 0) === 100 &&
-          header.toString('ascii', 0, 16) === 'SQLite format 3\0'
-      )
+      const parsed = databaseHeader(header, readSync(fd, header, 0, 100, 0))
+      version = parsed.version
+      application = parsed.application
     } finally {
       closeSync(fd)
     }
-    version = header.readUInt32BE(60)
-    application = header.readUInt32BE(68)
   }
   older(version, formats[kind], kind === 'knowledge' ? 1 : 0)
   verify(application === databases[kind][1] || (application === 0 && version === 0))

@@ -1,21 +1,7 @@
 import { formatInputIssue } from '../../shared/loupist/input-issue'
-import { validateWorldProposal } from '../../shared/loupist/world-relationship'
-import { ProgramParams } from '../../shared/rpc-contract/program-params'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { PortfolioPages } from './portfolio-pages'
-import { submitPortfolio } from './portfolio'
-import { recallResearch } from './research-recall'
-import { recordResearch } from './research-record'
 import { readStdin } from './input'
-
-const normalizeDateFlag = (raw: string | undefined) =>
-  raw && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim()) ? `${raw.trim()}T23:59:59.999999Z` : raw
-import {
-  maxPortfolioFrameBytes,
-  PortfolioParams,
-  KnowledgeParams
-} from '../../shared/rpc-contract/loupist-params'
 import { getOptionalStringFlag, getPresentStringFlag } from '../arguments/flags'
 import {
   hasAnyChatCallerSignal,
@@ -24,9 +10,11 @@ import {
 import { workspaceSelector } from './selector'
 import { workspaceCommands } from '../specs/loupist'
 import { wikiCommands } from '../specs/lens'
-import { runWikiCommand } from './lens'
 import type { CommandHandler } from '../dispatch/dispatch'
 import { RuntimeClientError } from '../runtime/connection/types'
+
+const normalizeDateFlag = (raw: string | undefined) =>
+  raw && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim()) ? `${raw.trim()}T23:59:59.999999Z` : raw
 
 function invalid(error?: unknown): never {
   if (error) {
@@ -74,6 +62,7 @@ function handler(path: string[]): CommandHandler {
     const workspace = getPresentStringFlag(flags, 'workspace')
     const selector = await workspaceSelector(workspace, cwd, client)
     if (wiki) {
+      const { runWikiCommand } = await import('./lens.js')
       return runWikiCommand(context, wiki, selector)
     }
     if (group === 'knowledge' && (action === 'recall' || action === 'record')) {
@@ -82,6 +71,7 @@ function handler(path: string[]): CommandHandler {
           `${JSON.stringify({ ok: true, result }, null, json ? undefined : 2)}\n`
         )
       if (action === 'recall') {
+        const { recallResearch } = await import('./research-recall.js')
         print(
           await recallResearch(client, selector, flag('query') ?? '', library, flags.has('brief'))
         )
@@ -90,6 +80,7 @@ function handler(path: string[]): CommandHandler {
       if (!flags.has('stdin')) {
         invalid()
       }
+      const { recordResearch } = await import('./research-record.js')
       const requestId = base ?? randomUUID()
       for await (const input of readStdin('json', 1048576)) {
         const result = await recordResearch(client, selector, requestId, input)
@@ -106,6 +97,7 @@ function handler(path: string[]): CommandHandler {
       invalid()
     }
     if (action === 'program') {
+      const { ProgramParams } = await import('../../shared/rpc-contract/program-params.js')
       const arrays: Record<string, unknown> = {}
       for (const field of ['args', 'targets', 'connection', 'read-only-data']) {
         if (flags.has(field)) {
@@ -149,6 +141,9 @@ function handler(path: string[]): CommandHandler {
       process.stdout.write(`${JSON.stringify(response, null, json ? undefined : 2)}\n`)
       return
     }
+    const { maxPortfolioFrameBytes, PortfolioParams, KnowledgeParams } =
+      await import('../../shared/rpc-contract/loupist-params.js')
+    const portfolio = group === 'portfolio' ? await import('./portfolio.js') : undefined
     const streaming = action === 'stream'
     const stdin =
       streaming ||
@@ -165,7 +160,7 @@ function handler(path: string[]): CommandHandler {
       const params = { selector, requestId, action: action === 'signal' ? 'world' : action }
       count++
       let result
-      if (group === 'portfolio') {
+      if (portfolio) {
         let frame: unknown
         if (input) {
           try {
@@ -197,7 +192,7 @@ function handler(path: string[]): CommandHandler {
         if (!parsed.success) {
           invalid(parsed.error)
         }
-        result = await submitPortfolio(context, parsed.data)
+        result = await portfolio.submitPortfolio(context, parsed.data)
       } else {
         const args = Object.fromEntries(
           ['ref', 'agent', 'model', 'effort', 'query', 'title', 'publisher', 'url', 'date'].flatMap(
@@ -231,6 +226,8 @@ function handler(path: string[]): CommandHandler {
           invalid(parsed.error)
         }
         if (action === 'world' && verb === 'propose') {
+          const { validateWorldProposal } =
+            await import('../../shared/loupist/world-relationship.js')
           try {
             validateWorldProposal(JSON.parse(input ?? ''))
           } catch (error) {
@@ -253,11 +250,11 @@ function handler(path: string[]): CommandHandler {
       return
     }
     const mode = streaming ? 'jsonl' : group === 'knowledge' ? 'source' : 'json'
-    const pages = group === 'portfolio' && streaming ? new PortfolioPages() : undefined
-    for await (const line of readStdin(
-      mode,
-      group === 'portfolio' ? maxPortfolioFrameBytes : 1048576
-    )) {
+    const pages =
+      portfolio && streaming
+        ? new (await import('./portfolio-pages.js')).PortfolioPages()
+        : undefined
+    for await (const line of readStdin(mode, portfolio ? maxPortfolioFrameBytes : 1048576)) {
       let payload = line
       if (pages) {
         let value: unknown

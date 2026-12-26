@@ -1,3 +1,6 @@
+import { Suspense } from 'react'
+import { lazyWithRetry } from '@/app-shell/startup/lazy-with-retry'
+import { LensLoading } from './LensStatus'
 import { ChevronRight, Clock3, Folder, Link2, Network, Tag } from 'lucide-react'
 import { useKindNames } from './LensLibrary'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
@@ -12,10 +15,20 @@ import { Switch } from '../ui/switch'
 import { Textarea } from '../ui/textarea'
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '../ui/collapsible'
 import { WorldAskAgentBox } from './world-canvas/WorldAskAgentBox'
-import { LensHistory, LensDiff, LensSuggestionBanner } from './LensRevision'
-import { LensPageEditor } from './LensPageEditor'
 import { LensCompareMatrix } from './LensCompareMatrix'
 import { LensForecastHistory } from './LensForecastHistory'
+
+const LensHistory = lazyWithRetry(async () => ({
+  default: (await import('./LensRevision')).LensHistory
+}))
+const LensDiff = lazyWithRetry(async () => ({ default: (await import('./LensRevision')).LensDiff }))
+const LensSuggestionBanner = lazyWithRetry(async () => ({
+  default: (await import('./LensRevision')).LensSuggestionBanner
+}))
+const LensPageEditor = lazyWithRetry(async () => ({
+  default: (await import('./LensPageEditor')).LensPageEditor
+}))
+
 export function LensDocument({
   model,
   asking,
@@ -125,23 +138,25 @@ export function LensDocument({
         </div>
       )}
       {stale && draft && (
-        <div className="space-y-2 text-xs">
-          <p>
-            {t(
-              'investment.wiki.changed',
-              'The saved text changed. Review what your draft would replace.'
-            )}
-          </p>
-          <LensDiff before={head.body} after={draft.body} />
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={pending || readOnly}
-            onClick={() => model.actions.lensDraft(key, { ...draft, revision: head.revision })}
-          >
-            {t('investment.wiki.rebase', 'Keep draft for the next save')}
-          </Button>
-        </div>
+        <Suspense fallback={<LensLoading />}>
+          <div className="space-y-2 text-xs">
+            <p>
+              {t(
+                'investment.wiki.changed',
+                'The saved text changed. Review what your draft would replace.'
+              )}
+            </p>
+            <LensDiff before={head.body} after={draft.body} />
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={pending || readOnly}
+              onClick={() => model.actions.lensDraft(key, { ...draft, revision: head.revision })}
+            >
+              {t('investment.wiki.rebase', 'Keep draft for the next save')}
+            </Button>
+          </div>
+        </Suspense>
       )}
       {rules && (
         <>
@@ -185,64 +200,66 @@ export function LensDocument({
               {t('investment.wiki.document', 'Document')}
             </Button>
           )}
-          {mode === 'document' ? (
-            <>
-              {detail.forecasts && <LensForecastHistory history={detail.forecasts} />}
-              {suggestions
-                .filter((s) => s.pageId === key)
-                .map((s) => (
-                  <LensSuggestionBanner
-                    key={s.id}
-                    page={page}
-                    suggestion={s}
-                    citations={detail.citations}
-                    busy={disabled}
-                    resolve={(accept) =>
-                      void write({
-                        action: 'suggestion.resolve',
-                        id: s.id,
-                        expectedRevision: page.revision,
-                        input: { accept }
-                      })
-                    }
-                  />
-                ))}
-              <LensPageEditor
-                cancelRef={cancelRef}
-                flushRef={flushRef}
-                key={JSON.stringify([key, draft?.revision ?? head.revision, reset])}
-                body={draft?.body ?? head.body}
-                pages={pages}
-                citations={detail.citations}
-                readOnly={readOnly || pending}
-                onChange={change}
-                onLink={follow}
-                onCitation={onCitation}
+          <Suspense fallback={<LensLoading />}>
+            {mode === 'document' ? (
+              <>
+                {detail.forecasts && <LensForecastHistory history={detail.forecasts} />}
+                {suggestions
+                  .filter((s) => s.pageId === key)
+                  .map((s) => (
+                    <LensSuggestionBanner
+                      key={s.id}
+                      page={page}
+                      suggestion={s}
+                      citations={detail.citations}
+                      busy={disabled}
+                      resolve={(accept) =>
+                        void write({
+                          action: 'suggestion.resolve',
+                          id: s.id,
+                          expectedRevision: page.revision,
+                          input: { accept }
+                        })
+                      }
+                    />
+                  ))}
+                <LensPageEditor
+                  cancelRef={cancelRef}
+                  flushRef={flushRef}
+                  key={JSON.stringify([key, draft?.revision ?? head.revision, reset])}
+                  body={draft?.body ?? head.body}
+                  pages={pages}
+                  citations={detail.citations}
+                  readOnly={readOnly || pending}
+                  onChange={change}
+                  onLink={follow}
+                  onCitation={onCitation}
+                />
+              </>
+            ) : mode === 'history' ? (
+              <LensHistory
+                key={page.revision}
+                request={request}
+                detail={detail}
+                selected={revision}
+                onSelect={setRevision}
+                busy={disabled}
+                restore={(input) =>
+                  void write(
+                    {
+                      action: 'page.patch',
+                      id: key,
+                      expectedRevision: page.revision,
+                      input
+                    },
+                    () => setMode('document')
+                  )
+                }
               />
-            </>
-          ) : mode === 'history' ? (
-            <LensHistory
-              key={page.revision}
-              request={request}
-              detail={detail}
-              selected={revision}
-              onSelect={setRevision}
-              busy={disabled}
-              restore={(input) =>
-                void write(
-                  {
-                    action: 'page.patch',
-                    id: key,
-                    expectedRevision: page.revision,
-                    input
-                  },
-                  () => setMode('document')
-                )
-              }
-            />
-          ) : (
-            <LensCompareMatrix key={key} {...{ detail, request, refresh }} readOnly={disabled} />
-          )}
+            ) : (
+              <LensCompareMatrix key={key} {...{ detail, request, refresh }} readOnly={disabled} />
+            )}
+          </Suspense>
         </>
       )}
     </>

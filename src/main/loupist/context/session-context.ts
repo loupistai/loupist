@@ -71,9 +71,17 @@ export function withLoupistSessionContext<T extends LoupistSessionWiringSurface>
     }
     const expectedGeneration = entry.generation
     const expectedWorkspaceId = entry.workspaceId
-    const policy = await readPolicy(expectedWorkspaceId, sessionId)
-    const enabled = policy.enabled
     const bot = base.isBotHome?.(expectedWorkspaceId) ?? false
+    const preview = await readPolicy(expectedWorkspaceId, sessionId, bot ? false : 'rules')
+    if (
+      loupistKnowledgeToggleKey(preview.enabled, bot ? undefined : preview.rules) ===
+      entry.deliveredKey
+    ) {
+      return basePlan
+    }
+    // Content only affects the delivered instructions. Recheck authorization and rules with it.
+    const policy = preview.enabled ? await readPolicy(expectedWorkspaceId, sessionId) : preview
+    const enabled = policy.enabled
     const rules = enabled && !bot ? policy.rules : undefined
     const current = tracked.get(sessionId)
     if (

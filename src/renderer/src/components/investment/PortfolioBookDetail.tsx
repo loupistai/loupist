@@ -1,5 +1,5 @@
 import type { InvestmentScope } from './investment-state'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { History, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import type { Book, BookInfo, PortfolioCommit } from '../../../../shared/loupist/portfolio'
@@ -37,19 +37,22 @@ export function PortfolioBookDetail({
   const [editing, setEditing] = useState<{ action: 'rename' | 'delete'; book: BookInfo } | null>(
     null
   )
-  const allocation = computePortfolioAllocation(book.positions, locale)
-  const cashAmounts = book.positions
-    .filter((row) => row.isCash)
-    .map(({ quantity, unit, currency }) => ({ amount: quantity, unit, currency }))
-  const valuationTotals = formatPortfolioTotalsWithTone(
-    book.positions.map((row) => row.valuation),
-    locale
-  )
-  const pnlTotals = formatPortfolioTotalsWithTone(
-    book.positions.map((row) => row.unrealizedPnl),
-    locale
-  )
-  const cashTotals = formatPortfolioTotalsWithTone(cashAmounts, locale)
+  const { allocation, valuationTotals, pnlTotals, cashTotals } = useMemo(() => {
+    const allocation = computePortfolioAllocation(book.positions, locale)
+    const cashAmounts = book.positions
+      .filter((row) => row.isCash)
+      .map(({ quantity, unit, currency }) => ({ amount: quantity, unit, currency }))
+    const valuationTotals = formatPortfolioTotalsWithTone(
+      book.positions.map((row) => row.valuation),
+      locale
+    )
+    const pnlTotals = formatPortfolioTotalsWithTone(
+      book.positions.map((row) => row.unrealizedPnl),
+      locale
+    )
+    const cashTotals = formatPortfolioTotalsWithTone(cashAmounts, locale)
+    return { allocation, valuationTotals, pnlTotals, cashTotals }
+  }, [book.positions, locale])
 
   return (
     <section

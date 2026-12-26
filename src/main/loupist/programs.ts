@@ -49,14 +49,7 @@ export function localPrograms(
   const queues = new Map<string, Promise<unknown>>()
   const operations = new AbortController()
   const runtime = programRuntime(load, enqueue, changed)
-  const control = programControls(
-    runtime,
-    load,
-    enqueue,
-    approve,
-    policy,
-    () => operations.signal.aborted
-  )
+  const control = programControls(runtime, load, enqueue, approve, policy, operations.signal)
   function enqueue<T>(owner: Owner, work: () => Promise<T>) {
     const scope = owner.data?.programs ?? owner.scope
     const task = (queues.get(scope) ?? Promise.resolve()).then(work, work)
@@ -234,6 +227,7 @@ export function localPrograms(
         }
       }),
     tick: runtime.tick,
+    wake: runtime.wake,
     async close() {
       operations.abort()
       await runtime.close(queues)

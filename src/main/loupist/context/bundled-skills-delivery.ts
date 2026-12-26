@@ -38,10 +38,21 @@ function resourcesDirectory(): string | null {
   return checkout ? join(checkout, 'resources') : null
 }
 
-async function resolvePlugin(
-  resources: string,
-  variant: keyof typeof SESSION_SKILLS
-): Promise<string> {
+type Variant = keyof typeof SESSION_SKILLS
+const validated = new Map<
+  Variant,
+  { bundle: BundledLoupistSkillsBundle; stamps: Map<string, string> }
+>()
+
+async function fileStamp(path: string) {
+  const file = await lstat(path, { bigint: true })
+  if (!file.isFile()) {
+    throw new Error(`Invalid session skill: ${path}`)
+  }
+  return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':')
+}
+
+async function resolvePlugin(resources: string, variant: Variant) {
   let pluginDir = resources
   for (const segment of ['skills', 'session-bundles', variant]) {
     pluginDir = join(pluginDir, segment)
@@ -58,14 +69,43 @@ async function resolvePlugin(
       throw new Error(`Unexpected session skill entry: ${file}`)
     }
   }
+  const previous = validated.get(variant)
+  const stamps = new Map<string, string>()
   await Promise.all(
     Array.from(files, async ([file, expected]) => {
-      if ((await readFile(join(pluginDir, file), 'utf8')) !== expected) {
+      const path = join(pluginDir, file)
+      const stamp = await fileStamp(path)
+      if (
+        previous?.stamps.get(path) !== stamp &&
+        ((await readFile(path, 'utf8')) !== expected || (await fileStamp(path)) !== stamp)
+      ) {
         throw new Error(`Stale session skill file: ${file}`)
       }
+      stamps.set(path, stamp)
     })
   )
-  return pluginDir
+  const bundle =
+    previous?.bundle.pluginDir === pluginDir ? previous.bundle : describeBundle(pluginDir, variant)
+  validated.set(variant, { bundle, stamps })
+  return bundle
+}
+
+function describeBundle(pluginDir: string, variant: Variant): BundledLoupistSkillsBundle {
+  const root = { pluginDir, skillsRoot: join(pluginDir, 'skills') }
+  const skills = SESSION_SKILLS[variant].map((name) => {
+    const metadata = declaredSkillMetadata(stubs.get(name)!)
+    return {
+      name,
+      description: metadata?.description.replace(/\s+/g, ' ').trim() ?? name,
+      skillFile: join(root.skillsRoot, name, 'SKILL.md')
+    }
+  })
+  return {
+    pluginDir,
+    root,
+    skillFolders: skills.map(({ skillFile }) => dirname(skillFile)),
+    linked: { root, projects: [{ name: 'Loupist', repoPath: pluginDir, skills }] }
+  }
 }
 
 export async function prepareBundledLoupistSkills(options: {
@@ -78,22 +118,7 @@ export async function prepareBundledLoupistSkills(options: {
     if (!resources || !isAbsolute(resources)) {
       return null
     }
-    const pluginDir = await resolvePlugin(resources, variant)
-    const root = { pluginDir, skillsRoot: join(pluginDir, 'skills') }
-    const skills = SESSION_SKILLS[variant].map((name) => {
-      const metadata = declaredSkillMetadata(stubs.get(name)!)
-      return {
-        name,
-        description: metadata?.description.replace(/\s+/g, ' ').trim() ?? name,
-        skillFile: join(root.skillsRoot, name, 'SKILL.md')
-      }
-    })
-    return {
-      pluginDir,
-      root,
-      skillFolders: skills.map(({ skillFile }) => dirname(skillFile)),
-      linked: { root, projects: [{ name: 'Loupist', repoPath: pluginDir, skills }] }
-    }
+    return await resolvePlugin(resources, variant)
   } catch (error) {
     options.logger?.warn('Loupist session skills unavailable', {
       scope: 'loupistBundledSkills',

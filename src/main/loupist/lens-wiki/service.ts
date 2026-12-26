@@ -51,23 +51,19 @@ async function dispatch(host: LensHost, request: LensWork['request']) {
     if (passive) {
       return
     }
-    const { identityPolicy, bindingLinks } = await import('../knowledge/identity-policy')
-    const { activeHints, aliasHints } = await import('../asset-cache/identity-hints')
+    const { identityPolicy, readBindingLinks } = await import('../knowledge/identity-policy')
+    const { activeHints } = await import('../asset-cache/identity-hints')
     const decisions = await identityPolicy(
       storage,
       access.scope,
       access.current,
       host.signal
     ).read()
-    if (decisions.identityReviews.length) {
-      const { prepareIssuers } = await import('../asset-cache/issuers')
-      await prepareIssuers()
-    }
     const hints = access.data?.watch
-      ? aliasHints(await activeHints(storage, access.data.watch, host.signal))
+      ? await activeHints(storage, access.data.watch, host.signal)
       : []
     check(host)
-    return bindingLinks(decisions.identityReviews, hints)
+    return readBindingLinks(storage, host.signal, decisions.identityReviews, hints)
   }
   const work = {
     scopeKey,

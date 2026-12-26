@@ -1,5 +1,11 @@
 import type { bindingLinks } from './identity-policy'
-import { listingAnchor, ambiguousName, issuerForRef, issuerNames } from '../asset-cache/issuers'
+import {
+  listingAnchor,
+  ambiguousName,
+  issuerForRef,
+  issuerNames,
+  type IssuerLookup
+} from '../asset-cache/issuer-lookup'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import type {
   BoundEntity,
@@ -54,12 +60,10 @@ function exact(a: Identifiers, b: Identifiers, method: keyof Identifiers) {
 
 function aliases(ref: EntityRef) {
   const { listing, instrument } = ref.identifiers ?? {}
-  const normalize = (name: string) =>
-    name.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ')
-  const ticker = listing && normalize(listingIdentity(listing)?.ticker ?? listing.ticker)
-  const symbol = instrument && normalize(instrument.symbol)
+  const ticker = listing && norm(listingIdentity(listing)?.ticker ?? listing.ticker)
+  const symbol = instrument && norm(instrument.symbol)
   return [ref.name, ...(ref.aliases ?? [])]
-    .map(normalize)
+    .map(norm)
     .filter((name) => name && name !== ticker && name !== symbol)
 }
 
@@ -75,20 +79,25 @@ function identifiers(ref: EntityRef) {
   }
 }
 
-export function lookupTerms(ref: EntityRef) {
-  const issuer = issuerForRef(ref)
+export function lookupTerms(ref: EntityRef, lookup?: IssuerLookup) {
+  const issuer = issuerForRef(ref, lookup)
   const listed = ref.identifiers?.listing && listingIdentity(ref.identifiers.listing)
   return [
     ...(listed ? [`${listed.market}:${listed.ticker}`] : []),
     ...aliases(ref),
-    ...(issuer ? [issuer[0], ...issuerNames(issuer[0])] : []),
+    ...(issuer ? [issuer[0], ...issuerNames(issuer[0], lookup)] : []),
     ...Object.values(identifiers(ref)).filter((v): v is string => !!v)
   ]
 }
 
 export type IdentityReviews = ReturnType<typeof bindingLinks>
 const norm = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ')
-export function matchIdentity(a: EntityRef, b: EntityRef, reviews?: IdentityReviews) {
+export function matchIdentity(
+  a: EntityRef,
+  b: EntityRef,
+  reviews?: IdentityReviews,
+  lookup?: IssuerLookup
+) {
   const first = norm(a.name),
     second = norm(b.name)
   const one = listingAnchor(first),
@@ -149,15 +158,12 @@ export function matchIdentity(a: EntityRef, b: EntityRef, reviews?: IdentityRevi
       return 'alias' as const
     }
   }
-  if (security(left) && security(right)) {
+  if ((security(left) && security(right)) || left.instrument || right.instrument) {
     return
   }
-  if (left.instrument || right.instrument) {
-    return
-  }
-  const x = issuerForRef(a),
-    y = issuerForRef(b)
-  if (x && y && x !== y) {
+  const x = issuerForRef(a, lookup),
+    y = issuerForRef(b, lookup)
+  if (x && y && x[0] !== y[0]) {
     return
   }
   if (security(left) || security(right)) {
@@ -169,7 +175,7 @@ export function matchIdentity(a: EntityRef, b: EntityRef, reviews?: IdentityRevi
     if (!plain.identifiers?.lei && !ambiguousName(name) && aliases(listed).includes(name)) {
       return 'alias' as const
     }
-    if (x && x === y && x[3].length === 1 && (left.listing || right.listing)) {
+    if (x && x[0] === y?.[0] && x[3].length === 1 && (left.listing || right.listing)) {
       return 'alias' as const
     }
     return
@@ -177,10 +183,7 @@ export function matchIdentity(a: EntityRef, b: EntityRef, reviews?: IdentityRevi
   if (overlap.includes('lei')) {
     return 'lei' as const
   }
-  if (first === second && !ambiguousName(first)) {
-    return 'alias' as const
-  }
-  if (reviews?.groups.get(first)?.has(second)) {
+  if ((first === second && !ambiguousName(first)) || reviews?.groups.get(first)?.has(second)) {
     return 'alias' as const
   }
   if (x && y && x[0] === y[0]) {
@@ -237,7 +240,8 @@ export class WorldBindingAdapter implements WorldBindingPort {
   constructor(
     native: WorldSubject[],
     imports: ImportedWorld[] = [],
-    private readonly reviews?: IdentityReviews
+    private readonly reviews?: IdentityReviews,
+    private readonly lookup?: IssuerLookup
   ) {
     const subjects = [...native, ...imports.flatMap(importedSubjects)]
     this.subjects = new Map(subjects.map((row) => [row.localWorldId, row]))
@@ -248,7 +252,7 @@ export class WorldBindingAdapter implements WorldBindingPort {
         bucket.push(observation)
         this.observations.set(key, bucket)
       }
-      for (const term of new Set(lookupTerms(row.ref))) {
+      for (const term of new Set(lookupTerms(row.ref, this.lookup))) {
         const bucket = this.index.get(norm(term)) ?? []
         bucket.push(row)
         this.index.set(norm(term), bucket)
@@ -268,13 +272,13 @@ export class WorldBindingAdapter implements WorldBindingPort {
       localWorldId,
       displayLabel: ref.name
     })
-    const terms = lookupTerms(ref)
+    const terms = lookupTerms(ref, this.lookup)
     const expanded = terms.flatMap((term) => [
       term,
       ...(this.reviews?.groups.get(norm(term)) ?? [])
     ])
     const rows = [...new Set(expanded.flatMap((term) => this.index.get(norm(term)) ?? []))]
-    const matches = rows.filter((row) => matchIdentity(ref, row.ref, this.reviews))
+    const matches = rows.filter((row) => matchIdentity(ref, row.ref, this.reviews, this.lookup))
     if (matches.length > 1) {
       return { status: 'ambiguous', candidates: matches.map(display) }
     }
@@ -284,7 +288,7 @@ export class WorldBindingAdapter implements WorldBindingPort {
     return {
       status: 'bound',
       ...display(matches[0]),
-      matchedBy: matchIdentity(ref, matches[0].ref, this.reviews) ?? 'alias'
+      matchedBy: matchIdentity(ref, matches[0].ref, this.reviews, this.lookup) ?? 'alias'
     }
   }
 

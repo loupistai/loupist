@@ -24,8 +24,17 @@ export class StorageWorker {
       describeCrashLoop: () => 'Storage unavailable'
     })
   }
+  private calls = 0
+  get load() {
+    return this.calls
+  }
   async call(operation: Operation, authorize: () => boolean, signal?: AbortSignal) {
-    return admitWork(() => this.dispatch(operation, authorize, signal))
+    this.calls++
+    try {
+      return await admitWork(() => this.dispatch(operation, authorize, signal))
+    } finally {
+      this.calls--
+    }
   }
   private async dispatch(operation: Operation, authorize: () => boolean, signal?: AbortSignal) {
     // Worker callbacks may run in the RPC context that first started the shared worker.

@@ -1,24 +1,18 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { verify, older, indexFile } from './compatibility'
+import { checkEntry, record } from './inventory-checks'
 import formats from './formats.json'
 export function entry(path: string, directory = false) {
   const stat = lstatSync(path, { throwIfNoEntry: false })
   if (stat) {
-    verify(
-      (directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1) &&
-        (process.platform === 'win32' || stat.uid === process.getuid?.())
-    )
+    checkEntry(stat, directory)
   }
   return stat
 }
 
 export function list(path: string): string[] {
   return entry(path, true) ? readdirSync(path).sort() : []
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
 export function metadata(path: string): Record<string, unknown> | undefined {

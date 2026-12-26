@@ -39,8 +39,7 @@ export async function readWorldPage(
     }
   }
   if (!passive && !retrieval.request.asOf && !retrieval.request.validAt && context.hints) {
-    const { aliasHints } = await import('../asset-cache/identity-hints')
-    const publicAliases = aliasHints(await context.hints())
+    const publicAliases = await context.hints()
     context.check()
     retrieval = { ...retrieval, request: { ...retrieval.request, publicAliases } }
   }

@@ -1,3 +1,4 @@
+import { closeIssuers } from '../asset-cache/issuers'
 import { sqlitePath } from '../../../shared/filesystem/sqlite-path'
 import { lstatSync } from 'node:fs'
 import { isMainThread } from 'node:worker_threads'
@@ -37,6 +38,7 @@ function evict(root: string) {
   snapshots.delete(root)
 }
 export function closeLens() {
+  closeIssuers()
   for (const root of snapshots.keys()) {
     evict(root)
   }

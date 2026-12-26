@@ -1,7 +1,8 @@
 import { rendererRequest } from './renderer-request'
 import { linkedProgramAllowed, programResults, type ProgramBinding } from './program-view'
-import { lifecycle } from '../core-desktop/lifecycle-coordinator'
-import { ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { bounded, lifecycle } from '../core-desktop/lifecycle-coordinator'
+import { ipcMain, powerMonitor, type IpcMainInvokeEvent } from 'electron'
+import { savedWorkspaceMembershipState } from '../persistence/profile-save-domains'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import {
   ProgramParams,
@@ -17,6 +18,7 @@ import type { StorageClient } from './storage/client'
 import { workspaceAccess, type Access } from './workspace-access'
 import { chartScope } from './investment-storage'
 import { runInvestmentRequest } from './watchlist-control'
+import { PROGRAM_RETIRE_MS } from './program-controls'
 import { localPrograms } from './programs'
 import {
   canProgramLogin,
@@ -62,6 +64,16 @@ export function desktopPrograms(
       reconcileLogin
     })
   let programs = createPrograms()
+  const wake = () => programs.wake()
+  const unsubscribe = state.store?.onStateWritten((domains, options) => {
+    if (
+      savedWorkspaceMembershipState(domains, options) ||
+      domains?.some((d) => d === 'bots' || d === 'settings')
+    ) {
+      wake()
+    }
+  })
+  powerMonitor.on('resume', wake)
   const retiring = new Set<Promise<void>>()
   const releaseCheck = lifecycle.register({ inspect: () => programs.impacts() })
   async function programOwner(selector: string, event?: IpcMainInvokeEvent, ctx?: RpcContext) {
@@ -265,6 +277,8 @@ export function desktopPrograms(
     },
     async retire() {
       cancelPending()
+      unsubscribe?.()
+      powerMonitor.off('resume', wake)
       unregister()
       unregisterBackground()
       releaseCheck()
@@ -272,8 +286,11 @@ export function desktopPrograms(
       ipcMain.removeHandler('loupist:programListings')
       ipcMain.removeHandler('loupist:programs')
       ipcMain.removeHandler('loupist:programWorkspaces')
-      await Promise.allSettled(retiring)
-      await loginSync
+      await bounded(
+        Promise.all([Promise.allSettled(retiring), loginSync]),
+        PROGRAM_RETIRE_MS,
+        'saving'
+      )
     }
   }
 }

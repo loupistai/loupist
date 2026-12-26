@@ -272,6 +272,7 @@ export const ORCAD_ARTIFACTS: readonly OrcadArtifact[] = [
   { filename: 'loupist-receipts-worker-entry.js' },
   { filename: 'asset-cache-worker-entry.js' },
   { filename: 'loupist-worker-entry.js' },
+  { filename: 'global_issuers.v2.sqlite' },
   // Codex launch trust grants edit configs and the ownership ledger in this worker thread.
   { filename: 'codex-project-trust-worker-entry.js' },
   { filename: 'codex-history-disk-usage-worker-entry.js' },

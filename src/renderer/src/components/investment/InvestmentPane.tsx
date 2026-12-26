@@ -1,3 +1,4 @@
+import { lazyWithRetry } from '@/app-shell/startup/lazy-with-retry'
 import { InvestmentVisibility } from './investment-visibility'
 import { memo, useLayoutEffect, useRef } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
@@ -17,11 +18,17 @@ import {
   parseInvestmentEntityId,
   type WorkspaceObjectRef
 } from './workspace-object-ref'
-import { ChartSurface } from './ChartSurface'
 
-import { KnowledgeHub } from './KnowledgeHub'
-import { PortfolioSurface } from './PortfolioSurface'
-import { Watchlist } from './Watchlist'
+const Watchlist = lazyWithRetry(async () => ({ default: (await import('./Watchlist')).Watchlist }))
+const PortfolioSurface = lazyWithRetry(async () => ({
+  default: (await import('./PortfolioSurface')).PortfolioSurface
+}))
+const ChartSurface = lazyWithRetry(async () => ({
+  default: (await import('./ChartSurface')).ChartSurface
+}))
+const KnowledgeHub = lazyWithRetry(async () => ({
+  default: (await import('./KnowledgeHub')).KnowledgeHub
+}))
 
 function InvestmentPane({
   visible = true,

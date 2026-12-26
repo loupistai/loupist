@@ -27,9 +27,17 @@ export function currentListingLabel(scope: InvestmentScope, id: string) {
 }
 
 export function useProjectWatch(scope: InvestmentScope) {
+  return useProjectWatchSelection(scope, true, (state) => state)
+}
+
+export function useProjectWatchSelection<T>(
+  scope: InvestmentScope,
+  enabled: boolean,
+  select: (state: WatchState | null) => T
+) {
   const host = scope.host
   const api =
-    host === 'local' || (scope.kind === 'project' && host.startsWith('ssh:'))
+    enabled && (host === 'local' || (scope.kind === 'project' && host.startsWith('ssh:')))
       ? window.api?.assets
       : undefined
   const key = workspaceKey(scope)
@@ -67,6 +75,6 @@ export function useProjectWatch(scope: InvestmentScope) {
     [api, key, workspace, host]
   )
   return useSyncExternalStore(subscribe, () =>
-    api ? (subscriptions.get(key)?.state ?? 'opening') : null
+    select(api ? (subscriptions.get(key)?.state ?? 'opening') : null)
   )
 }
