@@ -118,6 +118,7 @@ fn figure_dimension(key: &str) -> bool {
 }
 
 pub(crate) fn check_resources() -> Result<()> {
+    identity::check_venues()?;
     resolve::check_issuers()?;
     crate::identity_review::check_group_names()?;
     metrics::check_dictionary()

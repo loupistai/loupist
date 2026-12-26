@@ -37,6 +37,10 @@ fn venues() -> Resolution<&'static Venues> {
         .map_err(|_| "The exchange registry is unavailable.")
 }
 
+pub(super) fn check_venues() -> crate::Result<()> {
+    venues().map(|_| ()).map_err(|_| crate::Error::Unavailable)
+}
+
 pub(super) fn mic(venue: &str) -> Resolution<&str> {
     if let Some(id) = venues()?.venues.get(venue) {
         Ok(id)
