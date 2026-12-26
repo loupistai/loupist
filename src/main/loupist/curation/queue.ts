@@ -19,6 +19,15 @@ export type SignalWork = { scope: string } & (
       world?: 'overview' | string[]
     }
 )
+const severityOrder = `CASE json_extract(data,'$.kind')
+  WHEN 'contested_claim' THEN 0
+  WHEN 'stale_claim' THEN 1
+  WHEN 'forecast_due' THEN 2
+  WHEN 'duplicate_page' THEN 3
+  WHEN 'duplicate_entity' THEN 4
+  WHEN 'distillation_lag' THEN 5
+  WHEN 'broken_binding' THEN 6
+  ELSE 7 END`
 const name = 'curation-signals-v1.sqlite'
 export function signalQueue(directory: string) {
   let db: Database | undefined
@@ -89,7 +98,7 @@ export function signalQueue(directory: string) {
           )
         }
         db.prepare(
-          'DELETE FROM signals WHERE scope=? AND (updated<? OR id NOT IN (SELECT id FROM signals WHERE scope=? ORDER BY manual DESC,updated DESC,id LIMIT 256))'
+          `DELETE FROM signals WHERE scope=? AND (updated<? OR id NOT IN (SELECT id FROM signals WHERE scope=? ORDER BY manual DESC,${severityOrder},updated DESC,id LIMIT 1024))`
         ).run(scope, now - 30 * 86400000, scope)
         live()
         db.exec('COMMIT')
@@ -101,7 +110,7 @@ export function signalQueue(directory: string) {
     }
     return db
       .prepare(
-        'SELECT data FROM signals WHERE scope=? AND updated>? AND manual>=? ORDER BY manual DESC,updated DESC,id LIMIT 256'
+        `SELECT data FROM signals WHERE scope=? AND updated>? AND manual>=? ORDER BY manual DESC,${severityOrder},updated DESC,id LIMIT 1024`
       )
       .all(scope, Date.now() - 30 * 86400000, Number(op === 'list' && !!work.manualOnly))
       .map((r) => signalSchema.parse(JSON.parse(String(r.data))))

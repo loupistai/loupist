@@ -96,3 +96,34 @@ it('keeps distinct overlapping names in an asserted clause without borrowing unc
     { from: 'Aster Labs', to: 'Aster' }
   ])
 })
+
+it('rejects unconfirmed or speculative claims across EN/KO/JA/ZH/DE/FR while keeping confirmed facts', () => {
+  const input = [
+    'Aster acquired Beryl.',
+    'Aster reportedly explored acquiring Cedar, unconfirmed.',
+    '한빛반도체는 미확인 상태인 동남아 합작법인 설립을 검토 중이다.',
+    '白嶺半導体は未確認の欧州補助金を申請予定と検討中である。',
+    '星辰微电子尚未确认是否会扩产碳化硅晶圆产线。',
+    'Rheinwerk könnte möglicherweise ein Werk veräußern; unbestätigt.',
+    'Lumiere serait en discussion pour un contrat non confirmé.'
+  ].join(' ')
+  const article = prepareArticle({
+    action: 'world',
+    verb: 'extract',
+    selector: 'id:fixture',
+    requestId: 'ml-uncertain',
+    input
+  })
+  const result = [
+    { sentence: 1, from: 'Aster', relation: 'acquired', to: 'Beryl' },
+    { sentence: 2, from: 'Aster', relation: 'acquiring', to: 'Cedar' },
+    { sentence: 3, from: '한빛반도체', relation: '합작법인', to: '동남아' },
+    { sentence: 4, from: '白嶺半導体', relation: '補助金', to: '欧州' },
+    { sentence: 5, from: '星辰微电子', relation: '扩产', to: '碳化硅晶圆' },
+    { sentence: 6, from: 'Rheinwerk', relation: 'veräußern', to: 'Werk' },
+    { sentence: 7, from: 'Lumiere', relation: 'contrat', to: 'discussion' }
+  ]
+  expect(articleFacts(JSON.stringify({ result }), article)).toMatchObject([
+    { from: 'Aster', relation: 'acquired', to: 'Beryl' }
+  ])
+})

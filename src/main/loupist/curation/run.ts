@@ -64,6 +64,7 @@ export async function maintain(
     reviews
   })
   requireThat(isScan(scan), 'invalid')
+  const prevCursor = slice.cursor
   slice.cursor = scan.next
   const turn = slice.turn
   if (scan.next === 0) {
@@ -78,10 +79,18 @@ export async function maintain(
       ? prior.findLast((i) => !i.pageId && !!i.revisionId)
       : undefined
   const manual = priority.find((s) => !s.pageId && s.revisionId) ?? oldest
+  const actionable = (c: (typeof subjects)[number]) =>
+    !c.pending &&
+    (!!c.duplicate ||
+      issues.some(
+        (i) =>
+          i.pageId === c.pageId && ['forecast_due', 'relative_date', 'long_page'].includes(i.kind)
+      ))
   const subject = manual
     ? undefined
     : (subjects.find((c) => priority.some((s) => s.pageId === c.pageId)) ??
-      subjects[turn % Math.max(1, subjects.length)])
+      subjects.find(actionable) ??
+      subjects[(turn + Math.floor(prevCursor / 5)) % Math.max(1, subjects.length)])
   const read = desktopReader(access, signal)
   let hits: WorldHit[] = []
   let worldReady = false
