@@ -1,8 +1,13 @@
 // An MCP server the bot is asked to use isn't blocked by a signed-out native connector (#69097).
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { BOT_AGENTS } from '../../shared/bot-types'
 import { BOT_ORCA_CLI, botRulesSections } from './bot-preamble'
 import { withTeamSharingOn } from './team-share/team-sharing-switch.test-fixture'
+
+// Only the hosted preamble offers native connectors and routes replies back to Slack.
+vi.mock(import('../../shared/app-lifecycle/identity/loupist-product.json'), async (original) => ({
+  default: { ...(await original()).default, hostedServicesEnabled: true }
+}))
 
 const OFFER = `${BOT_ORCA_CLI} bot connectors --offer <slack|linear|github|google>`
 
