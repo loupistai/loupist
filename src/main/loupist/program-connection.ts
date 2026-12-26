@@ -15,8 +15,8 @@ const statusReport = lazyZodSchema(() =>
   z.object({
     id: z.string(),
     status: z.enum(['connected', 'disconnected', 'stopped', 'unknown']),
-    observed: z.number().optional(),
-    applied: z.number().optional()
+    observed: z.number().nullish(),
+    applied: z.number().nullish()
   })
 )
 
@@ -53,8 +53,8 @@ export function connectionReporter(session: ProgramSession) {
           continue
         }
         const received = Date.now()
-        const date = (v?: number) =>
-          v !== undefined && Number.isSafeInteger(v) && v > 0 && v <= received ? v : undefined
+        const date = (v?: number | null) =>
+          v != null && Number.isSafeInteger(v) && v > 0 && v <= received ? v : undefined
         session.report({
           status: event.status,
           received,

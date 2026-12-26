@@ -1,10 +1,14 @@
 import { redactSecretLike } from '../../shared/crash-reporting/crash-report-redaction'
 import { clampUtf8TextPrefix } from '../../shared/text/utf8-byte-limits'
-import type { ProgramRequest, Program, ProgramRun } from '../../shared/rpc-contract/program-params'
+import {
+  programDefinition,
+  type ProgramRequest,
+  type Program,
+  type ProgramRun
+} from '../../shared/rpc-contract/program-params'
 import { mayBeRunning } from './program-recovery'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
-import { ProgramParams } from '../../shared/rpc-contract/program-params'
 import { readJson } from './persisted-json'
 
 export function revoke(p: StoredProgram) {
@@ -28,8 +32,7 @@ const library = lazyZodSchema(() => {
   const digest = z.string().regex(/^[0-9a-f]{64}$/)
   const time = z.int().nonnegative()
   const binding = z.strictObject({ workspace: text, grant: text })
-  const definition = ProgramParams.options[3].shape.definition
-  const program = definition.extend({
+  const program = programDefinition.extend({
     id: text,
     revision: text,
     status: z.enum(['stopped', 'running', 'waiting', 'modified', 'error']),

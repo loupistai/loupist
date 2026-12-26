@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import {
   maxPortfolioPositions,
-  portfolioFrame,
+  persistedPortfolioFrame,
   position
 } from '../../../shared/rpc-contract/loupist-params'
 
@@ -41,7 +41,7 @@ function buildSchemas() {
 
   const proposal = z.strictObject({
     id,
-    frame: portfolioFrame,
+    frame: persistedPortfolioFrame,
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     before: positions,
     after: positions,

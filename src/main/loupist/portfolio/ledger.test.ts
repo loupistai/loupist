@@ -1,13 +1,14 @@
 import { upgradeInvestment } from '../upgrade/investment'
 import { createInvestmentV1 } from '../upgrade/investment.test-fixture'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, afterEach, expect, it } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { PortfolioParams, portfolioFrame } from '../../../shared/rpc-contract/loupist-params'
 import Database from '../../sqlite/sync-database'
 import { connect } from '../storage/database'
+import { runBooks } from './ledger'
 
 let directory: string
 let profile: Awaited<ReturnType<typeof connect>>
@@ -325,6 +326,44 @@ it('keeps deletion reversible when restoring a book would exceed the active limi
   expect(() => run('undo', { book })).toThrow('book_limit')
   run('delete', { book: 'new-0' })
   expect(run('undo', { book, expectedRevision: 2 })).toMatchObject({ revision: 3 })
+})
+
+it('migrates and discards a saved proposal after a clock rollback but refuses to apply it', async () => {
+  const path = join(directory, 'legacy.sqlite')
+  const db = createInvestmentV1(path)
+  const observedUs = (Date.now() + 600_000) * 1000
+  const frame = { ...first, observedUs, holdings: [row('a')] }
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(observedUs / 1000)
+  try {
+    const request = PortfolioParams.parse({
+      selector: 'id:fixture',
+      requestId: 'skew',
+      action: 'propose',
+      frame
+    })
+    for (const scope of ['other', 'test']) {
+      runBooks(db, { op: 'books', scope, policy: {}, request }, () => {})
+    }
+  } finally {
+    clock.mockRestore()
+    db.close()
+  }
+  upgradeInvestment(path, { approvedBookScopes: new Set(['other', 'test']) })
+  profile.close()
+  await rename(path, join(directory, 'loupist.sqlite'))
+  profile = await connect(directory)
+  const listed = run('list')
+  if (!('pending' in listed)) {
+    throw new Error('missing proposals')
+  }
+  expect(listed.pending).toMatchObject([{ frame: { book: 'demo-2', observedUs } }])
+  expect(run('summary')).toMatchObject({ summary: [] })
+  const proposalId = listed.pending[0].id
+  expect(() => run('apply', { proposalId, expectedRevision: 0 })).toThrow('future_observation')
+  expect(() => run('ingest', { frame })).toThrow('future_observation')
+  expect(run('discard', { proposalId })).toMatchObject({ status: 'discarded' })
+  await reopen()
+  expect(run('list')).toMatchObject({ books: [], pending: [] })
 })
 
 it('migrates colliding project books once without merging positions, stream receipts or undo history', async () => {

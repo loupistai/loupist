@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 import { streamDestinations } from './stream-destinations'
 
-const fields = () => {
+export const programDefinition = lazyZodSchema(() => {
   const text = z
     .string()
     .trim()
@@ -52,7 +52,7 @@ const fields = () => {
       .refine((rows) => new Set(rows.map((row) => JSON.stringify(row))).size === rows.length)
       .optional()
   })
-}
+})
 const selector = () => z.string().min(1).max(4096)
 export const ProgramParams = lazyZodSchema(() => {
   const base = { selector: selector() }
@@ -61,13 +61,13 @@ export const ProgramParams = lazyZodSchema(() => {
     z.strictObject({ ...base, program: z.literal('list') }),
     z.strictObject({ ...base, program: z.enum(['show', 'logs']), id }),
     z.strictObject({ ...base, program: z.literal('remove'), id, expectedRevision: z.uuid() }),
-    z.strictObject({ ...base, program: z.literal('register'), definition: fields() }),
+    z.strictObject({ ...base, program: z.literal('register'), definition: programDefinition }),
     z.strictObject({
       ...base,
       program: z.literal('edit'),
       id,
       expectedRevision: z.uuid(),
-      changes: fields().partial()
+      changes: programDefinition.partial()
     })
   ])
 })
@@ -93,7 +93,7 @@ export const DesktopProgramControl = lazyZodSchema(() =>
 )
 export type ProgramRequest = z.infer<typeof ProgramParams>
 export type ProgramControl = z.infer<typeof DesktopProgramControl>
-export type Definition = z.infer<ReturnType<typeof fields>>
+export type Definition = z.infer<typeof programDefinition>
 export function linksToProgram(p: Definition, kind: 'chart' | 'portfolio', id: string) {
   return (
     p.targets?.some((target) => target.kind === kind && target.id === id) ||

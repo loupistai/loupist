@@ -204,6 +204,39 @@ it('holds approval while a volume is unavailable and rechecks the bytes before r
   }
 })
 
+it('accepts a managed server stop acknowledgement with null adapter timestamps', async () => {
+  const s = await setup()
+  try {
+    await writeFile(
+      s.file,
+      `
+      const { LOUPIST_PROGRAM_ACTION:action, LOUPIST_PROGRAM_ID:id } = process.env
+      const status = action === 'stop' ? 'stopped' : 'connected'
+      console.log('LOUPIST_STATUS '+JSON.stringify({id,status,observed:null,applied:null}))
+      if (status === 'connected') setInterval(()=>{},1000)
+    `
+    )
+    const [linked] = await s.jobs.request(s.owner, {
+      program: 'edit',
+      id: s.control.id,
+      selector,
+      expectedRevision: s.control.revision,
+      changes: { connection: { location: 'server', management: 'managed', name: 'Synthetic' } }
+    })
+    const control = { ...s.control, revision: linked.revision }
+    const [started] = await s.jobs.control(s.owner, { ...control, program: 'start' }, current)
+    expect(started.remoteSession).toBeTruthy()
+    await s.jobs.control(s.owner, { ...control, program: 'stop' }, current)
+    await s.restart()
+    const saved = await s.read()
+    expect(saved.connectionState?.status).toBe('stopped')
+    expect(saved.remoteSession).toBeUndefined()
+    expect(saved.recovery).toBeUndefined()
+  } finally {
+    await s.close()
+  }
+})
+
 it('reattaches to one managed server session and never repeats a stop with a missing reply', async () => {
   const s = await setup()
   try {

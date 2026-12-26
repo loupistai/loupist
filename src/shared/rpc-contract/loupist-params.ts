@@ -37,17 +37,14 @@ export const position = lazyZodSchema(() => {
 })
 export const maxPortfolioPositions = 16_384
 export const maxPortfolioFrameBytes = 8 * 1024 * 1024
-export const portfolioFrame = lazyZodSchema(() => {
+export const persistedPortfolioFrame = lazyZodSchema(() => {
   const header = {
     schema: z.literal('portfolio.v1'),
     book: id,
     stream: id,
     seq: z.int().positive(),
     baseRevision: z.int().nonnegative(),
-    observedUs: z
-      .int()
-      .nonnegative()
-      .refine((time) => time <= (Date.now() + 300_000) * 1000, 'future_observation')
+    observedUs: z.int().nonnegative()
   }
   const rows = z.array(position).max(maxPortfolioPositions)
   return z
@@ -84,10 +81,17 @@ export const portfolioFrame = lazyZodSchema(() => {
       )
     })
 })
+export const portfolioFrame = lazyZodSchema(() =>
+  persistedPortfolioFrame.refine(({ observedUs }) => observedUs <= (Date.now() + 300_000) * 1000, {
+    path: ['observedUs'],
+    message: 'future_observation'
+  })
+)
 export type Position = z.infer<typeof position>
 export type PortfolioFrame = z.infer<typeof portfolioFrame>
+const requestFields = () => ({ selector: z.string().min(1).max(4096), requestId: id })
 export const PortfolioParams = lazyZodSchema(() => {
-  const base = { selector: z.string().min(1).max(4096), requestId: id }
+  const base = requestFields()
   return z.discriminatedUnion('action', [
     z.strictObject({
       ...base,
@@ -140,11 +144,76 @@ export const PortfolioParams = lazyZodSchema(() => {
   ])
 })
 export type PortfolioRequest = z.infer<typeof PortfolioParams>
-export const KnowledgeParams = lazyZodSchema(() => {
-  const base = { selector: z.string().min(1).max(4096), requestId: id }
-  return z.discriminatedUnion('action', [
+export const worldRequest = lazyZodSchema(() =>
+  z.strictObject({
+    ...requestFields(),
+    action: z.literal('world'),
+    recall: z.literal(true).optional(),
+    verb: z.enum([
+      'list',
+      'show',
+      'history',
+      'graph',
+      'search',
+      'paths',
+      'compare',
+      'models',
+      'status',
+      'configure',
+      'propose',
+      'apply',
+      'discard',
+      'extract',
+      'cancel',
+      'withdraw',
+      'signal.add',
+      'signal.list',
+      'curation.settings',
+      'curation.configure',
+      'identity.merge',
+      'identity.split',
+      'identity.undo',
+      'identity.list-duplicates',
+      'claim.supersede',
+      'restore'
+    ]),
+    ref: id.optional(),
+    expectedRevision: z.int().nonnegative().optional(),
+    input: z
+      .string()
+      .min(1)
+      .max(512 * 1024)
+      .optional(),
+    title: text.optional(),
+    publisher: text.optional(),
+    url: z.string().min(1).max(2048).optional(),
+    date: z.iso.date().optional(),
+    agent: id.optional(),
+    model: text.optional(),
+    effort: z.string().regex(AGENT_EFFORT_LEVEL).optional(),
+    mode: z.enum(['neighborhood', 'ppr', 'paths', 'compare']).optional(),
+    viewMode: z.enum(['all', 'grouped']).optional(),
+    canvasLimit: z.int().min(1).max(WORLD_CANVAS_PAGE_MAX_NODES).optional(),
+    query: text.optional(),
+    from: text.optional(),
+    to: text.optional(),
+    communityId: z
+      .string()
+      .regex(/^c-[0-9a-f]{64}$/)
+      .optional(),
+    audience: z.literal('project').optional(),
+    asOf: z.iso.datetime({ offset: true }).optional(),
+    validAt: z.iso.datetime({ offset: true }).optional(),
+    cursor: z.int().nonnegative().optional(),
+    generation: z.int().positive().optional(),
+    limit: z.int().min(1).max(500).optional(),
+    hops: z.int().min(1).max(8).optional()
+  })
+)
+export const KnowledgeParams = lazyZodSchema(() =>
+  z.discriminatedUnion('action', [
     z.strictObject({
-      ...base,
+      ...requestFields(),
       action: z.literal('ingest'),
       enrich: z.boolean().optional(),
       title: text.optional(),
@@ -156,72 +225,9 @@ export const KnowledgeParams = lazyZodSchema(() => {
         .max(16 * 1024 * 1024)
         .refine((s) => s.isWellFormed() && new TextEncoder().encode(s).length <= 16 * 1024 * 1024)
     }),
-    z.strictObject({
-      ...base,
-      action: z.literal('world'),
-      recall: z.literal(true).optional(),
-      verb: z.enum([
-        'list',
-        'show',
-        'history',
-        'graph',
-        'search',
-        'paths',
-        'compare',
-        'models',
-        'status',
-        'configure',
-        'propose',
-        'apply',
-        'discard',
-        'extract',
-        'cancel',
-        'withdraw',
-        'signal.add',
-        'signal.list',
-        'curation.settings',
-        'curation.configure',
-        'identity.merge',
-        'identity.split',
-        'identity.undo',
-        'identity.list-duplicates',
-        'claim.supersede',
-        'restore'
-      ]),
-      ref: id.optional(),
-      expectedRevision: z.int().nonnegative().optional(),
-      input: z
-        .string()
-        .min(1)
-        .max(512 * 1024)
-        .optional(),
-      title: text.optional(),
-      publisher: text.optional(),
-      url: z.string().min(1).max(2048).optional(),
-      date: z.iso.date().optional(),
-      agent: id.optional(),
-      model: text.optional(),
-      effort: z.string().regex(AGENT_EFFORT_LEVEL).optional(),
-      mode: z.enum(['neighborhood', 'ppr', 'paths', 'compare']).optional(),
-      viewMode: z.enum(['all', 'grouped']).optional(),
-      canvasLimit: z.int().min(1).max(WORLD_CANVAS_PAGE_MAX_NODES).optional(),
-      query: text.optional(),
-      from: text.optional(),
-      to: text.optional(),
-      communityId: z
-        .string()
-        .regex(/^c-[0-9a-f]{64}$/)
-        .optional(),
-      audience: z.literal('project').optional(),
-      asOf: z.iso.datetime({ offset: true }).optional(),
-      validAt: z.iso.datetime({ offset: true }).optional(),
-      cursor: z.int().nonnegative().optional(),
-      generation: z.int().positive().optional(),
-      limit: z.int().min(1).max(500).optional(),
-      hops: z.int().min(1).max(8).optional()
-    })
+    worldRequest
   ])
-})
+)
 export type KnowledgeRequest = z.infer<typeof KnowledgeParams>
 
 export const LensParams = lazyZodSchema(() =>
