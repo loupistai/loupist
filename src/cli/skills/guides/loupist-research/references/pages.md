@@ -39,7 +39,7 @@ Pipe a JSON object to `loupist lens page create --stdin --json`. Use a lowercase
 }
 ```
 
-For an existing page, pipe the section update to `loupist lens page patch <id> --expected-revision <n> --stdin --json`. Use the revision from the fresh read. Prefer `"op": "replace"` on a section when integrating new evidence into an existing thesis or theme so the page stays cohesive instead of endlessly appending fragments. Preserve prior still-relevant citations and `## My Notes`, include new citations, and record how the view changed in `summary`.
+For an existing page, pipe the section update to `loupist lens page patch <id> --expected-revision <n> --stdin --json`. Use the revision from the fresh read. Prefer `"op": "replace"` on a section when integrating new evidence or consolidating an existing thesis or theme so the page stays cohesive instead of endlessly appending fragments. When new primary evidence terminates or supersedes a prior premise, open the replaced section with the reversal—retire invalidated conclusions, contrast the prior view's date against the newer filing or effective date, and retain surviving agreements. Preserve exact milestone figures, dates, currencies, clinical or regulatory statuses, prior still-relevant citations, and `## My Notes` (never claim protected user sections are absent when agent views omit them). Never paste bare 64-character hex revision IDs or entity IDs into page bodies; link `[Label](loupist:world/<entity-id>)` or cite source titles, dates, and URLs instead. Record how the view changed in `summary`.
 
 ```json
 {
