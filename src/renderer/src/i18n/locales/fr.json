@@ -36413,12 +36413,12 @@
     },
     "whatsNew": {
       "label": "Quoi de neuf dans Loupist",
-      "title": "Suivez vos graphiques en direct",
-      "liveCharts": "Ouvrez un graphique, passez à World ou Lens, puis revenez au graphique pour voir le dernier cours et les indicateurs.",
-      "history": "Affichez jusqu’à 100 000 barres par série et 64 indicateurs par graphique.",
-      "articles": "World extrait les relations à partir d’articles de 512 Kio maximum chacun.",
-      "preview": "Dans Lens, prévisualisez les pages liées pendant le traitement des articles.",
-      "navigation": "Même pendant le chargement, vous pouvez avancer et reculer dans votre historique."
+      "title": "Recherche, graphiques en direct et espaces épurés",
+      "description": "Examinez les mises à jour de World et Lens avec des comparaisons claires, changez d’unité de temps en direct avec fluidité et suivez vos actifs multidevises sans encombrement.",
+      "worldLensIdentity": "Fusionnez ou séparez des entités dans World et vérifiez des différences lisibles dans Lens sans toucher à Vos notes.",
+      "chartTimeframes": "Gardez la variation en % alignée entre les graphiques et la Liste de suivi tandis que les flux 1m en direct alimentent les barres 1D, 1W et 1M.",
+      "portfolioCurrency": "Suivez vos actifs multidevises dans un Portefeuille épuré sur une colonne avec des totaux exacts par devise et des cartes d’approbation sobres.",
+      "automationsMyCode": "Exécutez vos scripts locaux dans Mon code séparément des Bots et des Automatisations, avec contrôle automatique des fichiers avant démarrage automatique."
     }
   },
   "investment": {

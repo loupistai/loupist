@@ -35777,12 +35777,12 @@
     },
     "whatsNew": {
       "label": "Loupist 新功能",
-      "title": "在 World 处理文章时跟踪实时图表",
-      "liveCharts": "打开图表，切换到 World 或 Lens，再回到图表查看最新价格和指标。",
-      "history": "每个序列最多可显示 100,000 根价格柱，每张图表最多可添加 64 个指标。",
-      "articles": "World 可从每篇最大 512 KiB 的文章中提取关系。",
-      "preview": "处理文章期间，你可以在 Lens 中预览链接指向的页面。",
-      "navigation": "即使页面仍在加载，也能按访问顺序后退或前进。"
+      "title": "统一研究、实时图表与清爽工作区",
+      "description": "通过清晰易读的差异视图审核 World 和 Lens 更新，流畅切换实时图表周期，清爽跟踪多币种持仓。",
+      "worldLensIdentity": "在 World 中合并或保持实体分离，在保留我的笔记原样的同时审核清晰易读的 Lens 差异。",
+      "chartTimeframes": "让图表与自选列表中的涨跌幅保持一致，同时将实时 1m 行情无缝拼接至 1D、1W 和 1M K 线。",
+      "portfolioCurrency": "在简洁的单列投资组合中按原始币种精确汇总多币种持仓，并通过克制的审批卡片确认更改。",
+      "automationsMyCode": "在我的代码中将本地脚本与机器人和自动化分开运行，并在自动启动前自动检查文件变更。"
     }
   },
   "investment": {

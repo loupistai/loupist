@@ -35777,12 +35777,12 @@
     },
     "whatsNew": {
       "label": "Loupist 新功能",
-      "title": "在 World 處理文章時追蹤即時圖表",
-      "liveCharts": "開啟圖表，切換到 World 或 Lens，再回到圖表查看最新價格和指標。",
-      "history": "每個序列最多可顯示 100,000 根價格棒，每張圖表最多可加入 64 個指標。",
-      "articles": "World 可從每篇最大 512 KiB 的文章中擷取關係。",
-      "preview": "處理文章期間，你可以在 Lens 中預覽連結指向的頁面。",
-      "navigation": "即使頁面仍在載入，也能依照瀏覽順序返回或前進。"
+      "title": "整合研究、即時圖表與清爽工作區",
+      "description": "透過清晰易讀的差異檢視審核 World 與 Lens 更新，流暢切換即時圖表週期，簡潔追蹤多幣別部位。",
+      "worldLensIdentity": "在 World 中合併或保持實體分離，在保留我的筆記原樣的同時審核清晰易讀的 Lens 差異。",
+      "chartTimeframes": "讓圖表與自選列表的漲跌幅保持一致，同時將即時 1m 行情無縫銜接至 1D、1W 與 1M 價格棒。",
+      "portfolioCurrency": "在精簡的單欄投資組合中以原始幣別精確彙總多幣別部位，並透過沉穩的核准卡片確認變更。",
+      "automationsMyCode": "在我的程式碼中將本機腳本與機器人及自動化分開執行，並在自動啟動前自動檢查檔案變更。"
     }
   },
   "investment": {

@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { ChartCandlestick, FileText, BookOpen, History } from 'lucide-react'
+import { ChartCandlestick, GitCompareArrows, Terminal, Wallet } from 'lucide-react'
 import { useInvestmentContext } from '../investment/investment-context'
 import { openWorkspaceObject } from '../investment/workspace-object-opener'
 import { defaultChartRef } from '../investment/workspace-object-ref'
@@ -22,28 +22,31 @@ function WorkspaceUpdates() {
   const locale = useIntlLocale()
   const updates = [
     [
+      GitCompareArrows,
+      t(
+        'loupist.whatsNew.worldLensIdentity',
+        'Merge or keep entities separate in World and review readable Lens diffs while My Notes stays untouched.'
+      )
+    ],
+    [
       ChartCandlestick,
       t(
-        'loupist.whatsNew.history',
-        'Charts support up to 100,000 bars per series and 64 indicators per chart.'
+        'loupist.whatsNew.chartTimeframes',
+        'Keep headline Change % aligned across charts and Watchlist while live 1m feeds stitch into 1D, 1W, and 1M bars.'
       )
     ],
     [
-      FileText,
+      Wallet,
       t(
-        'loupist.whatsNew.articles',
-        'World can extract relationships from articles up to 512 KiB each.'
+        'loupist.whatsNew.portfolioCurrency',
+        'Track multi-currency holdings in a focused single-column Portfolio with exact native totals and calm approval cards.'
       )
     ],
     [
-      BookOpen,
-      t('loupist.whatsNew.preview', 'Preview linked Lens pages while articles are processing.')
-    ],
-    [
-      History,
+      Terminal,
       t(
-        'loupist.whatsNew.navigation',
-        'Back and Forward follow your page visits, even while a page loads.'
+        'loupist.whatsNew.automationsMyCode',
+        'Run local scripts in My code separately from Bots and Automations, with automatic file-change checks before auto-start.'
       )
     ]
   ] as const
@@ -92,7 +95,7 @@ export function LoupistWhatsNewDialog({
           <LoupistMark className="size-4" aria-hidden />
           {t('loupist.whatsNew.label', 'What’s new in Loupist')}
         </div>
-        <DialogTitle size="display" className="my-2">
+        <DialogTitle size="display" className="my-2 [&:lang(ko)]:break-keep">
           {tip.title}
         </DialogTitle>
         <DialogDescription className="wrap-anywhere [&:lang(ko)]:break-keep">

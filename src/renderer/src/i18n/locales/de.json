@@ -35777,12 +35777,12 @@
     },
     "whatsNew": {
       "label": "Neues in Loupist",
-      "title": "Live-Charts im Blick behalten",
-      "liveCharts": "Öffne einen Chart und wechsle zu World oder Lens. Kehre zum Chart zurück, um den aktuellen Kurs und die Indikatoren zu sehen.",
-      "history": "Bis zu 100.000 Balken pro Datenreihe und 64 Indikatoren pro Chart.",
-      "articles": "World extrahiert Beziehungen aus Artikeln mit bis zu 512 KiB Text pro Artikel.",
-      "preview": "Während der Verarbeitung kannst du verlinkte Seiten in Lens als Vorschau öffnen.",
-      "navigation": "Auch beim Laden einer Seite kannst du im Verlauf vor- und zurückgehen."
+      "title": "Recherche, Live-Charts und klare Arbeitsbereiche",
+      "description": "Prüfe Änderungen in World und Lens mit gut lesbaren Diffs, wechsle Live-Zeitrahmen reibungslos und behalte Bestände in mehreren Währungen im Blick.",
+      "worldLensIdentity": "Führe Einträge in World zusammen oder halte sie getrennt und prüfe verständliche Lens-Diffs, während Meine Notizen unverändert bleiben.",
+      "chartTimeframes": "Halte die prozentuale Veränderung zwischen Charts und Watchlist einheitlich, während Live-1m-Feeds nahtlos in 1D-, 1W- und 1M-Balken einfließen.",
+      "portfolioCurrency": "Verfolge Bestände in mehreren Währungen in einem übersichtlichen einspaltigen Portfolio mit exakten Originalwährungssummen und ruhigen Freigabekarten.",
+      "automationsMyCode": "Führe lokale Skripte in Mein Code getrennt von Bots und Automatisierungen aus – mit automatischer Dateiänderungsprüfung vor dem Autostart."
     }
   },
   "investment": {

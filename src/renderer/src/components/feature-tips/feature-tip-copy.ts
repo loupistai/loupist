@@ -14,11 +14,11 @@ const FEATURE_TIP_COPY: Record<
   }
 > = {
   [LOUPIST_WHATS_NEW_ID]: {
-    title: () => translate('loupist.whatsNew.title', 'Follow live charts while World works'),
+    title: () => translate('loupist.whatsNew.title', 'Research, live charts, and clean workspaces'),
     description: () =>
       translate(
-        'loupist.whatsNew.liveCharts',
-        'Open a chart, switch to World or Lens, then return to check the latest price and indicators.'
+        'loupist.whatsNew.description',
+        'Review World and Lens updates with clear diffs, switch live chart timeframes smoothly, and track multi-currency holdings without clutter.'
       ),
     ctaLabel: () => translate('investment.tree.openChart', 'Open Chart')
   },

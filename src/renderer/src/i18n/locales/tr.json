@@ -35777,12 +35777,12 @@
     },
     "whatsNew": {
       "label": "Loupist’te neler yeni?",
-      "title": "Canlı grafikleri takip edin",
-      "liveCharts": "Bir grafik açın, World veya Lens’e geçin ve son fiyatı ve göstergeleri görmek için grafiğe dönün.",
-      "history": "Her seride 100.000 çubuğa ve her grafikte 64 göstergeye kadar görüntüleyebilirsiniz.",
-      "articles": "World, her biri 512 KiB’a kadar olan makalelerden ilişkileri çıkarabilir.",
-      "preview": "Makaleler işlenirken Lens’te bağlantılı sayfaları önizleyebilirsiniz.",
-      "navigation": "Sayfa yüklenirken bile Geri ve İleri düğmeleri ziyaret sıranızı izler."
+      "title": "Araştırma, canlı grafikler ve düzenli çalışma alanları",
+      "description": "World ve Lens güncellemelerini anlaşılır farklarla inceleyin, canlı grafik zaman aralıklarını akıcı biçimde değiştirin ve çok para birimli varlıkları sade bir görünümle izleyin.",
+      "worldLensIdentity": "World’de varlıkları birleştirin veya ayrı tutun ve Notlarım bölümüne dokunmadan okunabilir Lens farklarını inceleyin.",
+      "chartTimeframes": "Canlı 1m akışları 1D, 1W ve 1M çubuklarına kesintisiz eklenirken grafiklerde ve İzleme listesinde yüzde değişimini tutarlı tutun.",
+      "portfolioCurrency": "Çok para birimli varlıkları tek sütunlu Portföy görünümünde kesin yerel toplamlar ve sade onay kartlarıyla takip edin.",
+      "automationsMyCode": "Yerel betikleri Kodum altında Botlar ve Otomasyonlar’dan ayrı çalıştırın; otomatik başlatma öncesi dosya değişiklikleri otomatik denetlensin."
     }
   },
   "investment": {

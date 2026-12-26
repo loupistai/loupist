@@ -37342,12 +37342,12 @@
     },
     "whatsNew": {
       "label": "What’s new in Loupist",
-      "title": "Follow live charts while World works",
-      "liveCharts": "Open a chart, switch to World or Lens, then return to check the latest price and indicators.",
-      "history": "Charts support up to 100,000 bars per series and 64 indicators per chart.",
-      "articles": "World can extract relationships from articles up to 512 KiB each.",
-      "preview": "Preview linked Lens pages while articles are processing.",
-      "navigation": "Back and Forward follow your page visits, even while a page loads."
+      "title": "Research, live charts, and clean workspaces",
+      "description": "Review World and Lens updates with clear diffs, switch live chart timeframes smoothly, and track multi-currency holdings without clutter.",
+      "worldLensIdentity": "Merge or keep entities separate in World and review readable Lens diffs while My Notes stays untouched.",
+      "chartTimeframes": "Keep headline Change % aligned across charts and Watchlist while live 1m feeds stitch into 1D, 1W, and 1M bars.",
+      "portfolioCurrency": "Track multi-currency holdings in a focused single-column Portfolio with exact native totals and calm approval cards.",
+      "automationsMyCode": "Run local scripts in My code separately from Bots and Automations, with automatic file-change checks before auto-start."
     }
   },
   "rightSidebar": {
