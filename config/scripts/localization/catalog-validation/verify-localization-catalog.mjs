@@ -6,6 +6,8 @@ import process from 'node:process'
 // TypeScript 7 is a native CLI; AST consumers still need the legacy JavaScript API.
 import ts from 'typescript-api'
 
+import * as overlayCatalogs from './loupist-overlay-catalog.mjs'
+import { productCopy } from './loupist-brand-copy.mjs'
 import { LOCALIZATION_SURFACES, readLocalizationSurface } from './localization-surfaces.mjs'
 import {
   collectGenericTermRegressions,
@@ -231,7 +233,9 @@ function groupFallbackReferencesByKey(references) {
 // Why: the catalog holds one value per key, so a second sentence on the same key never renders.
 function collectReusedFallbackKeys(references) {
   return [...groupFallbackReferencesByKey(references).entries()]
-    .filter(([, keyReferences]) => new Set(keyReferences.map((r) => r.fallback)).size > 1)
+    .filter(
+      ([, keyReferences]) => new Set(keyReferences.map((r) => productCopy(r.fallback))).size > 1
+    )
     .map(([key, keyReferences]) => ({ key, references: keyReferences }))
 }
 
@@ -536,28 +540,24 @@ export async function main(
 ) {
   const surface = options.surface ?? LOCALIZATION_SURFACES.desktop
   const localesDir = path.join(root, surface.localesDir)
-  const catalogPath = path.join(localesDir, 'en.json')
-  const enCatalogLabel = normalizePath(root, catalogPath)
-  const catalog = await readCatalogFile(catalogPath)
-  if (catalog === undefined) {
+  const overlayLocalesDir = surface.overlayLocalesDir
+    ? path.join(root, surface.overlayLocalesDir)
+    : null
+  const enCatalogLabel = normalizePath(root, path.join(localesDir, 'en.json'))
+  const pair = await overlayCatalogs.loadEnglishCatalogPair({
+    localesDir,
+    overlayLocalesDir,
+    readCatalogFile,
+    reportDottedCatalogKeys
+  })
+  if (!pair) {
     return 1
   }
-  const pluginCatalogs = options.pluginCatalogs ?? []
-  if (pluginCatalogs.length > 0) {
-    if (options.fix) {
-      console.error('--fix cannot be combined with --plugin-catalog')
-      return 1
-    }
-    for (const pluginCatalogPath of pluginCatalogs) {
-      const result = await reportPluginCatalog(root, catalog, pluginCatalogPath)
-      if (result !== 0) {
-        return result
-      }
-    }
-    return 0
-  }
-  if (reportDottedCatalogKeys('en.json', catalog) !== 0) {
-    return 1
+  const { catalog } = pair
+  if (
+    await overlayCatalogs.maybeReportPluginCatalogs(root, catalog, options, reportPluginCatalog)
+  ) {
+    return overlayCatalogs.pluginCatalogExitCode
   }
   let catalogKeys = new Set(flattenCatalogKeys(catalog))
   let references = sharedReferences
@@ -584,10 +584,12 @@ export async function main(
   if (missing.length > 0) {
     const missingFallbacks = referencesMissingFallbacks(missing)
     if (options.fix && missingFallbacks.length === 0) {
-      const added = applyMissingEnglishEntries(catalog, missing)
-      await fs.writeFile(catalogPath, `${JSON.stringify(catalog, null, 2)}\n`, 'utf8')
-      catalogKeys = new Set(flattenCatalogKeys(catalog))
-      console.log(`Added ${added} missing localization key(s) to en.json.`)
+      const merged = await overlayCatalogs.writeMissingEnglishEntries({
+        ...pair,
+        missing,
+        applyMissingEnglishEntries
+      })
+      catalogKeys = new Set(flattenCatalogKeys(merged))
     } else {
       if (options.fix && missingFallbacks.length > 0) {
         console.error('Some missing localization keys do not have string fallbacks to bootstrap.')
@@ -634,20 +636,18 @@ export async function main(
 
   for (const fileName of localeFiles) {
     const localeName = fileName.replace(/\.json$/, '')
-    const localeCatalogPath = path.join(localesDir, fileName)
-    let localeCatalog = await readCatalogFile(localeCatalogPath)
-    if (localeCatalog === undefined || reportDottedCatalogKeys(fileName, localeCatalog) !== 0) {
+    const localeCatalog = await overlayCatalogs.loadMergedLocaleCatalog({
+      fileName,
+      localesDir,
+      overlayLocalesDir,
+      surface,
+      fix: options.fix,
+      readCatalogFile,
+      reportDottedCatalogKeys,
+      syncLocalePluralForms
+    })
+    if (!localeCatalog) {
       return 1
-    }
-    if (surface.fillsPluralForms) {
-      const plural = await syncLocalePluralForms(localeCatalogPath, localeCatalog, options.fix)
-      if (!plural.ok) {
-        console.error(
-          `Run \`${surface.syncCatalogCommand}\` to copy them from each \`_other\` form.`
-        )
-        return 1
-      }
-      localeCatalog = plural.catalog
     }
     const exitCode = verifyLocaleCatalog(catalog, localeName, localeCatalog)
     if (exitCode !== 0) {

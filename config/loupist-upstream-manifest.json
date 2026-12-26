@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "protectedPaths": [
+    ".github/workflows",
+    "src/shared/app-lifecycle/identity/loupist-product.json",
+    "resources/build/icon.icns",
+    "resources/build/icon.ico",
+    "resources/build/icon.png",
+    "resources/app-icons",
+    "resources/tray",
+    "resources/darwin/bin/loupist",
+    "resources/linux/bin/loupist",
+    "LICENSE",
+    "NOTICE",
+    "config/loupist-electron-builder.overlay.cjs",
+    "config/loupist-vite-overlay.ts",
+    "config/loupist-upstream-manifest.json"
+  ],
+  "appendOnlyFiles": ["resources/skills/released-digests.json"],
+  "protectedPackageFields": [
+    "name",
+    "version",
+    "productName",
+    "desktopName",
+    "bin",
+    "contributors",
+    "license"
+  ],
+  "intentionalDeletions": [
+    ".github/workflows/",
+    "Casks/",
+    "skills/orca-",
+    "docs/readme/",
+    "resources/app-icons/orca-",
+    "resources/icon-source/"
+  ],
+  "disabledSubsystems": [
+    "mobile/",
+    "src/main/daemon/",
+    "src/main/connector-cloud/",
+    "src/main/composio/",
+    "src/main/webhooks/",
+    "src/main/telemetry/"
+  ],
+  "generatedArtifacts": [
+    "src/cli/skills/bundled-skill-guides.ts",
+    "src/shared/rpc-contract/rpc-params-catalog.generated.ts",
+    "config/main-blocking-helper-baseline.txt",
+    "resources/skills/current-manifest.json",
+    "src/shared/plugins/languages/protected-copy-keys.json"
+  ],
+  "highRiskNewUpstreamPatterns": [
+    "^\\.github/workflows/",
+    "^native/",
+    "^resources/(?:darwin|linux|win32)/",
+    "^config/(?:electron-builder|build-plugins|scripts/desktop-distribution|scripts/native-build)",
+    "^src/main/(?:startup|daemon|updater|telemetry|browser|orca-profiles|host|managed-server|window|proxy)/",
+    "^src/main/ipc/register-core-handlers/",
+    "^src/main/runtime/rpc/methods/",
+    "^src/shared/app-lifecycle/"
+  ],
+  "requiredExtraResources": ["loupist/global_issuers.v2.sqlite"],
+  "seamBudgets": {
+    "config/electron-builder.config.cjs": 6,
+    "electron.vite.config.ts": 12,
+    "src/preload/index.ts": 6,
+    "src/preload/api-types.ts": 6,
+    "src/renderer/src/components/tab-group/TabGroupPanel.tsx": 12,
+    "src/main/bots/bot-preamble.ts": 70,
+    "src/main/bots/bot-turn-context.ts": 62,
+    "src/main/bots/tool-relay/bot-tool-relay.ts": 80,
+    "src/main/ipc/orca-uninstall.ts": 32,
+    "src/cli/specs/index.ts": 8
+  },
+  "upstreamLeakScan": {
+    "roots": [
+      "src/main/loupist",
+      "src/renderer/src/components/investment",
+      "src/cli/loupist",
+      "src/shared/loupist"
+    ],
+    "patterns": [
+      {
+        "id": "orca-hosted-url",
+        "regex": "https?://[^'\"\\s]*orca\\.(?:so|dev)"
+      },
+      {
+        "id": "posthog-host",
+        "regex": "posthog\\.com"
+      },
+      {
+        "id": "legacy-orca-home",
+        "regex": "~/\\.orca(?![\\w-])"
+      }
+    ],
+    "allowlist": []
+  }
+}

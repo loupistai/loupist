@@ -252,12 +252,13 @@ export async function deliverTelegramAnswer(p: {
   fromChunk?: number
   onChunkSent?: () => void
 }): Promise<TelegramMessage[]> {
+  const displayBotName = p.botName === 'Orca' ? 'Loupist' : p.botName
   const dur = p.durationSec !== undefined ? ` · ${p.durationSec}s` : ''
   const footer = isPrivateTelegramChatId(p.target.chatId)
     ? ''
     : `
 
-<i>${escapeTelegramHtml(p.botName)}${dur}</i>`
+<i>${escapeTelegramHtml(displayBotName)}${dur}</i>`
   const chunks = chunkTelegramHtml(
     `${markdownToTelegramHtml(p.markdown)}${footer}`,
     TELEGRAM_MAX_MESSAGE_CHARS

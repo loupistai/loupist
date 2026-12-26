@@ -22,7 +22,6 @@ import {
   focusExistingMainWindow,
   safelyRevealWindow
 } from '../../window/activation/focus-existing-window'
-import { macLocalQa } from '../mac-local-build'
 import { isWindowShownAndVisible } from '../../window/visibility/main-window-visibility'
 import { mainProcessState as state } from '../main-process-state'
 import { appWindows, mainWindow } from '../../window/app-window-registry'
@@ -35,6 +34,7 @@ import type { OpenInMainWindowRequest } from '../../../shared/window-ownership/m
 import { setAppWindowOpenSettingsHandler } from '../../window/app-window-chrome-ipc'
 import { setSelectWorkspaceMainWindowOpener } from '../../window/ownership/workspace-selection'
 import { loadCachedRolloutConfig } from '../../updater/rollout/rollout-flags'
+import { shouldSkipMenuBarIconForQa } from '../mac-local-build'
 
 // Inject the opener to avoid an actions/lifecycle import cycle.
 let openWindow: (options?: MainWindowOpenOptions) => BrowserWindow | Promise<BrowserWindow>
@@ -292,7 +292,7 @@ export function getAppMenuQuitHandlers(): AppMenuQuitHandlers {
 
 // Every caller waits for the saved rollout block so the launch's icon owner is decided once, correctly.
 export function syncMacMenuBarIcon(showMenuBarIcon: boolean, onCreated?: () => void): void {
-  if (macLocalQa) {
+  if (shouldSkipMenuBarIconForQa()) {
     return
   }
   void loadCachedRolloutConfig().then(() => {

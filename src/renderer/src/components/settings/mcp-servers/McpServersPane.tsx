@@ -1,3 +1,5 @@
+// Settings › MCP servers: the picked host's servers by where they come from. Yours (added in Orca),
+// From plugins, and In your agents (set up inside an agent, with Move to Orca).
 import React, { useRef, useState } from 'react'
 import { Loader2, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
@@ -193,16 +195,16 @@ export function McpServersPane({
       }
       const title =
         mode === 'copy'
-          ? t('settings.mcpServers.found.copied', 'Copied {{name}} to Loupist', {
+          ? t('settings.mcpServers.found.copied', 'Copied {{name}} to Orca', {
               name: mcpServerTitle(servers[0]?.name ?? '')
             })
           : imported === 1
-            ? t('settings.mcpServers.found.moved', 'Moved {{name}} to Loupist', {
+            ? t('settings.mcpServers.found.moved', 'Moved {{name}} to Orca', {
                 name: mcpServerTitle(servers[0]?.name ?? '')
               })
-            : t('settings.mcpServers.found.movedMany', 'Moved {{count}} servers to Loupist', {
+            : t('settings.mcpServers.found.movedMany', 'Moved {{count}} servers to Orca', {
                 count: imported,
-                defaultValue_one: 'Moved {{count}} server to Loupist'
+                defaultValue_one: 'Moved {{count}} server to Orca'
               })
       await showMcpServerChangeToast(target, title)
     })()
@@ -234,22 +236,22 @@ export function McpServersPane({
     )
     const ok = await confirm({
       title: one
-        ? t('settings.mcpServers.move.title', 'Move {{name}} to Loupist?', {
+        ? t('settings.mcpServers.move.title', 'Move {{name}} to Orca?', {
             name: mcpServerTitle(one.name)
           })
-        : t('settings.mcpServers.move.allTitle', 'Move {{count}} servers to Loupist?', {
+        : t('settings.mcpServers.move.allTitle', 'Move {{count}} servers to Orca?', {
             count: servers.length,
-            defaultValue_one: 'Move {{count}} server to Loupist?'
+            defaultValue_one: 'Move {{count}} server to Orca?'
           }),
       description: one
         ? t(
             'settings.mcpServers.move.line',
-            'Add or reuse this host’s server entry. Loupist backs up settings for {{agents}} before trying to remove eligible copies.',
+            'Add or reuse this host’s server entry. Orca backs up settings for {{agents}} before trying to remove eligible copies.',
             { agents: agentNames }
           )
         : t(
             'settings.mcpServers.move.allLine',
-            'Move one server at a time, stopping on failure. Loupist adds or reuses each host entry and backs up settings for {{agents}} before trying to remove eligible copies.',
+            'Move one server at a time, stopping on failure. Orca adds or reuses each host entry and backs up settings for {{agents}} before trying to remove eligible copies.',
             { agents: agentNames }
           ),
       confirmLabel: t('settings.mcpServers.move.confirm', 'Move')
@@ -292,7 +294,7 @@ export function McpServersPane({
               disabled={moving.size > 0}
               onClick={() => void move(movable)}
             >
-              {t('settings.mcpServers.found.moveAll', 'Move all to Loupist')}
+              {t('settings.mcpServers.found.moveAll', 'Move all to Orca')}
             </Button>
           ) : undefined
         }

@@ -1,0 +1,8 @@
+{
+  "bots": {
+    "failures": {
+      "itemsReadOnly": "A newer version of Loupist changed your items. Update Loupist to edit them.",
+      "toolCredentialsRaced": "The bot’s tool credentials changed in another Loupist window. Try again."
+    }
+  }
+}

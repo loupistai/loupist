@@ -8,13 +8,14 @@ import { prefixRpcMethodGroup as group, type LazyRpcMethodGroup } from '../lazy-
 import { LAZY_BROWSER_RPC_METHOD_GROUPS } from './lazy-browser-rpc-method-groups'
 import { LAZY_HOST_RPC_METHOD_GROUPS } from './lazy-host-rpc-method-groups'
 import { LAZY_INTEGRATION_RPC_METHOD_GROUPS } from './lazy-integration-rpc-method-groups'
+import { wrapLoupistIntegrationRpcMethodGroups } from '../../../loupist/seams/main-rpc-ipc-seam'
 
 export const DEFAULT_LAZY_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] = [
   group(
     ['loupist.', 'investment.'],
     async () => (await import('./loupist-execution')).LOUPIST_EXECUTION_METHODS
   ),
-  ...LAZY_INTEGRATION_RPC_METHOD_GROUPS,
+  ...wrapLoupistIntegrationRpcMethodGroups(LAZY_INTEGRATION_RPC_METHOD_GROUPS),
   ...LAZY_HOST_RPC_METHOD_GROUPS,
   group(['ssh.'], async () => (await import('./ssh/ssh')).SSH_METHODS),
   group([], async () => (await import('./plugins/plugin-list-rpc')).PLUGIN_LIST_METHODS, {

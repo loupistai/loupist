@@ -1,4 +1,3 @@
-import { sqlitePath } from '../../../../shared/filesystem/sqlite-path'
 import { DatabaseSync } from 'node:sqlite'
 import type { ImportedDomainScope } from '../policy/cookie-import-scope'
 import { domainIsInImportedScope, importedDomainScope } from '../policy/cookie-import-scope'
@@ -7,6 +6,7 @@ import {
   isNonTransplantableCookieDomain
 } from '../policy/cookie-import-exclusions'
 import { normalizeCookieDomain, normalizeCookieImportDomain } from '../policy/cookie-domain'
+import { sqlitePath } from '../../../../shared/filesystem/sqlite-path'
 
 const IMPORT_SCOPE_TABLE = 'orca_cookie_import_scope'
 const IMPORT_SCOPE_FORMAT_VERSION = 1

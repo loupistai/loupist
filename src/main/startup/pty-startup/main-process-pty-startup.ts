@@ -1,4 +1,3 @@
-import { macLocalBuild } from '../mac-local-build'
 import {
   installProviderOwnerScope,
   installProviderProcessHost
@@ -61,6 +60,7 @@ import { mainProcessState as state } from '../main-process-state'
 import { shortPluginBranchName } from '../../../shared/plugins/events/plugin-events'
 import { notifyWorkspaceCreatedPluginHook } from '../../plugins/hooks/workspace-create-plugin-hook'
 import { pluginListedWorkspaceId } from '../../plugins/workers/host-api/plugin-workspace-projection'
+import { shouldSkipRetainedManagedHostCodexHooks } from '../mac-local-build'
 
 export function emitPluginWorktreeLifecycle(event: RuntimeWorktreeLifecycleEvent): void {
   const folder = parseWorkspaceKey(event.worktreeId)?.type === 'folder'
@@ -167,7 +167,7 @@ export function startTerminalRuntimeStartupServices(): WindowsDesktopStartupServ
           reconcileCodexPaneAccountsWithLivePtys(livePtyIds)
           const settings = state.store?.getSettings()
           // #16441: retained homes may each need an app-server grant; awaiting N sessions delays first paint, while shells cannot invoke Codex before provider readiness.
-          if (!macLocalBuild && hasRetainedManagedHostPane) {
+          if (!shouldSkipRetainedManagedHostCodexHooks() && hasRetainedManagedHostPane) {
             const runtimeHomePaths =
               state.core.codexRuntimeHome.getRetainedHostCodexHookHomePaths(livePtyIds)
             void Promise.all([

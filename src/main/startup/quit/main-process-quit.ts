@@ -1,4 +1,3 @@
-import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { app, type Event } from 'electron'
 import type { browserManager as BrowserManagerInstance } from '../../browser/guest-lifecycle/manager/browser-manager'
 import { ORCA_DESKTOP_CORE_OWNER_IS_BACKEND } from '../../../shared/backend/desktop-core-owner-switch'
@@ -32,12 +31,13 @@ import { quitAttemptCoordinator } from '../../window/quit-attempt-coordinator'
 import { fenceMainProcessCloudOnQuit } from '../cloud-startup/cloud-lifecycle'
 import { stopQuitService } from './quit-service-stop'
 import { installedBundleRestart } from './installed-bundle-restart'
+import { onAbortMainProcessQuit } from '../../loupist/seams/desktop-lifecycle-hooks'
 
 // First will-quit pass awaits teardown; the re-fired pass must exit without starting writes again.
 let daemonDisconnectDone = false
 
 export function abortMainProcessQuit(): void {
-  lifecycle.release()
+  onAbortMainProcessQuit()
   state.isQuitting = false
   quitAttemptCoordinator.abortAttempt()
   clearExpectedRendererReload()

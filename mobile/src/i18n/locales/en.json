@@ -3462,9 +3462,9 @@
       "backgroundTasksNotStopped": "The background tasks weren't stopped.",
       "answerUnconfirmed": "Your answer was recorded but the agent did not confirm it.",
       "pluginInputRequired": "{{agent}} stopped because the \"{{plugin}}\" plugin is waiting for input in a terminal pane. Disable the plugin for chat sessions, or run the task in a {{agent}} terminal.",
-      "hostFault": "Loupist ran into a problem, so this didn't go through.",
-      "hostFaultTryAgain": "Loupist ran into a problem, so this didn't go through. Try again.",
-      "hostStopped": "{{agent}} never finished starting, so Loupist stopped it.",
+      "hostFault": "Orca ran into a problem, so this didn't go through.",
+      "hostFaultTryAgain": "Orca ran into a problem, so this didn't go through. Try again.",
+      "hostStopped": "{{agent}} never finished starting, so Orca stopped it.",
       "providerRateLimited": "{{agent}} is rate-limited and retrying.",
       "providerRetrying": "{{agent}} hit a temporary problem and is retrying.",
       "providerRetryingQuoted": "{{agent}} is retrying: {{detail}}.",
@@ -3481,6 +3481,7 @@
       "usageLimitSendAfterReset": "Send a message once it resets to continue.",
       "previousExitUnverifiable": "Couldn't stop {{agent}} from before.",
       "sessionBackendChanged": "Antigravity is signed in differently now, so this chat continues in a new conversation that includes its earlier messages.",
+      "sessionReplacedForMcpServers": "This chat's saved conversation may have an outdated MCP server setup, so it continues in a new conversation with its earlier messages.",
       "sessionRestoredWithHistory": "{{agent}} couldn't reopen its earlier session, so this chat continues in a new conversation that includes its earlier messages.",
       "sessionNotRestored": "{{agent}} couldn't reopen its earlier session, so this chat continues in a new one. {{agent}} doesn't remember the earlier messages.",
       "agentSwitchUnavailable": "{{targetAgent}} isn't available on the computer running this chat, so this chat stays on {{agent}}. Install {{targetAgent}} there or pick another agent.",
@@ -3517,10 +3518,10 @@
       "emptyMessage": "This message is empty, so it was not sent.",
       "commandUnavailable": "This command isn't available in {{agent}} chats, so it was not sent.",
       "queueFull": "Too many messages were waiting for the agent, so this one was not sent.",
-      "writeFailed": "Loupist couldn't hand this message to the agent, so it was not sent.",
+      "writeFailed": "Orca couldn't hand this message to the agent, so it was not sent.",
       "cancelled": "This message was withdrawn before the agent started it.",
       "chatClosed": "The chat closed before this message was sent.",
-      "hostRestarted": "Loupist restarted before this message was sent.",
+      "hostRestarted": "Orca restarted before this message was sent.",
       "notDelivered": "This message was not delivered.",
       "notDeliveredSendAgain": "This message was not delivered. Send it again to continue.",
       "commandRefused": "This command didn't run.",
@@ -3553,6 +3554,7 @@
       "codexManagedNotSignedIn": "This Codex account isn't signed in. Sign in again in Codex Accounts settings.",
       "antigravityNotSignedIn": "Antigravity isn't signed in. Sign in under Settings → Accounts → Antigravity. Then send your message again.",
       "antigravitySystemNotSignedIn": "Antigravity isn't signed in. Sign in by running `agy` on the computer running this chat, then send your message again.",
+      "antigravityAuthUnreachable": "Antigravity couldn't reach Google to verify your sign-in.",
       "antigravityAccountTypeUnsupported": "Antigravity does not support the selected account type. Update Antigravity or change the account type in Settings.",
       "antigravityCloudProjectMissing": "Google Agent Platform needs a Google Cloud project. Run `gcloud config set project <id>` or enter one in Settings.",
       "antigravityApiKeyUnreadable": "The Gemini API key saved for Antigravity can't be read on this computer. Save it again under Settings → Accounts → Antigravity.",
@@ -3575,23 +3577,21 @@
       "claudeAccountFolderMissing": "The selected Claude account's folder is missing. Sign in to it again or choose another account.",
       "claudeAccountSetupFailed": "The selected Claude account could not be set up. Try again or choose another account.",
       "codexSystemHomeMissing": "Codex’s System Default folder was missing when this chat tried to start. On the computer running this chat, use a terminal with the same HOME as this chat and run `cd \"$HOME\" && env -u CODEX_HOME -u CODEX_SQLITE_HOME codex app-server` with the same supported Codex installation. Once Codex has created ~/.codex, stop that command and retry the chat.",
-      "agentCommandNotRunnable": "{{agent}}'s Command in Settings → Agents must be a program path or name Loupist can find, with no arguments or variables. Change it or reset it.",
+      "agentCommandNotRunnable": "{{agent}}'s Command in Settings → Agents must be a program path or name Orca can find, with no arguments or variables. Change it or reset it.",
       "agentCommandFailed": "{{agent}}'s Command in Settings → Agents didn't start {{agent}}: {{detail}}. Change it or reset it.",
-      "runtimeNotInstalled": "{{agent}} isn't installed on the computer running this chat. Install it from the chat in a current version of Loupist.",
+      "runtimeNotInstalled": "{{agent}} isn't installed on the computer running this chat. Install it from the chat in a current version of Orca.",
       "autoPermissionUnavailable": "{{agent}} doesn't offer Approve for me on this computer or account. Choose another permission, then retry your message.",
       "fullAccessAsRoot": "{{agent}} won't use Full access while it runs as root. Choose another permission for {{agent}} in Settings → Agents for the computer running this chat, then start a new chat.",
       "botToolsNeedStatusHooks": "{{agent}} bots need Agent status hooks: they are how a bot's tools act as the bot. Turn them on for {{agent}} in Settings → Agents, then start a new chat.",
-      "botToolsGatewayOutdated": "{{agent}}'s gateway is still running an older copy of Loupist's plugin, so this bot's tools can't act as the bot. Run `hermes gateway stop`, then start a new chat.",
-      "launchPreparationFailed": "Loupist couldn't prepare {{agent}} to start on the computer running this chat.",
+      "botToolsGatewayOutdated": "{{agent}}'s gateway is still running an older copy of Orca's plugin, so this bot's tools can't act as the bot. Run `hermes gateway stop`, then start a new chat.",
+      "launchPreparationFailed": "Orca couldn't prepare {{agent}} to start on the computer running this chat.",
       "conversationOpenElsewhere": "Another Codex window, terminal or chat has this conversation open. Close it there and try again.",
       "conversationOpenInTerminal": "{{agent}} is already running this conversation in another terminal. Quit {{agent}} there or close that terminal to continue here.",
       "chooseClaudeAccount": "Choose or add one in Claude Accounts settings.",
       "chooseClaudeAccountThenRunCommand": "Choose or add one in Claude Accounts settings, then run /{{command}} again.",
       "chooseClaudeAccountThenSend": "Choose or add one in Claude Accounts settings, then send your message again.",
       "unconfirmed": "Couldn't confirm whether this was sent. It hasn't been resent.",
-      "permissionCheckUnavailable": "{{agent}} couldn't check tool permissions. Some actions did not run. You can continue in this chat.",
-      "sessionReplacedForMcpServers": "This chat's saved conversation may have an outdated MCP server setup, so it continues in a new conversation with its earlier messages.",
-      "antigravityAuthUnreachable": "Antigravity couldn't reach Google to verify your sign-in."
+      "permissionCheckUnavailable": "{{agent}} couldn't check tool permissions. Some actions did not run. You can continue in this chat."
     },
     "writeNotice": {
       "notDoneReadHistory": "This chat's history couldn't be loaded.",
@@ -3607,27 +3607,27 @@
       "notDoneGoalChangeIncomplete": "Couldn't finish changing the goal. Check the chat.",
       "notDoneQueuedEdit": "Your edit wasn't saved.",
       "restartFailed": "The agent couldn't restart.",
-      "capacity": "Loupist on the computer running this chat has hit a request limit. Update Loupist there, then try again.",
-      "outcomeUnknown": "Loupist couldn't confirm what happened. Check the chat.",
-      "sendOutcomeLost": "Loupist couldn't confirm your message reached the agent. Check the chat, then send it again if needed.",
+      "capacity": "Orca on the computer running this chat has hit a request limit. Update Orca there, then try again.",
+      "outcomeUnknown": "Orca couldn't confirm what happened. Check the chat.",
+      "sendOutcomeLost": "Orca couldn't confirm your message reached the agent. Check the chat, then send it again if needed.",
       "continuationSuperseded": "This chat has moved on. Check the latest messages before continuing.",
       "questionChanged": "This question was already answered or has changed.",
       "cancelNotSaved": "Couldn't cancel this question or approval.",
-      "historyUnreadable": "Loupist couldn't read this chat's saved history.",
+      "historyUnreadable": "Orca couldn't read this chat's saved history.",
       "historyUnusable": "Unable to load this chat.",
-      "historyUnavailable": "Loupist couldn't open this chat's history right now.",
+      "historyUnavailable": "Orca couldn't open this chat's history right now.",
       "diskFull": "The disk on the computer running this chat is full.",
       "freeDiskSpace": "Free up space on that disk, then try again.",
       "savedInOtherFolder": "This conversation was saved in another folder.",
-      "savedByNewerOrca": "Chats were saved by a newer Loupist.",
-      "updateOrcaToKeepUsing": "Update Loupist to keep using them.",
-      "chatSavedByNewerOrca": "This chat was saved by a newer Loupist.",
-      "updateOrcaToOpenChat": "Update Loupist to open it.",
-      "unsupported": "This needs a newer Loupist on the computer running this chat. Update Loupist there, then try again.",
+      "savedByNewerOrca": "Chats were saved by a newer Orca.",
+      "updateOrcaToKeepUsing": "Update Orca to keep using them.",
+      "chatSavedByNewerOrca": "This chat was saved by a newer Orca.",
+      "updateOrcaToOpenChat": "Update Orca to open it.",
+      "unsupported": "This needs a newer Orca on the computer running this chat. Update Orca there, then try again.",
       "notAvailable": "This isn't available in this chat.",
-      "cannotRunHere": "Loupist can't run this agent in a chat here.",
-      "unreachable": "Loupist couldn't reach the agent.",
-      "recordFailed": "Loupist couldn't save this to the chat's history.",
+      "cannotRunHere": "Orca can't run this agent in a chat here.",
+      "unreachable": "Orca couldn't reach the agent.",
+      "recordFailed": "Orca couldn't save this to the chat's history.",
       "attachmentExpired": "This attachment expired.",
       "reattachFile": "Remove it and attach it again.",
       "reattachFiles": "Remove them and attach them again.",
@@ -3644,6 +3644,8 @@
       "answerFirst": "Answer the question or approval first.",
       "backgroundTasksRunning": "Background tasks are still running.",
       "waitForBackgroundTasks": "Wait for the background tasks to finish.",
+      "workerTaskOpen": "This chat still has an open worker task.",
+      "waitForWorkerTask": "Try again after that task ends.",
       "messagesUnsettled": "A message you sent earlier isn't confirmed yet.",
       "settleEarlierMessage": "Wait for your earlier message to go through, or retry it.",
       "agentStillWorking": "The agent is still working.",
@@ -3670,16 +3672,14 @@
       "reopenChat": "Reopen the chat to check again.",
       "terminalAgentHoldsChat": "This chat is still open in a terminal agent.",
       "quitTerminalAgent": "Quit that agent to continue the chat here.",
-      "hostReconciling": "Loupist is still checking on this chat after restarting.",
+      "hostReconciling": "Orca is still checking on this chat after restarting.",
       "waitMoment": "Wait a moment.",
-      "recordUnreadable": "Loupist couldn't read this chat's saved state.",
-      "mailOwnerUnconfirmed": "Loupist couldn't confirm this message is still meant for this chat.",
-      "chatNotFound": "Loupist can't find this chat.",
+      "recordUnreadable": "Orca couldn't read this chat's saved state.",
+      "mailOwnerUnconfirmed": "Orca couldn't confirm this message is still meant for this chat.",
+      "chatNotFound": "Orca can't find this chat.",
       "startNewChat": "Start a new chat to continue.",
       "tryAgain": "Try again.",
-      "requestLimit": "Loupist hit a request limit.",
-      "workerTaskOpen": "This chat still has an open worker task.",
-      "waitForWorkerTask": "Try again after that task ends."
+      "requestLimit": "Orca hit a request limit."
     },
     "workerAutoClose": {
       "badge": "Worker",
@@ -3732,15 +3732,15 @@
     "structuredOpen": {
       "goneGeneric": "Agent's chat is no longer on this host, so it cannot be reopened here.",
       "unknownGeneric": "Agent's chat could not be found on this host. Reconnect to its computer and try again.",
-      "unsupportedGeneric": "Agent's chat can't be reopened until Loupist is updated.",
+      "unsupportedGeneric": "Agent's chat can't be reopened until Orca is updated.",
       "unreachableGeneric": "Agent's chat is not available yet. Retry in a moment.",
       "gone": "{{agent}}'s chat is no longer on this host, so it cannot be reopened here.",
       "unknown": "{{agent}}'s chat could not be found on this host. Reconnect to its computer and try again.",
-      "unsupported": "{{agent}}'s chat can't be reopened until Loupist is updated.",
+      "unsupported": "{{agent}}'s chat can't be reopened until Orca is updated.",
       "unreachable": "{{agent}}'s chat is not available yet. Retry in a moment.",
       "paneUnavailable": "Agent's pane is no longer available.",
       "worktreeDeleted": "The worktree was deleted.",
-      "projectRemoved": "The project was removed from Loupist.",
+      "projectRemoved": "The project was removed from Orca.",
       "folderWorkspaceRemoved": "The folder workspace was removed."
     },
     "nativeChatView": {
@@ -4034,7 +4034,7 @@
       "waitingFor": "Sends when {{host}} is back",
       "waiting": "Sends when the desktop is back",
       "behind": "Waiting — a message ahead needs attention",
-      "closed": "Not sent before Loupist closed"
+      "closed": "Not sent before Orca closed"
     },
     "sessionOptionPickers": {
       "workingAnnouncement": "Agent is working. Model settings unlock when this turn finishes.",
@@ -4272,12 +4272,12 @@
       "antigravityUpdated": "Antigravity CLI updated. Start a new chat to use the new version."
     },
     "orcaStop": {
-      "update": "Loupist on {{machine}} restarted for an update while this response was in progress.",
-      "quit": "Loupist on {{machine}} was closed while this response was in progress.",
-      "crash": "Loupist on {{machine}} stopped unexpectedly while this response was in progress.",
+      "update": "Orca on {{machine}} restarted for an update while this response was in progress.",
+      "quit": "Orca on {{machine}} was closed while this response was in progress.",
+      "crash": "Orca on {{machine}} stopped unexpectedly while this response was in progress.",
       "reboot": "{{machine}} restarted while this response was in progress.",
       "rebootUnnamed": "The remote server restarted while this response was in progress.",
-      "remote": "Loupist on {{machine}} stopped while this response was in progress.",
+      "remote": "Orca on {{machine}} stopped while this response was in progress.",
       "canContinue": "You can continue in this conversation.",
       "unnamedServer": "the remote server"
     },
@@ -4286,10 +4286,10 @@
       "explanation": "Continue, and the agent first checks whether its last step finished."
     },
     "restartNote": {
-      "continued": "Loupist asked this agent to continue after a restart. Your own prompt was not re-sent.",
-      "refused": "Loupist couldn't continue this chat after the restart. Send a message to continue it.",
-      "unconfirmed": "Loupist asked this agent to continue after the restart but couldn't confirm it did. Check its latest reply before sending another message.",
-      "notConnected": "Loupist couldn't reconnect this chat after the restart, so it didn't ask the agent to continue."
+      "continued": "Orca asked this agent to continue after a restart. Your own prompt was not re-sent.",
+      "refused": "Orca couldn't continue this chat after the restart. Send a message to continue it.",
+      "unconfirmed": "Orca asked this agent to continue after the restart but couldn't confirm it did. Check its latest reply before sending another message.",
+      "notConnected": "Orca couldn't reconnect this chat after the restart, so it didn't ask the agent to continue."
     },
     "sendError": {
       "dismiss": "Dismiss",
@@ -6885,13 +6885,13 @@
       "title": "Bot templates",
       "blank": "Blank bot",
       "blankLine": "Tell it what it’s for in its first chat.",
-      "byOrca": "{{category}} · by Loupist",
+      "byOrca": "{{category}} · by Orca",
       "useTemplate": "Use template…",
       "backToTemplates": "Back to templates",
       "firstChat": "What it does first",
       "needsSetup": "Needs setup",
       "comesWith": "Comes with",
-      "comesWithNote": "Schedules start off. Review the time and prompt in Automations before turning one on.",
+      "comesWithNote": "Schedules start turned off. Automations and connectors are set up in its first chat, once you pick the repo or channel.",
       "stateOff": "Off",
       "stateFirstChat": "First chat",
       "stateNotConnected": "Not connected",
@@ -6904,10 +6904,7 @@
         "support": "Support & triage",
         "planning": "Planning & docs",
         "ops": "Ops",
-        "personal": "Personal assistant",
-        "markets": "Markets",
-        "research": "Research & follow-up",
-        "portfolio": "Portfolio team"
+        "personal": "Personal assistant"
       },
       "allCategories": "All",
       "pr-review": {
@@ -7300,237 +7297,6 @@
             "action": "Prep note"
           }
         }
-      },
-      "watchlist-brief": {
-        "name": "Watchlist brief",
-        "line": "Summarizes saved quotes and links to their charts.",
-        "firstChat": "Asks which symbols you want to follow in this workspace.",
-        "watches": "Your Loupist watchlist",
-        "does": "Shows the latest available quotes, their timestamps and links to the matching charts.",
-        "reports": "Here on request or when you turn on the weekday brief",
-        "example1": "Two of your three symbols have quotes from this morning.",
-        "example2": "The third has no recent quote. Its chart ends on Friday.",
-        "schedules": {
-          "weekday-brief": {
-            "when": "Weekdays at 9 AM",
-            "what": "Watchlist update"
-          }
-        }
-      },
-      "portfolio-snapshot": {
-        "name": "Portfolio snapshot",
-        "line": "Summarizes a saved portfolio and flags missing values.",
-        "firstChat": "Asks which portfolio you want to review.",
-        "watches": "The Loupist portfolio you choose",
-        "does": "Summarizes recorded holdings by currency and flags missing valuations.",
-        "reports": "Here on request or when you turn on the weekly snapshot",
-        "example1": "The paper portfolio has five holdings in two currencies.",
-        "example2": "One holding has no valuation, so the total is incomplete.",
-        "schedules": {
-          "weekly-snapshot": {
-            "when": "Fridays at 4 PM",
-            "what": "Portfolio summary"
-          }
-        }
-      },
-      "research-notes": {
-        "name": "Research notes",
-        "line": "Turns source documents into notes with citations.",
-        "firstChat": "Asks which question and source you want to start with.",
-        "watches": "The documents you share for research",
-        "does": "Summarizes what the sources say and links each finding to its source.",
-        "reports": "Here on request or when you turn on the weekly recap",
-        "example1": "The annual report lists the opening date on page 14.",
-        "example2": "Neither document gives a date for the second site.",
-        "schedules": {
-          "weekly-recap": {
-            "when": "Fridays at 3 PM",
-            "what": "Research recap"
-          }
-        }
-      },
-      "open-items": {
-        "name": "Open items",
-        "line": "Lists unfinished items and questions waiting for you.",
-        "firstChat": "Asks what you would like this bot to track.",
-        "watches": "This bot’s open items",
-        "does": "Lists pending questions and links to the items that need your attention.",
-        "reports": "Here on request or when you turn on weekday reminders",
-        "example1": "Two items are open. The source review is waiting for you.",
-        "example2": "Which edition of the report should I use?",
-        "schedules": {
-          "weekday-reminder": {
-            "when": "Weekdays at 4 PM",
-            "what": "Open item reminder"
-          }
-        }
-      },
-      "thesis-tracker": {
-        "name": "Thesis tracker",
-        "line": "Checks a question you choose when a linked event arrives.",
-        "firstChat": "Asks what you want to verify and which evidence to use.",
-        "watches": "Events you link in Loupist",
-        "does": "Reports what changed, cites the available evidence and identifies what is still unknown. Ask before updating records.",
-        "reports": "In this chat when you connect a signal and it fires",
-        "example1": "The new notice changes the opening date from March to May.",
-        "example2": "The notice does not say whether the project budget changed.",
-        "needsSetup": "After creating the bot, choose Assign to bot in Watchlist, Charts, Portfolio, World, Lens or My code. Only the signals you connect will wake it."
-      },
-      "fundamental-analyst": {
-        "name": "Earnings & Filings Decoder",
-        "watches": "Earnings and guidance",
-        "line": "Find the guidance change buried in a filing.",
-        "firstChat": "Checks connected filing and market sources plus linked World and Lens notes, helps connect your preferred filings feeds, MCP servers, or local documents first, then compares a company’s latest results and footnotes against prior guidance.",
-        "does": "Checks reporting periods and footnotes, saves dated figures in World and cites the changes in Lens.",
-        "example1": "Sales beat guidance by 3%, but management cut its margin forecast by 140 basis points.",
-        "example2": "The footnote in Lens shows which costs moved.",
-        "reports": "In chat on request",
-        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open."
-      },
-      "company-tracker": {
-        "name": "Catalyst & Milestone Tracker",
-        "watches": "Promises and milestones",
-        "line": "Track when a company delivers on its promises.",
-        "firstChat": "Checks connected filing and market feeds plus existing Lens timelines, helps connect the issuer filing feeds, MCP servers, or local documents you use first, then builds a dated milestone and forecast log in Lens.",
-        "does": "Tracks dated milestones in Lens and checks outcomes against the original forecast.",
-        "example1": "The first shipment slipped from September to November, then to Q1.",
-        "example2": "The factory still opens in September. Two of three milestones are on track.",
-        "reports": "In chat on request",
-        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open."
-      },
-      "macro-strategist": {
-        "name": "Macro & Liquidity Strategist",
-        "watches": "Rates, inflation and currencies",
-        "line": "See how a revised economic figure changes the picture for your holdings.",
-        "firstChat": "Checks connected economic and market feeds plus your Watchlist and Portfolio, helps connect your preferred macro connectors, custom MCP servers, or My code collectors first, then separates new releases from prior revisions and maps exposure in Lens.",
-        "does": "Saves official releases by date in World and links affected holdings in Lens.",
-        "example1": "May added 90,000 jobs. Revisions erased 48,000 from March and April.",
-        "example2": "Two holdings in your rate review report this week.",
-        "reports": "In chat on request or on a schedule you enable",
-        "schedules": {
-          "macro-brief": {
-            "when": "Mondays at 8 AM",
-            "what": "Macro releases, revisions, and watchlist impact"
-          }
-        }
-      },
-      "industry-analyst": {
-        "name": "Supply Chain & Peer Mapper",
-        "watches": "Suppliers and peers",
-        "line": "See where suppliers and customers tell different stories.",
-        "firstChat": "Checks connected filing and market sources plus existing World relationships, helps connect the filing, transcript, or custom data feeds you use first, then maps verified supplier-customer links in World and compares peers in Lens.",
-        "does": "Connects suppliers to customers in World and compares like periods and definitions in Lens.",
-        "example1": "Orders rose 28% while customers expect flat deliveries this quarter.",
-        "example2": "The new orders are for next year. I linked both reports in World.",
-        "reports": "In chat on request"
-      },
-      "technical-analyst": {
-        "name": "Chart & Signal Lab",
-        "watches": "Price levels and signals",
-        "line": "Turn a chart idea into a signal you can verify at the close.",
-        "firstChat": "Checks connected market or crypto feeds, saved Charts, and Chart Scripts, helps connect your preferred price feed, MCP server, or My code script first, then verifies closed-bar levels and tests a Chart Script on real data.",
-        "does": "Checks signals on closed bars, with exact prices, volume and time frames.",
-        "example1": "The close was 2.4% above your breakout level on 1.8 times average volume.",
-        "example2": "The prior bar crossed the level only during trading.",
-        "reports": "In chat on request",
-        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open."
-      },
-      "crypto-analyst": {
-        "name": "Crypto & On-Chain Desk",
-        "watches": "Exchange prices and liquidity",
-        "line": "Compare venue spreads with changes in on-chain activity.",
-        "firstChat": "Checks available public exchange and on-chain feeds plus your Watchlist and Charts, helps connect any extra venues, APIs, or exchange accounts you use first, then aligns quotes across venues and tracks spreads alongside protocol liquidity.",
-        "does": "Matches quote times and currencies, flags stale prices and tracks protocol liquidity.",
-        "example1": "After FX conversion, BTC traded at a 3.4% venue spread between local fiat and USD spot.",
-        "example2": "The protocol’s deposits fell 9% this week while its token rose 14%.",
-        "reports": "In chat on request or on a schedule you enable",
-        "schedules": {
-          "pair-update": {
-            "when": "Every day at 9 AM",
-            "what": "24/7 venue, spread, and on-chain brief"
-          }
-        }
-      },
-      "opportunity-scout": {
-        "name": "Opportunity & Catalyst Scout",
-        "watches": "Watchlist filters",
-        "line": "See which names meet your criteria and why.",
-        "firstChat": "Checks connected price and filing feeds along with your Watchlist, Charts, and My Rules, helps connect missing data sources or set up a My code scanner first, then scans your Watchlist for verified matches linked to their charts.",
-        "does": "Separates verified matches from misses and stale quotes using your rules.",
-        "example1": "Two of 14 stocks met your margin floor and closed within 4% of support.",
-        "example2": "One quote was stale. I left that stock pending.",
-        "reports": "In chat on request or on a schedule you enable",
-        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open.",
-        "schedules": {
-          "watchlist-scan": {
-            "when": "Weekdays at 9 AM",
-            "what": "Watchlist opportunity scan"
-          }
-        }
-      },
-      "portfolio-manager": {
-        "name": "Portfolio Manager",
-        "watches": "Holdings, weights and open decisions",
-        "line": "See where position weights have drifted from your research and limits.",
-        "firstChat": "Checks your linked Portfolio books, Lens notes, and connected market or brokerage feeds, helps connect your preferred brokerage, MCP server, or pasted statements in chat first, then reviews weights by currency against open research notes.",
-        "does": "Separates live and paper holdings by currency and links each position to open decisions.",
-        "example1": "Your second-largest position reached 16% of the dollar portfolio.",
-        "example2": "The margin concern in its Lens review remains open.",
-        "reports": "In chat on request or on a schedule you enable",
-        "schedules": {
-          "portfolio-review": {
-            "when": "Fridays at 4 PM",
-            "what": "Weekly holdings, weight drift, and open decisions"
-          }
-        }
-      },
-      "risk-manager": {
-        "name": "Risk Guard",
-        "watches": "Exposure limits",
-        "line": "Spot overlapping risks across funds and individual stocks.",
-        "firstChat": "Checks your linked Portfolio books, World links, My Rules, and connected market or account feeds, helps connect missing price or fund-holdings connectors, MCP servers, or My code loaders first, then checks concentration and overlapping exposure across stocks and funds.",
-        "does": "Checks concentration against My Rules and identifies gaps in prices or fund holdings.",
-        "example1": "Five stocks and one fund put 62% of the portfolio in one theme.",
-        "example2": "Your cap is 40%. The fund accounts for 12 percentage points.",
-        "reports": "In chat on request",
-        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open."
-      },
-      "devils-advocate": {
-        "name": "Devil’s Advocate",
-        "watches": "Assumptions and counterevidence",
-        "line": "Surface primary-source evidence that challenges an investment view.",
-        "firstChat": "Checks connected research sources and existing Lens and World notes, helps connect the filing, macro, or custom data feeds you rely on first, then stress-tests a company view against primary evidence and logs measurable risk triggers.",
-        "does": "Tests claims against My Rules and records contradictions, open questions and invalidation conditions in Lens.",
-        "example1": "Inquiries doubled. The order backlog rose just 6%.",
-        "example2": "Added three measurable conditions for revisiting the view to Lens.",
-        "reports": "In chat on request"
-      },
-      "morning-brief": {
-        "name": "Morning Market Brief",
-        "watches": "Overnight moves",
-        "line": "Start the day with a one-minute brief on your holdings.",
-        "firstChat": "Checks connected market, macro, and filing feeds along with your Watchlist and Portfolio, helps connect your preferred market connectors, custom MCP servers, or My code pullers first, then delivers a scannable morning brief linked to charts and Lens notes.",
-        "does": "Links overnight moves, filings and today’s events to your holdings, charts and Lens pages.",
-        "example1": "Before the open, 10-year yields rose 9 basis points and two chipmakers revised guidance.",
-        "example2": "One company on your list reports tonight.",
-        "reports": "In chat on request or on a schedule you enable",
-        "schedules": {
-          "premarket-brief": {
-            "when": "Weekdays at 7:30 AM",
-            "what": "Personalized 60-second market brief"
-          }
-        }
-      },
-      "quant-lab": {
-        "name": "Quant & Backtest Lab",
-        "watches": "Strategy tests",
-        "line": "See whether your rule holds up on unseen data after costs.",
-        "firstChat": "Checks connected market history feeds, Charts, Chart Scripts, and My code scripts, helps connect historical data sources, APIs, or My code downloaders first, then outlines a reproducible rule test with costs and an out-of-sample holdout period.",
-        "does": "Records data, fees and test periods in Lens and checks for use of future information.",
-        "example1": "With 15 basis points in costs, the Sharpe ratio fell from 1.31 to 0.64 on unseen data.",
-        "example2": "The trade log shows where costs changed the result.",
-        "reports": "In chat on request",
-        "needsSetup": "Review the draft in My code before starting a recurring scan."
       }
     },
     "tidyUp": {
@@ -8073,33 +7839,7 @@
         "status-brief": "Changed, blocked, needs a decision: a brief in under ten lines.",
         "spec-format": "A one-page spec: problem, decision, scope, open questions.",
         "incident-timeline": "Keep a timestamped timeline, then draft a blameless write-up.",
-        "workspace-hygiene": "When a workspace is done or abandoned, and what to check before removing it.",
-        "earnings-filing-diff": "Checks reporting periods and footnotes, saves dated figures in World and cites the changes in Lens.",
-        "red-team-kill-switch": "Tests claims against My Rules and records contradictions, open questions and invalidation conditions in Lens.",
-        "morning-desk-brief": "Links overnight moves, filings and today’s events to your holdings, charts and Lens pages.",
-        "thesis-and-forecasts": "Tracks dated milestones in Lens and checks outcomes against the original forecast.",
-        "supply-chain-graph": "Connects suppliers to customers in World and compares like periods and definitions in Lens.",
-        "macro-revision-watch": "Saves official releases by date in World and links affected holdings in Lens.",
-        "chart-script-lab": "Checks signals on closed bars, with exact prices, volume and time frames.",
-        "crypto-venue-onchain": "Matches quote times and currencies, flags stale prices and tracks protocol liquidity.",
-        "watchlist-signal-scout": "Separates verified matches from misses and stale quotes using your rules.",
-        "portfolio-thesis-review": "Separates live and paper holdings by currency and links each position to open decisions.",
-        "risk-exposure-xray": "Checks concentration against My Rules and identifies gaps in prices or fund holdings.",
-        "quant-rule-test": "Records data, fees and test periods in Lens and checks for use of future information."
-      },
-      "names": {
-        "earnings-filing-diff": "Earnings and guidance",
-        "red-team-kill-switch": "Assumptions and counterevidence",
-        "morning-desk-brief": "Overnight moves",
-        "thesis-and-forecasts": "Promises and milestones",
-        "supply-chain-graph": "Suppliers and peers",
-        "macro-revision-watch": "Rates, inflation and currencies",
-        "chart-script-lab": "Price levels and signals",
-        "crypto-venue-onchain": "Exchange prices and liquidity",
-        "watchlist-signal-scout": "Watchlist filters",
-        "portfolio-thesis-review": "Holdings, weights and open decisions",
-        "risk-exposure-xray": "Exposure limits",
-        "quant-rule-test": "Strategy tests"
+        "workspace-hygiene": "When a workspace is done or abandoned, and what to check before removing it."
       }
     },
     "waits": {
@@ -8711,8 +8451,7 @@
       "added": "Added",
       "filter": "Filter",
       "filterActive": "Filter, {{filter}}",
-      "all": "All apps",
-      "relayUnavailable": "Event relay unavailable in Loupist"
+      "all": "All apps"
     },
     "connectors": {
       "back": "Back to Connectors",
@@ -9239,10 +8978,10 @@
       }
     },
     "failures": {
-      "itemsReadOnly": "A newer version of Loupist changed your items. Update Loupist to edit them.",
+      "itemsReadOnly": "This Orca is older than the one that last changed your items. Update Orca to edit them.",
       "lookUnfinished": "The last look didn't finish.",
       "lookTimedOut": "The last look was stopped after {{minutes}} min.",
-      "lookInterrupted": "Loupist stopped during the last look.",
+      "lookInterrupted": "Orca stopped during the last look.",
       "lookCouldNotStart": "The last look couldn't start.",
       "lookAsleep": "The last look was missed because this computer was asleep.",
       "tidyUpUnfinished": "The last tidy-up didn't finish.",
@@ -9251,11 +8990,11 @@
       "tidyUpAsleep": "The last tidy-up was missed because this computer was asleep.",
       "tidyUpUnreadChats": "The last tidy-up couldn't read its chats, so it didn't run.",
       "tidyUpNoDraft": "The last tidy-up didn't reply with a new MEMORY.md.",
-      "tidyUpNoOps": "The last tidy-up's reply wasn't a list of changes Loupist could read.",
-      "tidyUpAllSkipped": "Loupist skipped every change the last tidy-up asked for, so nothing changed. ({{detail}})",
+      "tidyUpNoOps": "The last tidy-up's reply wasn't a list of changes Orca could read.",
+      "tidyUpAllSkipped": "Orca skipped every change the last tidy-up asked for, so nothing changed. ({{detail}})",
       "tidyUpNotListLines": "The last tidy-up didn't run: MEMORY.md has more than a few lines that aren't list lines, and ops Tidy-up reads only list lines.",
-      "tidyUpMovedOnly": "The last tidy-up moved status lines to memory/journal/, but Loupist could not use the rest of its reply. ({{detail}})",
-      "tidyUpBadTopic": "The last tidy-up named a topic file Loupist can't write, so nothing changed.",
+      "tidyUpMovedOnly": "The last tidy-up moved status lines to memory/journal/, but Orca could not use the rest of its reply. ({{detail}})",
+      "tidyUpBadTopic": "The last tidy-up named a topic file Orca can't write, so nothing changed.",
       "tidyUpTooLong": "The last tidy-up's MEMORY.md was over {{max}} lines and no shorter, so nothing changed.",
       "tidyUpTooManyRemoved": "The last tidy-up took out too many lines at once, so nothing changed.",
       "tidyUpTooManyAdded": "The last tidy-up added too many new lines at once, so nothing changed.",
@@ -9269,9 +9008,9 @@
       "toolSavedValueGone": "That saved value is no longer available. Re-enter it or remove its row.",
       "toolValueMissing": "Enter a value for each row, or remove the row.",
       "toolCredentialsUnreadable": "The bot’s saved tool credentials are unreadable. Re-enter the tool’s values.",
-      "toolSignInManaged": "Loupist signs in to this tool. Sign it in or out instead.",
-      "toolCredentialsRaced": "The bot’s tool credentials changed in another Loupist window. Try again.",
-      "toolSourceManaged": "Loupist manages this tool. Change it where you set it up.",
+      "toolSignInManaged": "Orca signs in to this tool. Sign it in or out instead.",
+      "toolCredentialsRaced": "The bot’s tool credentials changed in another Orca. Try again.",
+      "toolSourceManaged": "Orca manages this tool. Change it where you set it up.",
       "toolValuesUnmoved": "A tool still holds its saved values. Reopen the bot’s tools to move them.",
       "googleAccountsChanged": "Its Google accounts changed since you opened them. Check them and save again.",
       "toolCodexCheckFailed": "Codex could not check or connect the tools. Check its setup and try again.",
@@ -9287,7 +9026,7 @@
       "toolSignInEnded": "The sign-in had already ended or timed out. Start it again with Connect.",
       "toolNotFound": "This bot has no tool named {{name}}.",
       "toolNeedsNoSignIn": "{{name}} uses its saved values and needs no sign-in.",
-      "toolSignInAgentUnsupported": "Loupist signs {{name}} in only for Claude Code and Codex. Add it with its sign-in values instead.",
+      "toolSignInAgentUnsupported": "Orca signs {{name}} in only for Claude Code and Codex. Add it with its sign-in values instead.",
       "toolCodexNoSignInPage": "Codex gave no sign-in page for {{name}}.",
       "toolClaudeSignInFailed": "Claude couldn't start signing in to {{name}}.",
       "toolClaudeNoSignInPage": "Claude didn't open a sign-in page for {{name}}.",
@@ -9306,7 +9045,7 @@
       "groupNeedsLocalBot": "This group needs at least one bot on this computer.",
       "groupNameTaken": "{{name}} is already in this group. Members need different names so mentions stay unambiguous.",
       "groupPostFromHost": "To post in a group with bots on other computers, use {{host}}.",
-      "groupPeerTooOld": "Update Loupist on {{host}} to add its bots to a group.",
+      "groupPeerTooOld": "Update Orca on {{host}} to add its bots to a group.",
       "attachmentUnreadable": "{{name}} can't be read.",
       "attachmentTooLarge": "{{name}} is over {{maxMb}} MB.",
       "attachmentUploading": "{{name}} is still uploading.",
@@ -9332,7 +9071,7 @@
       "groupRemoteUnreachableRetry": "Couldn't reach {{host}}. {{detail}} Post again to retry.",
       "composioKeyCantCreateSessions": "This Composio key can’t create sessions. It needs {{permission}}.",
       "composioKeyNeedsPermission": "This Composio key is missing a permission. It needs {{permission}}.",
-      "composioKeyMissingPermission": "This Composio key is missing a permission Loupist needs."
+      "composioKeyMissingPermission": "This Composio key is missing a permission Orca needs."
     },
     "usageLimit": {
       "continuesAt": "Continues at {{time}}",
@@ -9459,7 +9198,7 @@
       "invalidDestination": "That host is no longer available on this authority. Pick a host and try again.",
       "agentDiscoveryUnavailable": "Agent discovery is unavailable for this project host. Saved agent choices are preserved.",
       "agentVerificationUnavailable": "This host cannot verify agents for this project. Update the host and try again.",
-      "hostUnavailable": "Automations are unavailable on this host. Update Loupist on that host and reconnect.",
+      "hostUnavailable": "Automations are unavailable on this host. Update Orca on that host and reconnect.",
       "hostUnreachable": "Could not reach this host. Reconnect, then refresh to check its current state.",
       "actionFailed": "Could not complete this action on the host. Refresh and try again.",
       "pending": "Pending",
@@ -9520,14 +9259,14 @@
       "copyRunId": "Copy run ID",
       "copyFailed": "Couldn’t copy",
       "searchRuns": "Search runs",
+      "searchAutomations": "Search automations",
       "filter": "Filter",
       "filterActive": "Filter, {{count}} active",
       "reset": "Reset",
       "done": "Done",
       "noMatchingRuns": "No matching runs",
       "needsNewerOrca": "Needed to run automations here",
-      "agentVerificationNeedsNewerOrca": "Checking this project’s agents needs a newer version.",
-      "searchAutomations": "Search automations"
+      "agentVerificationNeedsNewerOrca": "Checking this project’s agents needs a newer version."
     },
     "orphanIssues": {
       "hostReselection": "Edit this automation and reselect its host before running it.",
@@ -9540,19 +9279,19 @@
       "workspaceHostAmbiguous": "Its workspace spans more than one host, so it has no single owner."
     },
     "runFailures": {
-      "noDispatchHost": "No Loupist window was available to launch the automation.",
-      "unevaluableSchedule": "Loupist could not evaluate this automation and skipped the occurrence.",
+      "noDispatchHost": "No Orca window was available to launch the automation.",
+      "unevaluableSchedule": "Orca could not evaluate this automation and skipped the occurrence.",
       "noRunnableHost": "This automation has no host to run on.",
-      "wslMoveInProgress": "This automation's project is moving to its WSL host, so Loupist skipped this run. Runs resume when the move finishes.",
-      "wslMoveOwnedByHost": "This automation's project now runs on its WSL host, which runs this automation there. Loupist no longer runs this local copy.",
+      "wslMoveInProgress": "This automation's project is moving to its WSL host, so Orca skipped this run. Runs resume when the move finishes.",
+      "wslMoveOwnedByHost": "This automation's project now runs on its WSL host, which runs this automation there. Orca no longer runs this local copy.",
       "managedHostServer": "Needs migration to {{host}}",
-      "missedGraceWindow": "This run was past its missed-run grace window when Loupist next checked.",
+      "missedGraceWindow": "This run was past its missed-run grace window when Orca next checked.",
       "targetMissing": "The automation host is no longer registered, so this automation has nowhere to run.",
       "targetReplaced": "The automation host was removed and re-registered, so this automation must be re-adopted before it can run.",
-      "workspaceHostAmbiguous": "The automation workspace spans more than one host, so Loupist cannot tell which one to run it on.",
-      "legacyTwinHosts": "This automation was saved before Loupist tracked which host it runs on, and its project is on more than one host. Open the automation and pick the host it should run on.",
+      "workspaceHostAmbiguous": "The automation workspace spans more than one host, so Orca cannot tell which one to run it on.",
+      "legacyTwinHosts": "This automation was saved before Orca tracked which host it runs on, and its project is on more than one host. Open the automation and pick the host it should run on.",
       "targetUnavailable": "Automation run target is no longer available.",
-      "remoteSchedulingUnavailable": "Remote-server automation scheduling is not available from this Loupist client yet. Run this automation on the remote server or update Loupist when durable remote scheduling is available.",
+      "remoteSchedulingUnavailable": "Remote-server automation scheduling is not available from this Orca client yet. Run this automation on the remote server or update Orca when durable remote scheduling is available.",
       "projectSetupMissing": "Project is not set up on the selected automation host anymore.",
       "targetSetupMismatch": "Automation run target no longer matches the selected project host setup.",
       "repoUnavailable": "Repository for the selected automation host is no longer available.",
@@ -9564,7 +9303,7 @@
       "agentNeverStarted": "Automation agent never started after the prompt was submitted.",
       "agentNoCompletion": "Automation agent did not report completion.",
       "agentInterrupted": "The agent was interrupted before it finished this run.",
-      "watchTimedOut": "Loupist stopped watching this run after 6h without a completion signal.",
+      "watchTimedOut": "Orca stopped watching this run after 6h without a completion signal.",
       "projectSetupState": {
         "notSetUp": "The project is not set up on the selected automation host.",
         "settingUp": "The project is still being set up on the selected automation host.",
@@ -9572,19 +9311,19 @@
         "unsupported": "The selected automation host does not support this project."
       },
       "wslDistroStopped": "The WSL distro {{distro}} is stopped, so this scheduled run did not start it. Start the distro or use Run now; later runs go ahead while it runs.",
-      "wslBridgeOffline": "Projects in {{distro}} opened from Windows are offline. Move them to the {{distro}} host, or remove them from Loupist.",
-      "botsOff": "Bots are turned off in Settings, so Loupist skipped this run.",
-      "botsOffByTeam": "Bots are turned off by your team, so Loupist skipped this run.",
+      "wslBridgeOffline": "Projects in {{distro}} opened from Windows are offline. Move them to the {{distro}} host, or remove them from Orca.",
+      "botsOff": "Bots are turned off in Settings, so Orca skipped this run.",
+      "botsOffByTeam": "Bots are turned off by your team, so Orca skipped this run.",
       "botMissing": "The bot this automation runs as no longer exists.",
       "botFolderMissing": "The bot's folder is no longer available.",
-      "botPaused": "{{bot}} is paused, so Loupist skipped this run.",
-      "earlierRunQueued": "An earlier scheduled run was still waiting to start, so Loupist skipped this one.",
+      "botPaused": "{{bot}} is paused, so Orca skipped this run.",
+      "earlierRunQueued": "An earlier scheduled run was still waiting to start, so Orca skipped this one.",
+      "sessionBusy": "Session busy",
       "precheckDidNotExit": "Precheck did not exit within {{seconds}} s.",
       "newWorkspaceDidNotStart": "The new workspace and its agent did not start within {{seconds}} s.",
       "chatDidNotTakeRun": "The agent's chat did not take this run within {{seconds}} s.",
       "terminalDidNotStart": "The agent's terminal did not start within {{seconds}} s.",
-      "runCancelled": "Cancelled before Loupist saw it finish.",
-      "sessionBusy": "Session busy",
+      "runCancelled": "Cancelled before Orca saw it finish.",
       "agentDidNotReceiveQueuedPrompt": "{{agent}} did not receive this queued prompt. Open the chat before running again.",
       "agentCouldNotConfirmPromptOpenChatRunningItAgain": "{{agent}} could not confirm this run's prompt. Open the chat before running it again.",
       "agentCouldNotConfirmPromptOpenChat": "{{agent}} could not confirm this run's prompt. Open the chat before running again.",
@@ -9891,7 +9630,7 @@
           "antigravityRateLimited": "Antigravity usage is not available right now. The Antigravity API is rate-limiting this account.",
           "antigravityNotEntitled": "Antigravity usage is not available. This account is signed in but not entitled to Antigravity quota.",
           "antigravityServerError": "Antigravity usage is not available right now. The Antigravity API returned a server error.",
-          "antigravityUsageCommandUnsupported": "Antigravity usage is not available. This version of the Antigravity CLI answers `/usage` as a prompt instead of a command, so Loupist stopped asking rather than spend quota on it. Update `agy` and restart Loupist.",
+          "antigravityUsageCommandUnsupported": "Antigravity usage is not available. This version of the Antigravity CLI answers `/usage` as a prompt instead of a command, so Orca stopped asking rather than spend quota on it. Update `agy` and restart Orca.",
           "antigravityCliStartFailed": "Antigravity usage is not available. The Antigravity CLI could not be started: {{error}}.",
           "antigravityUnsupportedSystemProxy": "Antigravity usage is not available. The OS system proxy uses a protocol (SOCKS4/QUIC) that `agy` does not support. Configure an HTTP, HTTPS, or SOCKS5 proxy under Settings → Advanced → Network.",
           "antigravityConflictingSystemProxy": "Antigravity usage is not available. The OS PAC proxy routes Antigravity’s quota and OAuth endpoints through different proxies, which `agy` cannot represent at once. Configure a single proxy under Settings → Advanced → Network.",

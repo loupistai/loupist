@@ -1,0 +1,280 @@
+{
+  "bots": {
+    "templates": {
+      "comesWithNote": "Schedules start off. Review the time and prompt in Automations before turning one on.",
+      "category": {
+        "markets": "Markets",
+        "research": "Research & follow-up",
+        "portfolio": "Portfolio team"
+      },
+      "watchlist-brief": {
+        "name": "Watchlist brief",
+        "line": "Summarizes saved quotes and links to their charts.",
+        "firstChat": "Asks which symbols you want to follow in this workspace.",
+        "watches": "Your Loupist watchlist",
+        "does": "Shows the latest available quotes, their timestamps and links to the matching charts.",
+        "reports": "Here on request or when you turn on the weekday brief",
+        "example1": "Two of your three symbols have quotes from this morning.",
+        "example2": "The third has no recent quote. Its chart ends on Friday.",
+        "schedules": {
+          "weekday-brief": {
+            "when": "Weekdays at 9 AM",
+            "what": "Watchlist update"
+          }
+        }
+      },
+      "portfolio-snapshot": {
+        "name": "Portfolio snapshot",
+        "line": "Summarizes a saved portfolio and flags missing values.",
+        "firstChat": "Asks which portfolio you want to review.",
+        "watches": "The Loupist portfolio you choose",
+        "does": "Summarizes recorded holdings by currency and flags missing valuations.",
+        "reports": "Here on request or when you turn on the weekly snapshot",
+        "example1": "The paper portfolio has five holdings in two currencies.",
+        "example2": "One holding has no valuation, so the total is incomplete.",
+        "schedules": {
+          "weekly-snapshot": {
+            "when": "Fridays at 4 PM",
+            "what": "Portfolio summary"
+          }
+        }
+      },
+      "research-notes": {
+        "name": "Research notes",
+        "line": "Turns source documents into notes with citations.",
+        "firstChat": "Asks which question and source you want to start with.",
+        "watches": "The documents you share for research",
+        "does": "Summarizes what the sources say and links each finding to its source.",
+        "reports": "Here on request or when you turn on the weekly recap",
+        "example1": "The annual report lists the opening date on page 14.",
+        "example2": "Neither document gives a date for the second site.",
+        "schedules": {
+          "weekly-recap": {
+            "when": "Fridays at 3 PM",
+            "what": "Research recap"
+          }
+        }
+      },
+      "open-items": {
+        "name": "Open items",
+        "line": "Lists unfinished items and questions waiting for you.",
+        "firstChat": "Asks what you would like this bot to track.",
+        "watches": "This bot’s open items",
+        "does": "Lists pending questions and links to the items that need your attention.",
+        "reports": "Here on request or when you turn on weekday reminders",
+        "example1": "Two items are open. The source review is waiting for you.",
+        "example2": "Which edition of the report should I use?",
+        "schedules": {
+          "weekday-reminder": {
+            "when": "Weekdays at 4 PM",
+            "what": "Open item reminder"
+          }
+        }
+      },
+      "thesis-tracker": {
+        "name": "Thesis tracker",
+        "line": "Checks a question you choose when a linked event arrives.",
+        "firstChat": "Asks what you want to verify and which evidence to use.",
+        "watches": "Events you link in Loupist",
+        "does": "Reports what changed, cites the available evidence and identifies what is still unknown. Ask before updating records.",
+        "reports": "In this chat when you connect a signal and it fires",
+        "example1": "The new notice changes the opening date from March to May.",
+        "example2": "The notice does not say whether the project budget changed.",
+        "needsSetup": "After creating the bot, choose Assign to bot in Watchlist, Charts, Portfolio, World, Lens or My code. Only the signals you connect will wake it."
+      },
+      "fundamental-analyst": {
+        "name": "Earnings & Filings Decoder",
+        "watches": "Earnings and guidance",
+        "line": "Find the guidance change buried in a filing.",
+        "firstChat": "Checks connected filing and market sources plus linked World and Lens notes, helps connect your preferred filings feeds, MCP servers, or local documents first, then compares a company’s latest results and footnotes against prior guidance.",
+        "does": "Checks reporting periods and footnotes, saves dated figures in World and cites the changes in Lens.",
+        "example1": "Sales beat guidance by 3%, but management cut its margin forecast by 140 basis points.",
+        "example2": "The footnote in Lens shows which costs moved.",
+        "reports": "In chat on request",
+        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open."
+      },
+      "company-tracker": {
+        "name": "Catalyst & Milestone Tracker",
+        "watches": "Promises and milestones",
+        "line": "Track when a company delivers on its promises.",
+        "firstChat": "Checks connected filing and market feeds plus existing Lens timelines, helps connect the issuer filing feeds, MCP servers, or local documents you use first, then builds a dated milestone and forecast log in Lens.",
+        "does": "Tracks dated milestones in Lens and checks outcomes against the original forecast.",
+        "example1": "The first shipment slipped from September to November, then to Q1.",
+        "example2": "The factory still opens in September. Two of three milestones are on track.",
+        "reports": "In chat on request",
+        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open."
+      },
+      "macro-strategist": {
+        "name": "Macro & Liquidity Strategist",
+        "watches": "Rates, inflation and currencies",
+        "line": "See how a revised economic figure changes the picture for your holdings.",
+        "firstChat": "Checks connected economic and market feeds plus your Watchlist and Portfolio, helps connect your preferred macro connectors, custom MCP servers, or My code collectors first, then separates new releases from prior revisions and maps exposure in Lens.",
+        "does": "Saves official releases by date in World and links affected holdings in Lens.",
+        "example1": "May added 90,000 jobs. Revisions erased 48,000 from March and April.",
+        "example2": "Two holdings in your rate review report this week.",
+        "reports": "In chat on request or on a schedule you enable",
+        "schedules": {
+          "macro-brief": {
+            "when": "Mondays at 8 AM",
+            "what": "Macro releases, revisions, and watchlist impact"
+          }
+        }
+      },
+      "industry-analyst": {
+        "name": "Supply Chain & Peer Mapper",
+        "watches": "Suppliers and peers",
+        "line": "See where suppliers and customers tell different stories.",
+        "firstChat": "Checks connected filing and market sources plus existing World relationships, helps connect the filing, transcript, or custom data feeds you use first, then maps verified supplier-customer links in World and compares peers in Lens.",
+        "does": "Connects suppliers to customers in World and compares like periods and definitions in Lens.",
+        "example1": "Orders rose 28% while customers expect flat deliveries this quarter.",
+        "example2": "The new orders are for next year. I linked both reports in World.",
+        "reports": "In chat on request"
+      },
+      "technical-analyst": {
+        "name": "Chart & Signal Lab",
+        "watches": "Price levels and signals",
+        "line": "Turn a chart idea into a signal you can verify at the close.",
+        "firstChat": "Checks connected market or crypto feeds, saved Charts, and Chart Scripts, helps connect your preferred price feed, MCP server, or My code script first, then verifies closed-bar levels and tests a Chart Script on real data.",
+        "does": "Checks signals on closed bars, with exact prices, volume and time frames.",
+        "example1": "The close was 2.4% above your breakout level on 1.8 times average volume.",
+        "example2": "The prior bar crossed the level only during trading.",
+        "reports": "In chat on request",
+        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open."
+      },
+      "crypto-analyst": {
+        "name": "Crypto & On-Chain Desk",
+        "watches": "Exchange prices and liquidity",
+        "line": "Compare venue spreads with changes in on-chain activity.",
+        "firstChat": "Checks available public exchange and on-chain feeds plus your Watchlist and Charts, helps connect any extra venues, APIs, or exchange accounts you use first, then aligns quotes across venues and tracks spreads alongside protocol liquidity.",
+        "does": "Matches quote times and currencies, flags stale prices and tracks protocol liquidity.",
+        "example1": "After FX conversion, BTC traded at a 3.4% venue spread between local fiat and USD spot.",
+        "example2": "The protocol’s deposits fell 9% this week while its token rose 14%.",
+        "reports": "In chat on request or on a schedule you enable",
+        "schedules": {
+          "pair-update": {
+            "when": "Every day at 9 AM",
+            "what": "24/7 venue, spread, and on-chain brief"
+          }
+        }
+      },
+      "opportunity-scout": {
+        "name": "Opportunity & Catalyst Scout",
+        "watches": "Watchlist filters",
+        "line": "See which names meet your criteria and why.",
+        "firstChat": "Checks connected price and filing feeds along with your Watchlist, Charts, and My Rules, helps connect missing data sources or set up a My code scanner first, then scans your Watchlist for verified matches linked to their charts.",
+        "does": "Separates verified matches from misses and stale quotes using your rules.",
+        "example1": "Two of 14 stocks met your margin floor and closed within 4% of support.",
+        "example2": "One quote was stale. I left that stock pending.",
+        "reports": "In chat on request or on a schedule you enable",
+        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open.",
+        "schedules": {
+          "watchlist-scan": {
+            "when": "Weekdays at 9 AM",
+            "what": "Watchlist opportunity scan"
+          }
+        }
+      },
+      "portfolio-manager": {
+        "name": "Portfolio Manager",
+        "watches": "Holdings, weights and open decisions",
+        "line": "See where position weights have drifted from your research and limits.",
+        "firstChat": "Checks your linked Portfolio books, Lens notes, and connected market or brokerage feeds, helps connect your preferred brokerage, MCP server, or pasted statements in chat first, then reviews weights by currency against open research notes.",
+        "does": "Separates live and paper holdings by currency and links each position to open decisions.",
+        "example1": "Your second-largest position reached 16% of the dollar portfolio.",
+        "example2": "The margin concern in its Lens review remains open.",
+        "reports": "In chat on request or on a schedule you enable",
+        "schedules": {
+          "portfolio-review": {
+            "when": "Fridays at 4 PM",
+            "what": "Weekly holdings, weight drift, and open decisions"
+          }
+        }
+      },
+      "risk-manager": {
+        "name": "Risk Guard",
+        "watches": "Exposure limits",
+        "line": "Spot overlapping risks across funds and individual stocks.",
+        "firstChat": "Checks your linked Portfolio books, World links, My Rules, and connected market or account feeds, helps connect missing price or fund-holdings connectors, MCP servers, or My code loaders first, then checks concentration and overlapping exposure across stocks and funds.",
+        "does": "Checks concentration against My Rules and identifies gaps in prices or fund holdings.",
+        "example1": "Five stocks and one fund put 62% of the portfolio in one theme.",
+        "example2": "Your cap is 40%. The fund accounts for 12 percentage points.",
+        "reports": "In chat on request",
+        "needsSetup": "For alerts, choose Assign to bot on the signal you want to follow. Keep Loupist open."
+      },
+      "devils-advocate": {
+        "name": "Devil’s Advocate",
+        "watches": "Assumptions and counterevidence",
+        "line": "Surface primary-source evidence that challenges an investment view.",
+        "firstChat": "Checks connected research sources and existing Lens and World notes, helps connect the filing, macro, or custom data feeds you rely on first, then stress-tests a company view against primary evidence and logs measurable risk triggers.",
+        "does": "Tests claims against My Rules and records contradictions, open questions and invalidation conditions in Lens.",
+        "example1": "Inquiries doubled. The order backlog rose just 6%.",
+        "example2": "Added three measurable conditions for revisiting the view to Lens.",
+        "reports": "In chat on request"
+      },
+      "morning-brief": {
+        "name": "Morning Market Brief",
+        "watches": "Overnight moves",
+        "line": "Start the day with a one-minute brief on your holdings.",
+        "firstChat": "Checks connected market, macro, and filing feeds along with your Watchlist and Portfolio, helps connect your preferred market connectors, custom MCP servers, or My code pullers first, then delivers a scannable morning brief linked to charts and Lens notes.",
+        "does": "Links overnight moves, filings and today’s events to your holdings, charts and Lens pages.",
+        "example1": "Before the open, 10-year yields rose 9 basis points and two chipmakers revised guidance.",
+        "example2": "One company on your list reports tonight.",
+        "reports": "In chat on request or on a schedule you enable",
+        "schedules": {
+          "premarket-brief": {
+            "when": "Weekdays at 7:30 AM",
+            "what": "Personalized 60-second market brief"
+          }
+        }
+      },
+      "quant-lab": {
+        "name": "Quant & Backtest Lab",
+        "watches": "Strategy tests",
+        "line": "See whether your rule holds up on unseen data after costs.",
+        "firstChat": "Checks connected market history feeds, Charts, Chart Scripts, and My code scripts, helps connect historical data sources, APIs, or My code downloaders first, then outlines a reproducible rule test with costs and an out-of-sample holdout period.",
+        "does": "Records data, fees and test periods in Lens and checks for use of future information.",
+        "example1": "With 15 basis points in costs, the Sharpe ratio fell from 1.31 to 0.64 on unseen data.",
+        "example2": "The trade log shows where costs changed the result.",
+        "reports": "In chat on request",
+        "needsSetup": "Review the draft in My code before starting a recurring scan."
+      }
+    },
+    "templateSkills": {
+      "lines": {
+        "earnings-filing-diff": "Checks reporting periods and footnotes, saves dated figures in World and cites the changes in Lens.",
+        "red-team-kill-switch": "Tests claims against My Rules and records contradictions, open questions and invalidation conditions in Lens.",
+        "morning-desk-brief": "Links overnight moves, filings and today’s events to your holdings, charts and Lens pages.",
+        "thesis-and-forecasts": "Tracks dated milestones in Lens and checks outcomes against the original forecast.",
+        "supply-chain-graph": "Connects suppliers to customers in World and compares like periods and definitions in Lens.",
+        "macro-revision-watch": "Saves official releases by date in World and links affected holdings in Lens.",
+        "chart-script-lab": "Checks signals on closed bars, with exact prices, volume and time frames.",
+        "crypto-venue-onchain": "Matches quote times and currencies, flags stale prices and tracks protocol liquidity.",
+        "watchlist-signal-scout": "Separates verified matches from misses and stale quotes using your rules.",
+        "portfolio-thesis-review": "Separates live and paper holdings by currency and links each position to open decisions.",
+        "risk-exposure-xray": "Checks concentration against My Rules and identifies gaps in prices or fund holdings.",
+        "quant-rule-test": "Records data, fees and test periods in Lens and checks for use of future information."
+      },
+      "names": {
+        "earnings-filing-diff": "Earnings and guidance",
+        "red-team-kill-switch": "Assumptions and counterevidence",
+        "morning-desk-brief": "Overnight moves",
+        "thesis-and-forecasts": "Promises and milestones",
+        "supply-chain-graph": "Suppliers and peers",
+        "macro-revision-watch": "Rates, inflation and currencies",
+        "chart-script-lab": "Price levels and signals",
+        "crypto-venue-onchain": "Exchange prices and liquidity",
+        "watchlist-signal-scout": "Watchlist filters",
+        "portfolio-thesis-review": "Holdings, weights and open decisions",
+        "risk-exposure-xray": "Exposure limits",
+        "quant-rule-test": "Strategy tests"
+      }
+    },
+    "apps": {
+      "relayUnavailable": "Event relay unavailable in Loupist"
+    },
+    "failures": {
+      "itemsReadOnly": "A newer version of Loupist changed your items. Update Loupist to edit them.",
+      "toolCredentialsRaced": "The bot’s tool credentials changed in another Loupist window. Try again."
+    }
+  }
+}

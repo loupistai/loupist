@@ -21,3 +21,21 @@ export function hasIsolatedMacHome() {
   loginHome ??= userInfo().homedir
   return !!loginHome && process.env.HOME !== loginHome
 }
+
+export function assertMacLocalQaBackgroundPolicy(applied: boolean): void {
+  if (macLocalQa && !applied) {
+    throw new Error('Loupist QA could not apply the background activation policy')
+  }
+}
+
+export function shouldSkipDockBadgeForQa(): boolean {
+  return macLocalQa
+}
+
+export function shouldSkipMenuBarIconForQa(): boolean {
+  return macLocalQa
+}
+
+export function shouldSkipRetainedManagedHostCodexHooks(): boolean {
+  return macLocalBuild
+}

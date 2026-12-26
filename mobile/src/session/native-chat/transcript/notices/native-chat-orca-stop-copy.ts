@@ -7,19 +7,19 @@ export function nativeChatOrcaStopSay(t: Translate): NativeChatOrcaStopSay {
       update: () =>
         t(
           'chat.orcaStop.update',
-          'Loupist on {{machine}} restarted for an update while this response was in progress.',
+          'Orca on {{machine}} restarted for an update while this response was in progress.',
           { machine }
         ),
       quit: () =>
         t(
           'chat.orcaStop.quit',
-          'Loupist on {{machine}} was closed while this response was in progress.',
+          'Orca on {{machine}} was closed while this response was in progress.',
           { machine }
         ),
       crash: () =>
         t(
           'chat.orcaStop.crash',
-          'Loupist on {{machine}} stopped unexpectedly while this response was in progress.',
+          'Orca on {{machine}} stopped unexpectedly while this response was in progress.',
           { machine }
         ),
       reboot: () =>
@@ -34,7 +34,7 @@ export function nativeChatOrcaStopSay(t: Translate): NativeChatOrcaStopSay {
       remote: () =>
         t(
           'chat.orcaStop.remote',
-          'Loupist on {{machine}} stopped while this response was in progress.',
+          'Orca on {{machine}} stopped while this response was in progress.',
           { machine }
         ),
       canContinue: () => t('chat.orcaStop.canContinue', 'You can continue in this conversation.'),

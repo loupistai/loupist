@@ -3,6 +3,10 @@ import { AUTOMATION_OWNER_FENCING_RUNTIME_CAPABILITY } from '../../../../../shar
 import type { AutomationOwnerPrecondition } from '../../../../../shared/automations/ownership/automation-owner-precondition'
 import { remoteRpcContentBudget } from '../../../../../shared/remote-runtime/rpc/remote-rpc-content-budget'
 import { defineMethod, type RpcContext, InvalidArgumentError } from '../../core'
+import {
+  validateLoupistAutomationCreate,
+  validateLoupistAutomationUpdate
+} from '../../../../loupist/seams/main-rpc-ipc-seam'
 import { previewAutomationRunsPage } from './automation-runs-preview-page'
 import {
   attachAutomationRunsWaiting,
@@ -27,7 +31,6 @@ import {
   withCallerHome
 } from './runs-in-caller-chat'
 import type { Automation } from '../../../../../shared/automations/automation-definition'
-import { hasSignalTrigger } from '../../../../../shared/automation-signals'
 import { onceClaimed } from '../../../../../shared/automation-once'
 
 function mutationOwner(
@@ -77,18 +80,6 @@ function refuseFromLookAround(callerSessionId: string | undefined, context: RpcC
   const caller = chatOfCaller(callerSessionId, context)
   if (caller && context.runtime.lookAround?.botOfLook(caller)) {
     throw new InvalidArgumentError(LOOK_AROUND_REFUSAL)
-  }
-}
-
-async function requireAutomationOwner(context: RpcContext, botId: string) {
-  if (!context.plugin && context.caller?.kind === 'desktop') {
-    return
-  }
-  const { canEditBotAutomation } = await import('../../../../loupist/bot-market-read')
-  if (!(await canEditBotAutomation(context, botId))) {
-    throw new InvalidArgumentError(
-      'Change this schedule in Loupist or in a direct owner message to its bot.'
-    )
   }
 }
 
@@ -146,12 +137,7 @@ export const AUTOMATION_METHODS = [
       const bot = inChat && withCallerHome(context.runtime, caller, inChat)
       assertBotGroupRoomAutomationCaller(bot, caller, context)
       const { plugin } = context
-      if (params.allowPortfolioDrafts) {
-        if (!bot) {
-          throw new InvalidArgumentError('Choose a bot for portfolio drafts.')
-        }
-        await requireAutomationOwner(context, bot.botId)
-      }
+      await validateLoupistAutomationCreate(context, params.allowPortfolioDrafts, bot)
       const input = { ...params, bot }
       const automation = plugin
         ? await context.runtime.createAutomation(
@@ -178,19 +164,7 @@ export const AUTOMATION_METHODS = [
       const expectedOwner = mutationOwner(params.id, params.expectedOwner, context)
       const current = context.runtime.showAutomation(params.id, expectedOwner)
       assertBotGroupRoomAutomationCaller(current.bot, caller, context)
-      if (
-        hasSignalTrigger(current) ||
-        current.allowPortfolioDrafts ||
-        params.updates.allowPortfolioDrafts
-      ) {
-        if (!current.bot) {
-          throw new InvalidArgumentError('Choose a bot for portfolio drafts.')
-        }
-        await requireAutomationOwner(context, current.bot.botId)
-        if (params.updates.bot && params.updates.bot.botId !== current.bot?.botId) {
-          await requireAutomationOwner(context, params.updates.bot.botId)
-        }
-      }
+      await validateLoupistAutomationUpdate(context, current, params.updates)
       const automation = await context.runtime.updateAutomation(params.id, params.updates, {
         expectedOwner,
         destination: params.destination,

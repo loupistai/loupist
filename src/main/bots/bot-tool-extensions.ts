@@ -17,6 +17,7 @@ import type { ManagedBotToolInput } from '../../shared/rpc-contract/bots-tools-p
 import type { BotToolsHome } from './bot-tools-home'
 import type { ReadyAnswer } from './tool-relay/bot-tool-relay-upstream'
 import { investmentTools } from '../loupist/investment-apps'
+export { resolveManagedToolCredential } from './bot-tool-relay-extensions'
 
 export type ManagedResponse = Response & {
   managedProblem?: InvestmentProblem
@@ -247,4 +248,24 @@ export function managedProfileView(tool: BotOwnTool): Pick<McpServer, 'plugin' |
   return managed
     ? { managed, plugin: { key: managed.provider, name: String(managed.meta?.name ?? tool.name) } }
     : {}
+}
+
+export function isBlockedUnmanagedOAuthPolicy(
+  provider: BotManagedToolProvider | undefined,
+  signIn: {
+    url: string
+    record: { resource?: string; issuer?: string | null; client?: { client_id?: string } }
+  }
+): boolean {
+  if (provider) {
+    return false
+  }
+  return botToolOAuthPolicies.some(
+    (p) =>
+      URL.parse(p.url)?.href === URL.parse(signIn.url)?.href ||
+      URL.parse(p.url)?.href === URL.parse(signIn.record.resource ?? '')?.href ||
+      URL.parse(p.issuer)?.href === URL.parse(signIn.record.issuer ?? '')?.href ||
+      URL.parse(p.clientDocumentUrl)?.href ===
+        URL.parse(signIn.record.client?.client_id ?? '')?.href
+  )
 }

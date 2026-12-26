@@ -25,7 +25,7 @@ function runFailureMatchers(): Matcher[] {
       )
       .join('')
     // Older runs stored the upstream brand in the literal text. Keep captured values intact.
-    const compatible = source.replaceAll('Loupist', '(?:Loupist|Orca)')
+    const compatible = source.replaceAll(/Loupist|Orca/g, '(?:Loupist|Orca)')
     return { code, pattern: new RegExp(`^${compatible}$`, 's'), names }
   })
   return matchers

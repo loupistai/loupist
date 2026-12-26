@@ -1,0 +1,31 @@
+{
+  "session": {
+    "failure": {
+      "agentCommandNotRunnable": "Ayarlar → Ajanlar bölümündeki {{agent}} Komut ayarı, Loupist'in bulabileceği bir program yolu veya adı olmalı; argüman ya da değişken içermemelidir. Değiştirin veya sıfırlayın.",
+      "runtimeNotInstalled": "Bu sohbetin çalıştığı bilgisayarda {{agent}} yüklü değil. Loupist'in güncel bir sürümünde sohbet içinden yükleyin."
+    },
+    "writeNotice": {
+      "capacity": "Bu sohbeti çalıştıran bilgisayardaki Loupist istek sınırına ulaştı. O bilgisayarda Loupist'i güncelleyip yeniden deneyin.",
+      "chatNotFound": "Loupist'te bu sohbet bulunamadı.",
+      "recordUnreadable": "Loupist'te bu sohbetin kayıtlı durumu okunamadı.",
+      "unsupported": "Bu işlem, sohbetin çalıştığı bilgisayarda daha yeni bir Loupist sürümü gerektiriyor. Oradaki Loupist'i güncelleyip tekrar deneyin.",
+      "updateOrcaToKeepUsing": "Kullanmaya devam etmek için Loupist'i güncelleyin.",
+      "updateOrcaToOpenChat": "Açmak için Loupist'i güncelleyin."
+    },
+    "structuredOpen": {
+      "projectRemoved": "Proje Loupist’ten kaldırıldı.",
+      "unsupportedGeneric": "Ajanın sohbetini yeniden açmak için Loupist’i güncelleyin.",
+      "unsupported": "{{agent}} ajanının sohbetini yeniden açmak için Loupist’i güncelleyin."
+    }
+  },
+  "automations": {
+    "mobile": {
+      "hostUnavailable": "Bu ana makinede otomasyonlar kullanılamıyor. Ana makinedeki Loupist’i güncelleyip yeniden bağlanın."
+    },
+    "runFailures": {
+      "missedGraceWindow": "Loupist'in bir sonraki kontrolünde bu çalıştırma, kaçırılan çalıştırmalar için tanınan tolerans süresini aşmıştı.",
+      "remoteSchedulingUnavailable": "Bu Loupist istemcisinden uzak sunucu otomasyonlarını zamanlama henüz kullanılamıyor. Bu otomasyonu uzak sunucuda çalıştırın veya kalıcı uzak zamanlama kullanıma sunulduğunda Loupist'i güncelleyin.",
+      "wslBridgeOffline": "{{distro}} içinde Windows'tan açılan projeler çevrimdışı. Bunları {{distro}} ana bilgisayarına taşıyın veya Loupist'ten kaldırın."
+    }
+  }
+}

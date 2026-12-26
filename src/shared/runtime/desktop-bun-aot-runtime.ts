@@ -1,6 +1,6 @@
-import product from '../app-lifecycle/identity/loupist-product.json'
 import { isAbsolute } from 'node:path'
 import { getAppEnvironment, hasAppEnvironment } from '../app-lifecycle/app-environment'
+import product from '../app-lifecycle/identity/loupist-product.json'
 
 export const ORCA_DESKTOP_BUN_AOT_RUNTIME_ENV = 'ORCA_DESKTOP_BUN_AOT_RUNTIME'
 export const ORCA_DISABLE_BUN_AOT_RUNTIME_ENV = 'ORCA_DISABLE_BUN_AOT_RUNTIME'

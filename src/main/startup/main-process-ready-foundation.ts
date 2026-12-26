@@ -1,6 +1,3 @@
-import product from '../../shared/app-lifecycle/identity/loupist-product.json'
-import { initializeProgramLogin, assertProgramLoginOwner } from '../loupist/program-login'
-import { isProgramBackground } from '../loupist/program-mode'
 import { app, session } from 'electron'
 import { configureMacMenuDeadKeyGuard } from '../menu/macos-menu-dead-key'
 import * as activation from '../window/activation/foreground-activation-policy'
@@ -45,7 +42,6 @@ import {
 import { initializeBrowserExtensionSupportIfEnabled } from '../browser/extensions/browser-extension-support'
 import { logStartupMilestone } from './diagnostics/startup-diagnostics'
 import { writeHttp1CompatibilityMarker } from './network-compatibility/http1-compatibility-marker'
-import { macLocalQa } from './mac-local-build'
 import { mainProcessState as state } from './main-process-state'
 import { createStoreNativeSettingsProjection } from '../core-desktop/native-settings-projection'
 import { followNativeSettingChanges } from './native-setting-subscriptions'
@@ -56,19 +52,18 @@ import { reportProfileStateWriteFailure } from './profile-startup/profile-state-
 import { reportProfileStateSaveDelay } from './profile-startup/profile-state-save-delay'
 import { loadWslMappedDriveStartup } from '../wsl/filesystem/wsl-mapped-drive-startup'
 import { startWslMoveStartupIfNeeded } from './wsl-move-startup-probe'
+import * as loupistLifecycle from '../loupist/seams/desktop-lifecycle-hooks'
+import * as macLocal from './mac-local-build'
 
 export async function initializeReadyFoundation(): Promise<void> {
   logStartupMilestone('app-ready')
-  await initializeProgramLogin()
+  await loupistLifecycle.beforeReadyFoundation()
   configureMacMenuDeadKeyGuard()
   // Background automation and a windowless serve must not claim the macOS Dock/menu bar.
-  const backgroundApplied = activation.applyBackgroundActivationPolicy({
-    serveWithoutDesktopWindow: state.isServeMode || isProgramBackground(),
-    warn: console.warn
-  })
-  if (macLocalQa && !backgroundApplied) {
-    throw new Error('Loupist QA could not apply the background activation policy')
-  }
+  const serveWithoutDesktopWindow = loupistLifecycle.isBackgroundServeMode(state.isServeMode)
+  macLocal.assertMacLocalQaBackgroundPolicy(
+    activation.applyBackgroundActivationPolicy({ serveWithoutDesktopWindow, warn: console.warn })
+  )
   installElectronProxyRequestGuard(session.defaultSession)
   app.on('login', (event, guest, details, authInfo, callback) => {
     handleElectronProxyLogin(event, guest, details, authInfo, callback, session.defaultSession)
@@ -102,7 +97,7 @@ export async function initializeReadyFoundation(): Promise<void> {
   // Post-ready naming preserves packaged Keychain identity; dev already renamed before ready.
   app.setName(identity.appName)
   // Older builds put an unread count on the dock icon; clear any that is still showing.
-  if (!macLocalQa && process.platform === 'darwin') {
+  if (!macLocal.shouldSkipDockBadgeForQa() && process.platform === 'darwin') {
     app.dock?.setBadge('')
   }
   updateGpuAccelerationAboutPanel()
@@ -114,17 +109,21 @@ export async function initializeReadyFoundation(): Promise<void> {
     })
   }
   // Managed WSL launchers live outside the bundle; reconcile launcher/bridge compatibility after app updates.
-  if (product.providerHomeIntegrationEnabled && process.platform === 'win32' && app.isPackaged) {
+  if (
+    loupistLifecycle.shouldReconcileManagedWslCli() &&
+    process.platform === 'win32' &&
+    app.isPackaged
+  ) {
     state.managedWslCliReconciliationStatus = 'pending'
     state.managedWslCliReconciliationReady =
       import('../cli/wsl/wsl-cli-registration-reconciliation')
         .then(async ({ logWslCliReconciliationResults, reconcileManagedWslCliRegistrations }) => {
-          const results = await reconcileManagedWslCliRegistrations({
+          const opts = {
             isPackaged: app.isPackaged,
             userDataPath: canonicalUserDataPath,
             appVersion: app.getVersion()
-          })
-          logWslCliReconciliationResults(results)
+          }
+          logWslCliReconciliationResults(await reconcileManagedWslCliRegistrations(opts))
           state.managedWslCliReconciliationStatus = 'settled'
         })
         .catch((error) => {
@@ -146,7 +145,7 @@ export async function initializeReadyFoundation(): Promise<void> {
   }
   const profile = await ensureActiveOrcaProfileAsync()
   state.activeOrcaProfile = profile
-  await assertProgramLoginOwner()
+  await loupistLifecycle.afterProfileLoaded()
   await initializeTeamCapabilities(getProfileUserDataPath(), profile.profile)
   // Read durable browser hosting ID before window argv stamps it or renderer and lease ownership diverge.
   initializeBrowserClientHostId(profile.profileDirectory)

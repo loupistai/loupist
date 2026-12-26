@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
-import { useAppStore } from '@/store'
 import { useAgentLaunchPickerInventorySource } from '../../agent/use-agent-launch-picker-inventory'
 import type { AgentPickerEntry } from '../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type { WindowsTerminalCapabilities } from '@/runtime/hosts/capabilities/windows-terminal-capabilities'
@@ -23,9 +22,7 @@ import type {
 import type { TabBarCreateMenuController } from './tab-bar-create-menu-contract'
 import type { TabBarCreateMenuShell } from './use-tab-bar-create-menu-shell'
 import { usePluginNewFileMenuOptions } from './use-plugin-new-file-menu-options'
-import { resolveInvestmentContextSnapshot } from '../../investment/investment-context'
-import { openWorkspaceObject } from '../../investment/workspace-object-opener'
-import { defaultChartRef } from '../../investment/workspace-object-ref'
+import { handleLoupistTabCreateMenuOption } from '../../investment/tab-create-menu-extension'
 
 export function useTabBarCreateMenuController({
   worktreeId,
@@ -197,43 +194,10 @@ export function useTabBarCreateMenuController({
       case 'go-to-simulator':
         onNewSimulatorTab?.()
         break
-      case 'open-chart':
-      case 'open-knowledge':
-      case 'open-portfolio':
-      case 'open-watchlist': {
-        const scope = resolveInvestmentContextSnapshot(useAppStore.getState())
-        if (!scope) {
-          break
-        }
-        const emptyChart = defaultChartRef(t)
-        const refMap = {
-          'open-chart': {
-            ...emptyChart,
-            kind: 'chart' as const
-          },
-          'open-knowledge': {
-            kind: 'knowledge' as const,
-            objectId: 'knowledge',
-            label: t('investment.knowledge', 'Knowledge')
-          },
-          'open-portfolio': {
-            kind: 'portfolio' as const,
-            objectId: 'portfolio',
-            label: t('investment.portfolio', 'Portfolio')
-          },
-          'open-watchlist': {
-            kind: 'watchlist' as const,
-            objectId: 'watch',
-            label: t('investment.watch', 'Watchlist')
-          }
-        }
-        openWorkspaceObject(scope, refMap[option.kind], 'focus', {
-          kind: 'user',
-          targetGroupId: resolvedGroupId
-        })
-        break
-      }
       case 'new-plugin-file': // usePluginNewFileMenuOptions handles these first.
+        break
+      default:
+        handleLoupistTabCreateMenuOption(option.kind, resolvedGroupId, t)
     }
   }
   const pluginCreateMenu = usePluginNewFileMenuOptions(

@@ -33,7 +33,7 @@ import {
   ZOD_ISOLATED_WORKER_ENTRY_NAMES,
   ZOD_LIGHT_WORKER_ENTRY_NAMES
 } from './main-chunk-entry-groups'
-import { isMainLocaleCatalog } from './main-locale-subset'
+import { isMainLocaleCatalog, mainLocaleCatalogName } from './main-locale-subset'
 import { GUARDED_ENTRY_NAMES } from './plain-node-entry-guard'
 
 export {
@@ -231,11 +231,18 @@ export function createMainChunkGrouping(): MainChunkGrouping {
   return {
     plugin,
     codeSplitting: {
-      groups: MAIN_CHUNK_TIERS.map(({ name, priority }) => ({
-        name,
-        priority,
-        test: (id: string) => chunkNameByModuleId.get(id) === name
-      }))
+      groups: [
+        ...MAIN_CHUNK_TIERS.map(({ name, priority }) => ({
+          name,
+          priority,
+          test: (id: string) => chunkNameByModuleId.get(id) === name
+        })),
+        ...SUPPORTED_UI_LOCALES.filter((locale) => locale !== 'en').map((locale) => ({
+          name: `locale-${locale}`,
+          priority: 95,
+          test: (id: string) => mainLocaleCatalogName(id) === locale
+        }))
+      ]
     },
     chunkFileNames: (chunkInfo) => {
       if (chunkInfo.name === 'rolldown-runtime') {

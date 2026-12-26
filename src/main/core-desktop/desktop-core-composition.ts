@@ -1,6 +1,3 @@
-import product from '../../shared/app-lifecycle/identity/loupist-product.json'
-import { isProgramBackground } from '../loupist/program-mode'
-import { registerAgentCliConsent } from '../runtime/host-runtime-capabilities'
 import { randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -52,6 +49,8 @@ import { UsageWorktreeHistory } from '../usage/worktree-attribution/usage-worktr
 import { feedAgentSessionStats } from '../stats/agent-session-stats-feed'
 import { feedPRRefreshStats } from '../stats/pr-refresh-stats-feed'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
+import * as loupistLifecycle from '../loupist/seams/desktop-lifecycle-hooks'
+import { registerAgentCliConsent } from '../runtime/host-runtime-capabilities'
 
 import type {
   DesktopCoreComposition,
@@ -223,7 +222,7 @@ export async function composeDesktopCore(
   startCoreObservers(core, store, deps)
   await initializeMainProcessAccountServices(core, {
     store,
-    homePath: product.strictLocalProfiles ? paths.userData : paths.home,
+    homePath: loupistLifecycle.resolveAccountHomePath(paths),
     isQuitting: native.isQuitting,
     openExternal: native.openExternal
   })
@@ -254,7 +253,7 @@ export async function composeDesktopCore(
     }
   )
   core.automations = createRuntimeAutomationService({
-    isBackgroundSuspended: isProgramBackground,
+    isBackgroundSuspended: loupistLifecycle.isAutomationBackgroundSuspended,
     store,
     runtime,
     claudeUsage: core.claudeUsage!,
@@ -264,13 +263,16 @@ export async function composeDesktopCore(
     // A macOS update closes windows long before will-quit.
     isHostQuitting: () => native.isQuitting() || native.isNativeUpdateInstallUnderWay()
   })
-  const { userData: userDataPath, isPackaged } = paths
-  configureRuntimeServices(core, runtime, { store, userDataPath, isPackaged })
+  configureRuntimeServices(core, runtime, {
+    store,
+    userDataPath: paths.userData,
+    isPackaged: paths.isPackaged
+  })
   installFirstWorkRenameHookSubscription(firstWorkRenameDeps(store, runtime))
   installAgentTurnWorktreeActivity()
-  const setupPlugins = !product.hostedServicesEnabled
-    ? (await import('../startup/plugin-startup/mac-local-plugins')).initializeMacLocalPlugins
-    : setupMainProcessPlugins
+  const setupPlugins = loupistLifecycle.shouldUseHostedPlugins()
+    ? setupMainProcessPlugins
+    : (await import('../startup/plugin-startup/mac-local-plugins')).initializeMacLocalPlugins
   await setupPlugins(core, store)
   startBrowserAutomation(core, runtime, native, paths.userData)
   const maintenance = scheduleDeferredMaintenance(runtime, store, deps)
@@ -278,7 +280,8 @@ export async function composeDesktopCore(
     registerDeferredDesktopCoreServices(core, runtime, store, native.isQuitting, maintenance)
     native.startThemeAndSpeech(WORKTREE_TRASH_SWEEP_FALLBACK_MS)
     startDeferredProviderSync(maintenance, deps)
-    // Register launch reconciliation now; defer background probes and scratch cleanup until first paint.
+  }
+  if (maintenance) {
     startCodexHooks({
       startAfter: maintenance,
       pathReady: paths.isPackaged ? hydrateAgentCliShellPath() : Promise.resolve(),
@@ -290,18 +293,18 @@ export async function composeDesktopCore(
         return core.codexRuntimeHome.resolveHostCodexHomePathForLaunchReadOnly()
       }
     })
-    if (shouldInstallManagedHooks(!paths.isPackaged)) {
-      reconcileStartupManagedAgentHooks({
-        getSettings: () => store.getSettings(),
-        isQuitting: native.isQuitting,
-        shouldHydrateShellPath: paths.isPackaged
-      })
-    }
+  }
+  if (maintenance && shouldInstallManagedHooks(!paths.isPackaged)) {
+    reconcileStartupManagedAgentHooks({
+      getSettings: () => store.getSettings(),
+      isQuitting: native.isQuitting,
+      shouldHydrateShellPath: paths.isPackaged
+    })
   }
   native.startCrashObservers()
   // Await duplicate-pane repair behind queued writes; all later phases must read the repaired tree.
   await repairDuplicatePtyPanesOnStart(store, runtime)
-  if (product.providerHomeIntegrationEnabled) {
+  if (loupistLifecycle.shouldEnableAgentCliAutoUpdate()) {
     registerAgentCliConsent(runtime, store)
     runtime.agentCliAutoUpdate().activate()
   }

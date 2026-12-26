@@ -50,6 +50,7 @@ const NATIVE_CHAT_SHARED_FORMATTERS = [
 export const LOCALIZATION_SURFACES = {
   desktop: {
     localesDir: path.join('src', 'renderer', 'src', 'i18n', 'locales'),
+    overlayLocalesDir: path.join('src', 'renderer', 'src', 'i18n', 'loupist-locales'),
     sourceRoots: [
       path.join('src', 'renderer', 'src'),
       path.join('src', 'main'),
@@ -97,6 +98,13 @@ export const LOCALIZATION_SURFACES = {
       path.join('src', 'shared', 'agent-usage', 'rate-limits', 'cursor-usage-buckets.ts')
     ],
     runtimeRequiredPath: path.join('src', 'renderer', 'src', 'i18n', 'en-runtime-required.json'),
+    overlayRuntimeRequiredPath: path.join(
+      'src',
+      'renderer',
+      'src',
+      'i18n',
+      'loupist-en-runtime-required.json'
+    ),
     // Keys built at runtime whose every call passes the source's own English (pinned equal to
     // en.json by bot-template-text.test.ts); omit from boot JSON.
     sourceDefaultedKeys: [
@@ -110,6 +118,7 @@ export const LOCALIZATION_SURFACES = {
   },
   mobile: {
     localesDir: path.join('mobile', 'src', 'i18n', 'locales'),
+    overlayLocalesDir: path.join('mobile', 'src', 'i18n', 'loupist-locales'),
     sourceRoots: [
       path.join('mobile', 'app'),
       path.join('mobile', 'src'),
@@ -160,6 +169,12 @@ export const LOCALIZATION_SURFACES = {
       ...NATIVE_CHAT_SHARED_FORMATTERS
     ],
     runtimeRequiredPath: path.join('mobile', 'src', 'i18n', 'en-runtime-required.json'),
+    overlayRuntimeRequiredPath: path.join(
+      'mobile',
+      'src',
+      'i18n',
+      'loupist-en-runtime-required.json'
+    ),
     // Keys built at runtime whose every call passes the source's own English, which
     // bot-template-text.test.ts holds equal to en.json; shipping them again only adds boot bytes.
     sourceDefaultedKeys: [

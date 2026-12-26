@@ -1,8 +1,11 @@
+import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 
+import { mergeLocaleCatalogs } from '../../../../src/shared/i18n/catalog-merge.ts'
+import { productCopy } from './loupist-brand-copy.mjs'
 import {
   collectLocalizationReferences,
   reportRawElementTranslationViolations
@@ -108,23 +111,58 @@ function reportKeys(label, keys) {
 export async function main(root = process.cwd(), argv = process.argv.slice(2), sharedReferences) {
   const fix = argv.includes('--fix')
   const surface = readLocalizationSurface(argv)
-  const catalogEntries = flattenCatalogEntries(
-    JSON.parse(await fs.readFile(path.join(root, surface.localesDir, 'en.json'), 'utf8'))
+  const baseEn = JSON.parse(
+    await fs.readFile(path.join(root, surface.localesDir, 'en.json'), 'utf8')
   )
+  const overlayEnPath = surface.overlayLocalesDir
+    ? path.join(root, surface.overlayLocalesDir, 'en.json')
+    : null
+  const overlayEn =
+    overlayEnPath && existsSync(overlayEnPath)
+      ? JSON.parse(await fs.readFile(overlayEnPath, 'utf8'))
+      : {}
+  const catalogEntries = flattenCatalogEntries(mergeLocaleCatalogs(baseEn, overlayEn))
   const references =
     sharedReferences ?? (await collectLocalizationReferences(root, surface.sourceRoots))
   if (reportRawElementTranslationViolations(references)) {
     return 1
   }
+  const brandedCatalogEntries = new Map(
+    [...catalogEntries].map(([key, value]) => [key, productCopy(value)])
+  )
+  const brandedReferences = references.map((reference) => ({
+    ...reference,
+    ...(typeof reference.fallback === 'string' ? { fallback: productCopy(reference.fallback) } : {})
+  }))
   const requiredKeys = collectRuntimeRequiredKeys(
-    catalogEntries,
-    references,
+    brandedCatalogEntries,
+    brandedReferences,
     surface.sourceDefaultedKeys
   )
   const outputPath = path.join(root, surface.runtimeRequiredPath)
+  const overlayOutputPath = surface.overlayRuntimeRequiredPath
+    ? path.join(root, surface.overlayRuntimeRequiredPath)
+    : null
   const outputLabel = path.relative(root, outputPath).split(path.sep).join('/')
 
   if (fix) {
+    if (overlayOutputPath) {
+      const baseShipped = flattenCatalogEntries(JSON.parse(await fs.readFile(outputPath, 'utf8')))
+      const deltaEntries = new Map()
+      for (const key of requiredKeys) {
+        const value = catalogEntries.get(key)
+        if (!baseShipped.has(key) || productCopy(baseShipped.get(key)) !== productCopy(value)) {
+          deltaEntries.set(key, value)
+        }
+      }
+      const overlayCatalog = buildRuntimeRequiredCatalog(deltaEntries, new Set(deltaEntries.keys()))
+      await fs.writeFile(overlayOutputPath, `${JSON.stringify(overlayCatalog, null, 2)}\n`, 'utf8')
+      const overlayLabel = path.relative(root, overlayOutputPath).split(path.sep).join('/')
+      console.log(
+        `Wrote ${deltaEntries.size} overlay entries (covering ${requiredKeys.size} of ${catalogEntries.size}) to ${overlayLabel}.`
+      )
+      return 0
+    }
     const catalog = buildRuntimeRequiredCatalog(catalogEntries, requiredKeys)
     await fs.writeFile(outputPath, `${JSON.stringify(catalog, null, 2)}\n`, 'utf8')
     console.log(
@@ -133,11 +171,17 @@ export async function main(root = process.cwd(), argv = process.argv.slice(2), s
     return 0
   }
 
-  const shipped = flattenCatalogEntries(JSON.parse(await fs.readFile(outputPath, 'utf8')))
+  const baseShippedObj = JSON.parse(await fs.readFile(outputPath, 'utf8'))
+  const overlayShippedObj =
+    overlayOutputPath && existsSync(overlayOutputPath)
+      ? JSON.parse(await fs.readFile(overlayOutputPath, 'utf8'))
+      : {}
+  const shipped = flattenCatalogEntries(mergeLocaleCatalogs(baseShippedObj, overlayShippedObj))
+  const brandedShipped = new Map([...shipped].map(([key, value]) => [key, productCopy(value)]))
   const { missing, contradicting, superfluous } = collectRuntimeRequiredCatalogProblems(
-    catalogEntries,
+    brandedCatalogEntries,
     requiredKeys,
-    shipped
+    brandedShipped
   )
 
   if (missing.length > 0 || contradicting.length > 0) {

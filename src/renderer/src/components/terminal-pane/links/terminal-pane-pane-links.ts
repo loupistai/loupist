@@ -1,4 +1,4 @@
-import type { ILink, ILinkProvider } from '@xterm/xterm'
+import type { ILinkProvider } from '@xterm/xterm'
 import {
   mayCheckFileLinkTargetUnprompted,
   resolveFileLinkTarget
@@ -41,6 +41,7 @@ import {
 import { formatTerminalUrlTooltip } from './terminal-url-tooltip'
 import { terminalSelectionExceedsPrimaryLimit } from '../input/selection/terminal-primary-selection-limit'
 import { seedStartupSessionRestoredBanner } from '../session-restore/session-restored-banner-pane-state'
+import { createLoupistTranscriptLink, showLoupistOscTooltip } from './loupist-object-links'
 
 type PaneLinkContext = {
   pane: ManagedPane
@@ -202,7 +203,8 @@ export function installTerminalPaneLinkHandling(context: PaneLinkContext): void 
   pane.terminal.options.linkHandler = {
     allowNonHttpProtocols: true,
     activate: (event, text) => {
-      const handled = handleOscLink(text, event, {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: xterm linkHandler passes a MouseEvent (or duck-typed click in tests) with the fields handleOscLink reads.
+      const handled = handleOscLink(text, event as MouseEvent | undefined, {
         ...linkDeps,
         startupCwd: getPaneLinkCwd(pane.id),
         runtimeEnvironmentId: linkDeps.getRuntimeEnvironmentIdForPane?.(pane.id) ?? null,
@@ -220,9 +222,7 @@ export function installTerminalPaneLinkHandling(context: PaneLinkContext): void 
       refreshLocalHostnameForLink(text)
       oscTooltipHoverToken += 1
       const hoverToken = oscTooltipHoverToken
-      if (text.startsWith('loupist:')) {
-        pane.linkTooltip.textContent = text
-        pane.linkTooltip.style.display = ''
+      if (showLoupistOscTooltip(text, pane.linkTooltip)) {
         return
       }
       const hint = getUrlOpenLinkHint(pane.id)
@@ -251,26 +251,12 @@ function createTranscriptLinkProvider(
 ): ILinkProvider {
   return {
     provideLinks: (row, callback) => {
-      const links = readTranscriptLinks(row).flatMap<ILink>((link) => {
-        const { range, isBufferValid } = link
+      const links = readTranscriptLinks(row).flatMap((link) => {
         if ('href' in link) {
-          const handler = pane.terminal.options.linkHandler
-          return [
-            {
-              range,
-              text: link.href,
-              isBufferValid,
-              activate: (event) => {
-                if (isBufferValid()) {
-                  handler?.activate(event, link.href, range)
-                }
-              },
-              hover: (event) => handler?.hover?.(event, link.href, range),
-              leave: (event) => handler?.leave?.(event, link.href, range)
-            }
-          ]
+          const loupistLink = createLoupistTranscriptLink(pane.terminal, link)
+          return loupistLink ? [loupistLink] : []
         }
-        const { parsed, cwd } = link
+        const { parsed, cwd, range, isBufferValid } = link
         const host = paneFileLinkHost(
           deps,
           pane.id,

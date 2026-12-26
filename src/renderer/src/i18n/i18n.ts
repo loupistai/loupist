@@ -1,8 +1,10 @@
+import { mergeLocaleCatalogs } from '../../../shared/i18n/catalog-merge'
 import { brandCatalog } from '../../../shared/i18n/product-copy'
 import type { TOptions } from 'i18next'
 import { initReactI18next } from 'react-i18next'
 
 import enRuntimeRequired from './en-runtime-required.json'
+import loupistEnRuntimeRequired from './loupist-en-runtime-required.json'
 import deCatalogUrl from './locales/de.json?url'
 import esCatalogUrl from './locales/es.json?url'
 import frCatalogUrl from './locales/fr.json?url'
@@ -13,6 +15,16 @@ import ruCatalogUrl from './locales/ru.json?url'
 import trCatalogUrl from './locales/tr.json?url'
 import zhCatalogUrl from './locales/zh.json?url'
 import zhHantCatalogUrl from './locales/zh-Hant.json?url'
+import loupistDeCatalogUrl from './loupist-locales/de.json?url'
+import loupistEsCatalogUrl from './loupist-locales/es.json?url'
+import loupistFrCatalogUrl from './loupist-locales/fr.json?url'
+import loupistJaCatalogUrl from './loupist-locales/ja.json?url'
+import loupistKoCatalogUrl from './loupist-locales/ko.json?url'
+import loupistPtCatalogUrl from './loupist-locales/pt.json?url'
+import loupistRuCatalogUrl from './loupist-locales/ru.json?url'
+import loupistTrCatalogUrl from './loupist-locales/tr.json?url'
+import loupistZhCatalogUrl from './loupist-locales/zh.json?url'
+import loupistZhHantCatalogUrl from './loupist-locales/zh-Hant.json?url'
 import {
   advanceTranslationResourceVersion,
   getTranslationResourceVersion
@@ -40,6 +52,21 @@ const NON_DEFAULT_LOCALE_URLS: Record<Exclude<SupportedUiLocale, 'en'>, string> 
 }
 
 const LOCALE_CATALOG_URLS = new Map<string, string>(Object.entries(NON_DEFAULT_LOCALE_URLS))
+const NON_DEFAULT_LOUPIST_LOCALE_URLS: Record<Exclude<SupportedUiLocale, 'en'>, string> = {
+  de: loupistDeCatalogUrl,
+  es: loupistEsCatalogUrl,
+  fr: loupistFrCatalogUrl,
+  ja: loupistJaCatalogUrl,
+  ko: loupistKoCatalogUrl,
+  pt: loupistPtCatalogUrl,
+  ru: loupistRuCatalogUrl,
+  tr: loupistTrCatalogUrl,
+  zh: loupistZhCatalogUrl,
+  'zh-Hant': loupistZhHantCatalogUrl
+}
+const LOUPIST_LOCALE_CATALOG_URLS = new Map<string, string>(
+  Object.entries(NON_DEFAULT_LOUPIST_LOCALE_URLS)
+)
 
 // Built-in catalogs ship every CLDR plural form (sync:localization-catalog), so they load as-is.
 async function fetchLocaleCatalog(url: string): Promise<Record<string, unknown>> {
@@ -57,10 +84,17 @@ const catalogRequests = new Map<string, Promise<Record<string, unknown>>>()
 function loadLocaleCatalog(language: string): Promise<Record<string, unknown>> | undefined {
   const pending = catalogRequests.get(language)
   const url = LOCALE_CATALOG_URLS.get(language)
+  const overlayUrl = LOUPIST_LOCALE_CATALOG_URLS.get(language)
   if (pending || !url) {
     return pending
   }
-  const request = fetchLocaleCatalog(url).finally(() => {
+  const request = (
+    overlayUrl
+      ? Promise.all([fetchLocaleCatalog(url), fetchLocaleCatalog(overlayUrl)]).then(
+          ([base, overlay]) => mergeLocaleCatalogs(brandCatalog(base), overlay)
+        )
+      : fetchLocaleCatalog(url).then((base) => brandCatalog(base))
+  ).finally(() => {
     if (catalogRequests.get(language) === request) {
       catalogRequests.delete(language)
     }
@@ -72,7 +106,7 @@ function loadLocaleCatalog(language: string): Promise<Record<string, unknown>> |
 const orcaI18n = createOrcaI18n({
   loadCatalog: loadLocaleCatalog,
   // Inline defaults cover most English; sync:localization-runtime-catalog retains plural/dynamic/edited entries. en.json remains the translator source for lazy catalogs.
-  englishResources: enRuntimeRequired,
+  englishResources: mergeLocaleCatalogs(brandCatalog(enRuntimeRequired), loupistEnRuntimeRequired),
   modules: [initReactI18next],
   initOptions: { react: { useSuspense: false } }
 })
@@ -157,8 +191,8 @@ export async function loadRendererUiLanguage(language: UiLanguage): Promise<stri
   if (request) {
     const completion = request.then((catalog) => {
       if (!i18n.hasResourceBundle(locale, 'translation')) {
-        // Freshly parsed and never mutated, so skip i18next's defensive deep copy.
-        i18n.addResourceBundle(locale, 'translation', brandCatalog(catalog), false, false, {
+        // loadLocaleCatalog already branded the base catalog and merged the Loupist overlay.
+        i18n.addResourceBundle(locale, 'translation', catalog, false, false, {
           skipCopy: true
         })
       }

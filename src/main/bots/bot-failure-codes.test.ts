@@ -103,7 +103,7 @@ describe('bot failure codes', () => {
       ...Object.values(LOOK_FAILURE_CODES),
       ...Object.values(TIDY_UP_FAILURE_CODES)
     ]) {
-      const stored = english('', BOT_FAILURE_COPY[failure.code], failure.params)
+      const stored = botFailureEnglish(failure)
       const read = botRunFailure(stored)
       expect(read?.code).toBe(failure.code)
       expect(read && botFailureText(read, english)).toBe(stored)

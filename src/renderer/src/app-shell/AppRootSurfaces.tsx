@@ -1,4 +1,3 @@
-import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import { ModalBoundary, OverlayBoundary } from './root-surfaces/app-root-surface-boundaries'
 import { OnboardingLanguageLoading } from '../components/onboarding/OnboardingLanguageLoading'
 import { useLanguageReadiness } from '../i18n/language-readiness'
@@ -26,7 +25,6 @@ import { WslMoveDialogHost } from '../components/wsl-move/WslMoveDialog'
 import { AgentCliUpdateFailedDialogHost } from '../components/agent-cli-update/AgentCliUpdateFailedDialogHost'
 import { OrcaYamlTrustDialogHost } from '../components/sidebar/workspace-creation/hook-trust/OrcaYamlTrustDialogHost'
 import { MacosUpdateRequirementHost } from '../components/macos-update-requirement/MacosUpdateRequirementHost'
-import { ChatObjectDrawerHost } from '../components/investment/programs/ChatObjectDrawerHost'
 import { shouldRenderPetOverlay } from '../components/pet/pet-overlay-visibility'
 import {
   isSecondaryAppWindow,
@@ -47,6 +45,11 @@ import { useLocalAgentCliUpdateCheck } from '../components/agent-cli-update/use-
 import * as surfaceSettings from './root-surfaces/app-root-surface-settings'
 import type { FloatingWorkspacePanelState } from '../components/floating-terminal/workspace/use-floating-workspace-panel'
 import type { OnboardingGate } from './startup/use-onboarding-and-feature-tips'
+import {
+  LoupistShellOverlays,
+  showHostedServicesSurfaces,
+  showOrcaReleaseSurfaces
+} from './loupist-shell-slots'
 
 import {
   AddProjectFromFolderDialog,
@@ -269,10 +272,10 @@ export const AppRootSurfaces = memo(function AppRootSurfaces({
           </OverlayBoundary>
         </Suspense>
       ) : null}
-      {product.orcaReleaseServicesEnabled ? <MacosUpdateRequirementHost /> : null}
+      {showOrcaReleaseSurfaces ? <MacosUpdateRequirementHost /> : null}
       <AppNotificationCards
         activeView={activeView}
-        shouldMountUpdateCard={product.orcaReleaseServicesEnabled && shouldMountUpdateCard}
+        shouldMountUpdateCard={showOrcaReleaseSurfaces && shouldMountUpdateCard}
         chatUiHereCornerCardOpen={onboardingGate.chatUiHereCornerCardOpen}
         onChatUiHereCornerCardClose={() => onboardingGate.setChatUiHereCornerCardOpen(false)}
         onboardingClosedAt={onboardingGate.onboarding?.closedAt}
@@ -281,7 +284,7 @@ export const AppRootSurfaces = memo(function AppRootSurfaces({
         <NativeChatResumeToasts />
         <McpStaleTerminalsStartupOffer />
       </OverlayBoundary>
-      {product.hostedServicesEnabled &&
+      {showHostedServicesSurfaces &&
         (isSecondaryAppWindow() ? (
           <SecondaryStarNagRunObserver />
         ) : (
@@ -294,7 +297,7 @@ export const AppRootSurfaces = memo(function AppRootSurfaces({
       <PluginInstallTrustDialogHost />
       {/* Mount once per session; the internal gate selects pre-telemetry users (telemetry-plan.md §First-launch experience). */}
       <OverlayBoundary boundaryId="overlay.telemetry-first-launch" resetKey={telemetryOptedIn}>
-        {product.hostedServicesEnabled && <TelemetryFirstLaunchSurface />}
+        {showHostedServicesSurfaces && <TelemetryFirstLaunchSurface />}
       </OverlayBoundary>
       <OverlayBoundary boundaryId="overlay.zoom" resetKey={activeView}>
         <ZoomOverlay />
@@ -382,9 +385,7 @@ export const AppRootSurfaces = memo(function AppRootSurfaces({
       <OverlayBoundary boundaryId="overlay.skill-freshness-update-dialog">
         <SkillFreshnessUpdateDialogHost />
       </OverlayBoundary>
-      <OverlayBoundary boundaryId="overlay.chat-object-drawer" resetKey={activeView}>
-        <ChatObjectDrawerHost />
-      </OverlayBoundary>
+      <LoupistShellOverlays activeView={activeView} />
       {remoteServerUpdateDialogOpen && (
         <Suspense fallback={null}>
           <OverlayBoundary boundaryId="overlay.remote-server-update-dialog">

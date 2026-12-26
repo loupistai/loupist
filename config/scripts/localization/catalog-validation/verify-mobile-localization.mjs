@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url'
 import ts from 'typescript-api'
 
 import { main as verifyRuntimeCatalog } from './generate-runtime-required-english-catalog.mjs'
+import { mergeLocaleCatalogs } from '../../../../src/shared/i18n/catalog-merge.ts'
+import { brandCatalogValues, productCopy } from './loupist-brand-copy.mjs'
 import { LOCALIZATION_SURFACES } from './localization-surfaces.mjs'
 import {
   collectLocalizationReferences,
@@ -76,6 +78,17 @@ async function readJson(root, relativePath) {
   return JSON.parse(await fs.readFile(path.join(root, relativePath), 'utf8'))
 }
 
+async function readMergedLocale(root, fileName) {
+  const base = await readJson(root, path.join(SURFACE.localesDir, fileName))
+  if (!SURFACE.overlayLocalesDir) {
+    return base
+  }
+  const overlay = await readJson(root, path.join(SURFACE.overlayLocalesDir, fileName)).catch(
+    () => ({})
+  )
+  return mergeLocaleCatalogs(base, overlay)
+}
+
 async function readSupportedUiLocales(root) {
   const source = await fs.readFile(path.join(root, UI_LOCALE_SOURCE_PATH), 'utf8')
   const list = /SUPPORTED_UI_LOCALES = \[([^\]]*)\]/.exec(source)?.[1] ?? ''
@@ -95,12 +108,12 @@ export function collectExtractionProblems(references, englishCatalog, keyEvidenc
   for (const reference of references) {
     // A dynamic fallback elsewhere must not hide a literal one that drifted from en.json.
     if (typeof reference.fallback === 'string') {
-      extracted.set(reference.key, reference.fallback)
+      extracted.set(reference.key, productCopy(reference.fallback))
     } else if (!extracted.has(reference.key)) {
       extracted.set(reference.key, '')
     }
   }
-  const result = compareExtraction(nestCatalog(extracted), englishCatalog)
+  const result = compareExtraction(nestCatalog(extracted), brandCatalogValues(englishCatalog))
   // A family is live when any form is named: a counted `items_one` call still resolves `items_other`.
   const familyOf = (key) => PLURAL_SUFFIX_RE.exec(key)?.[1]
   const liveFamilies = new Set(
@@ -370,7 +383,7 @@ export async function main(root = process.cwd(), argv = process.argv.slice(2)) {
   if (fix) {
     const stale = collectExtractionProblems(
       references,
-      await readJson(root, path.join(SURFACE.localesDir, 'en.json')),
+      await readMergedLocale(root, 'en.json'),
       keyEvidence
     ).unreferenced
     if (stale.length > 0) {
@@ -391,7 +404,7 @@ export async function main(root = process.cwd(), argv = process.argv.slice(2)) {
 
   const problems = []
   const supportedLocales = await readSupportedUiLocales(root)
-  const englishCatalog = await readJson(root, path.join(SURFACE.localesDir, 'en.json'))
+  const englishCatalog = await readMergedLocale(root, 'en.json')
   const englishEntries = flattenCatalog(englishCatalog)
 
   const { fallbackDrift, unreferenced } = collectExtractionProblems(
@@ -421,9 +434,7 @@ export async function main(root = process.cwd(), argv = process.argv.slice(2)) {
     ...catalogFiles.filter((locale) => !supportedLocales.includes(locale)).map((l) => `extra ${l}`)
   ])
   for (const locale of supportedLocales.filter((name) => name !== 'en')) {
-    const localeEntries = flattenCatalog(
-      await readJson(root, path.join(SURFACE.localesDir, `${locale}.json`))
-    )
+    const localeEntries = flattenCatalog(await readMergedLocale(root, `${locale}.json`))
     report(
       problems,
       `${locale}.json plural families without every ${locale} CLDR category:`,

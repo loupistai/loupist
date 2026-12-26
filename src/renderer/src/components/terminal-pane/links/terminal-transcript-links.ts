@@ -14,7 +14,7 @@ import { parseLoupistObjectLink } from '../../../../../shared/loupist/object-lin
 import { buildWrappedLogicalLine } from '../../../../../shared/terminal/links/wrapped-terminal-link-ranges'
 import { rangeForParsedLinkOnRow } from '../../../../../shared/terminal/links/terminal-link-row-range'
 
-type TranscriptLink = {
+export type TranscriptLink = {
   range: ILink['range']
   isBufferValid: () => boolean
 } & ({ href: string } | { parsed: ParsedTerminalFileLink; cwd?: string })

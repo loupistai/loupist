@@ -1,5 +1,4 @@
-import type { LoupistUpdatesApi } from '../shared/loupist/updates'
-import type { WorkspaceApi } from '../shared/loupist/bridge'
+import type { LoupistPreloadApi } from './loupist-preload-extension'
 import type {
   AntigravityAccountsApi,
   ClaudeAccountsApi,
@@ -71,7 +70,6 @@ import type { ShellApi } from './api/terminal/shell-api'
 import type { BotChangesApi } from './api/bot-changes-api'
 import type { GoogleSetupApi } from './api/google-setup-api'
 import type { OauthLoopbackApi } from '../shared/oauth-loopback-ipc'
-import type { DesktopAssets } from '../shared/desktop-assets'
 import type { SlackHandOffApi } from './api/slack-hand-off-api'
 import type { SharedBotHostsApi } from './api/shared-bot-hosts-api'
 import type { AvatarGenerationApi } from '../shared/avatar-generation/avatar-generation-contract'
@@ -108,7 +106,7 @@ import type {
 // Flattens contracts that share one PreloadApi key: an intersection is not type-identical to the flat shape.
 type Merged<T> = { [K in keyof T]: T[K] }
 
-export type PreloadApi = {
+export type PreloadApi = LoupistPreloadApi & {
   app: AppApi
   orcaProfiles: OrcaProfileApi
   platform: PlatformApi
@@ -156,7 +154,6 @@ export type PreloadApi = {
   notifications: NotificationsApi
   onboarding: OnboardingApi
   dashboard: DashboardApi
-  loupist?: WorkspaceApi
   terminalPreview: TerminalPreviewApi
   macosTccPrompts: MacosTccPromptsApi
   developerPermissions: DeveloperPermissionsApi
@@ -166,7 +163,6 @@ export type PreloadApi = {
   googleSetup: GoogleSetupApi
   /** Desktop only: catches local loopback OAuth redirects and relays them to remote hosts. */
   oauthLoopback?: OauthLoopbackApi
-  assets?: DesktopAssets
   slackHandOff: SlackHandOffApi
   sharedBotHosts: SharedBotHostsApi
   avatarGeneration: AvatarGenerationApi
@@ -180,7 +176,6 @@ export type PreloadApi = {
   ephemeralVm: EphemeralVmApi
   cache: WorkspaceSessionApi['cache']
   session: WorkspaceSessionApi['session']
-  loupistUpdates?: LoupistUpdatesApi
   updater: UpdaterApi
   notebook: FilesystemApi['notebook']
   docPreview: DocPreviewApi['docPreview']

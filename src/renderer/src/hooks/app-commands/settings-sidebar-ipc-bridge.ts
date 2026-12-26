@@ -1,7 +1,12 @@
-import { mobileCompanionEnabled } from '../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
 import { canShowRightSidebarForView } from '@/components/right-sidebar/visibility/right-sidebar-visibility'
 import { tryFocusActiveBrowserAddressBar } from '@/components/browser-pane/assemble-chrome/address-bar/focus-active-browser-address-bar'
 import { runBuiltInOrReplacement } from '@/lib/plugins/commands/plugin-command-replacements'
+import {
+  dispatchLoupistLensSwitcherShortcut,
+  getLoupistUnpairedDeviceToastOptions,
+  loupistMobileCompanionEnabled,
+  shouldSkipLoupistPairingNotification
+} from './loupist-settings-ipc-extension'
 import { getShortcutPlatform } from '@/lib/keyboard/shortcut-platform'
 import { showTerminalShortcutCaptureNotification } from '@/lib/notifications/terminal-shortcut-capture-notification'
 import { TOGGLE_FLOATING_TERMINAL_EVENT } from '@/components/floating-terminal/workspace/floating-workspace-open-intent'
@@ -53,11 +58,7 @@ export function toggleWorktreePaletteFromShortcut(options?: { openOnly?: boolean
     }
     return
   }
-  if (
-    !options?.openOnly &&
-    store.activeModal === 'none' &&
-    !window.dispatchEvent(new Event('loupist:toggle-lens-switcher', { cancelable: true }))
-  ) {
+  if (dispatchLoupistLensSwitcherShortcut(options, store.activeModal)) {
     return
   }
   store.openModal('worktree-palette', {
@@ -71,7 +72,7 @@ export function toggleFloatingTerminalFromShortcut(): void {
 
 export function registerSettingsAndSidebarIpcBridge(unsubs: (() => void)[]): void {
   unsubs.push(window.api.ui.onOpenSettings(openSettingsFromShortcut))
-  if (mobileCompanionEnabled) {
+  if (loupistMobileCompanionEnabled) {
     registerMobilePairingIpcBridge(unsubs)
   }
 
@@ -129,34 +130,14 @@ export function registerSettingsAndSidebarIpcBridge(unsubs: (() => void)[]): voi
           'auto.hooks.useIpcEvents.ef223fbb6b',
           'A device tried to connect but is not paired'
         ),
-        {
-          id: 'unpaired-device-auth-failure',
-          description: translate(
-            'loupist.pairing.repair',
-            'If this was your client, pair it again in Settings → Remote Loupist Servers.'
-          ),
-          // Why: main emits this recovery path once per session, so it must remain visible until acted on or dismissed.
-          duration: Infinity,
-          action: {
-            label: translate('loupist.pairing.openServers', 'Open server settings'),
-            onClick: () => {
-              const store = useAppStore.getState()
-              store.openSettingsTarget({
-                pane: 'servers',
-                sectionId: 'share-computer',
-                repoId: null
-              })
-              store.openSettingsPage()
-            }
-          }
-        }
+        getLoupistUnpairedDeviceToastOptions()
       )
     })
   )
 
   unsubs.push(
     subscribeToDesktopPairingNotifications(window.api.mobile, (notification) => {
-      if (!mobileCompanionEnabled && notification.scope === 'mobile') {
+      if (shouldSkipLoupistPairingNotification(notification)) {
         return
       }
       const store = useAppStore.getState()

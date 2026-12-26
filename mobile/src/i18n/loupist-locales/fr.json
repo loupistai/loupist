@@ -1,0 +1,30 @@
+{
+  "chat": {
+    "offlineQueue": {
+      "closed": "Non envoyé avant la fermeture de Loupist"
+    }
+  },
+  "session": {
+    "failure": {
+      "agentCommandNotRunnable": "{{agent}} : la Commande dans Paramètres → Agents doit être le chemin ou le nom d'un programme que Loupist peut trouver, sans arguments ni variables. Modifiez-la ou réinitialisez-la.",
+      "runtimeNotInstalled": "{{agent}} n'est pas installé sur l'ordinateur qui exécute ce chat. Installez-le depuis le chat dans une version récente de Loupist."
+    },
+    "writeNotice": {
+      "chatSavedByNewerOrca": "Ce chat a été enregistré par une version plus récente de Loupist.",
+      "savedByNewerOrca": "Les chats ont été enregistrés par une version plus récente de Loupist.",
+      "unsupported": "Cela nécessite une version plus récente de Loupist sur l'ordinateur qui exécute ce chat. Mettez Loupist à jour sur cet ordinateur, puis réessayez."
+    },
+    "structuredOpen": {
+      "unsupportedGeneric": "Le chat de l'agent ne peut pas être rouvert tant que Loupist n'est pas mis à jour.",
+      "unsupported": "Le chat de {{agent}} ne peut pas être rouvert tant que Loupist n'est pas mis à jour.",
+      "projectRemoved": "Le projet a été retiré de Loupist."
+    }
+  },
+  "automations": {
+    "runFailures": {
+      "legacyTwinHosts": "Cette automatisation a été enregistrée avant que Loupist ne suive son hôte d’exécution, et son projet se trouve sur plusieurs hôtes. Ouvrez l’automatisation et choisissez l’hôte sur lequel elle doit s’exécuter.",
+      "wslBridgeOffline": "Les projets de {{distro}} ouverts depuis Windows sont hors ligne. Déplacez-les vers l’hôte {{distro}} ou retirez-les de Loupist.",
+      "runCancelled": "Annulée avant que Loupist ne la voie se terminer."
+    }
+  }
+}

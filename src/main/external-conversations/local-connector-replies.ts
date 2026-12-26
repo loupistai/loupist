@@ -161,7 +161,7 @@ export function localReplyText(fill: Filled['fill'], botName?: string): string |
   if (outcome === 'answered' && prose) {
     return prose
   }
-  return localFailureText(fill, botName) ?? outcomeSentence(outcome, 'Loupist', toolsRan)
+  return localFailureText(fill, botName) ?? outcomeSentence(outcome, 'Orca', toolsRan)
 }
 
 export async function drainLocalReplies(

@@ -1,3 +1,5 @@
+import { productCopy } from '../i18n/product-copy'
+
 export type RemoteRuntimePairingStage = 'connect' | 'host-identity' | 'access-grant' | 'runtime'
 
 /** Separate error type from ws/tweetnacl imports: mobile’s transitive type graph has no Node-only dependencies installed. */
@@ -17,7 +19,7 @@ export class RemoteRuntimeClientError extends Error {
       closeCode?: number
     }
   ) {
-    super(message)
+    super(productCopy(message))
     this.name = 'RemoteRuntimeClientError'
     this.code = code
     this.data = details?.data

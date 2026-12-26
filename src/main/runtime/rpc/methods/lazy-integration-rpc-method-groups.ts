@@ -1,7 +1,5 @@
-import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { prefixRpcMethodGroup, type LazyRpcMethodGroup } from '../lazy-rpc-method-group'
 
-const hostedPrefixes = ['webhooks.', 'bots.connect', 'bots.composio.']
 // The sidebar reads these inventories before any bot, connector or webhook is used.
 const inventory = prefixRpcMethodGroup(
   ['bots.groups.', 'bots.access.'],
@@ -28,18 +26,11 @@ export const LAZY_INTEGRATION_RPC_METHOD_GROUPS: readonly LazyRpcMethodGroup[] =
     ['bots.', 'botShare.', 'sharedBots.', 'mcpServers.', 'webhooks.'],
     async () => {
       const { BOT_RPC_METHODS } = await import('./bot-rpc-methods')
-      const methods = BOT_RPC_METHODS.filter((method) => !inventory.matches(method.name))
-      if (product.hostedServicesEnabled) {
-        return methods
-      }
-      return methods.filter(({ name }) => !hostedPrefixes.some((prefix) => name.startsWith(prefix)))
+      return BOT_RPC_METHODS.filter((method) => !inventory.matches(method.name))
     },
     { exactNames: ['worktree.releaseBotHome'] }
   ),
   prefixRpcMethodGroup(['connector.'], async () => {
-    if (!product.hostedServicesEnabled) {
-      return []
-    }
     const [{ CONNECTOR_METHODS }, { CONNECTOR_SLACK_MIRROR_METHODS }] = await Promise.all([
       import('./connectors/connector'),
       import('./connectors/connector-slack-mirror')

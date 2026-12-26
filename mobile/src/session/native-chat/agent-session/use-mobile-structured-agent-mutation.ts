@@ -130,7 +130,7 @@ export function useMobileQueuedBatch(
         onSendError(
           t(
             'session.writeNotice.outcomeUnknown',
-            "Loupist couldn't confirm what happened. Check the chat."
+            "Orca couldn't confirm what happened. Check the chat."
           )
         )
       }

@@ -1,5 +1,3 @@
-import { registerDesktopReceipts } from '../settings/desktop-cli-receipts'
-import { registerAgentCliAutoUpdate } from '../settings/agent-cli-auto-update'
 import { app, ipcMain } from 'electron'
 import { registerAppHandlers } from '../app'
 import { registerBunAotRuntimeHandlers } from '../bun-aot-runtime'
@@ -51,7 +49,6 @@ import { registerAgentHookHandlers } from '../agent-hooks/agent-hooks'
 import { tagAgentStatusSnapshotForSender } from '../runtime-client/backend-core-ipc-forwarding'
 import { getPtyIdForPaneKey } from '../pty/pane/key-state'
 import { registerLazyClaudeAccountHandlers } from '../accounts/lazy-claude-accounts-handlers'
-import { registerLoupistUpdateHandlers } from '../../loupist/updates/desktop'
 import { registerUpdaterHandlers } from '../../updater/lifecycle/updater-ipc-handlers'
 import { registerLazyClipboardHandlers } from '../../window/clipboard/lazy-clipboard-ipc-handlers'
 import type { RateLimitService } from '../../rate-limits/service/rate-limit-service'
@@ -71,6 +68,12 @@ import { registerLazyRareIpcHandlers } from './lazy-rare-ipc-handlers'
 import { registerLazyAccountAndDiagnosticIpcHandlers } from './lazy-account-and-diagnostic-ipc-handlers'
 import { registerLazySecondaryIpcHandlers } from './lazy-secondary-ipc-handlers'
 import { registerLazySetupIpcHandlers } from './lazy-setup-ipc-handlers'
+import { registerDesktopReceipts } from '../settings/desktop-cli-receipts'
+import { registerAgentCliAutoUpdate } from '../settings/agent-cli-auto-update'
+import {
+  onBeforeRelaunchQuiesce,
+  registerLoupistCoreIpcHandlers
+} from '../../loupist/seams/desktop-lifecycle-hooks'
 
 let registration: Promise<void> | null = null
 
@@ -106,9 +109,7 @@ export async function registerCoreHandlers(
         // Settle both first: a failed dismissal close must not cut the cookie save short.
         const [dismissals, retirement] = await Promise.allSettled([
           closeNotificationDismissalsBeforeRelaunch(runtime),
-          import('../../core-desktop/desktop-lifecycle').then(({ quiesceDesktop }) =>
-            quiesceDesktop('relaunch')
-          ),
+          onBeforeRelaunchQuiesce(),
           import('../../browser/cookies/session-restore/browser-session-cookie-save-now').then(
             ({ flushBrowserSessionCookiesBeforeExit }) => flushBrowserSessionCookiesBeforeExit()
           )
@@ -182,7 +183,7 @@ export async function registerCoreHandlers(
     registerTelemetryHandlers(store)
     const orcaAccount = lifecycleOptions.orcaAccount
     if (!orcaAccount) {
-      throw new Error('Loupist account service must be initialized before core handlers')
+      throw new Error('Orca account service must be initialized before core handlers')
     }
     registerOrcaProfileHandlers(store, orcaAccount, {
       onBeforeRelaunch: lifecycleOptions.onBeforeRelaunch,
@@ -264,7 +265,7 @@ export async function registerCoreHandlers(
       }
     })
     registerUpdaterHandlers()
-    registerLoupistUpdateHandlers()
+    await registerLoupistCoreIpcHandlers()
     registerLazySpeechHandlers(store, commitMessageAgentEnv)
     void hostsReady.catch((error: unknown) =>
       console.warn('[startup] Host initialization failed:', error)

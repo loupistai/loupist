@@ -1,7 +1,8 @@
 import { daemonRuntimeDirFor, relayRuntimeDirFor } from '../endpoint/publication/daemon-runtime-dir'
+import { macDaemonJobLabel } from '../executable-host/macos/macos-daemon-job-label'
 import { releaseMacDaemonJob } from '../executable-host/macos/macos-daemon-job-state'
 import {
-  listMacPrimaryDaemonJobLabels,
+  listMacDaemonJobVersions,
   listMacHandoverDaemonJobLabels,
   listMacRelayDaemonJobLabels,
   listMacRustDaemonJobLabels
@@ -35,13 +36,17 @@ export async function isLocalTerminalDaemonLive(userDataPath: string): Promise<b
 // The job is already stopped once its daemon exits (KeepAlive is off); boot it out so no label is left.
 async function bootOutMacDaemonJobs(userDataPath: string): Promise<void> {
   const uid = process.getuid?.()
-  const [primaryLabels, handoverLabels, rustLabels, relayLabels] = await Promise.all([
-    listMacPrimaryDaemonJobLabels(userDataPath).catch(() => []),
+  const versions = await listMacDaemonJobVersions(userDataPath).catch(() => [])
+  for (const version of versions) {
+    const service = `gui/${uid}/${macDaemonJobLabel(userDataPath, version)}`
+    await releaseMacDaemonJob(service, Date.now() + MAC_JOB_EXIT_WAIT_MS).catch(() => false)
+  }
+  const [handoverLabels, rustLabels, relayLabels] = await Promise.all([
     listMacHandoverDaemonJobLabels(userDataPath).catch(() => []),
     listMacRustDaemonJobLabels(userDataPath).catch(() => []),
     listMacRelayDaemonJobLabels(userDataPath).catch(() => [])
   ])
-  for (const label of [...primaryLabels, ...handoverLabels, ...rustLabels, ...relayLabels]) {
+  for (const label of [...handoverLabels, ...rustLabels, ...relayLabels]) {
     await releaseMacDaemonJob(`gui/${uid}/${label}`, Date.now() + MAC_JOB_EXIT_WAIT_MS).catch(
       () => false
     )

@@ -1,16 +1,16 @@
-import { UpdateIndicator } from '../sidebar/updates/UpdateIndicator'
-import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { withShortcutHint } from '@/lib/keyboard/with-shortcut-hint'
 import { PanelsTopLeft } from 'lucide-react'
 import React from 'react'
 import { lazyWithRetry } from '@/app-shell/startup/lazy-with-retry'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useTranslate } from '@/i18n/use-translate'
-import { useAppStoreFields } from '@/store/use-app-store-keys'
-import { selectAppRailWidth } from '../app-rail/app-rail-layout'
 import { shouldOpenStatusBarContextMenu } from './composition/status-bar-context-menu-policy'
 import { CaffeinateStatusSegment } from './CaffeinateStatusSegment'
 import { PluginStatusBarItems } from './plugins/PluginStatusBarItems'
+import {
+  LoupistStatusBarUpdateIndicator,
+  useLoupistStatusBarRailWidth
+} from './loupist-status-bar-extension'
 import { StatusBarAttentionPill } from './attention/StatusBarAttentionPill'
 import { WorkspaceCleanupStatusChip } from '../workspace-cleanup/removal/run/WorkspaceCleanupStatusChip'
 import { TOGGLE_FLOATING_TERMINAL_EVENT } from '@/components/floating-terminal/workspace/floating-workspace-open-intent'
@@ -50,11 +50,7 @@ export function StatusBarSurface({
   floatingTerminalOpen
 }: StatusBarProps): React.JSX.Element | null {
   const t = useTranslate()
-  const railWidth = useAppStoreFields(
-    ['settings', 'appRailPreview', 'appRailIntroStage'],
-    selectAppRailWidth
-  )
-  const sidebarOpen = useAppStoreKey('sidebarOpen')
+  const railWidth = useLoupistStatusBarRailWidth()
   const controller = useStatusBarController(floatingTerminalOpen)
   if (!controller) {
     return null
@@ -155,7 +151,7 @@ export function StatusBarSurface({
       </div>
 
       {/* Why outside the scrolling strip: cleanup progress, resume and updates must stay in view at any width. */}
-      {!railWidth && !sidebarOpen && <UpdateIndicator />}
+      <LoupistStatusBarUpdateIndicator railWidth={railWidth} />
       <WorkspaceCleanupStatusChip />
       <StatusBarAttentionPill />
 

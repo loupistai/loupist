@@ -17,6 +17,7 @@ import { fenceQuotedText, quotedFor } from '../../shared/quoted-text-fence'
 import { sliceAtCodeUnitLimit } from '../../shared/text/surrogate-safe-text-slice'
 import { BOT_ORCA_CLI } from './bot-preamble'
 import { cleanBotWorkText } from './bot-work-turn-note'
+import { productCopy } from '../../shared/i18n/product-copy'
 
 export const BOT_ACTIVE_WORK = { rows: 12, chars: 1_500, titleChars: 60, prsPerItem: 3 } as const
 /** The key of the section that says nothing is live. */
@@ -103,8 +104,8 @@ export function botIdleItemsNote(
   const fix = `start the work, set Waiting with what wakes you, or set Needs you. If an agent already running in a terminal is doing it, hand it over with \`worker-start --terminal <handle> --item ${itemArg} --spec '...'\` so it counts.`
   const text =
     fresh.length === 1
-      ? `[Loupist: Item ${fresh[0]} is In progress but nothing is running for it: ${fix}]`
-      : `[Loupist: Items ${fresh.join(', ')} are In progress but nothing is running for them: ${fix}]`
+      ? `[Orca: Item ${fresh[0]} is In progress but nothing is running for it: ${fix}]`
+      : `[Orca: Items ${fresh.join(', ')} are In progress but nothing is running for them: ${fix}]`
   const given = (): void => {
     memo.delete(sessionId)
     memo.set(sessionId, new Map(own.map((item) => [item.number, item.key])))
@@ -112,7 +113,7 @@ export function botIdleItemsNote(
       memo.delete(memo.keys().next().value ?? '')
     }
   }
-  return { text, given }
+  return { text: productCopy(text), given }
 }
 
 /** In progress with no live worker and no wait linked: nothing will move it on. */

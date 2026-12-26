@@ -14,7 +14,7 @@ const getNotificationsCatalog = createLocalizedCatalog((): SettingsSearchEntry[]
     ),
     description: translate(
       'auto.components.settings.notifications.search.0534c76311',
-      'Master switch for Loupist desktop notifications.'
+      'Master switch for Orca desktop notifications.'
     ),
     keywords: [
       ...translateSearchKeyword(
@@ -137,7 +137,7 @@ const getNotificationsCatalog = createLocalizedCatalog((): SettingsSearchEntry[]
     ),
     description: translate(
       'auto.components.settings.notifications.search.7247b97a31',
-      'Avoid notifying when Loupist is focused on the active worktree.'
+      'Avoid notifying when Orca is focused on the active worktree.'
     ),
     keywords: [
       ...translateSearchKeyword(

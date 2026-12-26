@@ -1,9 +1,13 @@
-import { mobileCompanionEnabled } from '../../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
 import { normalizeMatchQuery, scoreQueryTokens } from '../create-entry/query-token-match'
 import type { BuiltInWindowsTerminalShell } from '../../../../../shared/shell/launch/windows-terminal-shell'
 import { isClipboardTextByteLengthOverLimit } from '../../../../../shared/clipboard/clipboard-text'
+import { mobileCompanionEnabled } from '../../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
+import {
+  createLoupistTabCreateMenuOptions,
+  type LoupistTabCreateMenuOptionKind
+} from '../../investment/tab-create-menu-extension'
 
 export type TabCreateMenuOptionKind =
   | 'go-to-simulator'
@@ -14,10 +18,7 @@ export type TabCreateMenuOptionKind =
   | 'new-terminal-shell'
   | 'open-markdown'
   | 'new-plugin-file'
-  | 'open-chart'
-  | 'open-knowledge'
-  | 'open-portfolio'
-  | 'open-watchlist'
+  | LoupistTabCreateMenuOptionKind
 
 /** A plugin's new-file type, as the + menu offers it. */
 export type TabCreateMenuPluginNewFile = {
@@ -172,50 +173,7 @@ export function buildTabCreateMenuOptions(
     })
   }
 
-  options.push(
-    {
-      id: 'open-chart',
-      kind: 'open-chart',
-      label: t('investment.tree.openChart', 'Open Chart'),
-      keywords: [
-        t('investment.kw.chart', 'chart'),
-        t('investment.kw.ticker', 'ticker'),
-        t('investment.kw.price', 'price')
-      ]
-    },
-    {
-      id: 'open-knowledge',
-      kind: 'open-knowledge',
-      label: t('investment.knowledge', 'Knowledge'),
-      keywords: [
-        t('investment.kw.knowledge', 'knowledge'),
-        t('investment.kw.world', 'world'),
-        t('investment.kw.graph', 'graph'),
-        t('investment.kw.notes', 'notes'),
-        t('investment.kw.lens', 'lens')
-      ]
-    },
-    {
-      id: 'open-portfolio',
-      kind: 'open-portfolio',
-      label: t('investment.portfolio', 'Portfolio'),
-      keywords: [
-        t('investment.kw.portfolio', 'portfolio'),
-        t('investment.kw.holdings', 'holdings'),
-        t('investment.kw.positions', 'positions')
-      ]
-    },
-    {
-      id: 'open-watchlist',
-      kind: 'open-watchlist',
-      label: t('investment.watch', 'Watchlist'),
-      keywords: [
-        t('investment.kw.watchlist', 'watchlist'),
-        t('investment.kw.watch', 'watch'),
-        t('investment.kw.symbols', 'symbols')
-      ]
-    }
-  )
+  options.push(...createLoupistTabCreateMenuOptions(t))
 
   if (mobileCompanionEnabled && context.hasSimulator) {
     const label = context.simulatorIsGoTo

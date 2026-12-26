@@ -2,12 +2,12 @@
   "accounts": {
     "antigravity": {
       "switchSessions": {
-        "bodyFreshCount_one": "{{count}} of them starts a new conversation, because Loupist doesn't know which one it was in.",
-        "bodyFreshCount_other": "{{count}} of them start new conversations, because Loupist doesn't know which ones they were in.",
+        "bodyFreshCount_one": "{{count}} of them starts a new conversation, because Orca doesn't know which one it was in.",
+        "bodyFreshCount_other": "{{count}} of them start new conversations, because Orca doesn't know which ones they were in.",
         "body_one": "{{count}} Antigravity session is still running on {{previous}}. Restarting continues the conversation on {{next}}. Busy sessions stop their current work and restart now.",
         "body_other": "{{count}} Antigravity sessions are still running on {{previous}}. Restarting continues each conversation on {{next}}. Busy sessions stop their current work and restart now.",
-        "freshRestarts_one": "{{count}} starts a new conversation, because Loupist doesn't know which one it was in.",
-        "freshRestarts_other": "{{count}} start new conversations, because Loupist doesn't know which ones they were in.",
+        "freshRestarts_one": "{{count}} starts a new conversation, because Orca doesn't know which one it was in.",
+        "freshRestarts_other": "{{count}} start new conversations, because Orca doesn't know which ones they were in.",
         "reviewBody_one": "{{count}} Antigravity session wasn't moved to {{next}}.",
         "reviewBody_other": "{{count}} Antigravity sessions weren't moved to {{next}}."
       }
@@ -160,10 +160,10 @@
         "resuming_other": "Resuming {{count}} agents…",
         "stoppedOn_one": "{{count}} agent stopped on {{machine}}.",
         "stoppedOn_other": "{{count}} agents stopped on {{machine}}.",
-        "stoppedRestart_one": "{{count}} agent stopped when Loupist closed.",
-        "stoppedRestart_other": "{{count}} agents stopped when Loupist closed.",
-        "stoppedUpdate_one": "{{count}} agent stopped when Loupist updated.",
-        "stoppedUpdate_other": "{{count}} agents stopped when Loupist updated."
+        "stoppedRestart_one": "{{count}} agent stopped when Orca closed.",
+        "stoppedRestart_other": "{{count}} agents stopped when Orca closed.",
+        "stoppedUpdate_one": "{{count}} agent stopped when Orca updated.",
+        "stoppedUpdate_other": "{{count}} agents stopped when Orca updated."
       },
       "PullRequestPage": {
         "statusChecksFailing_one": "{{count}} check failing",
@@ -287,6 +287,11 @@
         "hostSummary": {
           "partialFailureOfHosts_one": "{{failed}} of {{count}} host could not be loaded",
           "partialFailureOfHosts_other": "{{failed}} of {{count}} hosts could not be loaded"
+        },
+        "listGroups": {
+          "active": "Active",
+          "attention": "Needs attention",
+          "paused": "Paused"
         },
         "recentRuns": {
           "allRuns": "All {{count}} runs",
@@ -761,8 +766,8 @@
           "capability": {
             "appearanceWrite": "Publish and select desktop application, editor and terminal colors",
             "automationRead": "Read your automations: their names, prompts, agents, projects, workspaces and schedules",
-            "automationWrite": "Create automations that start agents in your projects on a schedule, even when the plugin is not running, and change or delete them (Loupist asks you first for ones the plugin did not create, and before it changes what one with extra agent settings runs)",
-            "historyRead": "Read the list of your past agent sessions on this computer, from the history files of the coding agents Loupist supports, including running WSL distributions on Windows (not SSH or other machines, Antigravity IDE conversations or subagent transcripts): each session's title, which is often the start of its first message, agent, workspace, branch, times, and message and token counts; never the conversation itself",
+            "automationWrite": "Create automations that start agents in your projects on a schedule, even when the plugin is not running, and change or delete them (Orca asks you first for ones the plugin did not create, and before it changes what one with extra agent settings runs)",
+            "historyRead": "Read the list of your past agent sessions on this computer, from the history files of the coding agents Orca supports, including running WSL distributions on Windows (not SSH or other machines, Antigravity IDE conversations or subagent transcripts): each session's title, which is often the start of its first message, agent, workspace, branch, times, and message and token counts; never the conversation itself",
             "workspaceCreate": "Create workspaces (new Git branches and worktrees) in your projects, local and SSH; a project's setup script runs as its settings say"
           }
         },
@@ -856,7 +861,7 @@
           "permissionsRequired_other": "{{value0}} permissions required before agents can operate app windows."
         },
         "restartServer": {
-          "terminalsRunning_one": "{{count}} terminal is still running on this host. Close it, then restart Loupist’s server.",
+          "terminalsRunning_one": "{{count}} terminal is still running on this host. Close it, then restart Orca’s server.",
           "terminalsRunning_other": "{{count}} terminals are still running on this host. Close them, then restart Orca’s server."
         },
         "serverList": {
@@ -866,13 +871,13 @@
           "updatesCount_other": "{{count}} updates"
         },
         "sshHostServer": {
-          "automationsLeftDisabled_one": "This host’s Loupist server took over {{count}} automation but couldn’t turn it back on. Turn it on in Automations.",
+          "automationsLeftDisabled_one": "This host’s Orca server took over {{count}} automation but couldn’t turn it back on. Turn it on in Automations.",
           "automationsLeftDisabled_other": "This host’s Orca server took over {{count}} automations but couldn’t turn them back on. Turn them on in Automations.",
           "linkedProjects": "This host’s Orca server already had {{paths}}, so this desktop now uses the server’s copy. This desktop’s tabs and {{count}} automations there were not moved, and worktrees it created there show as external worktrees.",
-          "linkedProjects_one": "This host’s Loupist server already had {{paths}}, so this desktop now uses the server’s copy. This desktop’s tabs and {{count}} automation there were not moved, and worktrees it created there show as external worktrees.",
+          "linkedProjects_one": "This host’s Orca server already had {{paths}}, so this desktop now uses the server’s copy. This desktop’s tabs and {{count}} automation there were not moved, and worktrees it created there show as external worktrees.",
           "linkedProjects_other": "This host’s Orca server already had {{paths}}, so this desktop now uses the server’s copy. This desktop’s tabs and {{count}} automations there were not moved, and worktrees it created there show as external worktrees.",
           "olderTerminals": "{{count}} terminals started by an older version of Orca are still running on this host, and they don’t stop on their own. Close them in that version of Orca or end them on the host, then reconnect.",
-          "olderTerminals_one": "{{count}} terminal started by an older version of Loupist is still running on this host, and it doesn’t stop on its own. Close it in that version of Loupist or end it on the host, then reconnect.",
+          "olderTerminals_one": "{{count}} terminal started by an older version of Orca is still running on this host, and it doesn’t stop on its own. Close it in that version of Orca or end it on the host, then reconnect.",
           "olderTerminals_other": "{{count}} terminals started by an older version of Orca are still running on this host, and they don’t stop on their own. Close them in that version of Orca or end them on the host, then reconnect."
         },
         "task": {
@@ -913,7 +918,7 @@
       "sidebar": {
         "AddRemoteHostDialog": {
           "sshImportSynced": "Added {{value0}} host{{value1}} to Orca.",
-          "sshImportSynced_one": "Added {{count}} host to Loupist.",
+          "sshImportSynced_one": "Added {{count}} host to Orca.",
           "sshImportSynced_other": "Added {{count}} hosts to Orca."
         },
         "AddRepoNestedImportStep": {
@@ -921,17 +926,17 @@
           "foundRepositories_other": "Found {{count}} repositories in {{path}}."
         },
         "DeleteWorktreeDialog": {
-          "removeBatchFolder_one": "Remove <target>{{count}} workspace</target> from Loupist. Project folders on disk will not be deleted.",
+          "removeBatchFolder_one": "Remove <target>{{count}} workspace</target> from Orca. Project folders on disk will not be deleted.",
           "removeBatchFolder_other": "Remove <target>{{count}} workspaces</target> from Orca. Project folders on disk will not be deleted.",
           "removeBatchGit_one": "Deletes {{count}} worktree and its branch (kept if unmerged).",
           "removeBatchGit_other": "Deletes {{count}} worktrees and their branches (kept if unmerged).",
-          "removeBatchMixed_one": "Remove <target>{{count}} workspace</target> from Loupist. Git worktrees will also be removed from git and disk; folder workspaces will only remove the Loupist workspace entry.",
+          "removeBatchMixed_one": "Remove <target>{{count}} workspace</target> from Orca. Git worktrees will also be removed from git and disk; folder workspaces will only remove the Orca workspace entry.",
           "removeBatchMixed_other": "Remove <target>{{count}} workspaces</target> from Orca. Git worktrees will also be removed from git and disk; folder workspaces will only remove the Orca workspace entry.",
-          "removeWithChildrenFolder_one": "Removes this workspace and {{count}} child from Loupist. Folders on disk are kept.",
+          "removeWithChildrenFolder_one": "Removes this workspace and {{count}} child from Orca. Folders on disk are kept.",
           "removeWithChildrenFolder_other": "Removes this workspace and {{count}} children from Orca. Folders on disk are kept.",
           "removeWithChildrenGit_one": "Deletes this workspace and {{count}} child from disk. Merged branches are deleted too.",
           "removeWithChildrenGit_other": "Deletes this workspace and {{count}} children from disk. Merged branches are deleted too.",
-          "removeWithChildrenMixed_one": "Removes this workspace and {{count}} child from Loupist. Git worktrees and merged branches are deleted from disk; folder workspaces stay on disk.",
+          "removeWithChildrenMixed_one": "Removes this workspace and {{count}} child from Orca. Git worktrees and merged branches are deleted from disk; folder workspaces stay on disk.",
           "removeWithChildrenMixed_other": "Removes this workspace and {{count}} children from Orca. Git worktrees and merged branches are deleted from disk; folder workspaces stay on disk."
         },
         "DeleteWorktreeDirtyChangeHint": {
@@ -942,9 +947,9 @@
           "moreLoadedPaths_other": "and {{count}} more loaded paths"
         },
         "HostRemoveDialog": {
-          "alsoRemoveWorkspaces_one": "Also remove this workspace from Loupist",
+          "alsoRemoveWorkspaces_one": "Also remove this workspace from Orca",
           "alsoRemoveWorkspaces_other": "Also remove these {{count}} workspaces from Orca",
-          "hostKeepsWorkspaces_one": "Removes {{host}} and its credentials from this computer. Its {{count}} workspace stays in Loupist — remote files are not touched.",
+          "hostKeepsWorkspaces_one": "Removes {{host}} and its credentials from this computer. Its {{count}} workspace stays in Orca — remote files are not touched.",
           "hostKeepsWorkspaces_other": "Removes {{host}} and its credentials from this computer. Its {{count}} workspaces stay in Orca — remote files are not touched."
         },
         "HostSectionHeader": {
@@ -976,7 +981,7 @@
           "removeContainedProjects_other": "Remove {{count}} contained projects"
         },
         "RemoveFolderDialog": {
-          "linkedWorkspaceWarning_one": "{{count}} workspace in this project will also be removed from Loupist.",
+          "linkedWorkspaceWarning_one": "{{count}} workspace in this project will also be removed from Orca.",
           "linkedWorkspaceWarning_other": "{{count}} workspaces in this project will also be removed from Orca.",
           "openTerminalWarning_one": "{{count}} open terminal in this project will be closed.",
           "openTerminalWarning_other": "{{count}} open terminals in this project will be closed."
@@ -1028,7 +1033,7 @@
             "ref": {
               "suggestion": {
                 "toast": {
-                  "promptBody_one": "Local {{branch}} is <count>{{count}} commit behind</count>. Loupist can sync it so AI diffs stay accurate.",
+                  "promptBody_one": "Local {{branch}} is <count>{{count}} commit behind</count>. Orca can sync it so AI diffs stay accurate.",
                   "promptBody_other": "Local {{branch}} is <count>{{count}} commits behind</count>. Orca can sync it so AI diffs stay accurate."
                 }
               }
@@ -1076,7 +1081,7 @@
           "nothing_other": "None of the {{count}} selected skills can be deleted from here."
         },
         "SkillFreshnessNudge": {
-          "title_one": "{{count}} installed Loupist skill is out of date",
+          "title_one": "{{count}} installed Orca skill is out of date",
           "title_other": "{{count}} installed Orca skills are out of date"
         },
         "SkillFreshnessUpdateDialog": {
@@ -1320,7 +1325,7 @@
       },
       "useGlobalFileDrop": {
         "nativeDropTempCopyFailed": "Orca couldn't copy {{count}} dropped files.",
-        "nativeDropTempCopyFailed_one": "Loupist couldn't copy {{count}} dropped file.",
+        "nativeDropTempCopyFailed_one": "Orca couldn't copy {{count}} dropped file.",
         "nativeDropTempCopyFailed_other": "Orca couldn't copy {{count}} dropped files."
       }
     },
@@ -1392,7 +1397,7 @@
           "antigravityServerError": "Antigravity usage is not available right now. The Antigravity API returned a server error.",
           "antigravitySignedOut": "Antigravity usage is not available. Sign in with `agy` to report this account’s quota.",
           "antigravityUnsupportedSystemProxy": "Antigravity usage is not available. The OS system proxy uses a protocol (SOCKS4/QUIC) that `agy` does not support. Configure an HTTP, HTTPS, or SOCKS5 proxy under Settings → Advanced → Network.",
-          "antigravityUsageCommandUnsupported": "Antigravity usage is not available. This version of the Antigravity CLI answers `/usage` as a prompt instead of a command, so Loupist stopped asking rather than spend quota on it. Update `agy` and restart Loupist.",
+          "antigravityUsageCommandUnsupported": "Antigravity usage is not available. This version of the Antigravity CLI answers `/usage` as a prompt instead of a command, so Orca stopped asking rather than spend quota on it. Update `agy` and restart Orca.",
           "chatgptAuthRequired": "ChatGPT authentication required to read rate limits",
           "claudeKeychainUnavailable": "Claude Keychain credentials unavailable",
           "claudeOauthTokenUnavailable": "Claude OAuth access token unavailable",
@@ -1562,7 +1567,7 @@
         "tooLarge": "Extra arguments must be 4 KB or less.",
         "valueNotAllowed": "\"{{option}} {{value}}\" isn't allowed. {{agent}} extra arguments accept only \"{{option}} {{prefix}}<level>\"."
       },
-      "hostUpdateRequired": "Update Loupist on this host to use extra arguments."
+      "hostUpdateRequired": "Update Orca on this host to use extra arguments."
     },
     "runFailures": {
       "agentCommandMissing": "Automation agent did not start; this host could not run its command ({{missingCommandLine}}).",
@@ -1583,39 +1588,39 @@
       "automationChanged": "The automation changed before this run could launch.",
       "botFolderMissing": "The bot's folder is no longer available.",
       "botMissing": "The bot this automation runs as no longer exists.",
-      "botPaused": "{{bot}} is paused, so Loupist skipped this run.",
-      "botsOff": "Bots are turned off in Settings, so Loupist skipped this run.",
-      "botsOffByTeam": "Bots are turned off by your team, so Loupist skipped this run.",
+      "botPaused": "{{bot}} is paused, so Orca skipped this run.",
+      "botsOff": "Bots are turned off in Settings, so Orca skipped this run.",
+      "botsOffByTeam": "Bots are turned off by your team, so Orca skipped this run.",
       "chatDidNotTakeRun": "The agent's chat did not take this run within {{seconds}} s.",
       "destinationChanged": "The automation destination changed before this run could launch.",
-      "earlierRunQueued": "An earlier scheduled run was still waiting to start, so Loupist skipped this one.",
+      "earlierRunQueued": "An earlier scheduled run was still waiting to start, so Orca skipped this one.",
       "hooksReviewBlocked": "The agent is waiting for someone to review new or changed hooks (\"Hooks need review\"). Open this run and trust them, or remove them. Scheduled runs keep going and succeed once nothing needs review.",
-      "legacyTwinHosts": "This automation was saved before Loupist tracked which host it runs on, and its project is on more than one host. Open the automation and pick the host it should run on.",
+      "legacyTwinHosts": "This automation was saved before Orca tracked which host it runs on, and its project is on more than one host. Open the automation and pick the host it should run on.",
       "managedHostServer": "Needs migration to {{host}}",
-      "missedGraceWindow": "This run was past its missed-run grace window when Loupist next checked.",
+      "missedGraceWindow": "This run was past its missed-run grace window when Orca next checked.",
       "newWorkspaceDidNotStart": "The new workspace and its agent did not start within {{seconds}} s.",
-      "noDispatchHost": "No Loupist window was available to launch the automation.",
+      "noDispatchHost": "No Orca window was available to launch the automation.",
       "noRunnableHost": "This automation has no host to run on.",
       "precheckDidNotExit": "Precheck did not exit within {{seconds}} s.",
       "projectPathChanged": "Project path for the selected automation host has changed.",
       "projectSetupMissing": "Project is not set up on the selected automation host anymore.",
-      "remoteSchedulingUnavailable": "Remote-server automation scheduling is not available from this Loupist client yet. Run this automation on the remote server or update Loupist when durable remote scheduling is available.",
+      "remoteSchedulingUnavailable": "Remote-server automation scheduling is not available from this Orca client yet. Run this automation on the remote server or update Orca when durable remote scheduling is available.",
       "repoDetached": "Repository is no longer attached to the selected automation host.",
       "repoUnavailable": "Repository for the selected automation host is no longer available.",
-      "runCancelled": "Cancelled before Loupist saw it finish.",
+      "runCancelled": "Cancelled before Orca saw it finish.",
       "sessionBusy": "Session busy",
       "targetMissing": "The automation host is no longer registered, so this automation has nowhere to run.",
       "targetReplaced": "The automation host was removed and re-registered, so this automation must be re-adopted before it can run.",
       "targetSetupMismatch": "Automation run target no longer matches the selected project host setup.",
       "targetUnavailable": "Automation run target is no longer available.",
       "terminalDidNotStart": "The agent's terminal did not start within {{seconds}} s.",
-      "unevaluableSchedule": "Loupist could not evaluate this automation and skipped the occurrence.",
-      "watchTimedOut": "Loupist stopped watching this run after 6h without a completion signal.",
-      "workspaceHostAmbiguous": "The automation workspace spans more than one host, so Loupist cannot tell which one to run it on.",
-      "wslBridgeOffline": "Projects in {{distro}} opened from Windows are offline. Move them to the {{distro}} host, or remove them from Loupist.",
+      "unevaluableSchedule": "Orca could not evaluate this automation and skipped the occurrence.",
+      "watchTimedOut": "Orca stopped watching this run after 6h without a completion signal.",
+      "workspaceHostAmbiguous": "The automation workspace spans more than one host, so Orca cannot tell which one to run it on.",
+      "wslBridgeOffline": "Projects in {{distro}} opened from Windows are offline. Move them to the {{distro}} host, or remove them from Orca.",
       "wslDistroStopped": "The WSL distro {{distro}} is stopped, so this scheduled run did not start it. Start the distro or use Run now; later runs go ahead while it runs.",
-      "wslMoveInProgress": "This automation's project is moving to its WSL host, so Loupist skipped this run. Runs resume when the move finishes.",
-      "wslMoveOwnedByHost": "This automation's project now runs on its WSL host, which runs this automation there. Loupist no longer runs this local copy."
+      "wslMoveInProgress": "This automation's project is moving to its WSL host, so Orca skipped this run. Runs resume when the move finishes.",
+      "wslMoveOwnedByHost": "This automation's project now runs on its WSL host, which runs this automation there. Orca no longer runs this local copy."
     }
   },
   "bots": {
@@ -1780,16 +1785,6 @@
       "needYou_one": "{{count}} needs you",
       "needYou_other": "{{count}} need you"
     },
-    "desk": {
-      "activeLine": "Find a signal and test it against past prices.",
-      "activeName": "Active Trader & Quant Desk",
-      "committeeLine": "Review positions, risks and upcoming milestones.",
-      "committeeName": "Full Investment Committee",
-      "digitalLine": "Compare exchanges, liquidity and exposure.",
-      "digitalName": "Crypto 24/7 Desk",
-      "equityLine": "Check results, challenge assumptions and prepare for the open.",
-      "equityName": "Core Equity Desk"
-    },
     "failures": {
       "attachmentExpired": "{{names}}: this attachment expired. Attach it again.",
       "attachmentTooLarge": "{{name}} is over {{maxMb}} MB.",
@@ -1804,7 +1799,7 @@
       "commentImagesTooLarge": "These images add up to {{totalMb}} MB. A comment takes up to {{maxMb}} MB.",
       "commentImagesTooMany": "Comments take up to {{max}} images.",
       "composioKeyCantCreateSessions": "This Composio key can’t create sessions. It needs {{permission}}.",
-      "composioKeyMissingPermission": "This Composio key is missing a permission Loupist needs.",
+      "composioKeyMissingPermission": "This Composio key is missing a permission Orca needs.",
       "composioKeyNeedsPermission": "This Composio key is missing a permission. It needs {{permission}}.",
       "googleAccountsChanged": "Its Google accounts changed since you opened them. Check them and save again.",
       "groupAttachFailed": "Couldn't attach the files. Try sending again in a moment.",
@@ -1826,7 +1821,7 @@
       "groupMessageIdReused": "Message identity was already used.",
       "groupNameTaken": "{{name}} is already in this group. Members need different names so mentions stay unambiguous.",
       "groupNeedsLocalBot": "This group needs at least one bot on this computer.",
-      "groupPeerTooOld": "Update Loupist on {{host}} to add its bots to a group.",
+      "groupPeerTooOld": "Update Orca on {{host}} to add its bots to a group.",
       "groupPostFromHost": "To post in a group with bots on other computers, use {{host}}.",
       "groupRemoteUnreachable": "Couldn't reach {{host}}. {{detail}}",
       "groupRemoteUnreachableRetry": "Couldn't reach {{host}}. {{detail}} Post again to retry.",
@@ -1834,20 +1829,20 @@
       "groupReplierNotMember": "Choose a current room member in Room replies.",
       "groupRequestUnverifiable": "The original queued group request cannot be verified.",
       "groupTurnInactive": "This group request or member is no longer active.",
-      "itemsReadOnly": "A newer version of Loupist changed your items. Update Loupist to edit them.",
+      "itemsReadOnly": "This Orca is older than the one that last changed your items. Update Orca to edit them.",
       "lookAsleep": "The last look was missed because this computer was asleep.",
       "lookCouldNotStart": "The last look couldn't start.",
-      "lookInterrupted": "Loupist stopped during the last look.",
+      "lookInterrupted": "Orca stopped during the last look.",
       "lookTimedOut": "The last look was stopped after {{minutes}} min.",
       "lookUnfinished": "The last look didn't finish.",
-      "tidyUpAllSkipped": "Loupist skipped every change the last tidy-up asked for, so nothing changed. ({{detail}})",
+      "tidyUpAllSkipped": "Orca skipped every change the last tidy-up asked for, so nothing changed. ({{detail}})",
       "tidyUpAsleep": "The last tidy-up was missed because this computer was asleep.",
-      "tidyUpBadTopic": "The last tidy-up named a topic file Loupist can't write, so nothing changed.",
+      "tidyUpBadTopic": "The last tidy-up named a topic file Orca can't write, so nothing changed.",
       "tidyUpChanged": "MEMORY.md changed during the last tidy-up, so nothing changed.",
       "tidyUpCouldNotStart": "The last tidy-up couldn't start.",
-      "tidyUpMovedOnly": "The last tidy-up moved status lines to memory/journal/, but Loupist could not use the rest of its reply. ({{detail}})",
+      "tidyUpMovedOnly": "The last tidy-up moved status lines to memory/journal/, but Orca could not use the rest of its reply. ({{detail}})",
       "tidyUpNoDraft": "The last tidy-up didn't reply with a new MEMORY.md.",
-      "tidyUpNoOps": "The last tidy-up's reply wasn't a list of changes Loupist could read.",
+      "tidyUpNoOps": "The last tidy-up's reply wasn't a list of changes Orca could read.",
       "tidyUpNotApplied": "The last tidy-up's changes couldn't be saved, so nothing changed.",
       "tidyUpNotCopied": "The last tidy-up filed a line MEMORY.md doesn't have; new facts go in MEMORY.md, so nothing changed.",
       "tidyUpNotListLines": "The last tidy-up didn't run: MEMORY.md has more than a few lines that aren't list lines, and ops Tidy-up reads only list lines.",
@@ -1864,7 +1859,7 @@
       "toolCodexCheckFailed": "Codex could not check or connect the tools. Check its setup and try again.",
       "toolCodexNoSignInPage": "Codex gave no sign-in page for {{name}}.",
       "toolCodexNoThread": "Codex started no thread to check the tools in.",
-      "toolCredentialsRaced": "The bot’s tool credentials changed in another Loupist window. Try again.",
+      "toolCredentialsRaced": "The bot’s tool credentials changed in another Orca. Try again.",
       "toolCredentialsUnreadable": "The bot’s saved tool credentials are unreadable. Re-enter the tool’s values.",
       "toolDestinationChanged": "The credential destination changed. Re-enter saved values or remove their rows.",
       "toolDetailsInvalid": "Tool details are invalid. Check the name, URL or executable and values.",
@@ -1878,11 +1873,11 @@
       "toolSavedValueGone": "That saved value is no longer available. Re-enter it or remove its row.",
       "toolSignInAddressIncomplete": "Paste the whole address the sign-in page ended on.",
       "toolSignInAddressWrong": "That isn't the address this sign-in ends on. Start it again with Connect, sign in, then paste the address your browser shows.",
-      "toolSignInAgentUnsupported": "Loupist signs {{name}} in only for Claude Code and Codex. Add it with its sign-in values instead.",
+      "toolSignInAgentUnsupported": "Orca signs {{name}} in only for Claude Code and Codex. Add it with its sign-in values instead.",
       "toolSignInEnded": "The sign-in had already ended or timed out. Start it again with Connect.",
       "toolSignInFolderFailed": "Couldn't prepare the sign-in folder: {{detail}}",
-      "toolSignInManaged": "Loupist signs in to this tool. Sign it in or out instead.",
-      "toolSourceManaged": "Loupist manages this tool. Change it where you set it up.",
+      "toolSignInManaged": "Orca signs in to this tool. Sign it in or out instead.",
+      "toolSourceManaged": "Orca manages this tool. Change it where you set it up.",
       "toolValueMissing": "Enter a value for each row, or remove the row.",
       "toolValuesUnmoved": "A tool still holds its saved values. Reopen the bot’s tools to move them."
     },
@@ -2028,18 +2023,13 @@
     },
     "slack": {
       "postAs": {
-        "line": "When you reply to a Slack thread from Loupist, it posts as <picker>{{name}}</picker>"
+        "line": "When you reply to a Slack thread from Orca, it posts as <picker>{{name}}</picker>"
       },
       "setup": {
         "preview": {
           "ask": "<mention/> summarize this thread"
         }
       }
-    },
-    "templates": {
-      "firstChat": "What it does first",
-      "firstQuestion": "First question",
-      "needsSetup": "Needs setup"
     },
     "upNext": {
       "newSuggestions": "{{count}} new suggestions · click to see",
@@ -2124,7 +2114,7 @@
       "rowSiteCount_one": "{{count}} site",
       "rowSiteCount_other": "{{count}} sites",
       "toast": {
-        "keptChanged_one": "Kept {{count}} site that changed in Loupist: {{sites}}",
+        "keptChanged_one": "Kept {{count}} site that changed in Orca: {{sites}}",
         "keptChanged_other": "Kept {{count}} sites that changed in Orca: {{sites}}",
         "refreshed_one": "Refreshed {{count}} site from {{source}}",
         "refreshed_other": "Refreshed {{count}} sites from {{source}}"
@@ -2338,8 +2328,8 @@
         "github": "GitHub",
         "gmail": "Gmail",
         "happened": "Happened",
+        "instructions": "Instructions",
         "linear": "Linear",
-        "loupist": "Loupist",
         "memberAccess": "{{name}} was on Who can ask when this ran.",
         "noDeadline": "No deadline",
         "noReplyBy": "No reply by {{time}}",
@@ -2415,9 +2405,6 @@
             "issue_created": "Issue created",
             "issue_moved": "Issue moved",
             "mentioned": "Mention"
-          },
-          "loupist": {
-            "signal": "Signal received"
           },
           "other": "Event",
           "slack": {
@@ -2564,7 +2551,7 @@
       "failureWords": {
         "accountSwitchInProgress": "{{agent}}'s setup is changing on this host. Try again after it finishes.",
         "agentCommandFailed": "{{agent}}'s Command in Settings → Agents didn't start {{agent}}: {{detail}}. Change it or reset it.",
-        "agentCommandNotRunnable": "{{agent}}'s Command in Settings → Agents must start with a program Loupist can find. Variables, pipes and other shell syntax aren't supported; use the Environment setting for variables. Change it or reset it.",
+        "agentCommandNotRunnable": "{{agent}}'s Command in Settings → Agents must start with a program Orca can find. Variables, pipes and other shell syntax aren't supported; use the Environment setting for variables. Change it or reset it.",
         "agentCommandNotSignedIn": "Sign in to {{agent}} with `{{loginCommand}}` on the computer running this chat.",
         "agentNotSignedIn": "Sign in to {{agent}}.",
         "agentSwitchDropsApprovals": "{{targetAgent}} can't ask before it acts, so this chat stays on {{agent}} while it asks for approval.",
@@ -2599,7 +2586,7 @@
         "autoPermissionUnavailable": "{{agent}} doesn't offer Approve for me on this computer or account. Choose another permission, then retry your message.",
         "backgroundTaskNotStopped": "The background task wasn't stopped.",
         "backgroundTasksNotStopped": "The background tasks weren't stopped.",
-        "botToolsGatewayOutdated": "{{agent}}'s gateway is still running an older copy of Loupist's plugin, so this bot's tools can't act as the bot. Run `hermes gateway stop`, then start a new chat.",
+        "botToolsGatewayOutdated": "{{agent}}'s gateway is still running an older copy of Orca's plugin, so this bot's tools can't act as the bot. Run `hermes gateway stop`, then start a new chat.",
         "botToolsNeedStatusHooks": "{{agent}} bots need Agent status hooks: they are how a bot's tools act as the bot. Turn them on for {{agent}} in Settings → Agents, then start a new chat.",
         "cancelUnconfirmed": "Cancellation was not confirmed.",
         "cancelled": "This message was withdrawn before the agent started it.",
@@ -2643,13 +2630,13 @@
         "fullAccessAsRoot": "{{agent}} won't use Full access while it runs as root. Choose another permission for {{agent}} in Settings → Agents for the computer running this chat, then start a new chat.",
         "historyInOtherAccount": "This chat's history is in another Claude account. Switch back to that account to continue it.",
         "historyTooLarge": "This conversation's history is too large to restore here.",
-        "hostFault": "Loupist ran into a problem, so this didn't go through.",
-        "hostFaultTryAgain": "Loupist ran into a problem, so this didn't go through. Try again.",
-        "hostRestarted": "Loupist restarted before this message was sent.",
-        "hostStopped": "{{agent}} never finished starting, so Loupist stopped it.",
+        "hostFault": "Orca ran into a problem, so this didn't go through.",
+        "hostFaultTryAgain": "Orca ran into a problem, so this didn't go through. Try again.",
+        "hostRestarted": "Orca restarted before this message was sent.",
+        "hostStopped": "{{agent}} never finished starting, so Orca stopped it.",
         "interactiveAgentNotSignedIn": "Sign in to {{agent}} by running `{{loginCommand}}` and using `{{slashCommand}}` on the computer running this chat.",
         "launchFolderMissing": "The folder this chat ran in no longer exists. Restore it to continue this chat.",
-        "launchPreparationFailed": "Loupist couldn't prepare {{agent}} to start on the computer running this chat.",
+        "launchPreparationFailed": "Orca couldn't prepare {{agent}} to start on the computer running this chat.",
         "managedAccountEnvOverride": "This Claude launch sets its own Anthropic sign-in variables. Remove them to use a managed Claude account.",
         "managedAccountUnsupported": "While a Claude account is added in WSL, Claude chats need a Windows Claude account.",
         "mcpServerFailed": "The {{server}} MCP server failed to connect. Reconnect it or remove it.",
@@ -2682,7 +2669,7 @@
         "queueFull": "Too many messages were waiting for the agent, so this one was not sent.",
         "runCommandAgain": "Run /{{command}} again.",
         "runCommandWhenDone": "Run /{{command}} when it's done.",
-        "runtimeNotInstalled": "{{agent}} isn't installed on the computer running this chat. Install it from the chat in a current version of Loupist.",
+        "runtimeNotInstalled": "{{agent}} isn't installed on the computer running this chat. Install it from the chat in a current version of Orca.",
         "savedConversationMissing": "{{agent}} couldn't find this chat's saved conversation.",
         "selectedModel": "the selected model",
         "sendAgainToTryOnceMore": "Send your message again to try once more.",
@@ -2709,7 +2696,7 @@
         "usageLimitWindowSession": "session",
         "usageLimitWindowWeekly": "weekly",
         "usageLimitWindowWeeklyModel": "weekly model",
-        "writeFailed": "Loupist couldn't hand this message to the agent, so it was not sent."
+        "writeFailed": "Orca couldn't hand this message to the agent, so it was not sent."
       },
       "goal": {
         "checks_one": "{{count}} check",
@@ -2775,20 +2762,20 @@
         "idleCompaction": "Context compacted while idle",
         "modelFallback": "Claude switched models: {{from}} → {{to}}.",
         "orcaStopCanContinue": "You can continue in this conversation.",
-        "orcaStopCrash": "Loupist on {{machine}} stopped unexpectedly while this response was in progress.",
-        "orcaStopQuit": "Loupist on {{machine}} was closed while this response was in progress.",
+        "orcaStopCrash": "Orca on {{machine}} stopped unexpectedly while this response was in progress.",
+        "orcaStopQuit": "Orca on {{machine}} was closed while this response was in progress.",
         "orcaStopReboot": "{{machine}} restarted while this response was in progress.",
         "orcaStopRebootUnnamed": "The remote server restarted while this response was in progress.",
-        "orcaStopRemote": "Loupist on {{machine}} stopped while this response was in progress.",
+        "orcaStopRemote": "Orca on {{machine}} stopped while this response was in progress.",
         "orcaStopUnnamedServer": "the remote server",
-        "orcaStopUpdate": "Loupist on {{machine}} restarted for an update while this response was in progress.",
+        "orcaStopUpdate": "Orca on {{machine}} restarted for an update while this response was in progress.",
         "permissionNextMessage": "{{mode}} applies from your next message. Stop this reply to apply it now.",
         "permissionOwnNextMessage": "{{agent}} settings apply from your next message. Stop this reply to apply them now.",
         "plan": "Plan",
-        "restartContinueRefused": "Loupist couldn't continue this chat after the restart. Send a message to continue it.",
-        "restartContinueUnconfirmed": "Loupist asked this agent to continue after the restart but couldn't confirm it did. Check its latest reply before sending another message.",
-        "restartContinued": "Loupist asked this agent to continue after a restart. Your own prompt was not re-sent.",
-        "restartNotConnected": "Loupist couldn't reconnect this chat after the restart, so it didn't ask the agent to continue.",
+        "restartContinueRefused": "Orca couldn't continue this chat after the restart. Send a message to continue it.",
+        "restartContinueUnconfirmed": "Orca asked this agent to continue after the restart but couldn't confirm it did. Check its latest reply before sending another message.",
+        "restartContinued": "Orca asked this agent to continue after a restart. Your own prompt was not re-sent.",
+        "restartNotConnected": "Orca couldn't reconnect this chat after the restart, so it didn't ask the agent to continue.",
         "stoppedBeforeStart": "Stopped manually"
       },
       "openedPullRequests": {
@@ -3028,10 +3015,10 @@
         "attachmentExpired": "This attachment expired.",
         "backgroundTasksRunning": "Background tasks are still running.",
         "cancelNotSaved": "Couldn't cancel this question or approval.",
-        "cannotRunHere": "Loupist can't run this agent in a chat here.",
-        "capacity": "Loupist on the computer running this chat has hit a request limit. Update Loupist there, then try again.",
-        "chatNotFound": "Loupist can't find this chat.",
-        "chatSavedByNewerOrca": "This chat was saved by a newer Loupist.",
+        "cannotRunHere": "Orca can't run this agent in a chat here.",
+        "capacity": "Orca on the computer running this chat has hit a request limit. Update Orca there, then try again.",
+        "chatNotFound": "Orca can't find this chat.",
+        "chatSavedByNewerOrca": "This chat was saved by a newer Orca.",
         "clearAfterAnswer": "Answer the agent's question or approval, then run /clear.",
         "clearAfterRetry": "Retry your earlier message, then run /clear.",
         "clearAfterSending": "Your earlier message is still being sent. Run /clear once it has gone.",
@@ -3046,11 +3033,11 @@
         "freeDiskSpace": "Free up space on that disk, then try again.",
         "goalsDisabled": "Goals are turned off in this agent's config, so the goal wasn't changed.",
         "goalsUnsupported": "This agent doesn't support goals.",
-        "historyUnavailable": "Loupist couldn't open this chat's history right now.",
-        "historyUnreadable": "Loupist couldn't read this chat's saved history.",
+        "historyUnavailable": "Orca couldn't open this chat's history right now.",
+        "historyUnreadable": "Orca couldn't read this chat's saved history.",
         "historyUnusable": "Unable to load this chat.",
-        "hostReconciling": "Loupist is still checking on this chat after restarting.",
-        "mailOwnerUnconfirmed": "Loupist couldn't confirm this message is still meant for this chat.",
+        "hostReconciling": "Orca is still checking on this chat after restarting.",
+        "mailOwnerUnconfirmed": "Orca couldn't confirm this message is still meant for this chat.",
         "messageNotSaved": "Couldn't save your message.",
         "messageTooLarge": "It is over the 256 KB limit for one message.",
         "messagesUnsettled": "A message you sent earlier isn't confirmed yet.",
@@ -3067,7 +3054,7 @@
         "notDoneStopTasks": "The background tasks weren't stopped.",
         "openCurrentConversation": "Open the current conversation to continue.",
         "optionRejected": "The agent didn't accept this setting.",
-        "outcomeUnknown": "Loupist couldn't confirm what happened. Check the chat.",
+        "outcomeUnknown": "Orca couldn't confirm what happened. Check the chat.",
         "ownerUnproven": "The previous agent in this chat may still be running.",
         "pendingWork": "Wait for pending work and messages to finish before using this command.",
         "pickDropsApprovals": "That agent can't ask before it acts, and this chat asks for approval, so the chat stays on its agent.",
@@ -3078,15 +3065,15 @@
         "quitTerminalAgent": "Quit that agent to continue the chat here.",
         "reattachFile": "Remove it and attach it again.",
         "reattachFiles": "Remove them and attach them again.",
-        "recordFailed": "Loupist couldn't save this to the chat's history.",
-        "recordUnreadable": "Loupist couldn't read this chat's saved state.",
+        "recordFailed": "Orca couldn't save this to the chat's history.",
+        "recordUnreadable": "Orca couldn't read this chat's saved state.",
         "reopenChat": "Reopen the chat to check again.",
         "restartFailed": "The agent couldn't restart.",
         "runClearWhenDone": "Run /clear when it's done.",
         "runCompactWhenDone": "Run /compact when it's done.",
-        "savedByNewerOrca": "Chats were saved by a newer Loupist.",
+        "savedByNewerOrca": "Chats were saved by a newer Orca.",
         "savedInOtherFolder": "This conversation was saved in another folder.",
-        "sendOutcomeLost": "Loupist couldn't confirm your message reached the agent. Check the chat, then send it again if needed.",
+        "sendOutcomeLost": "Orca couldn't confirm your message reached the agent. Check the chat, then send it again if needed.",
         "settleEarlierMessage": "Wait for your earlier message to go through, or retry it.",
         "shortenMessage": "Shorten or split it, then send it again.",
         "shrinkQueue": "Delete a queued message, or wait for one to go through, then try again.",
@@ -3095,10 +3082,10 @@
         "tryAgain": "Try again.",
         "tryAgainComposerSend": "Send it again.",
         "turnActive": "The agent is still responding.",
-        "unreachable": "Loupist couldn't reach the agent.",
-        "unsupported": "This needs a newer Loupist on the computer running this chat. Update Loupist there, then try again.",
-        "updateOrcaToKeepUsing": "Update Loupist to keep using them.",
-        "updateOrcaToOpenChat": "Update Loupist to open it.",
+        "unreachable": "Orca couldn't reach the agent.",
+        "unsupported": "This needs a newer Orca on the computer running this chat. Update Orca there, then try again.",
+        "updateOrcaToKeepUsing": "Update Orca to keep using them.",
+        "updateOrcaToOpenChat": "Update Orca to open it.",
         "waitForBackgroundTasks": "Wait for the background tasks to finish.",
         "waitForCommand": "Wait for the /compact or /clear to finish.",
         "waitForStart": "Wait for the agent to finish starting.",
@@ -3396,195 +3383,6 @@
     "skillSourceRepo": "Repo {{name}}",
     "transcriptUnavailable": "Transcript unavailable"
   },
-  "investment": {
-    "study": {
-      "fields": {
-        "ADXsmoothing": "ADX smoothing",
-        "ATRlength": "ATR length",
-        "AnchorUTC": "Anchor (UTC)",
-        "Area": "Area",
-        "AroonDown": "Aroon Down",
-        "AroonUp": "Aroon Up",
-        "Average1": "Average 1",
-        "Average2": "Average 2",
-        "Average3": "Average 3",
-        "Average4": "Average 4",
-        "Base": "Base",
-        "Baselength": "Base length",
-        "Basis": "Basis",
-        "BearPower": "Bear Power",
-        "Bodymidpoint": "Body midpoint",
-        "BullPower": "Bull Power",
-        "Camarilla": "Camarilla",
-        "Circles": "Circles",
-        "Cloud": "Cloud",
-        "Columns": "Columns",
-        "Conversion": "Conversion",
-        "Conversionlength": "Conversion length",
-        "Coppock": "Coppock",
-        "Cross": "Cross",
-        "DIlength": "DI length",
-        "Dashed": "Dashed",
-        "Deviationbands": "Deviation bands",
-        "Displacement": "Displacement",
-        "Dotted": "Dotted",
-        "Doublehistogram": "Double histogram",
-        "Downtrend": "Downtrend",
-        "Downtrendfill": "Downtrend fill",
-        "Dsmoothing": "D smoothing",
-        "EMAlength": "EMA length",
-        "EMAseed": "EMA seed",
-        "Factor": "Factor",
-        "Fastlength": "Fast length",
-        "Fibonacci": "Fibonacci",
-        "Fill": "Fill",
-        "Fill1": "Fill 1",
-        "Fill2": "Fill 2",
-        "Fill3": "Fill 3",
-        "Firstvalue": "First value",
-        "Fisher": "Fisher",
-        "Histogram": "Histogram",
-        "Increment": "Increment",
-        "Jaw": "Jaw",
-        "KCmultiplier": "KC multiplier",
-        "Ksmoothing": "K smoothing",
-        "Lagging": "Lagging",
-        "LeadingspanA": "Leading span A",
-        "LeadingspanB": "Leading span B",
-        "LeadingspanBlength": "Leading span B length",
-        "Length": "Length",
-        "Length1": "Length 1",
-        "Length2": "Length 2",
-        "Length20off": "Length 2 (0 off)",
-        "Length3": "Length 3",
-        "Length30off": "Length 3 (0 off)",
-        "Length4": "Length 4",
-        "Line": "Line",
-        "Lips": "Lips",
-        "Lower": "Lower",
-        "MAlength0off": "MA length (0 off)",
-        "Maximum": "Maximum",
-        "Method": "Method",
-        "Month": "Month",
-        "Multiplier": "Multiplier",
-        "Offset": "Offset",
-        "Offset1": "Offset 1",
-        "Offset2": "Offset 2",
-        "Offset3": "Offset 3",
-        "Percent": "Percent",
-        "Periodsperyear": "Periods per year",
-        "RSIlength": "RSI length",
-        "Session": "Day",
-        "Sigma": "Sigma",
-        "Signal": "Signal",
-        "Signallength": "Signal length",
-        "Slowlength": "Slow length",
-        "Smoothing": "Smoothing",
-        "Smoothinglength0off": "Smoothing length (0 off)",
-        "Solid": "Solid",
-        "Source": "Source",
-        "Standard": "Standard",
-        "Standarddeviations": "Standard deviations",
-        "Start": "Start",
-        "Stepline": "Step line",
-        "Teeth": "Teeth",
-        "Upper": "Upper",
-        "Uptrend": "Uptrend",
-        "Uptrendfill": "Uptrend fill",
-        "Volume": "Volume",
-        "Week": "Week",
-        "Weightcenter": "Weight center",
-        "Woodie": "Woodie",
-        "ZigZag": "Zig Zag",
-        "close": "Close",
-        "high": "High",
-        "hl2": "(H + L) / 2",
-        "hlc3": "(H + L + C) / 3",
-        "hlcc4": "(H + L + 2C) / 4",
-        "low": "Low",
-        "ohlc4": "(O + H + L + C) / 4",
-        "open": "Open",
-        "volume": "Volume"
-      },
-      "names": {
-        "ADL": "Accumulation/Distribution Line",
-        "ADX": "Average Directional Index",
-        "ALLIGATOR": "Williams Alligator",
-        "ALMA": "Arnaud Legoux Moving Average",
-        "AO": "Awesome Oscillator",
-        "AROON": "Aroon",
-        "AROON_OSC": "Aroon Oscillator",
-        "ATR": "Average True Range",
-        "BB": "Bollinger Bands",
-        "BBW": "Bollinger Band Width",
-        "BOP": "Balance of Power",
-        "CCI": "Commodity Channel Index",
-        "CHAIKIN_OSC": "Chaikin Oscillator",
-        "CHAIKIN_VOL": "Chaikin Volatility",
-        "CHOP": "Choppiness Index",
-        "CMF": "Chaikin Money Flow",
-        "CMO": "Chande Momentum Oscillator",
-        "COPPOCK": "Coppock Curve",
-        "DC": "Donchian Channels",
-        "DEMA": "Double Exponential Moving Average",
-        "DPO": "Detrended Price Oscillator",
-        "ELDER_RAY": "Elder Ray Index",
-        "EMA": "Exponential Moving Average",
-        "ENVELOPES": "Moving Average Envelopes",
-        "EOM": "Ease of Movement",
-        "FISHER": "Fisher Transform",
-        "FORCE_INDEX": "Elder Force Index",
-        "HMA": "Hull Moving Average",
-        "HV": "Historical Volatility",
-        "ICHIMOKU": "Ichimoku Cloud",
-        "KAMA": "Kaufman Adaptive Moving Average",
-        "KC": "Keltner Channels",
-        "KDJ": "KDJ",
-        "KLINGER": "Klinger Oscillator",
-        "KST": "Know Sure Thing",
-        "LINREG_CHANNEL": "Linear Regression Channel",
-        "LSMA": "Least Squares Moving Average",
-        "MACD": "Moving Average Convergence Divergence",
-        "MASS_INDEX": "Mass Index",
-        "MA_RIBBON": "Moving Average Ribbon",
-        "MCGINLEY": "McGinley Dynamic",
-        "MFI": "Money Flow Index",
-        "MOM": "Momentum",
-        "NATR": "Normalized Average True Range",
-        "NVI": "Negative Volume Index",
-        "OBV": "On Balance Volume",
-        "PIVOT_POINTS": "Pivot Points",
-        "PRICE_CHANNEL": "Price Channel",
-        "PSAR": "Parabolic SAR",
-        "PVI": "Positive Volume Index",
-        "PVT": "Price Volume Trend",
-        "ROC": "Rate of Change",
-        "RSI": "Relative Strength Index",
-        "RVI": "Relative Vigor Index",
-        "RVOL": "Relative Volume",
-        "SMA": "Simple Moving Average",
-        "SMMA": "Smoothed Moving Average",
-        "SQUEEZE": "Squeeze Momentum",
-        "STDDEV": "Standard Deviation",
-        "STOCH": "Stochastic",
-        "STOCH_RSI": "Stochastic RSI",
-        "SUPERTREND": "Supertrend",
-        "TEMA": "Triple Exponential Moving Average",
-        "TRIX": "Triple Exponential Oscillator",
-        "TSI": "True Strength Index",
-        "ULCER": "Ulcer Index",
-        "UO": "Ultimate Oscillator",
-        "VOL": "Volume",
-        "VOL_OSC": "Volume Oscillator",
-        "VORTEX": "Vortex Indicator",
-        "VWAP": "Volume Weighted Average Price",
-        "VWMA": "Volume Weighted Moving Average",
-        "WILLR": "Williams %R",
-        "WMA": "Weighted Moving Average",
-        "ZIGZAG": "Zig Zag"
-      }
-    }
-  },
   "jira": {
     "workspace": {
       "linkedCount_one": "{{count}} workspace linked to {{key}}",
@@ -3600,9 +3398,9 @@
     "liveTerminals_other": "{{count}} live terminals will reconnect after restart."
   },
   "menu": {
-    "about": "About Loupist",
+    "about": "About Orca",
     "bringAllToFront": "Bring All to Front",
-    "hide": "Hide Loupist",
+    "hide": "Hide Orca",
     "hideOthers": "Hide Others",
     "minimize": "Minimize",
     "quitApp": "Quit {{appName}}",
@@ -3625,7 +3423,7 @@
       "description_other": "You have {{count}} tabs you haven't viewed in over {{hours}} hours. Turn on Memory Saver to free up their memory."
     },
     "orcaChatHistory": {
-      "confirmDescription_one": "Deletes {{count, number}} chat from workspaces you've already deleted. Loupist will also delete them automatically from now on (you can turn it off in <settingsLink>Settings > Agents</settingsLink>). Chats in your current workspaces stay.",
+      "confirmDescription_one": "Deletes {{count, number}} chat from workspaces you've already deleted. Orca will also delete them automatically from now on (you can turn it off in <settingsLink>Settings > Agents</settingsLink>). Chats in your current workspaces stay.",
       "confirmDescription_other": "Deletes {{count, number}} chats from workspaces you've already deleted. Orca will also delete them automatically from now on (you can turn it off in <settingsLink>Settings > Agents</settingsLink>). Chats in your current workspaces stay.",
       "deleted_one": "Deleted {{count, number}} old chat",
       "deleted_other": "Deleted {{count, number}} old chats",
@@ -3679,7 +3477,7 @@
   },
   "projectViews": {
     "error": {
-      "tooLargeCount_one": "This view has {{count}} item — too large to render in Loupist. Narrow the view's filter on GitHub.",
+      "tooLargeCount_one": "This view has {{count}} item — too large to render in Orca. Narrow the view's filter on GitHub.",
       "tooLargeCount_other": "This view has {{count}} items — too large to render in Orca. Narrow the view's filter on GitHub."
     }
   },
@@ -3715,7 +3513,7 @@
       "alreadyPairedWslHost": "This server is already paired as \"{{name}}\". Orca manages it as a WSL host, so its pairing cannot be replaced here.",
       "hostSaveFailed": "Orca verified the host but could not save it. Check local settings storage and try again.",
       "idNeedsNewerOrca": "A server with this id already exists in a format that needs a newer version of Orca.",
-      "invalidPairingCode": "Invalid pairing code. Expected a loupist://pair?... URL or bare pairing payload.",
+      "invalidPairingCode": "Invalid pairing code. Expected an orca://pair?... URL or bare pairing payload.",
       "managedDeployment": "Orca runs this server on an SSH host for you; its pairing cannot be replaced or removed here. To decommission it, run `orca environment stop --environment <name> --yes` or use Settings > Orca on your SSH hosts; for a host that is gone, run `orca environment forget --environment <name> --yes`.",
       "nameTaken": "A server named \"{{name}}\" already exists.",
       "repairCloudWorkspace": "This server belongs to a cloud workspace, which pairs it again when it resumes.",
@@ -3729,11 +3527,11 @@
   "runtimeRpc": {
     "startupFailure": {
       "guidance": {
-        "addressInUse": "Another process may be holding the port. Restart Loupist to try again.",
-        "invalidPath": "Loupist's data folder may be missing, moved, or at a path that is too long. Restore it or use a shorter path, then restart Loupist.",
-        "permissionDenied": "Loupist couldn't write its runtime file. Check permissions on Loupist's data folder, then restart.",
-        "storageUnavailable": "Your disk may be full or read-only. Free up space, then restart Loupist.",
-        "unknown": "Restart Loupist to try again."
+        "addressInUse": "Another process may be holding the port. Restart Orca to try again.",
+        "invalidPath": "Orca's data folder may be missing, moved, or at a path that is too long. Restore it or use a shorter path, then restart Orca.",
+        "permissionDenied": "Orca couldn't write its runtime file. Check permissions on Orca's data folder, then restart.",
+        "storageUnavailable": "Your disk may be full or read-only. Free up space, then restart Orca.",
+        "unknown": "Restart Orca to try again."
       }
     }
   },
@@ -3832,7 +3630,7 @@
     },
     "deleteAccount": {
       "confirmEmailLabel": "Type <email>{{email}}</email> to confirm",
-      "dialogDescription": "This permanently deletes your Loupist account (<email>{{email}}</email>) and its cloud data. You can’t undo it.",
+      "dialogDescription": "This permanently deletes your Orca account (<email>{{email}}</email>) and its cloud data. You can’t undo it.",
       "error": {
         "afterFreezeDetail": "We’ve been notified. Contact <mail>help@stably.ai</mail> if you need help.",
         "alreadyFrozenDetail": "Email <mail>help@stably.ai</mail> for help.",
@@ -3877,16 +3675,16 @@
         "copied_other": "Copied {{count}} servers from {{host}}"
       },
       "found": {
-        "movedMany_one": "Moved {{count}} server to Loupist",
-        "movedMany_other": "Moved {{count}} servers to Loupist",
+        "movedMany_one": "Moved {{count}} server to Orca",
+        "movedMany_other": "Moved {{count}} servers to Orca",
         "summary": "Found {{count}} servers in {{agents}}",
         "summary_one": "Found {{count}} server in {{agents}}",
         "summary_other": "Found {{count}} servers in {{agents}}"
       },
       "move": {
-        "allTitle": "Move {{count}} servers to Loupist?",
-        "allTitle_one": "Move {{count}} server to Loupist?",
-        "allTitle_other": "Move {{count}} servers to Loupist?"
+        "allTitle": "Move {{count}} servers to Orca?",
+        "allTitle_one": "Move {{count}} server to Orca?",
+        "allTitle_other": "Move {{count}} servers to Orca?"
       },
       "signedInToast": "Signed in to {{name}}",
       "toast": {
@@ -3909,19 +3707,19 @@
         "someOff_other": "{{name}} turned off for {{count}} agents",
         "someOn_one": "{{name}} turned on for {{count}} agent",
         "someOn_other": "{{name}} turned on for {{count}} agents",
-        "staleTerminalsAllBusy_one": "{{count}} running session is still working. Restart it when idle to reconnect Loupist’s MCP servers.",
+        "staleTerminalsAllBusy_one": "{{count}} running session is still working. Restart it when idle to reconnect Orca’s MCP servers.",
         "staleTerminalsAllBusy_other": "{{count}} running sessions are still working. Restart them when idle to reconnect Orca’s MCP servers.",
         "staleTerminalsOnHost_one": "{{count}} agent terminal on {{host}} uses an older MCP setup",
         "staleTerminalsOnHost_other": "{{count}} agent terminals on {{host}} use an older MCP setup",
         "staleTerminalsRestartIdleBusy_one": "{{restartable}} idle can be resumed here. {{count}} is still working.",
         "staleTerminalsRestartIdleBusy_other": "{{restartable}} idle can be resumed here. {{count}} are still working.",
-        "staleTerminalsRestartManual_one": "Restart it yourself to reconnect Loupist’s MCP servers.",
+        "staleTerminalsRestartManual_one": "Restart it yourself to reconnect Orca’s MCP servers.",
         "staleTerminalsRestartManual_other": "Restart them yourself to reconnect Orca’s MCP servers.",
         "staleTerminalsRestartSomeAndBusy_one": "{{restartable}} idle can be resumed here, {{busy}} still working, and 1 to restart yourself.",
         "staleTerminalsRestartSomeAndBusy_other": "{{restartable}} idle can be resumed here, {{busy}} still working, and {{count}} to restart yourself.",
         "staleTerminalsRestartSome_one": "{{restartable}} can be resumed here. Restart the other one yourself.",
         "staleTerminalsRestartSome_other": "{{restartable}} can be resumed here. Restart the other {{count}} yourself.",
-        "staleTerminalsRestart_one": "Restart it to reconnect Loupist’s MCP servers.",
+        "staleTerminalsRestart_one": "Restart it to reconnect Orca’s MCP servers.",
         "staleTerminalsRestart_other": "Restart them to reconnect Orca’s MCP servers.",
         "staleTerminals_one": "{{count}} agent terminal uses an older MCP setup",
         "staleTerminals_other": "{{count}} agent terminals use an older MCP setup"
@@ -4400,7 +4198,7 @@
       "profileStateRollbackRequired": "This build predates SQLite profile storage. Quit Orca and run the current CLI’s “{{command}}” for each profile before installing it manually.",
       "rateLimitedInMinute": "GitHub rate limit reached. Try again in about a minute.",
       "rateLimitedInMinuteSignedOut": "GitHub rate limit reached. Try again in about a minute, or run `gh auth login` so Orca can use your account's higher limit.",
-      "rateLimitedInMinutesSignedOut_one": "GitHub rate limit reached. Try again in about {{count}} minute, or run `gh auth login` so Loupist can use your account's higher limit.",
+      "rateLimitedInMinutesSignedOut_one": "GitHub rate limit reached. Try again in about {{count}} minute, or run `gh auth login` so Orca can use your account's higher limit.",
       "rateLimitedInMinutesSignedOut_other": "GitHub rate limit reached. Try again in about {{count}} minutes, or run `gh auth login` so Orca can use your account's higher limit.",
       "rateLimitedInMinutes_one": "GitHub rate limit reached. Try again in about {{count}} minute.",
       "rateLimitedInMinutes_other": "GitHub rate limit reached. Try again in about {{count}} minutes.",

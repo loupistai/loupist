@@ -34,7 +34,7 @@ export const getCheckForUpdatesSearchEntry = createLocalizedCatalog((): Settings
   ),
   description: translate(
     'auto.components.settings.GeneralUpdateSettingsSection.ceb579abaf',
-    'Check for app updates and install a newer Loupist version.'
+    'Check for app updates and install a newer Orca version.'
   ),
   keywords: [
     ...translateSearchKeyword('settings.general.search.keywords.about', 'about'),

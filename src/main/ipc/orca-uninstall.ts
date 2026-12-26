@@ -22,6 +22,7 @@ import {
 import { stopTerminalDaemonsForUninstall } from '../daemon/providers/lifecycle/daemon-uninstall-shutdown'
 import { isLocalTerminalDaemonLive } from '../daemon/launch/local-terminal-daemon-stop'
 import { readLocalCliInstallStatus, removeLocalCliRegistration } from './cli'
+import * as loupistLifecycle from '../loupist/seams/desktop-lifecycle-hooks'
 
 async function createHost(store: Store): Promise<OrcaUninstallHost> {
   const userDataPath = app.getPath('userData')
@@ -36,8 +37,7 @@ async function createHost(store: Store): Promise<OrcaUninstallHost> {
       exePath: app.getPath('exe'),
       homeDir: homedir(),
       env: process.env,
-      linuxPackageType: null,
-      windowsStore: process.windowsStore
+      ...loupistLifecycle.getUninstallIdentityOptions()
     }),
     disableAgentStatusHooks: async () => {
       await store.updateSettingsAndFlush(
@@ -100,13 +100,7 @@ export function registerOrcaUninstallHandlers(
         return
       }
       if (action === 'quit') {
-        const { canProgramLogin, setProgramLogin } = await import('../loupist/program-login')
-        if (canProgramLogin()) {
-          await setProgramLogin(false, 'programs')
-          await setProgramLogin(false, 'automations')
-        }
-        const { quitProcess } = await import('../startup/quit/process-quit-request')
-        quitProcess()
+        await loupistLifecycle.onUninstallQuit()
       }
     }
   )

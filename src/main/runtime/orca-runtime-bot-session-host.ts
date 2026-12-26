@@ -8,11 +8,11 @@ import { physicalWorkspaceOf } from '../../shared/workspace/identity/person-work
 import { botLinkedSkillsFolder } from '../bots/bot-skill-projects'
 import { mergeBotEffectiveSkillRepoIds } from '../bots/bot-project-runtime-env'
 import { botStructuredSessionWiring, type WiredBot } from '../bots/bot-structured-session-wiring'
-import { investmentBotNote } from '../loupist/investment-bot'
-import { withLoupistSessionContext } from '../loupist/context/session-context'
 import { botChatJournal } from '../bots/bot-chat-reads'
 import { noteBotHomePermissionPicked } from '../bots/bot-home-permission-sync'
 import type { RuntimeStore } from './construction/runtime-store-contract'
+import { investmentBotNote } from '../loupist/investment-bot'
+import { withLoupistSessionContext } from '../loupist/context/session-context'
 import type { AdmittedMessage } from '../native-chat/agent-session-wire/host/structured-agent-session-host-types'
 import { isStructuredAttentionMuted } from './agent-session/lifecycle/structured-agent-session-mobile-attention'
 import { readHostBotWorkspacePlace } from '../bots/bot-workspace-place'
@@ -54,30 +54,29 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
 
   /** The structured host's bot side: their sessions' tools and memory, Look around, and the queued-message gate. */
   protected botStructuredSessionHostDeps(store: () => RuntimeStore) {
+    const botWiring = botStructuredSessionWiring({
+      store,
+      botsAtInstall: this.store?.getBots?.() ?? [],
+      bots: this.bots,
+      rootOfSession: (sessionId) => createChatOrcaSessionIdResolver()(sessionId),
+      chats: botChatJournal(),
+      work: this.botWork,
+      lookAround: this.lookAround,
+      requestTurnEnded: (sessionId, turnId, ended) =>
+        this.botSessions.turnEnded(sessionId, turnId, ended),
+      turnReplied: (sessionId, turnId) => this.botSessions.turnReplied(sessionId, turnId),
+      recentChats: (botId, sessionId) => this.botSessions.recentChats(botId, sessionId),
+      turnNoteContributor: investmentBotNote,
+      unansweredQuestionNote: (...args) => this.botSessions.unansweredQuestionNote(...args),
+      botChats: (bot, sessionId) => this.botSessions.chatsOf(bot, sessionId),
+      pairedBotRosters: this.pairedBotRosters.read,
+      clientName: (installationId) => listeningClients(this, installationId)[0]?.name ?? null,
+      scrubToolSecrets: (bot, agent) => this.scrubBotToolSecrets(bot, agent)
+    })
     return {
       owedItemAttachmentUploads: (stateDirectory: string, root: string) =>
         this.botItems.owedCommentAttachmentUploads(stateDirectory, root),
-      ...withLoupistSessionContext(
-        botStructuredSessionWiring({
-          store,
-          botsAtInstall: this.store?.getBots?.() ?? [],
-          bots: this.bots,
-          rootOfSession: (sessionId) => createChatOrcaSessionIdResolver()(sessionId),
-          chats: botChatJournal(),
-          work: this.botWork,
-          lookAround: this.lookAround,
-          requestTurnEnded: (sessionId, turnId, ended) =>
-            this.botSessions.turnEnded(sessionId, turnId, ended),
-          turnReplied: (sessionId, turnId) => this.botSessions.turnReplied(sessionId, turnId),
-          recentChats: (botId, sessionId) => this.botSessions.recentChats(botId, sessionId),
-          turnNoteContributor: investmentBotNote,
-          unansweredQuestionNote: (...args) => this.botSessions.unansweredQuestionNote(...args),
-          botChats: (bot, sessionId) => this.botSessions.chatsOf(bot, sessionId),
-          pairedBotRosters: this.pairedBotRosters.read,
-          clientName: (installationId) => listeningClients(this, installationId)[0]?.name ?? null,
-          scrubToolSecrets: (bot, agent) => this.scrubBotToolSecrets(bot, agent)
-        })
-      ),
+      ...withLoupistSessionContext(botWiring),
       assertQueuedMessageAllowed: (sessionId: string, messageId: string) =>
         this.assertStructuredQueuedMessageAllowed(sessionId, messageId),
       onMessageAdmitted: (message: AdmittedMessage) => this.onChatMessageAdmitted(message),

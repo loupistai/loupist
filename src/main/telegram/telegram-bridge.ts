@@ -102,7 +102,7 @@ export class TelegramBridge {
     if (!target || !client) {
       return false
     }
-    const botName = this.deps.getBotForTelegramId(target.telegramBotId)?.name ?? 'Loupist'
+    const botName = this.deps.getBotForTelegramId(target.telegramBotId)?.name ?? 'Orca'
     await deliverTelegramAnswer({
       client,
       stateStore: this.deps.stateStore,

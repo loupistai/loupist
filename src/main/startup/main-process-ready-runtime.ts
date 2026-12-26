@@ -249,7 +249,7 @@ function startInstalledBundleReplacedWatch(fallbackMs: number): void {
       .then(({ createInstalledBundleReplacedWatch }) => {
         const watch = createInstalledBundleReplacedWatch({
           readChange: readInstalledBundleChange,
-          isQuitting: () => isQuittingOrUpdating(),
+          isQuitting: isQuittingOrUpdating,
           showMessageBox: (options) => {
             const win = mainWindow()
             if (win && !win.isDestroyed()) {

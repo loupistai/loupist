@@ -1,3 +1,4 @@
+import { productCopy } from '../../../../../shared/i18n/product-copy'
 /** A chat worker's permission prompt is its own journal item: Orca reads it there and answers it
  *  through the chat's ordinary prompt response, so the worker's chat and Orca share one record. */
 import { getStructuredAgentSessionHost } from '../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
@@ -74,7 +75,7 @@ export function personOnlyMessage(approvalId: string): string {
 }
 
 /** Answer as Orca with the one option the decision may pick; the chat checks the revision it read. */
-export async function answerChatWorkerApproval(input: {
+async function answerChatWorkerApprovalRaw(input: {
   sessionId: string
   approvalId: string
   dispatchId: string
@@ -90,7 +91,7 @@ export async function answerChatWorkerApproval(input: {
     return {
       ok: false,
       code: 'approval_refused',
-      message: `Loupist could not read the worker's chat, so ${approvalId} was not answered. Try again.`
+      message: `Orca could not read the worker's chat, so ${approvalId} was not answered. Try again.`
     }
   }
   const notOpen: ChatWorkerApprovalAnswer = {
@@ -117,7 +118,7 @@ export async function answerChatWorkerApproval(input: {
       code: 'approval_option_missing',
       message:
         decision === 'deny'
-          ? `Approval ${approvalId} offers no way to refuse just this request, so Loupist will not pick one. A person must answer it on the worker.`
+          ? `Approval ${approvalId} offers no way to refuse just this request, so Orca will not pick one. A person must answer it on the worker.`
           : `Approval ${approvalId} offers no way to allow just this request. A person must answer it on the worker.`
     }
   }
@@ -171,4 +172,11 @@ export async function answerChatWorkerApproval(input: {
     return notOpen
   }
   return { ok: true, prompt, optionLabel: option.label }
+}
+
+export async function answerChatWorkerApproval(
+  input: Parameters<typeof answerChatWorkerApprovalRaw>[0]
+): Promise<ChatWorkerApprovalAnswer> {
+  const result = await answerChatWorkerApprovalRaw(input)
+  return result.ok ? result : { ...result, message: productCopy(result.message) }
 }

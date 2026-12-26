@@ -122,19 +122,19 @@ export function mobileAgentSessionFailureSay(t: Translate): AgentSessionFailureS
       hostFault: (values) =>
         t(
           'session.failure.hostFault',
-          "Loupist ran into a problem, so this didn't go through.",
+          "Orca ran into a problem, so this didn't go through.",
           values
         ),
       hostFaultTryAgain: (values) =>
         t(
           'session.failure.hostFaultTryAgain',
-          "Loupist ran into a problem, so this didn't go through. Try again.",
+          "Orca ran into a problem, so this didn't go through. Try again.",
           values
         ),
       hostStopped: (values) =>
         t(
           'session.failure.hostStopped',
-          '{{agent}} never finished starting, so Loupist stopped it.',
+          '{{agent}} never finished starting, so Orca stopped it.',
           values
         ),
       providerRateLimited: (values) =>

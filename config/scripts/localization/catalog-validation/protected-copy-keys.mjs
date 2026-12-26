@@ -6,6 +6,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 
+import { mergeLocaleCatalogs } from '../../../../src/shared/i18n/catalog-merge.ts'
 import { collectSourceFiles, LOCALIZATION_SOURCE_ROOTS } from './verify-localization-catalog.mjs'
 import { collectKeyLiterals } from '../source-extraction/verify-localization-extraction.mjs'
 
@@ -16,7 +17,22 @@ export const PROTECTED_COPY_KEYS_PATH = path.join(
   'languages',
   'protected-copy-keys.json'
 )
+export const LOUPIST_PROTECTED_COPY_KEYS_PATH = path.join(
+  'src',
+  'shared',
+  'plugins',
+  'languages',
+  'loupist-protected-copy-keys.json'
+)
 const EN_CATALOG_PATH = path.join('src', 'renderer', 'src', 'i18n', 'locales', 'en.json')
+const LOUPIST_EN_CATALOG_PATH = path.join(
+  'src',
+  'renderer',
+  'src',
+  'i18n',
+  'loupist-locales',
+  'en.json'
+)
 const SYNC_COMMAND = 'pnpm run sync:localization-protected-copy'
 
 const SECURITY_SURFACE_RE =
@@ -206,12 +222,18 @@ async function readSources(root) {
 }
 
 export async function main(root = process.cwd(), args = process.argv.slice(2)) {
-  const english = JSON.parse(await fs.readFile(path.join(root, EN_CATALOG_PATH), 'utf8'))
+  const baseEnglish = JSON.parse(await fs.readFile(path.join(root, EN_CATALOG_PATH), 'utf8'))
+  const overlayEnglishPath = path.join(root, LOUPIST_EN_CATALOG_PATH)
+  const overlayEnglish = existsSync(overlayEnglishPath)
+    ? JSON.parse(await fs.readFile(overlayEnglishPath, 'utf8'))
+    : {}
+  const english = mergeLocaleCatalogs(baseEnglish, overlayEnglish)
   const englishPaths = flattenCatalog(english)
   const sources = await readSources(root)
   const generated = collectProtectedCopyKeys(sources, englishPaths)
-  const expected = `${JSON.stringify(generated, null, 2)}\n`
   const outputPath = path.join(root, PROTECTED_COPY_KEYS_PATH)
+  const overlayOutputPath = path.join(root, LOUPIST_PROTECTED_COPY_KEYS_PATH)
+  const useOverlay = existsSync(overlayOutputPath)
   const pinViolations = findPinViolations(
     sources,
     flattenTranslationLeaves(english),
@@ -224,6 +246,32 @@ export async function main(root = process.cwd(), args = process.argv.slice(2)) {
     )
     return 1
   }
+  if (useOverlay) {
+    const baseProtected = JSON.parse(await fs.readFile(outputPath, 'utf8'))
+    const baseKeySet = new Set(baseProtected.keys)
+    const basePrefixSet = new Set(baseProtected.prefixes)
+    const overlayGenerated = {
+      keys: generated.keys.filter((key) => !baseKeySet.has(key)),
+      prefixes: generated.prefixes.filter((prefix) => !basePrefixSet.has(prefix))
+    }
+    const expectedOverlay = `${JSON.stringify(overlayGenerated, null, 2)}\n`
+    if (args.includes('--fix')) {
+      await fs.writeFile(overlayOutputPath, expectedOverlay)
+      console.log(
+        `Wrote ${overlayGenerated.keys.length} overlay protected copy keys to ${LOUPIST_PROTECTED_COPY_KEYS_PATH}`
+      )
+      return 0
+    }
+    const currentOverlay = await fs.readFile(overlayOutputPath, 'utf8').catch(() => '')
+    if (currentOverlay !== expectedOverlay) {
+      console.error(
+        `${LOUPIST_PROTECTED_COPY_KEYS_PATH} is stale: security dialogs, destructive confirmations, or @protected-copy files changed their translation keys. Run \`${SYNC_COMMAND}\`.`
+      )
+      return 1
+    }
+    return 0
+  }
+  const expected = `${JSON.stringify(generated, null, 2)}\n`
   if (args.includes('--fix')) {
     await fs.writeFile(outputPath, expected)
     console.log(`Wrote ${generated.keys.length} protected copy keys to ${PROTECTED_COPY_KEYS_PATH}`)

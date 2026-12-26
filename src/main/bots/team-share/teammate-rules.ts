@@ -47,6 +47,7 @@
 //     a thread's "new") are the owner's: a teammate's open or read never writes them, and none is read
 //     out to them as theirs (`ownsHostReadMarks`, checked inside each writer on the reader it is handed).
 import classes from '../../runtime/rpc/callers/teammate-method-classes.json'
+import { FORK_TEAMMATE_METHOD_CLASSES } from '../../loupist/seams/fork-teammate-method-classes'
 import { z } from 'zod'
 import { RUNTIME_NAVIGATION_TARGETS } from '../../../shared/remote-runtime/session-graph/runtime-navigation'
 import type { Bot } from '../../../shared/bot-types'
@@ -72,9 +73,13 @@ export const TEAMMATE_METHOD_CLASSES: readonly TeammateMethodClass[] = [
   'own',
   'refused'
 ]
+const MERGED_CLASSES = {
+  ...classes,
+  refused: [...classes.refused, ...FORK_TEAMMATE_METHOD_CLASSES.refused]
+}
 const CLASS_BY_METHOD: ReadonlyMap<string, TeammateMethodClass> = new Map(
   TEAMMATE_METHOD_CLASSES.flatMap((kind) =>
-    classes[kind].map((name: string) => [name, kind] as const)
+    MERGED_CLASSES[kind].map((name: string) => [name, kind] as const)
   )
 )
 
@@ -90,7 +95,7 @@ export const TEAMMATE_SHARED_AGENT_ONLY: ReadonlySet<string> = new Set(classes.s
 export const TEAMMATE_ACCOUNT_WIDE: ReadonlySet<string> = new Set(classes.accountWide)
 
 /** Every classified method, for the census test. */
-export const TEAMMATE_METHOD_CLASS_TABLE = classes
+export const TEAMMATE_METHOD_CLASS_TABLE = MERGED_CLASSES
 
 const VIEW_OWNER_OWN_FACTS = new Set<string>(classes.viewOwnerWindow.ownFacts)
 const VIEW_OWNER_QUIET_STREAMS = new Set<string>(classes.viewOwnerWindow.quietStreams)

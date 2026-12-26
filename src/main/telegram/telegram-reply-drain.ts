@@ -109,7 +109,7 @@ export async function handleTelegramTurnEndReply(input: {
         externalId,
         target,
         markdown: ownedReply,
-        botName: bot?.name ?? 'Loupist'
+        botName: bot?.name ?? 'Orca'
       }).catch(() => undefined)
     }
     return
@@ -185,7 +185,7 @@ async function drainAnswer(
     p.journal.sent(group.map((r) => ({ account: r.account, deliveryId: r.deliveryId })))
   try {
     if (!progress.posted && !SILENT_OUTCOMES.has(fill.outcome)) {
-      const botName = p.getBot()?.name ?? 'Loupist'
+      const botName = p.getBot()?.name ?? 'Orca'
       const durationSec =
         fill.tookMs !== undefined
           ? Math.max(1, Math.round(fill.tookMs / 1000))

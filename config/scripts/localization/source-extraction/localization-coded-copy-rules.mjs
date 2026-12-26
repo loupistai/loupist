@@ -1,8 +1,10 @@
 // Coverage rules for copy the UI shows by key rather than through t() at the string: catalog data
 // that must be a value of the English catalog, and bots UI errors whose message is shown as it is.
+import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import ts from 'typescript-api'
+import { mergeLocaleCatalogs } from '../../../../src/shared/i18n/catalog-merge.ts'
 import {
   COPY_PRESERVING_BINARY_OPERATORS,
   expressionNameText,
@@ -29,6 +31,14 @@ export const ENGLISH_CATALOG_PATH = path.join(
   'src',
   'i18n',
   'locales',
+  'en.json'
+)
+export const LOUPIST_ENGLISH_CATALOG_PATH = path.join(
+  'src',
+  'renderer',
+  'src',
+  'i18n',
+  'loupist-locales',
   'en.json'
 )
 
@@ -84,6 +94,9 @@ export async function readCatalogEnglish(root) {
       Object.values(node).forEach(walk)
     }
   }
-  walk(JSON.parse(await fs.readFile(path.resolve(root, ENGLISH_CATALOG_PATH), 'utf8')))
+  const base = JSON.parse(await fs.readFile(path.resolve(root, ENGLISH_CATALOG_PATH), 'utf8'))
+  const overlayPath = path.resolve(root, LOUPIST_ENGLISH_CATALOG_PATH)
+  const overlay = existsSync(overlayPath) ? JSON.parse(await fs.readFile(overlayPath, 'utf8')) : {}
+  walk(mergeLocaleCatalogs(base, overlay))
   return values
 }

@@ -2,11 +2,13 @@ import { markdownParserAliases } from './config/build-plugins/markdown-parser-ex
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { defineConfig, type UserConfig } from 'electron-vite'
+import { applyLoupistViteOverlay, mainBuildPlugins } from './config/loupist-vite-overlay'
+
+export { mainBuildPlugins }
 import { Features } from 'lightningcss'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { createInheritedOrcaIdentityFirstGuardPlugin } from './config/build-plugins/inherited-orca-identity-banner'
-import { hostEffects } from './config/build-plugins/host-entry-effects'
 import { createMainCjsEntryShimPlugin } from './config/build-plugins/main-cjs-entry-shim'
 import { createMainChunkBudgetGuardPlugin } from './config/build-plugins/main-chunk-budget-guard'
 import { createMainChunkGrouping } from './config/build-plugins/main-chunk-groups'
@@ -37,13 +39,14 @@ import {
 import { reactPluginOptions } from './config/build-plugins/react-compiler'
 import { BUNDLED_MAIN_DEPENDENCIES } from './config/build-plugins/bundled-main-dependencies'
 import { resolveBuildSourceCommit } from './config/scripts/build-identity/build-source-commit.mjs'
-import { releaseTag } from './config/scripts/desktop-distribution/loupist-distribution.cjs'
 
 // Official CI alone injects ORCA_BUILD_IDENTITY (stable|rc) and ORCA_POSTHOG_WRITE_KEY secrets; other builds substitute literal null.
 // Compile-time substitution gates telemetry at module load without runtime env fallback; declarations live in src/types/build-constants.d.ts.
 const orcaBuildIdentity = process.env.ORCA_BUILD_IDENTITY
-const official = orcaBuildIdentity === 'stable' || orcaBuildIdentity === 'rc'
-const ORCA_BUILD_IDENTITY_LITERAL = official ? JSON.stringify(orcaBuildIdentity) : 'null'
+const ORCA_BUILD_IDENTITY_LITERAL =
+  orcaBuildIdentity === 'stable' || orcaBuildIdentity === 'rc'
+    ? JSON.stringify(orcaBuildIdentity)
+    : 'null'
 const orcaPostHogWriteKey = process.env.ORCA_POSTHOG_WRITE_KEY
 const ORCA_POSTHOG_WRITE_KEY_LITERAL =
   typeof orcaPostHogWriteKey === 'string' && orcaPostHogWriteKey.length > 0
@@ -59,9 +62,6 @@ const { darkBuildDefines }: { darkBuildDefines: () => Record<string, string> } =
   import.meta.url
 )('./config/dark-build-switches.cjs')
 const DARK_BUILD_DEFINES = darkBuildDefines()
-const { buildIssuerIndex }: { buildIssuerIndex: () => string } = createRequire(import.meta.url)(
-  './config/scripts/desktop-build/issuer-index.cjs'
-)
 
 // Pin official skill installs to the bundled commit on every channel; main installs, renderer prints the command.
 const ORCA_BUILD_COMMIT_LITERAL = JSON.stringify(resolveBuildSourceCommit())
@@ -182,28 +182,21 @@ function createStartupDiagnosticsBanner(chunkName: string): string {
 const MAIN_MINIFY: 'oxc' | false = process.env.ORCA_UNMINIFIED_MAIN === '1' ? false : 'oxc'
 const mainChunkGrouping = createMainChunkGrouping()
 
-export const mainBuildPlugins = (target: 'standard' | 'mac-local') => [
-  mainChunkGrouping.plugin,
-  createMainChunkBudgetGuardPlugin(),
-  createPlainNodeEntryGuardPlugin(),
-  createInheritedOrcaIdentityFirstGuardPlugin(),
-  createMainCjsEntryShimPlugin(target),
-  createProcessHostDevRebuildPlugin(),
-  createDarkBuildMarkerPlugin(),
-  createSandboxedScriptBundlesPlugin(),
-  createMainLocaleSubsetPlugin(),
-  createMainEnglishSourceGuardPlugin()
-]
-
-export const electronViteConfig: UserConfig = {
+const baseConfig: UserConfig = {
   main: {
     // A Vite `pre` plugin: Rollup-level plugins only see ids Vite's resolver leaves unresolved.
-    plugins: [hostEffects, createSucraseUnusedTransformersPlugin()],
+    plugins: [createSucraseUnusedTransformersPlugin()],
     build: {
       // Use Rolldown’s in-process oxc minifier; esbuild mode depends on an undeclared hoisted package.
       minify: MAIN_MINIFY,
       // Hidden maps omit sourceMappingURL because packaging strips them; release CI uploads maps for crash decoding.
-      sourcemap: official || process.env.ORCA_MAIN_SOURCEMAPS === '1' ? 'hidden' : false,
+      sourcemap: 'hidden',
+      // Local builds and PR fixtures skip hidden maps unless opted in; official releases always retain them.
+      ...(orcaBuildIdentity !== 'stable' &&
+      orcaBuildIdentity !== 'rc' &&
+      process.env.ORCA_MAIN_SOURCEMAPS !== '1'
+        ? { sourcemap: false }
+        : {}),
       // Forked daemon-entry.js must be unpacked; its Node resolver cannot reach app.asar, and startup-critical JS must survive partial Windows resource copies.
       externalizeDeps: {
         exclude: [...BUNDLED_MAIN_DEPENDENCIES]
@@ -223,14 +216,21 @@ export const electronViteConfig: UserConfig = {
           codeSplitting: mainChunkGrouping.codeSplitting,
           postBanner: (chunk) => createMainEntryPostBanner(chunk, createStartupDiagnosticsBanner)
         },
-        plugins: mainBuildPlugins('standard')
+        plugins: [
+          mainChunkGrouping.plugin,
+          createMainChunkBudgetGuardPlugin(),
+          createPlainNodeEntryGuardPlugin(),
+          createInheritedOrcaIdentityFirstGuardPlugin(),
+          createMainCjsEntryShimPlugin(),
+          createProcessHostDevRebuildPlugin(),
+          createDarkBuildMarkerPlugin(),
+          createSandboxedScriptBundlesPlugin(),
+          createMainLocaleSubsetPlugin(),
+          createMainEnglishSourceGuardPlugin()
+        ]
       }
     },
     define: {
-      LOUPIST_ISSUER_SHA256: JSON.stringify(buildIssuerIndex()),
-      LOUPIST_UPDATE_REHEARSAL: JSON.stringify(process.env.LOUPIST_UPDATE_REHEARSAL === '1'),
-      LOUPIST_MAC_LOCAL_BUILD: 'false',
-      LOUPIST_RELEASE_TAG: JSON.stringify(releaseTag()),
       ORCA_BUILD_IDENTITY: ORCA_BUILD_IDENTITY_LITERAL,
       ORCA_POSTHOG_WRITE_KEY: ORCA_POSTHOG_WRITE_KEY_LITERAL,
       ORCA_DIAGNOSTICS_TOKEN_URL: ORCA_DIAGNOSTICS_TOKEN_URL_LITERAL,
@@ -319,6 +319,8 @@ export const electronViteConfig: UserConfig = {
     }
   }
 }
+
+export const electronViteConfig = applyLoupistViteOverlay(baseConfig, mainChunkGrouping)
 
 export default defineConfig(({ command }) =>
   command === 'serve' ? createDevServeConfig(electronViteConfig) : electronViteConfig

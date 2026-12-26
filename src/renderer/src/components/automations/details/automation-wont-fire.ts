@@ -38,9 +38,9 @@ export function automationWontFire<B extends ListedBot>(
     const label = hasAutomationSchedule(automation)
       ? translate(
           'bots.cloudSignIn.automationScheduledOnly',
-          'Runs on its schedule only: its events are paused while signed out of Loupist'
+          'Runs on its schedule only: its events are paused while signed out of Orca'
         )
-      : translate('bots.cloudSignIn.automationPaused', 'Paused while signed out of Loupist')
+      : translate('bots.cloudSignIn.automationPaused', 'Paused while signed out of Orca')
     return { bot: owner, label, needsConnector: false }
   }
   const unheard = automationUnheardSources(

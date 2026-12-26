@@ -6,6 +6,7 @@ Focused guides for contributors and coding agents working on Loupist. Keep upstr
 - [`invariants.md`](invariants.md) — Core public product, Knowledge, Chart Script, `My code`, and connector safety invariants.
 - [`ui-guidelines.md`](ui-guidelines.md) — Progressive `shadcn/ui` + Tailwind v4 adoption, CSS/design-system ratchets, and Loupist UI hygiene.
 - [`verification.md`](verification.md) — Scoped checks, Cargo (`TMPDIR=/private/tmp`), native `knowledge.node` rebuilds, generators, and testing discipline.
+- [`upstream-sync.md`](upstream-sync.md) — Repeatable read-only classification, two-layer overlays, seam budgets, and verification steps for upstream syncs.
 
 ## Where to start
 

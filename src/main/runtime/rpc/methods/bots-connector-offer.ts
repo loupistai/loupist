@@ -144,7 +144,7 @@ export const BOT_CONNECTOR_OFFER_METHOD = defineMethod({
       if (!room) {
         return callerSessionId
       }
-      const { privateCardDestination } = await import('../../../bots/bot-group-session-access')
+      const { privateCardDestination } = await import('../../../loupist/seams/bot-group-card-seam')
       return privateCardDestination(ctx, bot, callerSessionId)
     }
     const sent = (card: { shown: boolean; message: string }) => ({

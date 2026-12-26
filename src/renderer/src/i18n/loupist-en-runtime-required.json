@@ -1,0 +1,372 @@
+{
+  "auto": {
+    "App": {
+      "5096cbbc86": "Orca"
+    },
+    "components": {
+      "Landing": {
+        "0d0ace8861": "Star on GitHub",
+        "157bb5ecbb": "Open GitHub",
+        "6ca6ff404e": "ORCA",
+        "c1cf168479": "Hide",
+        "cd21242762": "Add a project to get started.",
+        "ec43b38ba7": "Starred on GitHub",
+        "f9eaa9e12d": "Add project"
+      },
+      "UnexpectedSignoutCard": {
+        "4b7d2e8f1a": "Connect Orca Mobile to this desktop across cellular or any Wi-Fi.",
+        "5a1c8d3e6f": "Sign in again to restore Artifact sharing, Orca Relay, and skill sharing.",
+        "6e3f1a9c5b": "Orca Relay",
+        "7b4d9e1f2a": "Sign in again as {{value0}} to restore Artifact sharing, Orca Relay, and skill sharing."
+      },
+      "automations": {
+        "AutomationEditorDialog": {
+          "6d778190b7": "Run the weekly dependency audit and summarize risky changes."
+        },
+        "AutomationEditorDialogHeader": {
+          "1d9826933e": "Weekday repo audit"
+        },
+        "AutomationPrecheckFields": {
+          "99a577306c": "gh pr list --json number -q '.[0].number'"
+        },
+        "AutomationsPage": {
+          "25060635c6": "Add new",
+          "295698292f": "Rerun",
+          "d207ab4c25": "Start from a template"
+        },
+        "automation": {
+          "templates": {
+            "37571fcb16": "Look for stuck work, stale generated files, and failed local validation.",
+            "39ed39280a": "Release readiness",
+            "3b7281c75f": "Scan recent work and call out correctness, UX, and test coverage risks.",
+            "513401db93": "Prepare a weekly release risk summary from the current project state.",
+            "6023075b27": "Daily change review",
+            "8a0228bea3": "Hourly queue check",
+            "a7fbd32ddb": "Check dependencies, failing tests, and risky open changes each weekday.",
+            "b84757677d": "Weekday repo audit",
+            "maintenance": {
+              "category": "Maintenance",
+              "name": "Hourly maintenance check",
+              "prompt": "Check for stuck work, stale generated files, failing validation, and anything that needs human attention. Report only actionable issues."
+            },
+            "recurringReview": {
+              "category": "Recurring review",
+              "name": "Daily change review",
+              "prompt": "Review recent changes in this workspace. Focus on correctness risks, UX regressions, missing tests, and follow-up tasks. Keep the report short and actionable."
+            },
+            "releasePrep": {
+              "category": "Release prep",
+              "name": "Release readiness review",
+              "prompt": "Prepare a release readiness summary. Look for blockers, unmerged risky changes, missing validation, and documentation gaps. End with a concise release/no-release recommendation."
+            },
+            "repoHealth": {
+              "category": "Repo health",
+              "name": "Weekday repo audit",
+              "prompt": "Review the repository health. Check dependency updates, failing tests, lint/typecheck status, and risky open changes. Summarize findings and suggest the next action."
+            }
+          }
+        }
+      },
+      "pluginCatalog": {
+        "PluginCatalogLayout": {
+          "searchLabel": "Search plugins",
+          "searchPlaceholder": "Search plugins"
+        }
+      },
+      "settings": {
+        "AppearancePane": {
+          "61d842eca0": "Orca Mobile stays in Toolbox when hidden from the sidebar.",
+          "d2b4ddbea0": "Show Orca Mobile button"
+        },
+        "BrowserUseExamples": {
+          "a602d43069": "Copied {{value0}}."
+        },
+        "appearance": {
+          "search": {
+            "1b404ee6ad": "Show Orca Mobile button",
+            "5e5b8878bf": "phone",
+            "682293cadf": "Show the Orca Mobile button at the top of the left sidebar.",
+            "74618577c7": "mobile",
+            "839fb1e3ed": "toolbox"
+          }
+        },
+        "orcaAccount": {
+          "description": "Share work instantly and reach your desktop from Orca Mobile wherever you are.",
+          "keywordRelay": "relay",
+          "relayDescription": "Connect Orca Mobile to this desktop across cellular or any Wi-Fi.",
+          "relayTitle": "Orca Relay",
+          "searchDescription": "Sign in or out of the account used by Artifacts and Orca Relay.",
+          "signedOut": "Sign in to use Artifacts, Orca Relay and other cloud features."
+        }
+      },
+      "sidebar": {
+        "SidebarNav": {
+          "1b5c41caee": "Orca Mobile"
+        }
+      }
+    },
+    "hooks": {
+      "useIpcEvents": {
+        "11992d0337": "If this was your phone or another Orca client, re-pair it from Settings → Mobile.",
+        "6573cfe955": "Open Mobile Settings"
+      }
+    }
+  },
+  "bots": {
+    "connectors": {
+      "emptyNote": "Reach {{name}} in Slack, GitHub and Linear. Connect Google and other apps it can use."
+    },
+    "desk": {
+      "activeLine": "Find a signal and test it against past prices.",
+      "activeName": "Active Trader & Quant Desk",
+      "committeeLine": "Review positions, risks and upcoming milestones.",
+      "committeeName": "Full Investment Committee",
+      "digitalLine": "Compare exchanges, liquidity and exposure.",
+      "digitalName": "Crypto 24/7 Desk",
+      "equityLine": "Check results, challenge assumptions and prepare for the open.",
+      "equityName": "Core Equity Desk"
+    },
+    "failures": {
+      "itemsReadOnly": "A newer version of Loupist changed your items. Update Loupist to edit them.",
+      "toolCredentialsRaced": "The bot’s tool credentials changed in another Loupist window. Try again."
+    },
+    "panel": {
+      "contextSecrets": "Project secrets",
+      "contextSecretsGranted": "{{granted}} of {{total}} granted"
+    },
+    "settingsView": {
+      "secretGrantDetail": "Allow this bot to use this project secret during owner-approved runs."
+    },
+    "templates": {
+      "firstChat": "What it does first",
+      "firstQuestion": "First question",
+      "needsSetup": "Needs setup"
+    }
+  },
+  "components": {
+    "native-chat": {
+      "automationRun": {
+        "loupist": "Loupist",
+        "what": {
+          "loupist": {
+            "signal": "Signal received"
+          }
+        }
+      },
+      "automationSaved": {
+        "openFullPage": "Open page"
+      }
+    }
+  },
+  "investment": {
+    "study": {
+      "fields": {
+        "ADXsmoothing": "ADX smoothing",
+        "ATRlength": "ATR length",
+        "AnchorUTC": "Anchor (UTC)",
+        "Area": "Area",
+        "AroonDown": "Aroon Down",
+        "AroonUp": "Aroon Up",
+        "Average1": "Average 1",
+        "Average2": "Average 2",
+        "Average3": "Average 3",
+        "Average4": "Average 4",
+        "Base": "Base",
+        "Baselength": "Base length",
+        "Basis": "Basis",
+        "BearPower": "Bear Power",
+        "Bodymidpoint": "Body midpoint",
+        "BullPower": "Bull Power",
+        "Camarilla": "Camarilla",
+        "Circles": "Circles",
+        "Cloud": "Cloud",
+        "Columns": "Columns",
+        "Conversion": "Conversion",
+        "Conversionlength": "Conversion length",
+        "Coppock": "Coppock",
+        "Cross": "Cross",
+        "DIlength": "DI length",
+        "Dashed": "Dashed",
+        "Deviationbands": "Deviation bands",
+        "Displacement": "Displacement",
+        "Dotted": "Dotted",
+        "Doublehistogram": "Double histogram",
+        "Downtrend": "Downtrend",
+        "Downtrendfill": "Downtrend fill",
+        "Dsmoothing": "D smoothing",
+        "EMAlength": "EMA length",
+        "EMAseed": "EMA seed",
+        "Factor": "Factor",
+        "Fastlength": "Fast length",
+        "Fibonacci": "Fibonacci",
+        "Fill": "Fill",
+        "Fill1": "Fill 1",
+        "Fill2": "Fill 2",
+        "Fill3": "Fill 3",
+        "Firstvalue": "First value",
+        "Fisher": "Fisher",
+        "Histogram": "Histogram",
+        "Increment": "Increment",
+        "Jaw": "Jaw",
+        "KCmultiplier": "KC multiplier",
+        "Ksmoothing": "K smoothing",
+        "Lagging": "Lagging",
+        "LeadingspanA": "Leading span A",
+        "LeadingspanB": "Leading span B",
+        "LeadingspanBlength": "Leading span B length",
+        "Length": "Length",
+        "Length1": "Length 1",
+        "Length2": "Length 2",
+        "Length20off": "Length 2 (0 off)",
+        "Length3": "Length 3",
+        "Length30off": "Length 3 (0 off)",
+        "Length4": "Length 4",
+        "Line": "Line",
+        "Lips": "Lips",
+        "Lower": "Lower",
+        "MAlength0off": "MA length (0 off)",
+        "Maximum": "Maximum",
+        "Method": "Method",
+        "Month": "Month",
+        "Multiplier": "Multiplier",
+        "Offset": "Offset",
+        "Offset1": "Offset 1",
+        "Offset2": "Offset 2",
+        "Offset3": "Offset 3",
+        "Percent": "Percent",
+        "Periodsperyear": "Periods per year",
+        "RSIlength": "RSI length",
+        "Session": "Day",
+        "Sigma": "Sigma",
+        "Signal": "Signal",
+        "Signallength": "Signal length",
+        "Slowlength": "Slow length",
+        "Smoothing": "Smoothing",
+        "Smoothinglength0off": "Smoothing length (0 off)",
+        "Solid": "Solid",
+        "Source": "Source",
+        "Standard": "Standard",
+        "Standarddeviations": "Standard deviations",
+        "Start": "Start",
+        "Stepline": "Step line",
+        "Teeth": "Teeth",
+        "Upper": "Upper",
+        "Uptrend": "Uptrend",
+        "Uptrendfill": "Uptrend fill",
+        "Volume": "Volume",
+        "Week": "Week",
+        "Weightcenter": "Weight center",
+        "Woodie": "Woodie",
+        "ZigZag": "Zig Zag",
+        "close": "Close",
+        "high": "High",
+        "hl2": "(H + L) / 2",
+        "hlc3": "(H + L + C) / 3",
+        "hlcc4": "(H + L + 2C) / 4",
+        "low": "Low",
+        "ohlc4": "(O + H + L + C) / 4",
+        "open": "Open",
+        "volume": "Volume"
+      },
+      "names": {
+        "ADL": "Accumulation/Distribution Line",
+        "ADX": "Average Directional Index",
+        "ALLIGATOR": "Williams Alligator",
+        "ALMA": "Arnaud Legoux Moving Average",
+        "AO": "Awesome Oscillator",
+        "AROON": "Aroon",
+        "AROON_OSC": "Aroon Oscillator",
+        "ATR": "Average True Range",
+        "BB": "Bollinger Bands",
+        "BBW": "Bollinger Band Width",
+        "BOP": "Balance of Power",
+        "CCI": "Commodity Channel Index",
+        "CHAIKIN_OSC": "Chaikin Oscillator",
+        "CHAIKIN_VOL": "Chaikin Volatility",
+        "CHOP": "Choppiness Index",
+        "CMF": "Chaikin Money Flow",
+        "CMO": "Chande Momentum Oscillator",
+        "COPPOCK": "Coppock Curve",
+        "DC": "Donchian Channels",
+        "DEMA": "Double Exponential Moving Average",
+        "DPO": "Detrended Price Oscillator",
+        "ELDER_RAY": "Elder Ray Index",
+        "EMA": "Exponential Moving Average",
+        "ENVELOPES": "Moving Average Envelopes",
+        "EOM": "Ease of Movement",
+        "FISHER": "Fisher Transform",
+        "FORCE_INDEX": "Elder Force Index",
+        "HMA": "Hull Moving Average",
+        "HV": "Historical Volatility",
+        "ICHIMOKU": "Ichimoku Cloud",
+        "KAMA": "Kaufman Adaptive Moving Average",
+        "KC": "Keltner Channels",
+        "KDJ": "KDJ",
+        "KLINGER": "Klinger Oscillator",
+        "KST": "Know Sure Thing",
+        "LINREG_CHANNEL": "Linear Regression Channel",
+        "LSMA": "Least Squares Moving Average",
+        "MACD": "Moving Average Convergence Divergence",
+        "MASS_INDEX": "Mass Index",
+        "MA_RIBBON": "Moving Average Ribbon",
+        "MCGINLEY": "McGinley Dynamic",
+        "MFI": "Money Flow Index",
+        "MOM": "Momentum",
+        "NATR": "Normalized Average True Range",
+        "NVI": "Negative Volume Index",
+        "OBV": "On Balance Volume",
+        "PIVOT_POINTS": "Pivot Points",
+        "PRICE_CHANNEL": "Price Channel",
+        "PSAR": "Parabolic SAR",
+        "PVI": "Positive Volume Index",
+        "PVT": "Price Volume Trend",
+        "ROC": "Rate of Change",
+        "RSI": "Relative Strength Index",
+        "RVI": "Relative Vigor Index",
+        "RVOL": "Relative Volume",
+        "SMA": "Simple Moving Average",
+        "SMMA": "Smoothed Moving Average",
+        "SQUEEZE": "Squeeze Momentum",
+        "STDDEV": "Standard Deviation",
+        "STOCH": "Stochastic",
+        "STOCH_RSI": "Stochastic RSI",
+        "SUPERTREND": "Supertrend",
+        "TEMA": "Triple Exponential Moving Average",
+        "TRIX": "Triple Exponential Oscillator",
+        "TSI": "True Strength Index",
+        "ULCER": "Ulcer Index",
+        "UO": "Ultimate Oscillator",
+        "VOL": "Volume",
+        "VOL_OSC": "Volume Oscillator",
+        "VORTEX": "Vortex Indicator",
+        "VWAP": "Volume Weighted Average Price",
+        "VWMA": "Volume Weighted Moving Average",
+        "WILLR": "Williams %R",
+        "WMA": "Weighted Moving Average",
+        "ZIGZAG": "Zig Zag"
+      }
+    }
+  },
+  "menu": {
+    "showMobileButton": "Show Orca Mobile Button"
+  },
+  "quitAndStopAllSessions": {
+    "detail": "Orca closes every terminal tab and stops its session, including agents running in terminals, then quits. Plain Quit keeps them running so Orca reattaches on next launch. Terminal sessions on remote hosts may keep running there. Unsaved terminal work is lost, and the closed tabs don't come back on next launch. This can't be undone.",
+    "message": "Stop all terminal sessions and quit Orca?",
+    "unavailableDetail": "Nothing was stopped. Try again once your terminals have opened. If a terminal says it was opened in a newer version of Orca, reopen it first. If your terminals are already open, quit and reopen Orca, then try again.",
+    "unavailableMessage": "Orca can't stop every terminal session right now."
+  },
+  "runtime": {
+    "remoteServerPairingErrors": {
+      "invalidPairingCode": "Invalid pairing code. Expected a loupist://pair?... URL or bare pairing payload."
+    }
+  },
+  "settings": {
+    "uninstall": {
+      "next": {
+        "windows": "Finish in the Windows uninstaller. Orca quits when it opens."
+      },
+      "openUninstaller": "Open uninstaller"
+    }
+  }
+}

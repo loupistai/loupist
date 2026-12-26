@@ -194,7 +194,7 @@ export function createBotTurnContext(
       }
       update(sessionId, rewoundBotTurnFiles(stored, held))
       const receiptVersion = record.version(stored.botId)
-      const [entry, files, work, topics, otherChats, unanswered, role] = await Promise.all([
+      const [entry, files, work, topics, recent, unanswered, role] = await Promise.all([
         relinked(sessionId, stored),
         readBotHomeFiles(fs, stored.folder),
         workNote(sessionId, message).catch(() => null),
@@ -221,8 +221,9 @@ export function createBotTurnContext(
         home.soulEdited
       )
       // A private role run must not inherit conclusions from earlier reports.
-      const recent = role && message.automationRun?.privateResults ? null : otherChats
-      const others = recent && recent.key !== entry.recentChats ? recent.text : null
+      const visibleRecent = role && message.automationRun?.privateResults ? null : recent
+      const others =
+        visibleRecent && visibleRecent.key !== entry.recentChats ? visibleRecent.text : null
       const workNotes = [work, unanswered?.text, role].filter(Boolean)
       const updates = [...home.updates, skillsNow?.text, others].filter(Boolean)
       if (updates.length === 0 && !rules && workNotes.length === 0) {

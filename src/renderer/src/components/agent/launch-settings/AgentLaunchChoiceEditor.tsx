@@ -149,7 +149,7 @@ export function AgentLaunchChoiceEditor({
             permission?.argsSetPermission
               ? t(
                   'settings.agents.permissionArgsTerminalOnly',
-                  'These arguments may set {{agent}} permissions, so Loupist adds no CLI flag. Chats use Permissions above.',
+                  'These arguments may set {{agent}} permissions, so Orca adds no CLI flag. Chats use Permissions above.',
                   { agent: label }
                 )
               : undefined

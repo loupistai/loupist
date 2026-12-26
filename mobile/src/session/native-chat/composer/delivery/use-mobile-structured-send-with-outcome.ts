@@ -133,7 +133,7 @@ export function useMobileStructuredSendWithOutcome(args: {
         onSendError(
           translate(
             'session.writeNotice.unsupported',
-            'This needs a newer Loupist on the computer running this chat. Update Loupist there, then try again.'
+            'This needs a newer Orca on the computer running this chat. Update Orca there, then try again.'
           )
         )
         return 'rejected'

@@ -10,24 +10,25 @@ export function outcomeSentence(
   hostName: string,
   toolsRan?: boolean
 ): string {
+  const displayHost = hostName === 'Orca' ? 'Loupist' : hostName
   switch (outcome) {
     case 'no_answer':
       return toolsRan ? `${NO_ANSWER} ${TOOLS_RAN_NOTE}` : NO_ANSWER
     case 'answered':
     case 'quiet':
-      return `Done on ${hostName}, without a written answer.`
+      return `Done on ${displayHost}, without a written answer.`
     case 'interrupted':
     case 'failed':
-      return `The agent on ${hostName} stopped before it answered. Send again to retry.`
+      return `The agent on ${displayHost} stopped before it answered. Send again to retry.`
     case 'cancelled':
     case 'withdrawn':
     case 'stop_covered':
-      return `Stopped on ${hostName}.`
+      return `Stopped on ${displayHost}.`
     case 'cleared':
       return 'The chat was cleared in Loupist before this was answered. Ask again.'
     case 'not_found':
-      return `Loupist on ${hostName} no longer has this request. Ask again.`
+      return `Loupist on ${displayHost} no longer has this request. Ask again.`
     case 'unattributed':
-      return `Done on ${hostName}, answered together with the earlier messages.`
+      return `Done on ${displayHost}, answered together with the earlier messages.`
   }
 }

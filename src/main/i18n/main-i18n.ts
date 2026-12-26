@@ -1,6 +1,8 @@
 import { getSystemLanguageDetection } from './system-language'
 import type { i18n as I18nInstance } from 'i18next'
 
+import { mergeLocaleCatalogs } from '../../shared/i18n/catalog-merge'
+import { brandCatalog } from '../../shared/i18n/product-copy'
 import { createOrcaI18n } from '../../shared/i18n/orca-i18n-instance'
 import {
   DEFAULT_UI_LOCALE,
@@ -30,10 +32,41 @@ const LAZY_LOCALE_LOADERS: Record<
 const LAZY_LOCALE_LOADER_MAP = new Map<string, () => Promise<{ default: Record<string, unknown> }>>(
   Object.entries(LAZY_LOCALE_LOADERS)
 )
+const LAZY_LOUPIST_LOCALE_LOADERS: Record<
+  Exclude<SupportedUiLocale, 'en'>,
+  () => Promise<{ default: Record<string, unknown> }>
+> = {
+  de: () => import('../../renderer/src/i18n/loupist-locales/de.json'),
+  es: () => import('../../renderer/src/i18n/loupist-locales/es.json'),
+  fr: () => import('../../renderer/src/i18n/loupist-locales/fr.json'),
+  ja: () => import('../../renderer/src/i18n/loupist-locales/ja.json'),
+  ko: () => import('../../renderer/src/i18n/loupist-locales/ko.json'),
+  pt: () => import('../../renderer/src/i18n/loupist-locales/pt.json'),
+  ru: () => import('../../renderer/src/i18n/loupist-locales/ru.json'),
+  tr: () => import('../../renderer/src/i18n/loupist-locales/tr.json'),
+  zh: () => import('../../renderer/src/i18n/loupist-locales/zh.json'),
+  'zh-Hant': () => import('../../renderer/src/i18n/loupist-locales/zh-Hant.json')
+}
+const LAZY_LOUPIST_LOCALE_LOADER_MAP = new Map<
+  string,
+  () => Promise<{ default: Record<string, unknown> }>
+>(Object.entries(LAZY_LOUPIST_LOCALE_LOADERS))
 
 // Initializes synchronously, so startup dialogs can translate before settings load.
 const orcaI18n = createOrcaI18n({
-  loadCatalog: (language) => LAZY_LOCALE_LOADER_MAP.get(language)?.().then((mod) => mod.default),
+  loadCatalog: (language) => {
+    const loadBase = LAZY_LOCALE_LOADER_MAP.get(language)
+    if (!loadBase) {
+      return undefined
+    }
+    const loadOverlay = LAZY_LOUPIST_LOCALE_LOADER_MAP.get(language)
+    if (!loadOverlay) {
+      return loadBase().then((mod) => brandCatalog(mod.default))
+    }
+    return Promise.all([loadBase(), loadOverlay()]).then(([base, overlay]) =>
+      mergeLocaleCatalogs(brandCatalog(base.default), overlay.default)
+    )
+  },
   englishResources: {}
 })
 

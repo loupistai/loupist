@@ -4,6 +4,7 @@
 import type { OrchestrationDb } from '../../db/orchestration-db'
 import { resolveStructuredWorkerAuthority } from './structured-worker-authority'
 import { parseOrcaSessionAddress } from '../../../../../shared/agent-session/identity/orca-session-address'
+import { productCopy } from '../../../../../shared/i18n/product-copy'
 
 const TERMINAL_HANDLE_STALE = 'terminal_handle_stale'
 const AGENT_SESSION_HAS_NO_TERMINAL = 'terminal_unsupported_for_agent_session'
@@ -15,8 +16,8 @@ export function structuredWorkerTerminalRefusal(
   if (resolveStructuredWorkerAuthority(handle, db)) {
     return agentSessionRefusal(
       `${handle} is a chat worker, not a terminal, so it takes no typed input. ` +
-        `Send it work with \`loupist orchestration send --to ${handle} --subject "<topic>" --body "<message>"\`, ` +
-        'read its recent output with `loupist orchestration worker-read --dispatch <dispatch_id>` (or `loupist terminal read`), ' +
+        `Send it work with \`orca orchestration send --to ${handle} --subject "<topic>" --body "<message>"\`, ` +
+        'read its recent output with `orca orchestration worker-read --dispatch <dispatch_id>` (or `orca terminal read`), ' +
         'and open it from its chat tab.'
     )
   }
@@ -24,12 +25,14 @@ export function structuredWorkerTerminalRefusal(
   if (parseOrcaSessionAddress(handle)) {
     return agentSessionRefusal(
       `${handle} is a chat session, not a terminal, so terminal commands cannot address it. ` +
-        `Message it with \`loupist orchestration send --to ${handle} --subject "<topic>" --body "<message>"\`.`
+        `Message it with \`orca orchestration send --to ${handle} --subject "<topic>" --body "<message>"\`.`
     )
   }
   return new Error(TERMINAL_HANDLE_STALE)
 }
 
 function agentSessionRefusal(message: string): Error {
-  return Object.assign(new Error(message), { code: AGENT_SESSION_HAS_NO_TERMINAL })
+  return Object.assign(new Error(productCopy(message.replaceAll('`orca ', '`loupist '))), {
+    code: AGENT_SESSION_HAS_NO_TERMINAL
+  })
 }

@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises'
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Plugin } from 'rolldown'
 
 // Main only localizes menus, dialogs and notifications; whole renderer catalogs cost ~1 MB per locale.
 const LOCALES_DIR = resolve('src/renderer/src/i18n/locales')
+const LOUPIST_LOCALES_DIR = resolve('src/renderer/src/i18n/loupist-locales')
 const KEY_SOURCE_ROOTS = ['src/main', 'src/shared']
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts'])
 const PLURAL_SUFFIX_RE = /_(?:zero|one|two|few|many|other)$/
@@ -20,12 +21,19 @@ function scriptUrl(name: string): string {
   return pathToFileURL(resolve('config/scripts', name)).href
 }
 
-export function isMainLocaleCatalog(id: string): boolean {
+export function mainLocaleCatalogName(id: string): string | null {
   if (!id.endsWith('.json')) {
-    return false
+    return null
   }
-  const relativePath = relative(LOCALES_DIR, id)
-  return !relativePath.startsWith('..') && !relativePath.includes(sep)
+  const matches = [LOCALES_DIR, LOUPIST_LOCALES_DIR].some((dir) => {
+    const relativePath = relative(dir, id)
+    return !relativePath.startsWith('..') && !relativePath.includes(sep)
+  })
+  return matches ? basename(id, '.json') : null
+}
+
+export function isMainLocaleCatalog(id: string): boolean {
+  return mainLocaleCatalogName(id) !== null
 }
 
 function isNamed(key: string, evidence: KeyEvidence): boolean {
@@ -117,10 +125,14 @@ export function createMainLocaleSubsetPlugin(): Plugin {
           collectKeyLiterals(await readFile(id, 'utf8'), outside)
         }
       }
-      const english: Catalog = JSON.parse(await readFile(join(LOCALES_DIR, 'en.json'), 'utf8'))
+      const baseEnglish: Catalog = JSON.parse(await readFile(join(LOCALES_DIR, 'en.json'), 'utf8'))
+      const overlayEnglish: Catalog = await readFile(join(LOUPIST_LOCALES_DIR, 'en.json'), 'utf8')
+        .then((text): Catalog => JSON.parse(text))
+        .catch(() => ({}))
       const outsideNames = stripPluralLiterals(outside)
       const shipped = evidence
-      const dropped = catalogKeys(english).filter(
+      const allKeys = new Set([...catalogKeys(baseEnglish), ...catalogKeys(overlayEnglish)])
+      const dropped = [...allKeys].filter(
         (key) => isNamed(key, outsideNames) && !isNamed(key, shipped)
       )
       if (dropped.length > 0) {

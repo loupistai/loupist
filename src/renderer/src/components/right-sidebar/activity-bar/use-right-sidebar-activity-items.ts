@@ -1,7 +1,7 @@
 import { useOriginalFolderProject } from '../folder-workspaces/use-original-folder-project'
 import { useMemo } from 'react'
 import { useAppStore } from '@/store'
-import { useAppStoreFields, useAppStoreKey } from '@/store/use-app-store-keys'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { useRepoById } from '@/store/repos/use-repository-catalog'
 import { isFolderRepo } from '../../../../../shared/repository/repo-kind'
 import { parseWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
@@ -32,6 +32,7 @@ import {
 import { getActiveChecksStatus } from '../checks-panel/status/active-checks-status'
 import { useTranslate } from '@/i18n/use-translate'
 import { useUiLanguageRevision } from '@/i18n/use-ui-language-revision'
+import { useLoupistResearchActivityFlags } from '../loupist-right-sidebar-extension'
 import type { ActivityBarItem } from './activity-bar-buttons'
 import { activityItemStatus } from './activity-bar-item-names'
 import { useBotForWorkspace, useBotGroupForWorkspace } from '../../bots/bot-workspace'
@@ -83,16 +84,11 @@ export function useRightSidebarActivityItems({
   const isBot = bot !== null
   const group = useBotGroupForWorkspace(isFolderWorkspace ? physicalActiveWorktreeId : null)
   const isGroupHome = group !== null
-  const isPureResearchWorkspace = isFolder && !isBot && !isGroupHome && !hasMultiRepoGitMembers
-  const showDevTools = useAppStoreFields(
-    ['rightSidebarRouteRequestId', 'rightSidebarTab'],
-    (s) =>
-      s.rightSidebarRouteRequestId > 0 &&
-      (s.rightSidebarTab === 'explorer' ||
-        s.rightSidebarTab === 'source-control' ||
-        s.rightSidebarTab === 'checks' ||
-        s.rightSidebarTab === 'workspaces' ||
-        s.rightSidebarTab === 'pr-checks')
+  const { isPureResearchWorkspace, showDevTools } = useLoupistResearchActivityFlags(
+    isFolder,
+    isBot,
+    isGroupHome,
+    hasMultiRepoGitMembers
   )
   const groupMembers = useBotGroupMembers(group)
   const now = useBotNow(bot)

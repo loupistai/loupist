@@ -50,6 +50,7 @@ import {
   serverSignInSteps,
   type OrcaSignInServer
 } from '../../shared/bots/host-orca-sign-in'
+import { productCopy as copy } from '../../shared/i18n/product-copy'
 
 export type BotRunCompletion = Awaited<NonNullable<AutomationLaunch['completion']>>
 
@@ -104,17 +105,17 @@ const COPY = {
   failed: (outcome: string) => `The bot's turn ended without finishing (${outcome}).`,
   emptyResult: "The bot's turn ended with no message to deliver.",
   chatResult: (automation: string, message: string) => `Result of "${automation}":\n\n${message}`,
-  cloudOff: "Loupist Cloud isn't connected, so the result wasn't posted.",
+  cloudOff: "Orca Cloud isn't connected, so the result wasn't posted.",
   signedOut: (place: string, server: OrcaSignInServer, botName: string) => {
     const steps = serverSignInSteps(server, botName, 'owner')
     return steps
       ? `Not posted to ${place}. ${hostNotSignedIn(server)}. ${steps}`
-      : `Not posted to ${place}: this computer isn't signed in to Loupist Cloud.`
+      : `Not posted to ${place}: this computer isn't signed in to Orca Cloud.`
   },
   postFailed: "The result couldn't be posted.",
   chatFailed: "The result couldn't be sent to the bot's Chat.",
   notInThread:
-    "Loupist Cloud didn't link this event to a thread, so the result stayed in this run's conversation.",
+    "Orca Cloud didn't link this event to a thread, so the result stayed in this run's conversation.",
   backgroundTimedOut:
     'Background work did not finish within 30 minutes, so this run finished with its latest update.',
   unavailable: {
@@ -123,8 +124,8 @@ const COPY = {
     edited: "This run's message was edited in the Chat before it was sent, so no result was sent.",
     shared: ANSWERED_TOGETHER_NOTICE,
     unattributed:
-      "Loupist couldn't tell which reply in the Chat was this run's, so no result was sent.",
-    unread: "Loupist couldn't read how this run's turn ended, so no result was sent."
+      "Orca couldn't tell which reply in the Chat was this run's, so no result was sent.",
+    unread: "Orca couldn't read how this run's turn ended, so no result was sent."
   } satisfies Record<BotRunUnavailable, string>
 }
 
@@ -137,10 +138,10 @@ export async function deliverBotRunResult(
   // result_unavailable: never another turn's answer in its place.
   if ('unavailable' in ended && ended.unavailable === 'shared') {
     // Its prompt was handled in that turn; only its own result post is skipped.
-    return { status: 'completed', outputSnapshot: null, error: COPY.unavailable.shared }
+    return { status: 'completed', outputSnapshot: null, error: copy(COPY.unavailable.shared) }
   }
   if ('unavailable' in ended) {
-    return { status: 'dispatch_failed', error: COPY.unavailable[ended.unavailable] }
+    return { status: 'dispatch_failed', error: copy(COPY.unavailable[ended.unavailable]) }
   }
   if (ended.outcome !== 'success') {
     notifyBotCouldNotFinish(
@@ -187,9 +188,9 @@ export async function deliverBotRunResult(
       result.sessionId
     )
     if (!options?.skipNote) {
-      await resultNote.leave(deps, result, 'couldNotFinish', error)
+      await resultNote.leave(deps, result, 'couldNotFinish', copy(error))
     }
-    return { status: 'dispatch_failed', outputSnapshot, error }
+    return { status: 'dispatch_failed', outputSnapshot, error: copy(error) }
   }
   if (ended.backgroundTimedOut) {
     return failNotDelivered(COPY.backgroundTimedOut)
@@ -255,10 +256,8 @@ export async function deliverBotRunResult(
       bot.name
     )
     await deps
-      .noteToRun(result.sessionId, `result-not-posted:${result.run.id}`, error)
-      .catch((noteError: unknown) =>
-        console.warn('[bots] could not note an unposted result in its run', noteError)
-      )
+      .noteToRun(result.sessionId, `result-not-posted:${result.run.id}`, copy(error))
+      .catch((e: unknown) => console.warn('[bots] could not note an unposted result in its run', e))
     return failNotDelivered(error)
   }
   const turnFor = 'channel' in resultsTo ? await deps.turnForOf(result.sessionId) : undefined
