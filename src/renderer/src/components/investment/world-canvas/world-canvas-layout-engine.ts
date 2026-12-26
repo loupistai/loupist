@@ -1,7 +1,8 @@
-import { connectedComponents, packComponents } from './world-canvas-components'
 import dagre from '@dagrejs/dagre'
 import Graph from 'graphology'
 import forceAtlas2 from 'graphology-layout-forceatlas2'
+import { connectedComponents, packComponents } from './world-canvas-components'
+import { SpatialGrid } from './world-spatial'
 import {
   computePresetLayout,
   type WorldLayoutNodeInput,
@@ -145,43 +146,83 @@ function runForceAtlas2Layout(
   return positions
 }
 
-// Radial circle-circle separation leaves headroom for floating Korean/CJK labels and edge pills.
+// Settle each orb once. Spiral probes in a crowded cell resume where its last orb landed.
 function resolveOrbOverlaps(
   nodes: readonly WorldLayoutNodeInput[],
   positions: WorldLayoutPositions,
   totalNodes = nodes.length
 ): void {
-  const sorted = [...nodes].sort((a, b) => a.id.localeCompare(b.id))
   const gap = totalNodes <= 16 ? 135 : totalNodes <= 32 ? 100 : 68
-  for (let pass = 0; pass < 24; pass += 1) {
-    let moved = false
-    for (let i = 0; i < sorted.length; i += 1) {
-      const a = sorted[i]
-      const posA = positions[a.id]
-      const rA = Math.max(a.width, a.height) / 2
-      for (let j = i + 1; j < sorted.length; j += 1) {
-        const b = sorted[j]
-        const posB = positions[b.id]
-        const rB = Math.max(b.width, b.height) / 2
-        const padding = a.kind === 'supernode' || b.kind === 'supernode' ? Math.max(96, gap) : gap
-        const dx = posB.x - posA.x
-        const dy = posB.y - posA.y
-        const dist = Math.hypot(dx, dy)
-        const minDist = rA + rB + padding * (1 + (0.3 * Math.abs(dx)) / (dist || 1))
-        if (dist < minDist) {
-          moved = true
-          const angle = dist > 0.001 ? Math.atan2(dy, dx) : (i + j) * 1.618
-          const push = (minDist - dist) / 2 + 0.5
-          posA.x -= Math.cos(angle) * push
-          posA.y -= Math.sin(angle) * push
-          posB.x += Math.cos(angle) * push
-          posB.y += Math.sin(angle) * push
-        }
+  const cx = nodes.reduce((sum, { id }) => sum + positions[id].x, 0) / nodes.length
+  const cy = nodes.reduce((sum, { id }) => sum + positions[id].y, 0) / nodes.length
+  const orbs = nodes.map(({ id, width, height, kind }) => ({
+    id,
+    pos: positions[id],
+    distance: Math.hypot((positions[id].x - cx) / 1.25, positions[id].y - cy),
+    radius: Math.max(width, height) / 2,
+    padding: kind === 'supernode' ? Math.max(96, gap) : gap
+  }))
+  const maxDiameter = orbs.reduce((largest, { radius }) => Math.max(largest, radius * 2), 0)
+  const reach = maxDiameter + 1.3 * Math.max(gap, 96)
+  const occupied = new SpatialGrid<(typeof orbs)[number]>(reach)
+  const probes = new Map<string, number>()
+  const angle = Math.PI * (3 - Math.sqrt(5))
+  let area = 0
+  let right = -Infinity
+  orbs.sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id))
+  for (const orb of orbs) {
+    const { pos, radius, padding, distance: fromCenter } = orb
+    // Spread a dense core in its original directions before probing nearby cells.
+    const scale = fromCenter ? Math.max(1, Math.sqrt(area / Math.PI) / fromCenter) : 1
+    area += (radius * 2 + padding) ** 2
+    const originX = (pos.x - cx) * scale
+    const originY = (pos.y - cy) * scale
+    const key = `${Math.floor(originX / reach)},${Math.floor(originY / reach)}`
+    let step = probes.get(key) ?? 0
+    pos.x = originX
+    pos.y = originY
+    const clearance = (other: typeof orb) => {
+      const dx = Math.abs(pos.x - other.pos.x)
+      const dy = pos.y - other.pos.y
+      const distance = Math.sqrt(dx * dx + dy * dy)
+      return (
+        distance -
+        radius -
+        other.radius -
+        Math.max(padding, other.padding) * (1 + (0.3 * dx) / (distance || 1))
+      )
+    }
+    const overlaps = (other: typeof orb) => clearance(other) < 0
+    for (let attempt = 0; ; attempt++) {
+      const other = occupied.find(
+        { x: pos.x - reach, y: pos.y - reach, w: 2 * reach, h: 2 * reach },
+        overlaps
+      )
+      if (!other) {
+        break
       }
+      if (attempt === 256) {
+        pos.x = right + reach + 1
+        pos.y = originY
+        break
+      }
+      const dx = pos.x - other.pos.x
+      const dy = pos.y - other.pos.y
+      const distance = Math.hypot(dx, dy)
+      if (distance > 0.001 && attempt < 4) {
+        const push = (1 - clearance(other)) / distance
+        pos.x += push * dx
+        pos.y += push * dy
+        continue
+      }
+      step++
+      const offset = (radius + gap) * Math.sqrt(step)
+      pos.x = originX + Math.cos(angle * step) * offset * 1.25
+      pos.y = originY + Math.sin(angle * step) * offset
     }
-    if (!moved) {
-      break
-    }
+    right = Math.max(right, pos.x)
+    probes.set(key, step)
+    occupied.add(orb, { x: pos.x, y: pos.y, w: 0, h: 0 })
   }
 }
 

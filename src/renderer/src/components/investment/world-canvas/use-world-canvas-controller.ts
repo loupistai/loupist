@@ -1,5 +1,5 @@
 import { useInvestmentVisible } from '../investment-visibility'
-import { indexEdges } from './world-spatial'
+import { indexEdges, indexNodes } from './world-spatial'
 import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Translate } from '@/i18n/use-translate'
 import type { WorldPage } from '../../../../../shared/loupist/world-query'
@@ -7,6 +7,7 @@ import { WorldCanvasLayoutClient } from './world-canvas-layout-client'
 import { chooseLayoutAlgorithm } from './world-canvas-layout-protocol'
 import { nextWorldLayout } from './world-canvas-layout-state'
 import { worldNodeRoles } from './world-canvas-roles'
+import type { EdgeLayer } from './world-canvas-edges'
 import { drawWorldCanvas, type WorldLabelHit } from './world-canvas-renderer'
 import { readWorldCanvasTheme, type WorldCanvasTheme } from './world-canvas-theme'
 import {
@@ -32,8 +33,8 @@ export function useWorldCanvasController(args: {
   const hovered = useRef<WorldSelection | null>(null)
   const cameraRef = useRef<WorldCamera>({ x: 0, y: 0, zoom: 1 })
   const manual = useRef<string | null>(null)
-  const [zoom, setZoom] = useState(1)
-  const zoomTimer = useRef<number | undefined>(undefined)
+  const zoomLabel = useRef<HTMLSpanElement>(null)
+  const edgeLayer = useRef<EdgeLayer | null>(null)
   const layoutClientRef = useRef<WorldCanvasLayoutClient | null>(null)
   const labelHits = useRef<WorldLabelHit[]>([])
   const roles = useMemo(() => worldNodeRoles(page), [page])
@@ -92,15 +93,26 @@ export function useWorldCanvasController(args: {
     () => indexEdges(page.edges, positions, curveOffsets),
     [positions, page.edges, curveOffsets]
   )
+  const nodeGrid = useMemo(
+    () => indexNodes(page.nodes, positions, cardSizes),
+    [page.nodes, positions, cardSizes]
+  )
   const dragged = useRef<string | null>(null)
   const ready = visible && viewport.width > 0 && viewport.height > 0 && !!page.nodes.length
+  const updateCamera = useCallback((next: WorldCamera) => {
+    cameraRef.current = next
+    const label = zoomLabel.current
+    const text = `${Math.round(next.zoom * 100)}%`
+    if (label && label.textContent !== text) {
+      label.textContent = text
+    }
+  }, [])
   useLayoutEffect(() => {
     if (manual.current !== view) {
       manual.current = null
-      cameraRef.current = fitCamera
-      setZoom(fitCamera.zoom)
+      updateCamera(fitCamera)
     }
-  }, [fitCamera, view])
+  }, [fitCamera, view, updateCamera])
 
   useEffect(() => {
     const client = new WorldCanvasLayoutClient()
@@ -194,21 +206,25 @@ export function useWorldCanvasController(args: {
       canvas.width = width
       canvas.height = height
     }
-    labelHits.current = drawWorldCanvas(ctx, {
-      roles,
-      ...viewport,
-      camera: cameraRef.current,
-      theme,
-      nodes: page.nodes,
-      edges: page.edges,
-      displayLabels,
-      positions: live.current,
-      sizes: cardSizes,
-      curveOffsets,
-      selectedItem: selection,
-      hoveredItem: hovered.current,
-      t
-    })
+    labelHits.current = drawWorldCanvas(
+      ctx,
+      {
+        roles,
+        ...viewport,
+        camera: cameraRef.current,
+        theme,
+        nodes: page.nodes,
+        edges: page.edges,
+        displayLabels,
+        positions: live.current,
+        sizes: cardSizes,
+        curveOffsets,
+        selectedItem: selection,
+        hoveredItem: hovered.current,
+        t
+      },
+      dragged.current ? null : edgeLayer
+    )
   }, [
     canvasRef,
     ready,
@@ -228,6 +244,7 @@ export function useWorldCanvasController(args: {
     }
   }, [paint])
   useLayoutEffect(() => {
+    edgeLayer.current = null
     schedule()
     return () => {
       if (rafRef.current !== null) {
@@ -236,19 +253,9 @@ export function useWorldCanvasController(args: {
       rafRef.current = null
     }
   }, [schedule, positions])
-  useEffect(() => () => window.clearTimeout(zoomTimer.current), [])
-  function applyCamera(next: WorldCamera, immediate = false) {
-    if (immediate || next === fitCamera) {
-      setZoom(next.zoom)
-    }
+  function applyCamera(next: WorldCamera) {
     manual.current = next === fitCamera ? null : view
-    cameraRef.current = next
-    if (zoomTimer.current === undefined) {
-      zoomTimer.current = window.setTimeout(() => {
-        zoomTimer.current = undefined
-        setZoom(cameraRef.current.zoom)
-      }, 100)
-    }
+    updateCamera(next)
     schedule()
   }
   function setHovered(next: WorldSelection | null) {
@@ -289,7 +296,8 @@ export function useWorldCanvasController(args: {
     positions,
     curveOffsets,
     cameraRef,
-    zoom,
+    zoomLabel,
+    nodeGrid,
     setHovered,
     finishDrag,
     geometry,

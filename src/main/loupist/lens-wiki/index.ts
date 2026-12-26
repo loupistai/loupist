@@ -2,7 +2,7 @@ import { issuerNames, issuerVersion } from '../asset-cache/issuers'
 import { lensListLimit, type LensRequest } from '../../../shared/loupist/lens-request'
 import { requireThat } from '../contract'
 import type { DatabaseSync } from 'node:sqlite'
-import type { LensPage, LensSuggestion } from '../../../shared/loupist/lens-page'
+import type { CitationSnapshot, LensPage, LensSuggestion } from '../../../shared/loupist/lens-page'
 import { digest } from './files'
 import { citationForPage, citationRefs } from './guards'
 import { omitUserSections } from './markdown'
@@ -26,24 +26,123 @@ function starterAliases(terms: (string | undefined)[]): string[] {
   return [...expanded]
 }
 
+function indexDelta(
+  db: DatabaseSync,
+  active: LensPage[],
+  sources: Map<string, CitationSnapshot>,
+  includePrivate: boolean
+) {
+  const previous = new Map(
+    db
+      .prepare('SELECT id, fingerprint FROM wiki_index')
+      .all()
+      .map((row) => [String(row.id), String(row.fingerprint)])
+  )
+  // Older builds replace v1 on rebuild. Never trust our per-page rows after a downgrade.
+  const version = `v6:${issuerVersion}:${includePrivate}`
+  const reset = previous.get('v1') !== version
+  previous.delete('v1')
+  let relink = reset
+  const changed = new Map<string, string>()
+  const sourceHashes = new Map<string, string>()
+  for (const { updatedAt: _at, updatedBy: _by, revision: _revision, ...page } of active) {
+    const old = previous.get(page.id)
+    previous.delete(page.id)
+    const names = digest(JSON.stringify([page.title, page.aliases, page.restricted]))
+    if (!old?.startsWith(names)) {
+      relink = true
+    }
+    const evidence = citationRefs(page.body).map((id) => {
+      const item = sources.get(id)
+      if (item && !sourceHashes.has(id)) {
+        sourceHashes.set(id, digest(JSON.stringify(item)))
+      }
+      return sourceHashes.get(id)
+    })
+    const fingerprint = `${names}:${digest(JSON.stringify([page, evidence]))}`
+    if (reset || old !== fingerprint) {
+      changed.set(page.id, fingerprint)
+    }
+  }
+  return {
+    version,
+    reset,
+    changed,
+    relink: relink || previous.size > 0,
+    removed: JSON.stringify([...previous.keys(), ...changed.keys()])
+  }
+}
+
 export function ensureIndex(
   db: DatabaseSync,
   { pages, citations }: Pick<LensLibrary, 'pages' | 'citations'>,
   includePrivate = true
 ) {
   db.exec('CREATE TABLE IF NOT EXISTS wiki_index (id TEXT PRIMARY KEY, fingerprint TEXT)')
-  const indexed = pages
-    .map(({ updatedAt: _at, updatedBy: _by, revision: _revision, ...page }) => page)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  const fingerprint = `v5:${issuerVersion}:${digest(JSON.stringify(indexed))}:${digest(JSON.stringify(citations))}`
-  if (
-    db.prepare("SELECT fingerprint FROM wiki_index WHERE id='v1'").get()?.fingerprint ===
-    fingerprint
-  ) {
+  const active = pages.filter((p) => !p.archived && (includePrivate || !p.restricted))
+  const sources = new Map(citations.map((item) => [item.id, item]))
+  const { reset, version, changed, removed, relink } = indexDelta(
+    db,
+    active,
+    sources,
+    includePrivate
+  )
+  if (!relink && !changed.size) {
     return false
   }
-  rebuildIndex(db, { pages, citations }, includePrivate)
-  db.prepare("INSERT OR REPLACE INTO wiki_index VALUES ('v1',?)").run(fingerprint)
+  if (reset) {
+    db.exec('DELETE FROM wiki_index')
+  } else {
+    db.prepare('DELETE FROM wiki_index WHERE id IN (SELECT value FROM json_each(?))').run(removed)
+  }
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS backlinks (source TEXT,target TEXT,private INTEGER, PRIMARY KEY(source,target,private))'
+  )
+  if (relink) {
+    db.exec('DELETE FROM backlinks')
+  } else {
+    db.prepare('DELETE FROM backlinks WHERE source IN (SELECT value FROM json_each(?))').run(
+      removed
+    )
+  }
+  const link = db.prepare('INSERT OR IGNORE INTO backlinks VALUES(?,?,?)')
+  for (const local of includePrivate ? [false, true] : [false]) {
+    const table = local ? 'local_pages_v2' : 'public_pages_v2'
+    if (reset) {
+      db.exec(
+        `CREATE VIRTUAL TABLE IF NOT EXISTS ${table} USING fts5(id UNINDEXED, title, metadata, content, tokenize='trigram');DELETE FROM ${table}`
+      )
+    } else {
+      db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`).run(removed)
+    }
+    const insert = db.prepare(`INSERT INTO ${table} VALUES(?,?,?,?)`)
+    const visible = active.filter((page) => local || !page.restricted)
+    let targetsByName: ReturnType<typeof linkTitles> | undefined
+    for (const page of visible) {
+      const update = changed.has(page.id)
+      if (!update && !relink) {
+        continue
+      }
+      const body = local ? page.body : omitUserSections(page.body)
+      if (update) {
+        insert.run(...indexedFields(page, body, sources))
+      }
+      for (const match of body.matchAll(/\[\[([^\]#|\n]{1,512})(?:[#|][^\]\n]*)?\]\]/g)) {
+        targetsByName ??= linkTitles(visible)
+        const targets = targetsByName.get(linkKey(match[1]))
+        if (targets?.size === 1) {
+          link.run(page.id, [...targets][0], Number(local))
+        }
+      }
+    }
+  }
+  const save = db.prepare('INSERT OR REPLACE INTO wiki_index VALUES (?,?)')
+  for (const [id, fingerprint] of changed) {
+    save.run(id, fingerprint)
+  }
+  if (reset) {
+    save.run('v1', version)
+  }
   return true
 }
 
@@ -64,83 +163,55 @@ export function linkTitles(visible: LensPage[]) {
   return titles
 }
 
-export function rebuildIndex(
-  db: DatabaseSync,
-  { pages, citations }: Pick<LensLibrary, 'pages' | 'citations'>,
-  includePrivate = false
-) {
-  db.exec(
-    'CREATE TABLE IF NOT EXISTS backlinks (source TEXT,target TEXT,private INTEGER, PRIMARY KEY(source,target,private));DELETE FROM backlinks'
-  )
-  const link = db.prepare('INSERT OR IGNORE INTO backlinks VALUES(?,?,?)')
-  const sources = new Map(citations.map((item) => [item.id, item]))
-  for (const local of includePrivate ? [false, true] : [false]) {
-    const table = local ? 'local_pages_v2' : 'public_pages_v2'
-    db.exec(
-      `CREATE VIRTUAL TABLE IF NOT EXISTS ${
-        table
-      } USING fts5(id UNINDEXED, title, metadata, content, tokenize='trigram');DELETE FROM ${table}`
-    )
-    const insert = db.prepare(`INSERT INTO ${table} VALUES(?,?,?,?)`)
-    const visible = pages.filter((page) => !page.archived && (local || !page.restricted))
-    const titles = linkTitles(visible)
-    for (const page of visible) {
-      const body = local ? page.body : omitUserSections(page.body)
-      const evidence = citationRefs(body).flatMap((id) => {
-        const item = sources.get(id)
-        return item && citationForPage(item, page.id)
-          ? [item.title, item.publisher, item.quote]
-          : []
-      })
-      const names = [...page.entities, ...page.peers].flatMap((ref) => [
-        ref.key,
-        ref.name,
-        ...(ref.aliases ?? []),
-        ref.identifiers?.listing?.ticker,
-        ref.identifiers?.instrument?.symbol,
-        ref.identifiers?.figi?.value,
-        ref.identifiers?.isin,
-        ref.identifiers?.lei
-      ])
-      // Expand starter cross-lingual aliases only for the page's own subject/entities, not peers.
-      const ownAliases = starterAliases([
-        page.title,
-        ...page.aliases,
-        ...page.entities.flatMap((ref) => [
-          ref.name,
-          ...(ref.aliases ?? []),
-          ref.identifiers?.listing?.ticker
-        ])
-      ])
-      insert.run(
-        page.id,
-        linkKey(page.title),
-        linkKey([page.id, ...page.aliases, ...page.tags, ...names, ...ownAliases].join('\n')),
-        linkKey([body, ...evidence].join('\n'))
-      )
-      for (const match of body.matchAll(/\[\[([^\]#|\n]{1,512})(?:[#|][^\]\n]*)?\]\]/g)) {
-        const targets = titles.get(linkKey(match[1]))
-        if (targets?.size === 1) {
-          link.run(page.id, [...targets][0], Number(local))
-        }
-      }
-    }
-  }
+function indexedFields(page: LensPage, body: string, sources: Map<string, CitationSnapshot>) {
+  const evidence = citationRefs(body).flatMap((id) => {
+    const item = sources.get(id)
+    return item && citationForPage(item, page.id) ? [item.title, item.publisher, item.quote] : []
+  })
+  const names = [...page.entities, ...page.peers].flatMap((ref) => [
+    ref.key,
+    ref.name,
+    ...(ref.aliases ?? []),
+    ref.identifiers?.listing?.ticker,
+    ref.identifiers?.instrument?.symbol,
+    ref.identifiers?.figi?.value,
+    ref.identifiers?.isin,
+    ref.identifiers?.lei
+  ])
+  // Expand starter cross-lingual aliases only for the page's own subject/entities, not peers.
+  const ownAliases = starterAliases([
+    page.title,
+    ...page.aliases,
+    ...page.entities.flatMap((ref) => [
+      ref.name,
+      ...(ref.aliases ?? []),
+      ref.identifiers?.listing?.ticker
+    ])
+  ])
+  return [
+    page.id,
+    linkKey(page.title),
+    linkKey([page.id, ...page.aliases, ...page.tags, ...names, ...ownAliases].join('\n')),
+    linkKey([body, ...evidence].join('\n'))
+  ]
 }
 
 function matchTerm(db: DatabaseSync, table: string, term: string): Map<string, number> {
   const scores = new Map<string, number>()
   if (Array.from(term).length < 3) {
+    // unicode61 alone loses substrings inside unspaced CJK. Boost whole titles and metadata values first.
     const rows = db
       .prepare(
-        `SELECT id, instr(title,?) AS t, instr(metadata,?) AS m, instr(content,?) AS c FROM ${table} WHERE t OR m OR c ORDER BY (CASE WHEN t > 0 THEN 0 WHEN m > 0 THEN 1 ELSE 2 END), (CASE WHEN t > 0 THEN t WHEN m > 0 THEN m ELSE c END), id`
+        `SELECT id, instr(title,$term) AS t, instr(metadata,$term) AS m, instr(content,$term) AS c,
+           CASE WHEN title=$term THEN -20
+                WHEN instr(char(10)||metadata||char(10), char(10)||$term||char(10)) THEN -15
+                WHEN instr(title,$term) THEN -10 WHEN instr(metadata,$term) THEN -5 ELSE -1 END AS weight
+         FROM ${table} WHERE t OR m OR c
+         ORDER BY weight, CASE WHEN t THEN t WHEN m THEN m ELSE c END, id`
       )
-      .all(term, term, term)
+      .all({ $term: term })
     rows.forEach((row, idx) => {
-      scores.set(
-        String(row.id),
-        (Number(row.t) > 0 ? -10 : Number(row.m) > 0 ? -5 : -1) + idx * 0.0001
-      )
+      scores.set(String(row.id), Number(row.weight) + idx * 0.0001)
     })
     return scores
   }

@@ -90,7 +90,10 @@ export class OpenFigiRefresh {
     })
     const persist = (updates: Update[]) => {
       check.verify()
-      return this.store.request({ op: 'append', scope: items[0].key.scope, updates }, check.signal)
+      return this.store.request(
+        { op: 'append', scope: items[0].key.scope, updates, independent: !atomic },
+        check.signal
+      )
     }
     if (atomic) {
       const complete = outcomes.filter((result) => result?.kind === 'candidates')
@@ -103,27 +106,35 @@ export class OpenFigiRefresh {
       }
       return rows.map((row, i) => fromProvider(complete[i], at, row.revision))
     }
-    return Promise.all(
-      items.map(async (item, i): Promise<AssetLookup> => {
-        const result = outcomes[i]
-        const lastKnown = fallback(item)
-        if (!result) {
-          return { status: 'pending', reason: 'invalid-response', lastKnown }
-        }
-        if (
-          result.kind === 'candidates' &&
-          (result.damaged || (result.partial && lastKnown && !lastKnown.partial))
-        ) {
-          return fromProvider(result, at, null)
-        }
-        const {
-          rows: [row]
-        } = await persist([update(item, i, result.kind)])
-        if (!row) {
-          return { status: 'pending', reason: 'superseded' }
-        }
-        return fromProvider(result, at, row.revision, lastKnown)
-      })
-    )
+    const updates: Update[] = []
+    const results = items.map((item, i) => {
+      const result = outcomes[i]
+      const lastKnown = fallback(item)
+      if (!result) {
+        return { status: 'pending', reason: 'invalid-response', lastKnown } as const
+      }
+      if (
+        result.kind === 'candidates' &&
+        (result.damaged || (result.partial && lastKnown && !lastKnown.partial))
+      ) {
+        return fromProvider(result, at, null)
+      }
+      const slot = updates.length
+      updates.push(update(item, i, result.kind))
+      return { slot, result, lastKnown }
+    })
+    const { batch } = updates.length ? await persist(updates) : { batch: [] }
+    if (batch?.length !== updates.length) {
+      throw new Error('Asset cache unavailable')
+    }
+    return results.map((outcome): AssetLookup => {
+      if (outcome.status !== undefined) {
+        return outcome
+      }
+      const [row] = batch[outcome.slot].rows
+      return row
+        ? fromProvider(outcome.result, at, row.revision, outcome.lastKnown)
+        : { status: 'pending', reason: 'superseded' }
+    })
   }
 }

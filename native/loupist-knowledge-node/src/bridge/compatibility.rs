@@ -1,6 +1,7 @@
 use loupist_knowledge::Failure;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,7 +37,7 @@ fn regular(path: &Path) -> Result<bool, Failure> {
     }
 }
 
-pub(super) fn ledger(path: &Path) -> Option<PathBuf> {
+fn ledger(path: &Path) -> Option<PathBuf> {
     let profiles = path.ancestors().nth(3)?;
     if profiles.file_name()? != "profiles" {
         return None;
@@ -44,27 +45,56 @@ pub(super) fn ledger(path: &Path) -> Option<PathBuf> {
     Some(profiles.parent()?.join(".loupist-upgrades"))
 }
 
-pub(super) fn verify(root: Option<&Path>) -> Result<(), Failure> {
-    let Some(root) = root else { return Ok(()) };
-    match std::fs::symlink_metadata(root) {
-        Ok(info) if info.is_dir() => (),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        _ => return Err(Failure::RecoveryRequired),
+pub(super) struct Guard {
+    root: Option<PathBuf>,
+    verified: Option<Vec<u8>>,
+}
+
+impl Guard {
+    pub(super) fn open(path: &Path) -> Result<Self, Failure> {
+        let mut guard = Self {
+            root: ledger(path),
+            verified: None,
+        };
+        guard.check()?;
+        Ok(guard)
     }
-    if regular(&root.join("active.json"))? {
-        return Err(Failure::UpgradeInProgress);
+
+    pub(super) fn check(&mut self) -> Result<(), Failure> {
+        let Some(root) = &self.root else {
+            return Ok(());
+        };
+        match std::fs::symlink_metadata(root) {
+            Ok(info) if info.is_dir() => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            _ => return Err(Failure::RecoveryRequired),
+        }
+        if regular(&root.join("active.json"))? {
+            return Err(Failure::UpgradeInProgress);
+        }
+        let current = root.join("current.json");
+        if !regular(&current)? {
+            return Ok(());
+        }
+        // Another process can start an upgrade or replace the ledger with one of the same size.
+        let bytes = std::fs::read(current).map_err(|_| Failure::RecoveryRequired)?;
+        if self.verified.as_ref() != Some(&bytes) {
+            verify(&bytes)?;
+            self.verified = Some(bytes);
+        }
+        Ok(())
     }
-    let current = root.join("current.json");
-    if !regular(&current)? {
-        return Ok(());
-    }
-    let expected: Formats = serde_json::from_str(include_str!(
-        "../../../../src/shared/loupist/upgrade/formats.json"
-    ))
-    .expect("formats");
-    let ledger: Ledger =
-        serde_json::from_slice(&std::fs::read(current).map_err(|_| Failure::RecoveryRequired)?)
-            .map_err(|_| Failure::RecoveryRequired)?;
+}
+
+fn verify(bytes: &[u8]) -> Result<(), Failure> {
+    static FORMATS: OnceLock<Formats> = OnceLock::new();
+    let expected = FORMATS.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../../src/shared/loupist/upgrade/formats.json"
+        ))
+        .expect("formats")
+    });
+    let ledger: Ledger = serde_json::from_slice(bytes).map_err(|_| Failure::RecoveryRequired)?;
     let actual = ledger.formats;
     if actual.generation > expected.generation
         || actual.protocol > expected.protocol

@@ -220,7 +220,7 @@ export async function maintain(
   }
   const policy = curationPolicy(storage, scope, current, signal)
   const grant = await policy.read()
-  if (!grant.revision) {
+  if (!grant.revision || !(await policy.canReserve(topic.pageId, Date.now()))) {
     return
   }
   const revision = grant.revision
@@ -231,9 +231,6 @@ export async function maintain(
     }
     const packet = await send({ op: 'prepare', topic })
     requireThat(typeof packet === 'string', 'invalid')
-    if (!(await policy.canReserve(topic.pageId, Date.now()))) {
-      return
-    }
     const confirm = async () => {
       check()
       requireThat(

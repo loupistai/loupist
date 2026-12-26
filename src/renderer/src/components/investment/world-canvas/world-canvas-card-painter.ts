@@ -18,15 +18,16 @@ import {
 export type LabelBounds = { x: number; y: number; w: number; h: number }
 
 export function collides(rect: LabelBounds, placed: SpatialGrid<LabelBounds>): boolean {
-  return placed
-    .query({ x: rect.x - 3, y: rect.y - 3, w: rect.w + 6, h: rect.h + 6 })
-    .some(
+  return (
+    placed.find(
+      { x: rect.x - 3, y: rect.y - 3, w: rect.w + 6, h: rect.h + 6 },
       (box) =>
         rect.x < box.x + box.w + 3 &&
         rect.x + rect.w + 3 > box.x &&
         rect.y < box.y + box.h + 3 &&
         rect.y + rect.h + 3 > box.y
-    )
+    ) !== undefined
+  )
 }
 
 export function drawWorldNodeCard(

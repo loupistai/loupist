@@ -114,7 +114,54 @@ export function runLens(directory: string, work: LensWork, live: () => void): Le
         work.actor === 'user' && action !== 'worldCommit' && work.source?.scopeKey === work.scopeKey
           ? authorizedPages(join(directory, 'loupist', 'knowledge-v1.sqlite'), lib, work.source)
           : undefined
-      const result = runRequest(lib, db, work, world, aliases ?? new Map())
+      const redirects = aliases ?? new Map()
+      const result = runRequest(lib, db, work, world, redirects)
+      if (
+        action === 'search' &&
+        work.passive &&
+        work.actor === 'agent' &&
+        request.input?.recall === true &&
+        request.input.excerpts === true &&
+        Array.isArray(result) &&
+        result.length <= 8
+      ) {
+        let budget = frameBytes - measureFrame(result)
+        for (const match of result.slice(0, 4)) {
+          live()
+          requireThat(
+            typeof match === 'object' && match && 'id' in match && typeof match.id === 'string',
+            'invalid_result'
+          )
+          const excerpt = runRequest(
+            lib,
+            db,
+            {
+              ...work,
+              request: {
+                action: 'page.show',
+                id: match.id,
+                input: { excerptOnly: true, recall: true }
+              }
+            },
+            world,
+            redirects
+          )
+          try {
+            budget -= measureFrame(excerpt) + Buffer.byteLength(',"excerpt":')
+          } catch (error) {
+            if (!(error instanceof LoupistDomainError && error.code === 'frame_too_large')) {
+              throw error
+            }
+            break
+          }
+          if (budget < 0) {
+            break
+          }
+          Object.assign(match, { excerpt })
+        }
+        live()
+        return result
+      }
       // Export is already encoded and size-checked by its codec.
       if (action !== 'export') {
         if (

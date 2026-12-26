@@ -64,7 +64,8 @@ export function WorldCanvas({
     positions,
     curveOffsets,
     cameraRef,
-    zoom,
+    zoomLabel,
+    nodeGrid,
     setHovered,
     finishDrag,
     geometry,
@@ -91,8 +92,7 @@ export function WorldCanvas({
         viewport.width,
         viewport.height,
         fitCamera
-      ),
-      true
+      )
     )
 
   const pointerWorldCoords = (clientX: number, clientY: number) => {
@@ -110,6 +110,8 @@ export function WorldCanvas({
     }
   }
 
+  const pickNode = (wx: number, wy: number) =>
+    hitTestWorldNode(wx, wy, nodeGrid.query({ x: wx, y: wy, w: 0, h: 0 }), positions, cardSizes)
   const pickAt = (wx: number, wy: number): WorldSelection | null => {
     const label = labelHits.current.find(
       ({ x, y, w, h }) => wx >= x && wx <= x + w && wy >= y && wy <= y + h
@@ -117,7 +119,7 @@ export function WorldCanvas({
     if (label) {
       return { kind: label.kind, id: label.id }
     }
-    const hitNode = hitTestWorldNode(wx, wy, page.nodes, positions, cardSizes)
+    const hitNode = pickNode(wx, wy)
     if (hitNode) {
       return { kind: 'node', id: hitNode.id }
     }
@@ -273,9 +275,7 @@ export function WorldCanvas({
           }
           containerRef.current?.focus({ preventScroll: true })
           const coords = pointerWorldCoords(event.clientX, event.clientY)
-          const hit = coords
-            ? hitTestWorldNode(coords.wx, coords.wy, page.nodes, positions, cardSizes)
-            : null
+          const hit = coords ? pickNode(coords.wx, coords.wy) : null
           const nodePos = hit ? positions[hit.id] : undefined
           dragRef.current = {
             pointerId: event.pointerId,
@@ -300,7 +300,6 @@ export function WorldCanvas({
             }
             if (drag.moved) {
               if (drag.nodeId) {
-                applyCamera(cameraRef.current)
                 moveNode(
                   drag.nodeId,
                   drag.nodeX + dx / cameraRef.current.zoom,
@@ -346,7 +345,7 @@ export function WorldCanvas({
           if (!coords) {
             return
           }
-          const hit = hitTestWorldNode(coords.wx, coords.wy, page.nodes, positions, cardSizes)
+          const hit = pickNode(coords.wx, coords.wy)
           if (!hit) {
             applyCamera(fitCamera)
             return
@@ -393,7 +392,11 @@ export function WorldCanvas({
             </div>
           ) : null}
         </div>
-        <WorldZoom zoom={zoom} zoomCentered={zoomCentered} fit={() => applyCamera(fitCamera)} />
+        <WorldZoom
+          zoomLabel={zoomLabel}
+          zoomCentered={zoomCentered}
+          fit={() => applyCamera(fitCamera)}
+        />
       </div>
     </div>
   )

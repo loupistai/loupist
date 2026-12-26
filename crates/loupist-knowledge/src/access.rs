@@ -165,16 +165,41 @@ pub(crate) fn read(
     )?;
     let mut rows = statement.query(params![d, seq, checksum])?;
     let row = rows.next()?.ok_or(Error::Storage)?;
-    let mut audience = match row.get::<_, String>(0)?.as_str() {
+    let verified = verify_projection(s, d, seq, body, checksum, row)?;
+    let passage = match &verified.pin {
+        Some(pin) => s.stored_trust(&pin.object)?,
+        None => None,
+    };
+    let access = verified.access(stored, passage);
+    Ok((verified.change, access))
+}
+
+pub(crate) struct Verified {
+    pub change: Value,
+    pub pin: Option<crate::Pin>,
+    audience: Audience,
+    review: bool,
+}
+
+pub(crate) fn verify_projection(
+    s: &Session<'_>,
+    d: &str,
+    seq: i64,
+    body: &str,
+    checksum: &str,
+    row: &rusqlite::Row<'_>,
+) -> Result<Verified> {
+    let audience = match row.get::<_, String>("audience")?.as_str() {
         "public" => Audience::Public,
         "desktop" => Audience::Desktop,
         "project" => Audience::Project,
         _ => return Err(Error::Storage),
     };
-    let review: bool = row.get(1)?;
-    let payload: String = row.get(2)?;
+    let review: bool = row.get("reviewable")?;
+    let payload: String = row.get("payload")?;
     if digest(body.as_bytes()) != checksum
-        || seal(d, seq, checksum, audience, review, &payload)? != row.get::<_, String>(3)?
+        || seal(d, seq, checksum, audience, review, &payload)?
+            != row.get::<_, String>("projection_checksum")?
     {
         return Err(Error::Storage);
     }
@@ -185,27 +210,34 @@ pub(crate) fn read(
     if (review || audience == Audience::Project) && !eligible(&change) {
         return Err(Error::Storage);
     }
-    let passage = match change.get("pin") {
-        Some(pin) => s.stored_trust(&parse_pin(pin)?.object)?,
-        None => None,
-    };
-    let (mut trust, verified) = trust(stored, passage);
-    if (audience == Audience::Project && !verified)
-        || (audience == Audience::Public && trust.origins.contains(&TaintClass::CustomConnection))
-    {
-        audience = Audience::Desktop;
-    }
-    if audience != Audience::Public {
-        trust.origins.insert(TaintClass::CustomConnection);
-    }
-    Ok((
+    let pin = change.get("pin").map(parse_pin).transpose()?;
+    Ok(Verified {
         change,
+        pin,
+        audience,
+        review,
+    })
+}
+
+impl Verified {
+    pub fn access(&self, stored: Option<Trust>, passage: Option<Trust>) -> Access {
+        let mut audience = self.audience;
+        let (mut trust, verified) = trust(stored, passage);
+        if (audience == Audience::Project && !verified)
+            || (audience == Audience::Public
+                && trust.origins.contains(&TaintClass::CustomConnection))
+        {
+            audience = Audience::Desktop;
+        }
+        if audience != Audience::Public {
+            trust.origins.insert(TaintClass::CustomConnection);
+        }
         Access {
             trust,
             audience,
-            can_review: review && verified,
-        },
-    ))
+            can_review: self.review && verified,
+        }
+    }
 }
 
 // A workspace marker describes an older disclosure boundary. It is never a project grant.

@@ -625,8 +625,10 @@ fn hidden_hubs_revocation_and_recorded_cuts_are_isolated_on_a_warm_handle() {
     assert_eq!(query(&mut store, false, past.clone())["hits"][0]["to"], "b");
     store.set_route_access(&ctx, &pin.0, &pin.1, false).unwrap();
     assert_eq!(query(&mut store, false, search)["entityCount"], 0);
+    assert_eq!(query(&mut store, false, past.clone())["hits"][0]["to"], "b");
     let db = Connection::open(dir.path().join("author.db")).unwrap();
     db.execute("UPDATE route_access SET enabled=0", []).unwrap();
+    append(&mut store, 8, true, "a", "hidden8", None);
     assert_eq!(query(&mut store, false, past)["entityCount"], 0);
     assert_eq!(
         db.query_row(

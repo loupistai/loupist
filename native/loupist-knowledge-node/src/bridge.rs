@@ -93,7 +93,7 @@ enum Command {
 
 pub struct Session {
     id: String,
-    ledger: Option<std::path::PathBuf>,
+    ledger: compatibility::Guard,
     maintenance: bool,
     store: Store,
 }
@@ -120,8 +120,7 @@ pub fn dispatch(
         if owner.is_some() || session.len() != 36 || !std::path::Path::new(&path).is_absolute() {
             return Err(Failure::Unavailable);
         }
-        let ledger = compatibility::ledger(std::path::Path::new(&path));
-        compatibility::verify(ledger.as_deref())?;
+        let ledger = compatibility::Guard::open(std::path::Path::new(&path))?;
         *owner = Some(Session {
             id: session,
             ledger,
@@ -145,7 +144,7 @@ pub fn dispatch(
         .as_mut()
         .filter(|s| s.id == session)
         .ok_or(Failure::Unavailable)?;
-    compatibility::verify(active.ledger.as_deref())?;
+    active.ledger.check()?;
     if matches!(command, Adopt { .. }) != active.maintenance {
         return Err(Failure::Denied);
     }

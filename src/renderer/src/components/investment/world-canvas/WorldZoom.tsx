@@ -2,11 +2,11 @@ import { Maximize2, Minus, Plus } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import { Button } from '../../ui/button'
 export function WorldZoom({
-  zoom,
+  zoomLabel,
   zoomCentered,
   fit
 }: {
-  zoom: number
+  zoomLabel: React.RefObject<HTMLSpanElement | null>
   zoomCentered: (factor: number) => void
   fit: () => void
 }) {
@@ -22,9 +22,10 @@ export function WorldZoom({
       >
         <Minus className="size-3.5" />
       </Button>
-      <span className="min-w-10 text-center font-mono text-2xs text-muted-foreground tabular-nums">
-        {Math.round(zoom * 100)}%
-      </span>
+      <span
+        ref={zoomLabel}
+        className="min-w-10 text-center font-mono text-2xs text-muted-foreground tabular-nums"
+      />
       <Button
         type="button"
         size="icon-xs"

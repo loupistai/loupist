@@ -33,7 +33,7 @@ fn assertion(n: usize, from: usize, to: usize) -> Fact {
 
 fn entry(facts: Facts) -> Entry {
     let len = facts.len() as i64;
-    let graph = Arc::new(WorldCsr::build(facts, &[]).unwrap());
+    let graph = WorldCsr::build(facts, &[]).unwrap();
     let mut index = Index::new().unwrap();
     index.update(&graph).unwrap();
     Entry {
@@ -56,7 +56,7 @@ fn entry(facts: Facts) -> Entry {
             generation: 1,
         },
         index,
-        restricted: vec![],
+        replay: Replay::default(),
         graph,
     }
 }

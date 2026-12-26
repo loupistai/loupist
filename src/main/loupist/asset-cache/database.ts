@@ -71,6 +71,8 @@ function execute(
   db.exec('BEGIN IMMEDIATE')
   try {
     const written: Stored[] = []
+    // Independent jobs keep their position even when another writer won that key.
+    const batch: Reply['batch'] = input.independent ? [] : undefined
     for (const { query, observation, expected } of input.updates) {
       const key = digest(query)
       const head = latest.get(scope, query, scope, key)
@@ -78,6 +80,10 @@ function execute(
         expected !== undefined &&
         (expected !== (head?.revision ?? 0) || (head && observation.at < Number(head.at)))
       ) {
+        if (batch) {
+          batch.push({ rows: [] })
+          continue
+        }
         db.exec('ROLLBACK')
         return []
       }
@@ -121,7 +127,11 @@ function execute(
           )
         }
       }
-      written.push(row)
+      if (batch) {
+        batch.push({ rows: [row] })
+      } else {
+        written.push(row)
+      }
     }
     // The main thread can revoke a queued delivery even while SQLite is waiting on a lock.
     if (input.cancelled && Atomics.load(input.cancelled, 0)) {
@@ -129,6 +139,7 @@ function execute(
       return []
     }
     db.exec('COMMIT')
+    reply.batch = batch
     return written
   } catch (error) {
     if (db.isTransaction) {

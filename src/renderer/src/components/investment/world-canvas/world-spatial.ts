@@ -1,23 +1,36 @@
-import type { WorldEdge } from '../../../../../shared/loupist/world-query'
+import type { WorldEdge, WorldNode } from '../../../../../shared/loupist/world-query'
 import type { WorldLayoutPositions } from './world-canvas-layout-protocol'
-import { edgeControlPoint } from './world-canvas-viewport'
+import {
+  edgeControlPoint,
+  measureWorldCard,
+  nodeHitRadius,
+  type WorldCardSize
+} from './world-canvas-viewport'
 export type Bounds = { x: number; y: number; w: number; h: number }
 export class SpatialGrid<T> {
   private cells = new Map<string, T[]>()
   private wide: T[] = []
   readonly items: T[] = []
   constructor(private size: number) {}
-  private visit(box: Bounds, visit: (key: string) => void) {
+  private visit(box: Bounds, visit: (key: string) => boolean | void) {
     const x = Math.floor(box.x / this.size),
       y = Math.floor(box.y / this.size)
     const endX = Math.floor((box.x + box.w) / this.size),
       endY = Math.floor((box.y + box.h) / this.size)
-    if (![x, y, endX, endY].every(Number.isSafeInteger) || (endX - x + 1) * (endY - y + 1) > 128) {
+    if (
+      !Number.isSafeInteger(x) ||
+      !Number.isSafeInteger(y) ||
+      !Number.isSafeInteger(endX) ||
+      !Number.isSafeInteger(endY) ||
+      (endX - x + 1) * (endY - y + 1) > 128
+    ) {
       return false
     }
     for (let i = x; i <= endX; i++) {
       for (let j = y; j <= endY; j++) {
-        visit([i, j].join(','))
+        if (visit(`${i},${j}`)) {
+          return true
+        }
       }
     }
     return true
@@ -37,6 +50,14 @@ export class SpatialGrid<T> {
       this.wide.push(value)
     }
   }
+  find(box: Bounds, matches: (value: T) => boolean): T | undefined {
+    let found: T | undefined
+    const indexed = this.visit(box, (key) => {
+      found = this.cells.get(key)?.find(matches)
+      return found !== undefined
+    })
+    return found ?? (indexed ? this.wide : this.items).find(matches)
+  }
   query(box: Bounds) {
     const results = new Set(this.wide)
     return this.visit(box, (key) => {
@@ -47,6 +68,22 @@ export class SpatialGrid<T> {
       ? [...results]
       : this.items
   }
+}
+
+export function indexNodes(
+  nodes: readonly WorldNode[],
+  positions: WorldLayoutPositions,
+  sizes: ReadonlyMap<string, WorldCardSize>
+) {
+  const grid = new SpatialGrid<WorldNode>(128)
+  for (const node of nodes) {
+    const pos = positions[node.id]
+    if (pos) {
+      const r = nodeHitRadius(sizes.get(node.id) ?? measureWorldCard(node))
+      grid.add(node, { x: pos.x - r, y: pos.y - r, w: r * 2, h: r * 2 })
+    }
+  }
+  return grid
 }
 
 export function indexEdges(

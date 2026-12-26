@@ -7,12 +7,12 @@ import type { DatabaseSync } from 'node:sqlite'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { manifestFile, readManifest } from './probe'
 import { commit, lensRoot, readFile, prepareLensIndex } from './files'
-import { passiveIndex } from './passive-index'
+import { closeReadIndexes, readIndex } from './passive-index'
 import { ensureIndex } from './index'
 import { visitFiles, recordHeads, decode, encode, readTree, type LensLibrary } from './store-codec'
 export { decode, encode, readTree, readRules, lensExists, type LensLibrary } from './store-codec'
 
-type Snapshot = { stamp: string; library: LensLibrary; index?: DatabaseSync }
+type Snapshot = { stamp: string; library: LensLibrary }
 const snapshots = new Map<string, Snapshot>()
 function fileStamp(root: string) {
   if (!lensRoot(root, false)) {
@@ -33,15 +33,10 @@ function fileStamp(root: string) {
   })
   return stamps.join('|')
 }
-function evict(root: string) {
-  snapshots.get(root)?.index?.close()
-  snapshots.delete(root)
-}
 export function closeLens() {
   closeIssuers()
-  for (const root of snapshots.keys()) {
-    evict(root)
-  }
+  snapshots.clear()
+  closeReadIndexes()
   for (const { db } of connections.values()) {
     db.close()
   }
@@ -81,29 +76,14 @@ export function readLens<T>(
     }
     cached = { stamp, library }
     if (!history) {
-      evict(root)
+      snapshots.delete(root)
       if (snapshots.size >= 16) {
-        evict(snapshots.keys().next().value!)
+        snapshots.delete(snapshots.keys().next().value!)
       }
       snapshots.set(root, cached)
     }
   }
-  const { library } = cached
-  if (!search || passive) {
-    return fn(library, passiveIndex(root, library, search))
-  }
-  if (!cached.index) {
-    const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
-    const db = new DatabaseSync(':memory:')
-    try {
-      ensureIndex(db, library)
-    } catch (error) {
-      db.close()
-      throw error
-    }
-    cached.index = db
-  }
-  return fn(library, cached.index)
+  return fn(cached.library, readIndex(root, cached, search, passive))
 }
 
 const connections = new Map<string, { db: DatabaseSync; ino: bigint; dev: bigint }>()
@@ -139,7 +119,7 @@ export function writeLens<T>(
   lensRoot(root)
   readManifest(readFile(join(root, manifestFile)))
   const path = prepareLensIndex(root)
-  evict(root)
+  snapshots.delete(root)
   const db = writer(path)
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000; BEGIN IMMEDIATE')

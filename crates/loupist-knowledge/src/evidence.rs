@@ -65,6 +65,19 @@ pub struct Pin {
     pub selected_digest: String,
 }
 
+impl Pin {
+    pub(crate) fn verified_selection<'a>(&self, bytes: &'a [u8]) -> Result<&'a str> {
+        if digest(bytes) != self.digest {
+            return Err(Error::Unavailable);
+        }
+        let selected = self.selection.select(bytes)?;
+        if digest(selected.as_bytes()) != self.selected_digest {
+            return Err(Error::Unavailable);
+        }
+        Ok(selected)
+    }
+}
+
 impl Store {
     /// The host verifies source equivalence before binding. None unlinks just this route.
     pub fn bind_route(&mut self, scope: &Scope, route: &str, source: Option<&str>) -> Result<()> {
@@ -214,6 +227,10 @@ impl Store {
 }
 
 impl Session<'_> {
+    pub(crate) fn binding(&self, route: &str, generation: i64, source: &str) -> Result<String> {
+        fingerprint("binding", (&self.scope, route, generation, source))
+    }
+
     fn route(&self, route: &str, source: &str) -> Result<(String, i64)> {
         id(route)?;
         let (generation, epoch): (i64, i64) = self
@@ -228,7 +245,7 @@ impl Session<'_> {
             )
             .optional()?
             .ok_or(Error::Denied)?;
-        let binding = fingerprint("binding", (&self.scope, route, generation, source))?;
+        let binding = self.binding(route, generation, source)?;
         Ok((binding, epoch))
     }
 
@@ -267,14 +284,7 @@ impl Session<'_> {
             )
             .optional()?
             .ok_or(Error::Unavailable)?;
-        if digest(&bytes) != pin.digest {
-            return Err(Error::Unavailable);
-        }
-        let selected = pin.selection.select(&bytes)?;
-        if digest(selected.as_bytes()) != pin.selected_digest {
-            return Err(Error::Unavailable);
-        }
-        Ok(selected.to_owned())
+        pin.verified_selection(&bytes).map(str::to_owned)
     }
 
     pub(crate) fn resolve_shared(&self, pin: &mut Pin) -> Result<String> {

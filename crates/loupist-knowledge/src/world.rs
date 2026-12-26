@@ -1,6 +1,7 @@
 //! Explicit, principal-specific World publications. No discovery, persistence or background work.
 //! Only the trusted host may enroll facts and attest to their complete dependencies.
 
+mod pagerank;
 pub mod retrieval;
 
 use crate::{
@@ -364,7 +365,15 @@ impl Graph<'_> {
             from += 1;
         }
         degree.resize(queue.len(), 0);
-        let scores = pagerank(seed_count, &degree, &arcs);
+        let scores = pagerank::rank(
+            queue.len(),
+            &arcs,
+            pagerank::Restart::Uniform {
+                seeds: seed_count,
+                degree: &degree,
+            },
+            |_| 1.,
+        );
         let mut citations = BTreeSet::new();
         let mut cite = |refs: &[Reference]| {
             citations.extend(refs.iter().cloned());
@@ -406,31 +415,4 @@ impl Graph<'_> {
             truncated,
         }
     }
-}
-
-// Uniform personalization over visible seeds. Dangling mass returns to the same seeds.
-fn pagerank(seeds: usize, degree: &[usize], arcs: &[(usize, usize, &Arc<'_>)]) -> Vec<f64> {
-    if seeds == 0 {
-        return Vec::new();
-    }
-    let mut rank = vec![0.0; degree.len()];
-    let mut next = rank.clone();
-    rank[..seeds].fill(1.0 / seeds as f64);
-    for _ in 0..48 {
-        let mut restart = 0.2;
-        for (mass, &count) in rank.iter_mut().zip(degree) {
-            if count == 0 {
-                restart += 0.8 * *mass;
-            } else {
-                *mass *= 0.8 / count as f64;
-            }
-        }
-        next[..seeds].fill(restart / seeds as f64);
-        next[seeds..].fill(0.0);
-        for &(from, to, _) in arcs {
-            next[to] += rank[from];
-        }
-        std::mem::swap(&mut rank, &mut next);
-    }
-    rank
 }

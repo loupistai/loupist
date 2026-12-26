@@ -205,6 +205,10 @@ export function clipLineToCardRect(
   return { x: cx + dx * t, y: cy + dy * t }
 }
 
+export function nodeHitRadius(size: WorldCardSize) {
+  return nodeOrbRadius(size) + 7
+}
+
 export function hitTestWorldNode(
   wx: number,
   wy: number,
@@ -219,8 +223,7 @@ export function hitTestWorldNode(
       continue
     }
     const size = sizes.get(node.id) ?? measureWorldCard(node)
-    const r = nodeOrbRadius(size)
-    if (Math.hypot(wx - pos.x, wy - pos.y) <= r + 7) {
+    if (Math.hypot(wx - pos.x, wy - pos.y) <= nodeHitRadius(size)) {
       return node
     }
   }
