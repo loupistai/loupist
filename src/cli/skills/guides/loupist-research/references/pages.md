@@ -39,7 +39,11 @@ Pipe a JSON object to `loupist lens page create --stdin --json`. Use a lowercase
 }
 ```
 
-For an existing page, pipe the section update to `loupist lens page patch <id> --expected-revision <n> --stdin --json`. Use the revision from the fresh read. Prefer `"op": "replace"` on a section when integrating new evidence or consolidating an existing thesis or theme so the page stays cohesive instead of endlessly appending fragments. When new primary evidence terminates or supersedes a prior premise, open the replaced section with the reversal—retire invalidated conclusions, contrast the prior view's date against the newer filing or effective date, and retain surviving agreements. Preserve exact milestone figures, dates, currencies, clinical or regulatory statuses, prior still-relevant citations, and `## My Notes` (never claim protected user sections are absent when agent views omit them). Never paste bare 64-character hex revision IDs or entity IDs into page bodies; link `[Label](loupist:world/<entity-id>)` or cite source titles, dates, and URLs instead. Record how the view changed in `summary`.
+For an existing page, pipe the section update to `loupist lens page patch <id> --expected-revision <n> --stdin --json`. Use the current revision and `"op": "replace"` for each section you consolidate. If the user limits the edit to a particular section, leave the others untouched. Record how the view changed in `summary`.
+
+- Read the proposed sections together. State each dated milestone once, with its exact figures, currencies, units, status and supporting citation IDs. Remove repeated archival boilerplate. If shared background matters, summarize it once in your own words. Keep source quotations in citations and omit repeated summaries from the other sections.
+- When a primary filing breaks the premise, retire the old conclusion in the first sentence. In the same opening paragraph of both the saved section and the reply, date the earlier view and the new filing and name any surviving alliance, partnership, joint venture or other agreement. Read that paragraph alone before saving. Do not infer that a surviving agreement is exclusive.
+- Preserve `## My Notes` and all other user-owned sections byte for byte. Agent views omit protected writing, so never claim it is absent. Never paste bare 64-character hex revision IDs or entity IDs into page bodies. Link `[Label](loupist:world/<entity-id>)` or cite source titles, dates, and URLs instead.
 
 ```json
 {
