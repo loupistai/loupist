@@ -5,17 +5,15 @@ import type { RpcContext } from '../../runtime/rpc/core'
 import { InvalidArgumentError } from '../../runtime/rpc/core'
 import type { LazyRpcMethodGroup } from '../../runtime/rpc/lazy-rpc-method-group'
 
-const HOSTED_INTEGRATION_RPC_PREFIXES = ['webhooks.', 'bots.connect', 'bots.composio.'] as const
+const HOSTED_INTEGRATION_RPC_PREFIXES = [
+  'connector.',
+  'webhooks.',
+  'bots.connect',
+  'bots.composio.'
+] as const
 
-export function filterLoupistIntegrationRpcMethods<T extends { name: string }>(
-  methods: readonly T[]
-): T[] {
-  if (product.hostedServicesEnabled) {
-    return [...methods]
-  }
-  return methods.filter(
-    ({ name }) => !HOSTED_INTEGRATION_RPC_PREFIXES.some((prefix) => name.startsWith(prefix))
-  )
+function isHostedMethod(name: string): boolean {
+  return HOSTED_INTEGRATION_RPC_PREFIXES.some((prefix) => name.startsWith(prefix))
 }
 
 export function wrapLoupistIntegrationRpcMethodGroups(
@@ -24,14 +22,12 @@ export function wrapLoupistIntegrationRpcMethodGroups(
   if (product.hostedServicesEnabled) {
     return [...groups]
   }
-  return groups.map((group) =>
-    group.matches('webhooks.list') || group.matches('bots.connect')
-      ? {
-          ...group,
-          load: async () => filterLoupistIntegrationRpcMethods(await group.load())
-        }
-      : group
-  )
+  return groups.map((group) => ({
+    ...group,
+    streamingNames: group.streamingNames?.filter((name) => !isHostedMethod(name)),
+    matches: (name) => !isHostedMethod(name) && group.matches(name),
+    load: async () => (await group.load()).filter(({ name }) => !isHostedMethod(name))
+  }))
 }
 
 async function requireAutomationOwner(context: RpcContext, botId: string): Promise<void> {
