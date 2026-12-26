@@ -20,25 +20,69 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 2 # The skill ledger compares PR merges with their first parent.
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           package-manager-cache: false
       - run: corepack enable pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tc:node
-      - run: pnpm tc:web
-      - run: pnpm tc:cli
+      - run: pnpm typecheck --compiler=native --checkers=1
+      - run: pnpm loupist:boundaries
+      - run: pnpm loupist:schema:check
+      - run: pnpm loupist:rust:check
+      - run: pnpm verify:plugin-authoring-skill-references
+      - run: pnpm verify:bundled-skill-guides
+      - run: pnpm verify:skill-bundle-manifest
       - run: pnpm verify:localization-catalogs
       - run: pnpm verify:rpc-params-catalog
       - run: >
           pnpm test src/main/loupist/storage/profile.test.ts
+          src/main/loupist/storage/close-storage.test.ts
+          src/main/loupist/storage/profile-format.test.ts
+          src/main/loupist/context/knowledge-access-policy.test.ts
           src/main/loupist/knowledge/world-summary.test.ts
+          src/main/loupist/asset-cache/asset-cache.test.ts
+          src/main/loupist/lens-wiki/
+          src/main/loupist/invocation.test.ts
+          src/cli/loupist/
+          src/shared/loupist/
+          src/renderer/src/components/investment/lens-sources-dedup.test.ts
           src/main/loupist/updates/
           src/main/startup/profile-startup/loupist-isolation.test.ts
           src/shared/i18n/product-copy.test.ts
           config/scripts/desktop-distribution/loupist-distribution.test.mjs
           config/scripts/desktop-distribution/windows/package-windows-msix.test.mjs
           --maxWorkers=2
-      - run: cargo check --locked --manifest-path crates/loupist-knowledge/Cargo.toml
-      - run: cargo test --locked --manifest-path crates/loupist-knowledge/Cargo.toml
+
+  native-knowledge:
+    name: Native Knowledge and worker integration
+    if: github.repository == 'loupistai/loupist'
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      TMPDIR: /private/tmp
+      ORCA_COMPUTER_MACOS_SIGN_IDENTITY: '-'
+      CSC_NAME: '-'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm loupist:knowledge:build
+      - run: pnpm loupist:world-harness
+      - run: >
+          pnpm test src/integration/loupist/
+          src/main/loupist/cold-profile.test.ts
+          src/main/loupist/storage/
+          src/main/loupist/knowledge-upgrade.test.ts
+          src/main/loupist/upgrade/project-ownership.test.ts
+          src/main/loupist/processing/processor.test.ts
+          src/main/loupist/curation/policy.test.ts
+          src/main/loupist/world/
+          --maxWorkers=2 --reporter=verbose

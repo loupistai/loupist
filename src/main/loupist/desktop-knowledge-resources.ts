@@ -1,3 +1,4 @@
+import { knowledgeAddonPath } from '../../shared/loupist/knowledge-addon-path'
 import { profilePathMatches } from './profile-path'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -32,9 +33,7 @@ export async function desktopKnowledgeAddon() {
   const archive = join(resources, 'app.asar')
   const addonPath = app.isPackaged
     ? join(resources, 'loupist', 'knowledge.node')
-    : process.platform === 'win32'
-      ? join(app.getAppPath(), '.cache', 'knowledge', `win32-${process.arch}`, 'knowledge.node')
-      : join(app.getAppPath(), '.cache', 'mac-local', 'native', 'knowledge.node')
+    : join(app.getAppPath(), knowledgeAddonPath(process.platform, process.arch))
   const file = await lstat(addonPath)
   requireThat(
     (!app.isPackaged || app.getAppPath() === archive) &&

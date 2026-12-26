@@ -18,7 +18,11 @@ import {
 } from '../../../../shared/loupist/lens-request'
 import { lensCheck, snapshot, worldBindingStatus } from '../../../../shared/loupist/lens-wiki'
 
-export { citedSources, groupCitedSources, type GroupedCitedSource } from './lens-source-groups'
+export {
+  citedSources,
+  groupCitedSources,
+  type GroupedCitedSource
+} from '../../../../shared/loupist/lens-source-groups'
 
 export type LensCall = (req: LensRequest) => Promise<unknown>
 

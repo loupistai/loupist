@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from 'vitest'
 import Database from '../sqlite/sync-database'
-import { addonPath, fixture, nativeTest, openStorage } from './cold-profile.test-fixture'
+import {
+  addonPath,
+  addonSha256,
+  fixture,
+  nativeTest,
+  openStorage
+} from './cold-profile.test-fixture'
 import { key } from './contract'
 import { builtin } from './knowledge/builtin'
 import { upgradeKnowledgeStage } from './knowledge-upgrade'
@@ -14,9 +19,8 @@ import { importWorld, promoteWorld } from './world/publisher'
 nativeTest(
   'upgrading scoped chat evidence preserves both original markers privately until explicit review',
   async () => {
-    const { directory, start, prepare, close } = fixture()
+    const { directory, start, close } = fixture()
     try {
-      await prepare()
       let ctx = start()
       const connect = async () =>
         builtin(
@@ -78,7 +82,7 @@ nativeTest(
       await upgradeKnowledgeStage(
         path,
         directory,
-        { addonPath, addonSha256: digest(readFileSync(addonPath)) },
+        { addonPath, addonSha256: addonSha256() },
         ctx.profileId
       )
       const checked = new Database(path, { readonly: true })

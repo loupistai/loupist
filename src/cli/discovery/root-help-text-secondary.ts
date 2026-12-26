@@ -181,7 +181,7 @@ export const ROOT_HELP_TEXT_SECONDARY = [
   '  $ orca file open-changed --mode diff',
   '  $ orca file open src/App.tsx',
   '  $ orca terminal create --worktree active --command "pnpm dev"',
-  '  $ orca terminal list --worktree path:/Users/me/loupist/workspaces/sample/cli-test-1 --json',
+  '  $ loupist terminal list --worktree path:/Users/me/loupist/workspaces/sample/cli-test-1 --json',
   '  $ orca terminal send --terminal term_123 --text "npm test" --enter',
   '  $ orca terminal wait --terminal term_123 --for exit --timeout-ms 60000 --json',
   '  $ orca tab current --json',

@@ -1,28 +1,27 @@
 import { assert, expect } from 'vitest'
 import { z } from 'zod'
 import { join } from 'node:path'
-import { fixture, nativeTest, openStorage } from './cold-profile.test-fixture'
-import { closeProfileReceipts } from './receipt-client'
-import { retireStorage } from './storage/client'
-import { builtin } from './knowledge/builtin'
-import { importQueue } from './knowledge/ingest'
-import { importWorld, initializeWorld } from './world/publisher'
-import { authorizedWorldHits } from './knowledge/world-binding-snapshot'
-import { savePage } from './lens-wiki/authoring'
-import { ensureIndex, listPages } from './lens-wiki/index'
-import { withLens } from './lens-wiki/store'
+import { fixture, nativeTest, openStorage } from '../../main/loupist/cold-profile.test-fixture'
+import { closeProfileReceipts } from '../../main/loupist/receipt-client'
+import { retireStorage } from '../../main/loupist/storage/client'
+import { builtin } from '../../main/loupist/knowledge/builtin'
+import { importQueue } from '../../main/loupist/knowledge/ingest'
+import { importWorld, initializeWorld } from '../../main/loupist/world/publisher'
+import { authorizedWorldHits } from '../../main/loupist/knowledge/world-binding-snapshot'
+import { savePage } from '../../main/loupist/lens-wiki/authoring'
+import { ensureIndex, listPages } from '../../main/loupist/lens-wiki/index'
+import { withLens } from '../../main/loupist/lens-wiki/store'
 import { recallResearch } from '../../cli/loupist/research-recall'
 import { recordResearch } from '../../cli/loupist/research-record'
-import { groupCitedSources } from '../../renderer/src/components/investment/lens-source-groups'
+import { groupCitedSources } from '../../shared/loupist/lens-source-groups'
 import { RuntimeClientError } from '../../cli/runtime/connection/types'
 import { KnowledgeParams, LensParams } from '../../shared/rpc-contract/loupist-params'
 
 nativeTest(
   'enforces Item 242 round-2 invariants across native journal, retrieval, recordResearch, and recallResearch',
   async () => {
-    const { directory, start, prepare, close } = fixture()
+    const { directory, start, close } = fixture()
     try {
-      await prepare()
       let storage = await openStorage(directory)
       let ctx = start()
       await initializeWorld(ctx)

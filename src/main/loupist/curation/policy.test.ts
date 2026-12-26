@@ -60,7 +60,7 @@ it('deduplicates and isolates pending items, retains daily limits across restart
 nativeTest(
   'admits only a pinned background model and rechecks consent before provider output can be staged',
   async () => {
-    const { prepare, start, close } = fixture()
+    const { start, close } = fixture()
     const route = { provider: 'local', model: 'mini' }
     const processor = createWorldProcessor(
       async () => ({
@@ -74,7 +74,6 @@ nativeTest(
       configurationLifetime
     )
     try {
-      await prepare()
       const ctx = start()
       await inspectWorld(ctx)
       const bound = binding(ctx, configurationLifetime(ctx.scope.owner))

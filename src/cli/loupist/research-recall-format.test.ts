@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { fence } from '../../shared/loupist/world-disclosure'
-import { recallHealth } from './recall-health'
-import { mergeWorldHits } from './research-recall-format'
+import { recallHealth } from '../../shared/loupist/recall-health'
+import { mergeWorldHits } from '../../shared/loupist/research-recall-format'
 
 it('keeps the first ranking for each World revision across alias searches before limiting results', () => {
   const revisionId = '1cb85fd88e396dbe844c61f6594eeb056e1dd8894488f49475a6a0773ed371e5'

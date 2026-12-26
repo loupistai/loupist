@@ -121,16 +121,40 @@ const RATCHET_INPUTS = {
   'check-worktree-id-composer-ratchet.mjs': ['src/', 'mobile/src/']
 }
 
-// The lint-only verifiers from package.json `lint`, keyed to the inputs they read. A check also
-// runs when its own script changes.
+// Verifiers run when their inputs or their own scripts change.
 export const VERIFY_CHECKS = [
+  {
+    name: 'Loupist knowledge Cargo fmt, clippy and tests',
+    args: ['config/scripts/native-build/check-loupist-knowledge.mjs'],
+    inputs: ['crates/loupist-knowledge/']
+  },
+  {
+    name: 'Loupist schema manifest',
+    args: ['crates/loupist-knowledge/schema-manifest.mjs'],
+    inputs: ['crates/loupist-knowledge/']
+  },
+  {
+    name: 'plugin authoring skill references',
+    args: [
+      'config/scripts/skills/bundle-generation/generate-plugin-authoring-skill-references.mjs',
+      '--check'
+    ],
+    inputs: [
+      'src/cli/skills/guides/orca-plugin-authoring/',
+      'src/cli/specs/plugin',
+      'src/shared/plugins/',
+      'resources/plugins/',
+      'config/scripts/plugin-authoring/generated-contracts/',
+      'config/scripts/skills/bundle-generation/'
+    ]
+  },
   {
     name: 'rpc params catalog',
     args: [
       'config/scripts/plugin-authoring/rpc-catalog/generate-rpc-params-catalog.mjs',
       '--check'
     ],
-    inputs: ['src/main/runtime/rpc/', 'src/shared/']
+    inputs: ['src/main/runtime/rpc/', 'src/main/loupist/rpc.ts', 'src/shared/']
   },
   {
     name: 'acp protocol',
@@ -168,6 +192,7 @@ export const VERIFY_CHECKS = [
     inputs: [
       'src/renderer/',
       'src/shared/',
+      'src/main/loupist/',
       LOCALES,
       'config/scripts/verify-localization-catalog',
       'config/scripts/localization/catalog-validation/verify-localization-catalog'
@@ -406,6 +431,16 @@ const TYPECHECK_INPUTS = [
     inputs: ['src/renderer/', 'src/preload/', 'src/shared/', 'src/main/']
   },
   { config: 'config/tsconfig.cli.json', inputs: ['src/cli/', 'src/shared/', 'src/main/'] },
+  {
+    config: 'config/tsconfig.tc.integration.json',
+    inputs: [
+      'src/integration/',
+      'src/main/',
+      'src/shared/',
+      'src/cli/',
+      'cloud/packages/connector-contract/'
+    ]
+  },
   {
     config: 'config/tsconfig.tc.bot-evals.json',
     inputs: ['src/cli/', 'src/shared/', 'src/main/', 'cloud/packages/connector-contract/']

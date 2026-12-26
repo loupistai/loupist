@@ -1,4 +1,5 @@
-import { fixture, nativeTest } from '../cold-profile.test-fixture'
+import { workerPaths } from '../test-workers.test-fixture'
+import { addonPath, fixture, nativeTest } from '../cold-profile.test-fixture'
 import { importWorld } from '../world/publisher'
 import { builtin } from '../knowledge/builtin'
 import { createRequire } from 'node:module'
@@ -15,26 +16,14 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { build } from 'esbuild'
 import { beforeAll, afterAll, it, expect } from 'vitest'
 import { workerDirectory } from '../worker-directory.test-fixture'
 import { profileStorage, retireStorage } from './client'
 let root: string
 const live = () => true
 const scope = 'b'.repeat(64)
-beforeAll(async () => {
+beforeAll(() => {
   root = workerDirectory('loupist-profile-')
-  await build({
-    entryPoints: {
-      worker: join(__dirname, 'loupist-worker-entry.ts')
-    },
-    outdir: root,
-    outExtension: { '.js': '.cjs' },
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    logLevel: 'silent'
-  })
 })
 afterAll(async () => {
   await rm(root, { recursive: true, force: true })
@@ -42,7 +31,7 @@ afterAll(async () => {
 function open(directory: string) {
   return profileStorage(
     directory,
-    () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } })
+    () => new Worker(workerPaths.storage, { workerData: { directory } })
   )
 }
 
@@ -188,13 +177,12 @@ it('keeps imported World collections private, untrusted and isolated across retr
   }
 })
 
-const binary = process.env.LOUPIST_TEST_KNOWLEDGE_ADDON
-it.skipIf(!binary)(
+nativeTest(
   'retains contested witnesses in an exact Lens comparison from a multilingual CSV',
   async () => {
     const directory = await mkdtemp(join(root, 'offline-'))
     const storage = open(directory)
-    const addon = createRequire(import.meta.url)(binary!)
+    const addon = createRequire(import.meta.url)(addonPath)
     const session = randomUUID()
     const path = join(directory, 'knowledge-v1.sqlite')
     const word = new Int32Array(new SharedArrayBuffer(4))
@@ -337,9 +325,8 @@ const notify = () => {}
 nativeTest(
   'keeps native price imports out of World and replays the saved chart receipt',
   async () => {
-    const { directory, start, prepare, close } = fixture()
+    const { directory, start, close } = fixture()
     try {
-      await prepare()
       const ctx = start()
       const storage = open(directory)
       const queue = importQueue(storage, scope, notify)

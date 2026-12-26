@@ -81,9 +81,8 @@ function input(from: string, revision: string) {
 nativeTest(
   'runs extractions FIFO across sessions, leaving another project and chat saves unblocked',
   async () => {
-    const { directory, prepare, start, close } = fixture()
+    const { directory, start, close } = fixture()
     try {
-      await prepare()
       const storage = await openStorage(directory)
       const ctx = start()
       const a = session(ctx, 'alpha')
@@ -162,9 +161,8 @@ nativeTest(
 nativeTest(
   'cancels a queued or active request only for its caller and drops aborted waiters',
   async () => {
-    const { prepare, start, close } = fixture()
+    const { start, close } = fixture()
     try {
-      await prepare()
       const ctx = start()
       const { sent, entered } = model()
       const { revision } = await selectModel(ctx)
@@ -199,10 +197,9 @@ nativeTest(
 nativeTest(
   'publishes project queue transitions and limits previews and single-use cancellation to the submitting workspace',
   async () => {
-    const { prepare, start, close } = fixture()
+    const { start, close } = fixture()
     const finish = Promise.withResolvers<void>()
     try {
-      await prepare()
       const ctx = start()
       const { entered, sent } = model()
       const { revision } = await selectModel(ctx)
@@ -268,9 +265,8 @@ nativeTest(
 nativeTest(
   'drains only validated configuration changes and rejects stale queued account grants',
   async () => {
-    const { prepare, start, close } = fixture()
+    const { start, close } = fixture()
     try {
-      await prepare()
       const ctx = start()
       const { sent, entered, capability } = model()
       const { revision } = await selectModel(ctx)
@@ -307,10 +303,9 @@ nativeTest(
 )
 
 nativeTest('does not acknowledge a late cancel after the provider lost a reply', async () => {
-  const { prepare, start, close } = fixture()
+  const { start, close } = fixture()
   const finish = Promise.withResolvers<void>()
   try {
-    await prepare()
     const ctx = start()
     const recorded = Promise.withResolvers<void>()
     let lost = false
@@ -345,9 +340,8 @@ nativeTest('does not acknowledge a late cancel after the provider lost a reply',
 nativeTest(
   'an aborted session frees its active turn and all waiting slots at capacity',
   async () => {
-    const { prepare, start, close } = fixture()
+    const { start, close } = fixture()
     try {
-      await prepare()
       const ctx = start()
       const { entered, sent } = model()
       const { revision } = await selectModel(ctx)
@@ -378,10 +372,9 @@ nativeTest(
 nativeTest(
   'pins only grounded, new article relationships to chat evidence across queue turns',
   async () => {
-    const { prepare, start, close } = fixture()
+    const { start, close } = fixture()
     const release = Promise.withResolvers<void>()
     try {
-      await prepare()
       const ctx = session(start(), 'alpha')
       const { capability } = model()
       const first = 'We supply Aster.'
@@ -465,10 +458,9 @@ nativeTest(
 nativeTest(
   'closes every durable receipt after cancelling a full backlog of accepted articles',
   async () => {
-    const { prepare, start, close } = fixture()
+    const { start, close } = fixture()
     const gate = Promise.withResolvers<void>()
     try {
-      await prepare()
       const ctx = session(start(), 'alpha')
       const { capability } = model()
       capability.execute = async ({ beforeSend, signal }) => {
@@ -517,15 +509,14 @@ nativeTest(
       await close()
     }
   },
-  60000
+  { timeout: 60000 }
 )
 
 nativeTest(
   'publishes grounded facts from every article window before marking the receipt completed',
   async () => {
-    const { prepare, start, close } = fixture()
+    const { start, close } = fixture()
     try {
-      await prepare()
       const ctx = session(start(), 'alpha')
       const { capability } = model()
       capability.execute = async ({ beforeSend, prompt }) => {

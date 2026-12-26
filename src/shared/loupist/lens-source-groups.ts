@@ -1,9 +1,6 @@
-import {
-  assignUrlCitationGroups,
-  mergeCompatibleSourceMeta
-} from '../../../../shared/loupist/citation-grouping'
-import type { CitationSnapshot } from '../../../../shared/loupist/lens-page'
-import { canonicalSourceUrl } from '../../../../shared/loupist/public-source-url'
+import { assignUrlCitationGroups, mergeCompatibleSourceMeta } from './citation-grouping'
+import type { CitationSnapshot } from './lens-page'
+import { canonicalSourceUrl } from './public-source-url'
 
 export type GroupedCitedSource = {
   key: string

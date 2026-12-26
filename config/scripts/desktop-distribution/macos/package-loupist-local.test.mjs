@@ -280,7 +280,7 @@ describe.skipIf(process.platform === 'win32')('Mac local package boundaries', ()
   })
   it('binds protected knowledge bytes to an independent pin without sharing the inode', () => {
     const { root, put } = fixture()
-    const addon = put('.cache/mac-local/native/knowledge.node', 'abc')
+    const addon = put(`.cache/knowledge/darwin-${process.arch}/knowledge.node`, 'abc')
     const digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
     const resources = join(root, 'Resources')
     mkdirSync(resources)

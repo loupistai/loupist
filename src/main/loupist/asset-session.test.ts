@@ -1,8 +1,8 @@
+import { workerPaths } from './test-workers.test-fixture'
 import { upgradeInvestment } from './upgrade/investment'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { build } from 'esbuild'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { workerDirectory } from './worker-directory.test-fixture'
 import { AssetCache } from './asset-cache'
@@ -27,7 +27,7 @@ async function rememberListing(directory: string) {
     shareClassFIGI: null
   }
   const cache = new AssetCache({
-    worker: () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } }),
+    worker: () => new Worker(workerPaths['asset-cache-worker'], { workerData: { directory } }),
     authorize: () => true,
     transport: async () => ({ status: 200, body: JSON.stringify([{ data: [row] }]) })
   })
@@ -72,24 +72,8 @@ it('retains a legacy digest and manual namesake when offline evidence is missing
   }
 })
 
-beforeAll(async () => {
+beforeAll(() => {
   root = workerDirectory('assets-')
-  await build({
-    entryPoints: [join(__dirname, './storage/loupist-worker-entry.ts')],
-    outfile: join(root, 'storage.cjs'),
-    platform: 'node',
-    format: 'cjs',
-    bundle: true,
-    logLevel: 'silent'
-  })
-  await build({
-    entryPoints: [join(__dirname, 'asset-cache/asset-cache-worker-entry.ts')],
-    outfile: join(root, 'worker.cjs'),
-    platform: 'node',
-    format: 'cjs',
-    bundle: true,
-    logLevel: 'silent'
-  })
 })
 
 afterAll(async () => {
@@ -99,13 +83,10 @@ afterAll(async () => {
 
 function createProfile(directory: string) {
   directories.add(directory)
-  profileStorage(
-    directory,
-    () => new Worker(join(root, 'storage.cjs'), { workerData: { directory } })
-  )
+  profileStorage(directory, () => new Worker(workerPaths.storage, { workerData: { directory } }))
   return createAssetProfile(
     directory,
-    () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } })
+    () => new Worker(workerPaths['asset-cache-worker'], { workerData: { directory } })
   )
 }
 
@@ -296,14 +277,11 @@ it('admits only one concurrent writer per revision and persists the winning rece
 it('keeps aliases and watch links across enrichment, public lookup and offline restart', async () => {
   const directory = await mkdtemp(join(root, 'listings-'))
   directories.add(directory)
-  profileStorage(
-    directory,
-    () => new Worker(join(root, 'storage.cjs'), { workerData: { directory } })
-  )
+  profileStorage(directory, () => new Worker(workerPaths.storage, { workerData: { directory } }))
   const sent: string[] = []
   const profile = createAssetProfile(
     directory,
-    () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } }),
+    () => new Worker(workerPaths['asset-cache-worker'], { workerData: { directory } }),
     undefined,
     async ({ body }) => {
       sent.push(body)
@@ -421,15 +399,12 @@ it('keeps aliases and watch links across enrichment, public lookup and offline r
 it('expands NASDAQ/XNAS searches across segment MICs, saves via choiceMatches, and reopens current offline', async () => {
   const directory = await mkdtemp(join(root, 'nasdaq-'))
   directories.add(directory)
-  profileStorage(
-    directory,
-    () => new Worker(join(root, 'storage.cjs'), { workerData: { directory } })
-  )
+  profileStorage(directory, () => new Worker(workerPaths.storage, { workerData: { directory } }))
   const requestedMics: string[] = []
   const aaplFigi = 'BBG000B9Y5X2'
   const profile = createAssetProfile(
     directory,
-    () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } }),
+    () => new Worker(workerPaths['asset-cache-worker'], { workerData: { directory } }),
     undefined,
     async ({ body }) => {
       const parsed: unknown = JSON.parse(body)

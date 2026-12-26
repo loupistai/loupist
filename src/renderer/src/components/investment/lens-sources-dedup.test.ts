@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { groupLensCitations } from '../../../../cli/loupist/research-recall-format'
+import { groupLensCitations } from '../../../../shared/loupist/research-recall-format'
 import { citationSnapshot } from '../../../../shared/loupist/lens-page'
 import { groupCitedSources } from './lens-api'
 

@@ -1,3 +1,4 @@
+import { workerPaths } from '../test-workers.test-fixture'
 import { randomUUID } from 'node:crypto'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,7 +13,7 @@ import {
   runWithActiveRpcCaller
 } from '../../runtime/rpc/callers/active-call'
 import { profileStorage, retireStorage } from '../storage/client'
-import { buildWorker, workerDirectory } from '../worker-directory.test-fixture'
+import { workerDirectory } from '../worker-directory.test-fixture'
 import * as exchange from '../knowledge/world-exchange'
 import { executeLens, onWorldCommit, type LensHost } from './service'
 import { encodeWorldBundle, importWorldBundle } from '../knowledge/world-exchange'
@@ -45,12 +46,11 @@ const addCheck: LensRequest = {
 let directory: string
 const root = (project = first) => join(directory, 'loupist', 'lens', project)
 function openStorage() {
-  const worker = join(directory, 'worker.cjs')
+  const worker = workerPaths.storage
   profileStorage(directory, () => new Worker(worker, { workerData: { directory } }))
 }
-beforeEach(async () => {
+beforeEach(() => {
   directory = workerDirectory('lens-queue-')
-  await buildWorker('storage/loupist-worker-entry.ts', join(directory, 'worker.cjs'))
   openStorage()
 })
 afterEach(async () => {

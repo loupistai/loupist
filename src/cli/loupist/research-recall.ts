@@ -1,4 +1,4 @@
-import { recallHealth } from './recall-health'
+import { recallHealth } from '../../shared/loupist/recall-health'
 import { randomUUID } from 'node:crypto'
 import { forecastPreview } from '../../shared/loupist/forecast-history'
 import type { CitationSnapshot, EvolutionEntry, LensPage } from '../../shared/loupist/lens-page'
@@ -14,7 +14,7 @@ import {
   worldExpansionTerms,
   type Excerpt,
   type PageRef
-} from './research-recall-format'
+} from '../../shared/loupist/research-recall-format'
 
 type Page = {
   issues?: Excerpt['issues']

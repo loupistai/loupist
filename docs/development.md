@@ -36,9 +36,9 @@ Run `pnpm dev` for the checkout's Loupist profile or `pnpm dev:fresh` for an emp
 
 For automated checks use `ORCA_BACKGROUND_LAUNCH=1 pnpm dev:fresh`. Read `cdpUrl` and `userData` from the printed `ORCA_DEV_INSTANCE` or `out/dev-instance.json`. Attach Playwright over CDP without activating the window. Use the profile's `cli/bin/loupist-dev` for the local RPC socket. Never import live profiles, sessions, credentials or endpoints. Follow the [background UI testing rules](../AGENTS.md#electron-ui-validation).
 
-For local Knowledge development on macOS, place a trusted build of the Node add-on at `.cache/mac-local/native/knowledge.node` and pass its independent build digest in `LOUPIST_DEV_KNOWLEDGE_SHA256`. Without that pin the desktop remains usable with native Knowledge disabled. The Finder bundle uses its embedded manifest pin.
+For local Knowledge development on macOS or Windows, run [`pnpm loupist:knowledge:build`](loupist/verification.md) on the target host. It writes `.cache/knowledge/<platform>-<arch>/knowledge.node`. Pass the independent build digest in `LOUPIST_DEV_KNOWLEDGE_SHA256`. Without that pin the desktop remains usable with native Knowledge disabled. The Finder bundle uses its embedded manifest pin.
 
-The [product configuration](../src/shared/app-lifecycle/identity/loupist-product.json) keeps hosted services, updates and the mobile companion disabled.
+The [product configuration](../src/shared/app-lifecycle/identity/loupist-product.json) enables Loupist’s desktop update engine (`updateEngineEnabled: true`). Orca release and hosted services, upstream telemetry and the mobile companion stay disabled.
 
 ## Installs and Builds
 

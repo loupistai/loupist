@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -10,7 +10,13 @@ import { importProfileStateJson } from '../../persistence/profile-state/document
 import { OrcaRuntimeService } from '../../runtime/orca-runtime'
 import Database from '../../sqlite/sync-database'
 import { accessWatchlist } from '../asset-watchlist'
-import { addonPath, fixture, nativeTest, openStorage } from '../cold-profile.test-fixture'
+import {
+  addonPath,
+  addonSha256,
+  fixture,
+  nativeTest,
+  openStorage
+} from '../cold-profile.test-fixture'
 import { key } from '../contract'
 import { createChatKnowledgeStore } from '../context/chat-knowledge-settings'
 import { runLens, type LensWork } from '../lens-wiki/worker'
@@ -142,7 +148,6 @@ for (const upgrade of [false, true]) {
       }
       try {
         save(old.catalog)
-        await world.prepare()
         const storage = await openStorage(directory)
         const data = upgrade
           ? {
@@ -259,7 +264,7 @@ for (const upgrade of [false, true]) {
           predecessor(directory)
           const addon = {
             addonPath,
-            addonSha256: createHash('sha256').update(readFileSync(addonPath)).digest('hex')
+            addonSha256: addonSha256()
           }
           expect(await maintainRoot(root, { addon })).toMatchObject({ snapshots: 1 })
           expect(await maintainRoot(root, { addon })).toEqual({
@@ -317,7 +322,7 @@ for (const upgrade of [false, true]) {
         rmSync(root, { recursive: true, force: true })
       }
     },
-    60000
+    { timeout: 60000 }
   )
 }
 

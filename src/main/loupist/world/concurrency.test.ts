@@ -53,9 +53,8 @@ function fact(from: string) {
 }
 
 nativeTest('keeps ownership and revision checks through overlapping chat saves', async () => {
-  const { prepare, start, scope, close } = fixture()
+  const { start, scope, close } = fixture()
   try {
-    await prepare()
     const ctx = start()
     const editor = { scope, purpose: 'editor' } as const
     await authorized(ctx, editor, ctx.signal)
@@ -101,9 +100,8 @@ nativeTest('keeps ownership and revision checks through overlapping chat saves',
 nativeTest(
   'commits concurrent CLI imports once without rebasing a separate explicit review',
   async () => {
-    const { prepare, start, directory, scope, close } = fixture()
+    const { start, directory, scope, close } = fixture()
     try {
-      await prepare()
       const storage = await openStorage(directory)
       const ctx = start()
       const imports = importQueue(storage, 'fixture', () => {})
@@ -143,9 +141,8 @@ nativeTest(
 )
 
 nativeTest('publishes an article atomically and refreshes once across replay', async () => {
-  const { prepare, start, scope, close } = fixture()
+  const { start, scope, close } = fixture()
   try {
-    await prepare()
     const ctx = start()
     const editor = { scope, purpose: 'editor' } as const
     await authorized(ctx, editor, ctx.signal)
@@ -186,9 +183,8 @@ nativeTest('publishes an article atomically and refreshes once across replay', a
 nativeTest(
   'renews a superseded chat graph read only within the original configuration',
   async () => {
-    const { prepare, start, scope, close } = fixture()
+    const { start, scope, close } = fixture()
     try {
-      await prepare()
       const ctx = start()
       await authorized(ctx, { scope, purpose: 'editor' }, ctx.signal)
       await editWorld(ctx, fact('Aster'), true, { desktop: false, chat: true })
@@ -230,9 +226,8 @@ nativeTest(
 nativeTest(
   'withdraws watchlist aliases from a warm desktop graph without changing saved claims',
   async () => {
-    const { prepare, start, scope, close } = fixture()
+    const { start, scope, close } = fixture()
     try {
-      await prepare()
       const ctx = start()
       await authorized(ctx, { scope, purpose: 'editor' }, ctx.signal)
       for (const name of ['Aster', 'AST']) {
@@ -267,9 +262,8 @@ nativeTest(
 nativeTest(
   'rolls back the whole article if a later row conflicts and keeps concurrent chat saves',
   async () => {
-    const { prepare, start, scope, close } = fixture()
+    const { start, scope, close } = fixture()
     try {
-      await prepare()
       const ctx = start()
       const editor = { scope, purpose: 'editor' } as const
       await authorized(ctx, editor, ctx.signal)
@@ -299,9 +293,8 @@ nativeTest(
 )
 
 nativeTest('an empty or fully withdrawn World has no current content', async () => {
-  const { prepare, start, scope, close } = fixture()
+  const { start, scope, close } = fixture()
   try {
-    await prepare()
     const ctx = start()
     const editor = { scope, purpose: 'editor' } as const
     const has = async () =>
@@ -326,9 +319,8 @@ nativeTest('an empty or fully withdrawn World has no current content', async () 
 nativeTest(
   'runs a graph read and receipt closure ahead of queued extraction reads and reservations',
   async () => {
-    const { prepare, start, scope, close } = fixture()
+    const { start, scope, close } = fixture()
     try {
-      await prepare()
       const ctx = start()
       await authorized(ctx, { purpose: 'editor', scope }, ctx.signal)
       const { access: process } = binding(ctx, ctx.signal)

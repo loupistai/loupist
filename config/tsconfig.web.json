@@ -4,7 +4,6 @@
     "../src/renderer/src/env.d.ts",
     "../src/renderer/src/**/*",
     "../src/renderer/src/**/*.tsx",
-    "../src/cli/loupist/research-recall-format.ts",
     "../src/preload/api-types.ts",
     "../src/preload/api/**/*",
     "../src/main/pi/rpc/options/rpc-model-schema.ts",

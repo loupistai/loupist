@@ -1,9 +1,9 @@
+import { workerPaths } from './test-workers.test-fixture'
 import { lifecycle } from '../core-desktop/lifecycle-coordinator'
 import { mkdtemp, readFile, rm, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { build } from 'esbuild'
-import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { afterAll, expect, it, vi } from 'vitest'
 import { localPrograms } from './programs'
 import { linkedProgramAllowed } from './program-view'
 import { mayBeRunning } from './program-recovery'
@@ -25,20 +25,6 @@ const definition = {
   cwd: '.'
 }
 const source = "require('node:fs').appendFileSync('count','x');setInterval(()=>{},1000)"
-beforeAll(async () => {
-  await build({
-    entryPoints: {
-      worker: join(__dirname, 'storage/loupist-worker-entry.ts'),
-      database: join(__dirname, 'storage/database.ts')
-    },
-    outdir: root,
-    outExtension: { '.js': '.cjs' },
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    logLevel: 'silent'
-  })
-})
 afterAll(() => rm(root, { recursive: true, force: true }))
 
 async function setup(approve: Approve = async () => true, login = async () => {}) {
@@ -47,10 +33,7 @@ async function setup(approve: Approve = async () => true, login = async () => {}
   await writeFile(file, source)
   const owner = { cwd, workspace: selector, scope: 'a'.repeat(64), current }
   const storage = () =>
-    profileStorage(
-      cwd,
-      () => new Worker(join(root, 'worker.cjs'), { workerData: { directory: cwd } })
-    )
+    profileStorage(cwd, () => new Worker(workerPaths.storage, { workerData: { directory: cwd } }))
   const open = () =>
     localPrograms(storage(), () => {}, approve, {
       available: current,

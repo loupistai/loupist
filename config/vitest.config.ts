@@ -285,6 +285,13 @@ export default defineConfig(() => {
     ...vitestBaseConfig,
     test: {
       ...vitestBaseConfig.test,
+      globalSetup:
+        !runFilters ||
+        globSync(['src/main/loupist/**/*.test.ts', 'src/integration/loupist/**/*.test.ts']).some(
+          (file) => matchesRunFilter(normalizePath(file), runFilters)
+        )
+          ? [resolve('config/scripts/test-runtime/environment/vitest-loupist-workers-setup.mjs')]
+          : [],
       forceRerunTriggers: [
         ...configDefaults.forceRerunTriggers,
         '**/pnpm-lock.yaml',

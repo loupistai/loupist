@@ -17,6 +17,11 @@
   },
   "main": "./out/main/index.js",
   "scripts": {
+    "loupist:boundaries": "node config/scripts/static-analysis/ratchets/check-loupist-boundaries-ratchet.mjs",
+    "loupist:rust:check": "node config/scripts/native-build/check-loupist-knowledge.mjs",
+    "loupist:schema:check": "node crates/loupist-knowledge/schema-manifest.mjs",
+    "loupist:knowledge:build": "node config/scripts/native-build/build-knowledge.cjs",
+    "loupist:world-harness": "node config/scripts/diagnostics/world-harness/run.mjs",
     "check:dependencies": "pnpm run build:packages && node config/scripts/dependency-security/audit-tools/check-dependency-security.mjs",
     "install:release": "pnpm install --frozen-lockfile --cpu=current,x64,arm64",
     "audit:perf": "oxlint --config config/oxlint-performance-audit.json --format json src",

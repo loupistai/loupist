@@ -1,3 +1,4 @@
+import { workerPaths } from '../test-workers.test-fixture'
 import { upgradeInvestment } from '../upgrade/investment'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -5,7 +6,6 @@ import { unlinkSync } from 'node:fs'
 import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, toNamespacedPath } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { build } from 'esbuild'
 import { localPrograms } from '../programs'
 import * as processHost from '../program-process'
 import { ProgramParams } from '../../../shared/rpc-contract/program-params'
@@ -33,20 +33,8 @@ const scope = 'b'.repeat(64)
 const selector = 'id:folder:synthetic'
 const auth = { current: live, signal: new AbortController().signal }
 const notify = () => {}
-beforeAll(async () => {
+beforeAll(() => {
   root = workerDirectory('loupist-profile-')
-  await build({
-    entryPoints: {
-      worker: join(__dirname, 'loupist-worker-entry.ts'),
-      database: join(__dirname, 'database.ts')
-    },
-    outdir: root,
-    outExtension: { '.js': '.cjs' },
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    logLevel: 'silent'
-  })
 })
 afterAll(async () => {
   await rm(root, { recursive: true, force: true })
@@ -54,7 +42,7 @@ afterAll(async () => {
 function open(directory: string) {
   return profileStorage(
     directory,
-    () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } })
+    () => new Worker(workerPaths.storage, { workerData: { directory } })
   )
 }
 
@@ -136,7 +124,7 @@ it('preserves both workers’ writes across concurrent first open and last WAL c
     (family) =>
       new Worker(source, {
         eval: true,
-        workerData: { database: join(root, 'database.cjs'), family }
+        workerData: { database: workerPaths.database, family }
       })
   )
   try {

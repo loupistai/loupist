@@ -1,13 +1,10 @@
-import type { SignalKind } from '../../shared/loupist/curation-signals'
+import type { SignalKind } from './curation-signals'
 import { z } from 'zod'
-import {
-  assignUrlCitationGroups,
-  mergeCompatibleSourceMeta
-} from '../../shared/loupist/citation-grouping'
-import type { forecastPreview } from '../../shared/loupist/forecast-history'
-import { split } from '../../shared/loupist/lens-sections'
-import type { CitationSnapshot, EvolutionEntry, LensPage } from '../../shared/loupist/lens-page'
-import { canonicalSourceUrl, worldSourceUrl } from '../../shared/loupist/public-source-url'
+import { assignUrlCitationGroups, mergeCompatibleSourceMeta } from './citation-grouping'
+import type { forecastPreview } from './forecast-history'
+import { split } from './lens-sections'
+import type { CitationSnapshot, EvolutionEntry, LensPage } from './lens-page'
+import { canonicalSourceUrl, worldSourceUrl } from './public-source-url'
 
 export type PageRef = Pick<LensPage, 'id' | 'title' | 'revision'>
 export type Source = Pick<

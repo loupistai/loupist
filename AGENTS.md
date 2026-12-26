@@ -27,7 +27,7 @@ See [`docs/loupist/README.md`](docs/loupist/README.md) for focused Loupist guide
 
 - Run `pnpm check:changed --base=<verified-commit>` once when done. It selects format, lint, typechecks and tests by path. [Verify the base first](.github/CONTRIBUTING.md#local-checks). Never `--no-verify`.
 - While iterating, run only what you touched. Use `pnpm test <file.test.ts> --maxWorkers=2`, one of `pnpm tc:node`, `pnpm tc:web` or `pnpm tc:cli`, `pnpm exec oxlint <files>` or `pnpm exec oxfmt --write <files>`. Use the project typecheck commands instead of raw `tsc`. Leave transitive tests and the full suite to CI. See [scoped examples](.github/CONTRIBUTING.md#targeting-local-tests).
-- For changes under `crates/loupist-knowledge/` on branches that contain it, also run the [Cargo checks](.github/CONTRIBUTING.md#rust-knowledge-store). The gate does not run them.
+- Changes under `crates/loupist-knowledge/` select the [Cargo and schema checks](.github/CONTRIBUTING.md#rust-knowledge-store). Rebuild the native add-on separately for worker tests.
 - Edit generator inputs and use the matching scripts in [package.json](package.json), e.g. `pnpm generate:rpc-params-catalog` followed by `pnpm verify:rpc-params-catalog`. Review the generated diff. Edit skill sources in `src/cli/skills/{guides,stubs}`, then run `pnpm generate:bundled-skill-guides` and `pnpm generate:skill-bundle-manifest`. Use `pnpm sync:localization-catalogs` to refresh desktop English, runtime and protected keys in one scan.
 - See [`docs/loupist/verification.md`](docs/loupist/verification.md) for Loupist Cargo (`TMPDIR=/private/tmp`), native `knowledge.node` rebuilds, `check-loupist-boundaries-ratchet.mjs`, and generator verification.
 

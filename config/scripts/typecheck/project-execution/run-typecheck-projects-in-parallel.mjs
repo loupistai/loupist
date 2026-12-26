@@ -21,6 +21,7 @@ export const TYPECHECK_PROJECTS = [
   { config: 'config/tsconfig.node.json', heapGib: 7 },
   { config: 'config/tsconfig.tc.web.json', heapGib: 10 },
   { config: 'config/tsconfig.cli.json', heapGib: 2 },
+  { config: 'config/tsconfig.tc.integration.json', heapGib: 4 },
   { config: 'config/tsconfig.tc.bot-evals.json', heapGib: 2 },
   // Root projects exclude workspace package tests; each runs with its package's compiler.
   { config: 'src/packages/process-host/tsconfig.test.json', heapGib: 1 }

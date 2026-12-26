@@ -1,9 +1,9 @@
+import { workerPaths } from '../test-workers.test-fixture'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { build } from 'esbuild'
 import { expect, it } from 'vitest'
 import { workerDirectory } from '../worker-directory.test-fixture'
 import Database from '../../sqlite/sync-database'
@@ -64,15 +64,7 @@ it('compacts a full extraction journal without losing replay protection or unrev
       db.close()
     }
     upgradeInvestment(path)
-    const outfile = join(directory, 'settings.cjs')
-    await build({
-      entryPoints: [join(__dirname, 'settings.ts')],
-      outfile,
-      platform: 'node',
-      bundle: true,
-      format: 'cjs',
-      logLevel: 'silent'
-    })
+    const outfile = workerPaths.settings
     worker = new Worker(
       `
       const { parentPort, workerData } = require('node:worker_threads')

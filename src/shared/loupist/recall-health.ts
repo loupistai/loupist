@@ -1,5 +1,5 @@
-import { entityRef } from '../../shared/loupist/lens-wiki'
-import { kinds, worldSignals, type HealthSignal } from '../../shared/loupist/curation-signals'
+import { entityRef } from './lens-wiki'
+import { kinds, worldSignals, type HealthSignal } from './curation-signals'
 import { worldPayload, type Excerpt } from './research-recall-format'
 
 // Only already disclosed records contribute. No extra lookups or side effects.

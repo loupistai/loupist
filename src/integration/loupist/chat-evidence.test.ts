@@ -1,17 +1,20 @@
 import { assert, expect } from 'vitest'
 import { z } from 'zod'
-import { fixture, nativeTest, openStorage } from './cold-profile.test-fixture'
-import { closeProfileReceipts } from './receipt-client'
-import { retireStorage } from './storage/client'
-import { builtin } from './knowledge/builtin'
-import { importQueue } from './knowledge/ingest'
-import { importWorld, promoteWorld } from './world/publisher'
-import { authorizedWorldHits, projectWorld } from './knowledge/world-binding-snapshot'
-import { WorldBindingAdapter } from './knowledge/world-binding-adapter'
-import { encodeWorldHits } from './knowledge/world-exchange'
-import { savePage } from './lens-wiki/authoring'
-import { ensureIndex, listPages } from './lens-wiki/index'
-import { withLens } from './lens-wiki/store'
+import { fixture, nativeTest, openStorage } from '../../main/loupist/cold-profile.test-fixture'
+import { closeProfileReceipts } from '../../main/loupist/receipt-client'
+import { retireStorage } from '../../main/loupist/storage/client'
+import { builtin } from '../../main/loupist/knowledge/builtin'
+import { importQueue } from '../../main/loupist/knowledge/ingest'
+import { importWorld, promoteWorld } from '../../main/loupist/world/publisher'
+import {
+  authorizedWorldHits,
+  projectWorld
+} from '../../main/loupist/knowledge/world-binding-snapshot'
+import { WorldBindingAdapter } from '../../main/loupist/knowledge/world-binding-adapter'
+import { encodeWorldHits } from '../../main/loupist/knowledge/world-exchange'
+import { savePage } from '../../main/loupist/lens-wiki/authoring'
+import { ensureIndex, listPages } from '../../main/loupist/lens-wiki/index'
+import { withLens } from '../../main/loupist/lens-wiki/store'
 import { join } from 'node:path'
 import { recallResearch } from '../../cli/loupist/research-recall'
 import { RuntimeClientError } from '../../cli/runtime/connection/types'
@@ -20,9 +23,8 @@ import { KnowledgeParams, LensParams } from '../../shared/rpc-contract/loupist-p
 nativeTest(
   'builds graph and comparison citations only from evidence in the authorized chat cut',
   async () => {
-    const { directory, start, prepare, close } = fixture()
+    const { directory, start, close } = fixture()
     try {
-      await prepare()
       const storage = await openStorage(directory)
       let ctx = start()
       const service = builtin(
@@ -130,9 +132,8 @@ nativeTest(
 nativeTest(
   'publishes only the selected legacy figure, without raw cells or connector metadata',
   async () => {
-    const { directory, start, prepare, close } = fixture()
+    const { directory, start, close } = fixture()
     try {
-      await prepare()
       let ctx = start()
       const raw =
         'symbol,period,metric,value,unit,currency,scope,basis\nGOOG,2024,revenue,11,USD,USD,group,reported\nGOOG,2025,revenue,22,USD,USD,group,reported'
@@ -170,9 +171,8 @@ nativeTest(
 nativeTest(
   'deduplicates chat-authored figures and edges across tracking URLs, merges cross-script tickers, and expands recall across World and Lens',
   async () => {
-    const { directory, start, prepare, close } = fixture()
+    const { directory, start, close } = fixture()
     try {
-      await prepare()
       const storage = await openStorage(directory)
       const ctx = start()
       const service = builtin(

@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, relative, sep } from 'node:path'
+import { knowledgeAddonPath } from '../../../../src/shared/loupist/knowledge-addon-path.ts'
 import runtime from '../../../packaged-runtime-node-modules.cjs'
 import plugins from '../runtime-verification/verify-packaged-plugin-resources.cjs'
 import { buildDevMenuBarApp } from '../../native-build/macos/build-menu-bar-macos.mjs'
@@ -63,7 +64,7 @@ export function verifyKnowledge(path, digest) {
 }
 
 export function copyKnowledge(root, resources, digest) {
-  const input = join(root, '.cache/mac-local/native/knowledge.node')
+  const input = join(root, knowledgeAddonPath('darwin', process.arch))
   if (digest === undefined && !existsSync(input)) {
     return
   }

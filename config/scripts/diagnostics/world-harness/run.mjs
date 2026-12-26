@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { build } from 'esbuild'
+import { knowledgeAddonPath } from '../../../../src/shared/loupist/knowledge-addon-path.ts'
 import { workerDirectory } from '../../../../src/main/loupist/worker-directory.test-fixture.ts'
 import { researchTrial } from './research.mjs'
 import challenge from './challenge.json' with { type: 'json' }
@@ -20,8 +21,7 @@ const { values } = parseArgs({
 })
 const require = createRequire(import.meta.url)
 const addonPath = resolve(
-  process.env.LOUPIST_TEST_KNOWLEDGE_ADDON ??
-    `.cache/knowledge/${process.platform}-${process.arch}/knowledge.node`
+  process.env.LOUPIST_TEST_KNOWLEDGE_ADDON ?? knowledgeAddonPath(process.platform, process.arch)
 )
 const addon = values.prompts
   ? undefined
@@ -525,7 +525,19 @@ try {
     await profile(api, 'replay', (p) => replay(api, p))
     await profile(api, 'quantities', quantities)
     await profile(api, 'labels', nativeLabels)
-    console.log(JSON.stringify({ scores, misses }, null, 2))
+    const executed = Object.values(scores).reduce((sum, score) => sum + score.total, 0)
+    const native = {
+      platform: process.platform,
+      arch: process.arch,
+      node: process.version,
+      abi: process.versions.modules,
+      napi: process.versions.napi,
+      ...addon
+    }
+    console.log(JSON.stringify({ native, executed, scores, misses }, null, 2))
+    for (const group of ['native literals', 'native entities', 'lens outcome']) {
+      assert.ok(scores[group]?.total > 0, `No checks executed for ${group}`)
+    }
     if (Object.keys(misses).length) {
       process.exitCode = 1
     }

@@ -3,12 +3,12 @@
 Run from the checkout to evaluate with Node 24, frozen workspace dependencies and its matching Knowledge add-on. On macOS a local ad hoc build and offline run are enough.
 
 ```sh
-export ORCA_BACKGROUND_LAUNCH=1 TMPDIR=/private/tmp
-node -e "require('./config/scripts/native-build/build-knowledge.cjs').buildKnowledge(process.platform,process.arch,file=>require('node:child_process').execFileSync('codesign',['--force','--sign','-',file])).then(console.log)"
-node config/scripts/diagnostics/world-harness/run.mjs
+export ORCA_BACKGROUND_LAUNCH=1 TMPDIR=/private/tmp ORCA_COMPUTER_MACOS_SIGN_IDENTITY=- CSC_NAME=-
+pnpm loupist:knowledge:build
+pnpm loupist:world-harness
 ```
 
-The runner defaults to `.cache/knowledge/<platform>-<arch>/knowledge.node`. Set `LOUPIST_TEST_KNOWLEDGE_ADDON` only for a trusted local binary. Use each revision's matching build and diagnostics.
+The runner defaults to `.cache/knowledge/<platform>-<arch>/knowledge.node`. Set `LOUPIST_TEST_KNOWLEDGE_ADDON` only for a trusted local binary. Match the reported SHA-256, platform and ABI to the build and require positive execution counts. Prompt generation alone does not exercise the add-on.
 
 Each run bundles the production workers and uses disposable profiles. The default suite needs no model or account. It reopens a fresh store to check native import previews, binary framing, revocation and visibility for desktop, CLI and chat readers. It submits both endpoint orders through the CLI's Knowledge handler and replays controlled model responses through the processor. It also saves historical shapes via the desktop route to measure native graph pollution independently of new-write rejection. Check the preserved citations, exact Lens outcomes, structured imports and true entities alongside the rejection counts. Every group must pass. A miss prints its case and sets exit code 1.
 

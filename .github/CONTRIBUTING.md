@@ -45,7 +45,7 @@ pnpm check:changed --base="${base:?}"
 
 The gate includes commits since the merge base, staged and unstaged changes and non-ignored untracked files. Check the reported base and file count. An empty or invalid `--base` stops the gate. If omitted, the gate uses `ORCA_CODE_QUALITY_BASE` and rejects an invalid value there too. Only when neither is set does it try `origin/main`, then `main`. Using `HEAD` misses committed work.
 
-For iteration, choose `pnpm tc:node` (including shared tests), `pnpm tc:web` or `pnpm tc:cli`. Full CI coverage still includes `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build`. Report any checks that could not run.
+For iteration, choose `pnpm tc:node` (including shared tests), `pnpm tc:web` or `pnpm tc:cli`. [CI](workflows/ci.yml) runs `pnpm typecheck` including cross-target integration tests, the Loupist boundary, catalog, skill, Rust and schema checks, selected tests and a native macOS World run. Report any checks that could not run.
 
 Tests are the exception: add one only for logic where a silent regression is costly (parsers, security boundaries, data integrity, concurrency invariants), never for UI behavior or wiring; see [test anti-patterns](../docs/agents-md-refs/test-antipatterns.md). If your change affects UI or interaction behavior, verify it on the platforms it could impact.
 
@@ -63,7 +63,7 @@ Affected tests follow Vitest's static import graph, so run suites explicitly for
 
 ### Rust Knowledge Store
 
-The knowledge store is branch-specific. For store changes, run these additional checks from a repository root containing `crates/loupist-knowledge/Cargo.toml`. `check:changed` runs no Cargo checks. [`pnpm lint:rust` and `pnpm test:rust`](../config/scripts/native-build/rust-clippy.mjs) discover only `native/*/Cargo.toml`, and [native Rust CI](workflows/rust-native.yml) omits `crates/` from its path filters.
+`pnpm check:changed` selects `pnpm loupist:rust:check` and `pnpm loupist:schema:check` for changes under `crates/loupist-knowledge/`. [CI](workflows/ci.yml) runs both. The separate [native Rust scripts](../config/scripts/native-build/rust-clippy.mjs) cover only `native/*/Cargo.toml`. For add-on builds and native proof, follow [Loupist verification](../docs/loupist/verification.md).
 
 Use a private temporary directory with no symlinks in its path. On macOS, a symlink in `TMPDIR` can cause `Storage` failures because SQLite opens the database with `SQLITE_OPEN_NOFOLLOW`. Set `TMPDIR` to the physical path for the test run.
 

@@ -1,3 +1,4 @@
+import { closeStorage } from './close-storage'
 import type { signalQueue } from '../curation/queue'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { installWorkerSendLedger } from '../../worker-threads/worker-send-ledger'
@@ -14,19 +15,13 @@ let closeLens: (() => void) | undefined
 let signals: ReturnType<typeof signalQueue> | undefined
 let assets: ReturnType<typeof assetDatabase> | undefined
 let knowledge: ReturnType<typeof createKnowledgeWorker> | undefined
-async function close() {
-  try {
-    knowledge?.close()
-    knowledge = undefined
-  } finally {
-    try {
-      signals?.close()
-      assets?.close()
-      closeLens?.()
-    } finally {
-      await closeProfileConnection()
-    }
-  }
+function close() {
+  const resources = { knowledge, signals, assets, closeLens, closeProfile: closeProfileConnection }
+  knowledge = undefined
+  signals = undefined
+  assets = undefined
+  closeLens = undefined
+  return closeStorage(resources)
 }
 let pending = Promise.resolve()
 port?.on('message', (request: Request) => {

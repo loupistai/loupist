@@ -7,9 +7,8 @@ import { builtin } from '../knowledge/builtin'
 import { retireStorage } from '../storage/client'
 
 nativeTest('grouping keeps singleton identity and both directions of its cited links', async () => {
-  const { prepare, directory, start, close } = fixture()
+  const { directory, start, close } = fixture()
   try {
-    await prepare()
     const ctx = start()
     const service = builtin(
       await openStorage(directory),

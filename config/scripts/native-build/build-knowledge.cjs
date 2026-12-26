@@ -3,6 +3,7 @@ const { createHash } = require('node:crypto')
 const { chmodSync, copyFileSync, mkdirSync, readFileSync } = require('node:fs')
 const { dirname, join, resolve } = require('node:path')
 
+const { knowledgeAddonPath } = require('../../../src/shared/loupist/knowledge-addon-path.ts')
 const root = resolve(__dirname, '../../..')
 const source = join(root, 'native/loupist-knowledge-node')
 
@@ -18,8 +19,8 @@ async function buildKnowledge(platform, arch, sign) {
   ) {
     throw new Error('Build Knowledge on the target Mac or Windows architecture')
   }
-  const dir = join(root, '.cache/knowledge', `${platform}-${arch}`)
-  const file = join(dir, 'knowledge.node')
+  const file = join(root, knowledgeAddonPath(platform, arch))
+  const dir = dirname(file)
   mkdirSync(dir, { recursive: true })
   execFileSync('cargo', ['build', '--locked', '--release', '--target-dir', dir], {
     cwd: source,
@@ -63,6 +64,35 @@ async function buildKnowledge(platform, arch, sign) {
     file
   ])
   return { file, digest: knowledgeDigest(file) }
+}
+
+if (require.main === module) {
+  buildKnowledge(process.platform, process.arch, (file) => {
+    execFileSync('codesign', ['--force', '--sign', '-', file])
+  }).then(({ file, digest }) => {
+    const { knowledgeV1 } = require(file)
+    const capabilities = JSON.parse(
+      knowledgeV1(JSON.stringify({ session: '', command: { op: 'capabilities' } }))
+    ).Ok
+    const formats = require('../../../src/shared/loupist/upgrade/formats.json')
+    require('node:assert/strict').deepEqual(capabilities, {
+      protocol: formats.protocol,
+      knowledge: formats.knowledge,
+      layouts: require('../../../crates/loupist-knowledge/schema-manifest.json')
+    })
+    console.log(
+      JSON.stringify({
+        platform: process.platform,
+        arch: process.arch,
+        node: process.version,
+        abi: process.versions.modules,
+        napi: process.versions.napi,
+        file,
+        sha256: digest,
+        verifiedLayouts: capabilities.layouts.length
+      })
+    )
+  })
 }
 
 module.exports = { buildKnowledge, knowledgeDigest }

@@ -1,4 +1,10 @@
-import { addonPath, fixture, nativeTest, openStorage } from './cold-profile.test-fixture'
+import {
+  addonPath,
+  addonSha256,
+  fixture,
+  nativeTest,
+  openStorage
+} from './cold-profile.test-fixture'
 import Database from '../sqlite/sync-database'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
@@ -37,9 +43,8 @@ const desktopCaller = { desktop: true, chat: false } as const
 nativeTest(
   'binds verified World witnesses locally without exporting restricted rows or local identities',
   async () => {
-    const { start, prepare, close, scope } = fixture()
+    const { start, close, scope } = fixture()
     try {
-      await prepare()
       const ctx = start()
       const edit = {
         op: 'save',
@@ -110,9 +115,8 @@ nativeTest(
 nativeTest(
   'binds restricted figures to the cited World node and exact Watchlist or instrument identity after reopening',
   async () => {
-    const { directory, scope, start, prepare, close } = fixture()
+    const { directory, scope, start, close } = fixture()
     try {
-      await prepare()
       const ctx = start()
       const source = '주성엔지니어링 supplies SK하이닉스'
       const edit = {
@@ -205,9 +209,8 @@ nativeTest(
 nativeTest(
   'initializes an empty profile on first use without restoring revoked or changed access',
   async () => {
-    const { scope, start, prepare, close, directory } = fixture()
+    const { scope, start, close, directory } = fixture()
     try {
-      await prepare()
       const missing = start(true)
       expect(await worldStorageState((_view, run) => run(missing))).toBe('missing-binary')
       await closeProfileReceipts(directory)
@@ -293,12 +296,11 @@ nativeTest(
   }
 )
 
-test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
+nativeTest(
   'migrates 64 interrupted saves and reopens without the retired source',
   async () => {
-    const { directory, scope, start, prepare, close } = fixture()
+    const { directory, scope, start, close } = fixture()
     try {
-      await prepare()
       let ctx = start()
       const destination = worldDestination('local', 'test', 'a'.repeat(64), scope)
       const root = join(directory, 'loupist', `world-${destination}`)
@@ -336,7 +338,7 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
         directory,
         {
           addonPath,
-          addonSha256: createHash('sha256').update(readFileSync(addonPath)).digest('hex')
+          addonSha256: addonSha256()
         },
         'test'
       )
@@ -383,7 +385,8 @@ test.skipIf(!existsSync(addonPath) || process.platform !== 'darwin')(
     } finally {
       await close()
     }
-  }
+  },
+  { macOnly: true }
 )
 
 test('reopens imported World evidence at reduced trust without creating the native or Lens stores', async () => {
@@ -425,9 +428,8 @@ test('reopens imported World evidence at reduced trust without creating the nati
 nativeTest(
   'opens authorized v5 conditions without writing to the journal and hides them on revocation',
   async () => {
-    const { directory, start, prepare, close } = fixture()
+    const { directory, start, close } = fixture()
     try {
-      await prepare()
       const storage = await openStorage(directory)
       const ctx = start()
       const profile = { id: 'test', createdAt: 1 }
@@ -592,9 +594,8 @@ nativeTest(
 nativeTest(
   'rejects CLI overwrite and withdrawal of a desktop World paste at the same rank',
   async () => {
-    const { directory, start, prepare, close } = fixture()
+    const { directory, start, close } = fixture()
     try {
-      await prepare()
       const storage = await openStorage(directory)
       const ctx = start()
       const service = builtin(
@@ -660,9 +661,8 @@ nativeTest(
 nativeTest(
   'replays direct CLI facts and imports once and restricts replacement or retraction by rank',
   async () => {
-    const { directory, scope, start, prepare, close } = fixture()
+    const { directory, scope, start, close } = fixture()
     try {
-      await prepare()
       const storage = await openStorage(directory)
       let ctx = start()
       const service = builtin(

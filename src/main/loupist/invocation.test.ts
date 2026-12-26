@@ -1,3 +1,4 @@
+import { workerPaths } from './test-workers.test-fixture'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -100,7 +101,7 @@ function fixture() {
   }
   const send = async (request: ExecutionRequest) => {
     const receipts = new ReceiptClient(dir, () =>
-      spawnWorkerThread(join(__dirname, 'loupist-receipts-worker-entry.ts'), {
+      spawnWorkerThread(workerPaths.receipts, {
         name: 'loupist-receipts',
         workerData: { directory: dir }
       })

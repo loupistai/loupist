@@ -1,8 +1,8 @@
+import { workerPaths } from '../test-workers.test-fixture'
 import { upgradeAssetCache } from '../upgrade/investment'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { build } from 'esbuild'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { workerDirectory } from '../worker-directory.test-fixture'
 import Database from '../../sqlite/sync-database'
@@ -26,16 +26,8 @@ const row = {
 const grant: AssetGrant = { scope: 'a', signal: new AbortController().signal }
 const ok = (data: unknown) => ({ status: 200, body: JSON.stringify(data) })
 
-beforeAll(async () => {
+beforeAll(() => {
   root = workerDirectory('asset-cache-')
-  await build({
-    entryPoints: [join(__dirname, 'asset-cache-worker-entry.ts')],
-    outfile: join(root, 'worker.cjs'),
-    platform: 'node',
-    format: 'cjs',
-    bundle: true,
-    logLevel: 'silent'
-  })
 })
 
 afterEach(async () => {
@@ -47,7 +39,7 @@ afterAll(async () => {
 
 async function profile() {
   const directory = await mkdtemp(join(root, 'profile-'))
-  return () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } })
+  return () => new Worker(workerPaths['asset-cache-worker'], { workerData: { directory } })
 }
 
 it('retains dated candidates across reopen and correction, with an invalidation barrier per scope', async () => {
@@ -292,7 +284,7 @@ it('prevents non-read grants from using their action as a batch lookup mode', as
 
 it('keeps an evicted decision newer than late lookups, atomic snapshots after reopen', async () => {
   const directory = await mkdtemp(join(root, 'fences-'))
-  const worker = () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } })
+  const worker = () => new Worker(workerPaths['asset-cache-worker'], { workerData: { directory } })
   const options = { worker, authorize: () => true, now: () => Date.UTC(2026, 11, 12, 9) }
   const seed: MappingQuery = { kind: 'ticker', value: '005930', exchCode: 'KS' }
   const other = { ...query, exchCode: 'XX' }
@@ -386,7 +378,7 @@ it('adopts a populated R1 store atomically and retains its stale history across 
   expect((await readFile(path)).equals(bytes)).toBe(true)
   upgradeAssetCache(path)
   const options = {
-    worker: () => new Worker(join(root, 'worker.cjs'), { workerData: { directory } }),
+    worker: () => new Worker(workerPaths['asset-cache-worker'], { workerData: { directory } }),
     authorize: () => true,
     now: () => start
   }

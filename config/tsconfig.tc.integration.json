@@ -1,0 +1,10 @@
+{
+  "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
+  // Vitest-only journeys span Main and CLI. Follow their imports without emitting either target.
+  "include": ["../src/integration/**/*", "../src/types/**/*"],
+  "compilerOptions": {
+    "noEmit": true,
+    "rewriteRelativeImportExtensions": true,
+    "types": ["electron-vite/node"]
+  }
+}
