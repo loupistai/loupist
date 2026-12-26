@@ -181,6 +181,8 @@ it('recovers rare terms across noisy prompts while keeping private matches out o
   try {
     const pages = [
       page('grid', 'Curtailment settlement', 'Sovereign grid thermal reserve adequacy'),
+      page('yen', 'Nordlicht AG', 'Konzerngewinn JPY 240億円, davon JPY 20億円 einmalig.'),
+      page('usd', 'Nordlicht USA', 'Adjusted EBITDA USD 540M.\n## My Notes\nJPY 240億円'),
       page('mill', 'Papierfabrik', 'Rohstoffkosten des Frischfaserbedarfs'),
       page('robot', '産業用ロボット', '減速機の輸出規制で受注見通し変更。'),
       page('battery', '배터리 공급망', '음극재 가격과 재고'),
@@ -220,10 +222,12 @@ it('recovers rare terms across noisy prompts while keeping private matches out o
         'symbol',
         'please review the current analysis and market volatility details financial demand company annual reports in depth regulations industrial equipment VW?'
       ],
+      ['yen', 'Wie hoch ist der Konzerngewinn der Nordlicht AG ohne den Einmaleffekt in JPY?'],
       ['symbol', 'VW Neue']
     ]) {
       expect(searchPages(db, query)[0], query).toBe(`theme/${id}`)
     }
+    expect(searchPages(db, 'JPY ２４０億円')).toEqual(['theme/yen'])
     const query = 'unmatched unseen hidden masked protected archived unrelated absent PrivateMarker'
     expect(searchPages(db, query)).toEqual([])
     expect(searchPages(db, query, true)).toEqual(['theme/memory'])
