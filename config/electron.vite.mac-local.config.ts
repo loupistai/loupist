@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
-import { electronViteConfig, mainBuildPlugins } from '../electron.vite.config'
+import { electronViteConfig, mainBuildPlugins, mainChunkGrouping } from '../electron.vite.config'
 import product from '../src/shared/app-lifecycle/identity/loupist-product.json'
 
 export default defineConfig(({ command, mode }) => {
@@ -38,7 +38,10 @@ export default defineConfig(({ command, mode }) => {
         ...main.build,
         outDir: resolve(output, 'main'),
         sourcemap: false,
-        rollupOptions: { ...main.build.rollupOptions, plugins: mainBuildPlugins('mac-local') }
+        rollupOptions: {
+          ...main.build.rollupOptions,
+          plugins: mainBuildPlugins('mac-local', mainChunkGrouping)
+        }
       }
     },
     preload: {

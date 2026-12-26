@@ -3,7 +3,7 @@ import type { UserConfig } from 'electron-vite'
 import { hostEffects } from './build-plugins/host-entry-effects'
 import { createMainCjsEntryShimPlugin } from './build-plugins/main-cjs-entry-shim'
 import { createMainChunkBudgetGuardPlugin } from './build-plugins/main-chunk-budget-guard'
-import { createMainChunkGrouping } from './build-plugins/main-chunk-groups'
+import type { MainChunkGrouping } from './build-plugins/main-chunk-groups'
 import { createMainEnglishSourceGuardPlugin } from './build-plugins/main-english-source-guard'
 import { createMainLocaleSubsetPlugin } from './build-plugins/main-locale-subset'
 import { createPlainNodeEntryGuardPlugin } from './build-plugins/plain-node-entry-guard'
@@ -17,11 +17,9 @@ const { buildIssuerIndex }: { buildIssuerIndex: () => string } = createRequire(i
   './scripts/desktop-build/issuer-index.cjs'
 )
 
-const mainChunkGrouping = createMainChunkGrouping()
-
 export const mainBuildPlugins = (
   target: 'standard' | 'mac-local',
-  chunkGrouping = mainChunkGrouping
+  chunkGrouping: MainChunkGrouping
 ) => [
   chunkGrouping.plugin,
   createMainChunkBudgetGuardPlugin(),
@@ -37,7 +35,7 @@ export const mainBuildPlugins = (
 
 export function applyLoupistViteOverlay(
   config: UserConfig,
-  chunkGrouping = mainChunkGrouping
+  chunkGrouping: MainChunkGrouping
 ): UserConfig {
   const orcaBuildIdentity = process.env.ORCA_BUILD_IDENTITY
   const official = orcaBuildIdentity === 'stable' || orcaBuildIdentity === 'rc'

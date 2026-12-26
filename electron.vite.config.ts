@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { defineConfig, type UserConfig } from 'electron-vite'
 import { applyLoupistViteOverlay, mainBuildPlugins } from './config/loupist-vite-overlay'
 
-export { mainBuildPlugins }
+export { mainBuildPlugins, mainChunkGrouping }
 import { Features } from 'lightningcss'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
