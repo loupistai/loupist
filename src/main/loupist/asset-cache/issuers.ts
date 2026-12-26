@@ -13,7 +13,6 @@ import {
 
 declare const LOUPIST_ISSUER_SHA256: string
 export { issuerFor, issuerNames, issuerForRef } from './issuer-lookup'
-export const issuerVersion = manifest.digest
 const filename = 'global_issuers.v2.sqlite'
 function issuerFile() {
   const dir = resolveMainBundleDir(__dirname)
@@ -56,7 +55,7 @@ async function openIndex() {
   const db = new Database(path, { foreignReadOnly: true, fileMustExist: true })
   try {
     db.exec('PRAGMA cache_size=-128; PRAGMA mmap_size=8388608; BEGIN')
-    if (db.prepare('SELECT digest FROM source').get()?.digest !== issuerVersion) {
+    if (db.prepare('SELECT digest FROM source').get()?.digest !== manifest.digest) {
       throw new Error('Stale issuer index')
     }
     const query = db.prepare('SELECT entry FROM terms JOIN issuers USING(id) WHERE term=?')
@@ -88,6 +87,9 @@ async function openIndex() {
 let index: Awaited<ReturnType<typeof openIndex>> | undefined
 let loading: Promise<void> | undefined
 let retryAt = 0
+export function issuerIndexVersion() {
+  return index ? manifest.digest : 'legacy-v1'
+}
 export async function prepareIssuers() {
   if (!index && Date.now() >= retryAt) {
     loading ??= openIndex()

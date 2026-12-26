@@ -1,4 +1,4 @@
-import { issuerNames, issuerVersion } from '../asset-cache/issuers'
+import { issuerIndexVersion, issuerNames } from '../asset-cache/issuers'
 import { lensListLimit, type LensRequest } from '../../../shared/loupist/lens-request'
 import { requireThat } from '../contract'
 import type { DatabaseSync } from 'node:sqlite'
@@ -39,7 +39,7 @@ function indexDelta(
       .map((row) => [String(row.id), String(row.fingerprint)])
   )
   // Older builds replace v1 on rebuild. Never trust our per-page rows after a downgrade.
-  const version = `v6:${issuerVersion}:${includePrivate}`
+  const version = `v6:${issuerIndexVersion()}:${includePrivate}`
   const reset = previous.get('v1') !== version
   previous.delete('v1')
   let relink = reset

@@ -1,9 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { issuerIndexVersion } from '../asset-cache/issuers'
 import { ensureIndex } from './index'
 import type { LensLibrary } from './store'
 
 // Passive lookups must never create files or share an index containing private notes.
-type Index = { db: DatabaseSync; stamp: string }
+type Index = { db: DatabaseSync; stamp: string; issuerVersion: string }
 let unindexed: DatabaseSync | undefined
 const passiveIndexes = new Map<string, Index>()
 const localIndexes = new Map<string, Index>()
@@ -32,8 +33,9 @@ export function readIndex(
   const indexes = passive ? passiveIndexes : localIndexes
   const cached = indexes.get(root)
   const db = cached?.db ?? new DatabaseSync(':memory:')
+  const issuerVersion = issuerIndexVersion()
   indexes.delete(root)
-  if (cached?.stamp !== stamp) {
+  if (cached?.stamp !== stamp || cached.issuerVersion !== issuerVersion) {
     try {
       ensureIndex(db, library, !passive)
     } catch (error) {
@@ -46,6 +48,6 @@ export function readIndex(
     indexes.get(oldest)?.db.close()
     indexes.delete(oldest)
   }
-  indexes.set(root, { db, stamp })
+  indexes.set(root, { db, stamp, issuerVersion })
   return db
 }
