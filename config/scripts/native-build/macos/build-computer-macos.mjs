@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import mac from '../../../loupist-mac.cjs'
 import { MACOS_DEPLOYMENT_TARGET } from '../posix/build-provider-exec.mjs'
 
 const repoRoot = path.resolve(import.meta.dirname, '../../../..')
@@ -12,15 +13,12 @@ const binaryPath = path.join(buildPath, 'release', 'orca-computer-use-macos')
 const appPath = path.join(buildPath, 'release', 'Loupist Computer Use.app')
 const appExecutablePath = path.join(appPath, 'Contents', 'MacOS', 'loupist-computer-use-macos')
 const appIconPath = path.join(appPath, 'Contents', 'Resources', 'AppIcon.icns')
-const entitlementsPath = path.join(
-  repoRoot,
-  'resources',
-  'build',
-  'entitlements.computer-use.mac.plist'
-)
 const bundleId = process.env.ORCA_COMPUTER_MACOS_BUNDLE_ID ?? 'ai.loupist.computer-use'
 const displayName = 'Loupist Computer Use'
-const signingIdentity = resolveSigningIdentity()
+// afterPack signs the final, thinned release bundle with the configured team's identity.
+const signingIdentity = mac.signing().isMacRelease
+  ? '-'
+  : (process.env.ORCA_COMPUTER_MACOS_SIGN_IDENTITY ?? '-')
 const universalTriples = ['arm64-apple-macosx', 'x86_64-apple-macosx']
 
 if (process.platform !== 'darwin') {
@@ -78,43 +76,7 @@ function createHelperApp() {
   copyFileSync(path.join(repoRoot, 'resources', 'build', 'icon.icns'), appIconPath)
   chmodSync(appExecutablePath, 0o755)
   writeFileSync(path.join(appPath, 'Contents', 'Info.plist'), infoPlist(), 'utf8')
-  const signer = spawnSync('codesign', codesignArgs(signingIdentity, appPath), { stdio: 'inherit' })
-  if (signer.signal) {
-    process.kill(process.pid, signer.signal)
-  }
-  if (signer.status !== 0) {
-    process.exit(signer.status ?? 1)
-  }
-}
-
-function codesignArgs(identity, targetPath) {
-  const args = ['--force', '--deep', '--sign', identity]
-  if (process.env.ORCA_MAC_RELEASE === '1' && identity !== '-') {
-    args.push('--options', 'runtime', '--timestamp', '--entitlements', entitlementsPath)
-  }
-  args.push(targetPath)
-  return args
-}
-
-function resolveSigningIdentity() {
-  const explicitIdentity = process.env.ORCA_COMPUTER_MACOS_SIGN_IDENTITY ?? process.env.CSC_NAME
-  if (explicitIdentity) {
-    return explicitIdentity
-  }
-  const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning'], {
-    encoding: 'utf8'
-  })
-  if (identities.status !== 0 || !identities.stdout) {
-    return '-'
-  }
-  const developmentMatch = identities.stdout.match(/"([^"]*Apple Development:[^"]+)"/)
-  if (process.env.ORCA_MAC_RELEASE !== '1' && developmentMatch) {
-    return developmentMatch[1]
-  }
-  const releaseMatch =
-    identities.stdout.match(/"([^"]*Developer ID Application:[^"]+)"/) ??
-    identities.stdout.match(/"([^"]*Apple Distribution:[^"]+)"/)
-  return releaseMatch?.[1] ?? developmentMatch?.[1] ?? '-'
+  run('codesign', ['--force', '--deep', '--sign', signingIdentity, appPath])
 }
 
 function run(command, args) {

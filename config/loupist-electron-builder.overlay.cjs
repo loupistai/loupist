@@ -1,3 +1,4 @@
+const { signing, joinHelperPath } = require('./loupist-mac.cjs')
 const { execFileSync } = require('node:child_process')
 const { chmodSync, existsSync, lstatSync, readdirSync, readFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
@@ -39,30 +40,24 @@ function findInstalledMacSigningIdentity(keychainFile, macTeamId) {
   return null
 }
 
-async function signMacHelper(helperPath, helperName, packager, options) {
-  const { isMacRelease, macTeamId, entitlements } = options
-  if (!existsSync(helperPath)) {
-    if (isMacRelease) {
-      throw new Error(`Missing ${helperName} helper at ${helperPath}`)
-    }
-    return
+async function helperIdentity(packager, { isMacRelease, macTeamId }) {
+  if (!isMacRelease) {
+    return '-'
   }
-  const codeSigningInfo =
-    isMacRelease && process.env.CSC_LINK && packager?.codeSigningInfo?.value
-      ? await packager.codeSigningInfo.value
-      : null
-  const identity = isMacRelease
-    ? findInstalledMacSigningIdentity(codeSigningInfo?.keychainFile, macTeamId)
-    : '-'
+  const info = process.env.CSC_LINK ? await packager.codeSigningInfo.value : null
+  const identity = findInstalledMacSigningIdentity(info?.keychainFile, macTeamId)
   if (!identity) {
-    throw new Error(`Missing signing identity for ${helperName} helper`)
+    throw new Error(`Missing Developer ID Application identity for team ${macTeamId}`)
   }
+  return identity
+}
+
+async function signMacHelper(helperPath, packager, options) {
+  const { isMacRelease } = options
+  const identity = await helperIdentity(packager, options)
   const args = ['--force', '--sign', identity]
   if (isMacRelease) {
     args.push('--options', 'runtime', '--timestamp')
-  }
-  if (entitlements) {
-    args.push('--entitlements', entitlements)
   }
   args.push(helperPath)
   execFileSync('codesign', args, { stdio: 'inherit' })
@@ -106,15 +101,45 @@ function replaceResource(resources, matcher, replacement) {
   })
 }
 
-function replaceMacUsageStrings(extendInfo) {
-  const updated = {}
-  for (const [key, value] of Object.entries(extendInfo ?? {})) {
-    updated[key] =
-      typeof value === 'string' && value.startsWith('Orca allows ')
-        ? value.replace(/^Orca /, `${product.name} `)
-        : value
+// The terminal host closes over the same object as mac.extendInfo.
+function brandMacUsageStrings(descriptions) {
+  for (const [key, value] of Object.entries(descriptions)) {
+    if (typeof value === 'string' && value.startsWith('Orca allows ')) {
+      descriptions[key] = value.replace(/^Orca /, `${product.name} `)
+    }
   }
-  return { ...updated, CFBundleDisplayName: product.name }
+}
+
+async function signMacResources(context, resources, policy, afterPack) {
+  const bundles = ['Orca Computer Use.app', 'Orca Menu Bar.app'].map((name) =>
+    joinHelperPath(resources, name)
+  )
+  for (const bundle of bundles) {
+    if (!lstatSync(bundle).isDirectory()) {
+      throw new Error(`Expected a packaged helper app at ${bundle}`)
+    }
+  }
+  const identity = await helperIdentity(context.packager, policy)
+  // Both upstream signers read their identity from the build environment.
+  const keys = ['CSC_NAME', 'ORCA_COMPUTER_MACOS_SIGN_IDENTITY']
+  const previous = keys.map((key) => process.env[key])
+  try {
+    for (const key of keys) {
+      process.env[key] = identity
+    }
+    await afterPack(context)
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) {
+        delete process.env[key]
+      } else {
+        process.env[key] = previous[index]
+      }
+    })
+  }
+  for (const bundle of bundles) {
+    execFileSync('codesign', ['--verify', '--deep', '--strict', bundle], { stdio: 'inherit' })
+  }
 }
 
 function ensureLoupistLauncherExecutable(resourcesDir, electronPlatformName) {
@@ -128,12 +153,9 @@ function ensureLoupistLauncherExecutable(resourcesDir, electronPlatformName) {
 }
 
 function applyLoupistElectronBuilderOverlay(config) {
-  const macSign = process.env.LOUPIST_MAC_SIGN || 'adhoc'
-  if (!['adhoc', 'developer-id'].includes(macSign)) {
-    throw new Error('LOUPIST_MAC_SIGN must be adhoc or developer-id')
-  }
-  const isMacRelease = macSign === 'developer-id'
-  const macTeamId = process.env.APPLE_TEAM_ID || 'FX2J28HNK6'
+  const signingOpts = signing()
+  const { isMacRelease, macTeamId } = signingOpts
+  brandMacUsageStrings(config.mac.extendInfo)
   if (isMacRelease) {
     process.env.APPLE_TEAM_ID = macTeamId
   }
@@ -166,7 +188,6 @@ function applyLoupistElectronBuilderOverlay(config) {
   })
   const appId = product.id
   const desktopProtocols = [{ name: product.name, schemes: [product.slug] }]
-  const signingOpts = { isMacRelease, macTeamId }
 
   const patchResources = (list, platform) => {
     let next = [issuerResource, ...(list ?? [])]
@@ -302,7 +323,8 @@ function applyLoupistElectronBuilderOverlay(config) {
         )
       ],
       extendInfo: {
-        ...replaceMacUsageStrings(config.mac?.extendInfo),
+        ...config.mac.extendInfo,
+        CFBundleDisplayName: product.name,
         ...(macUpdates ? { ElectronSquirrelPreventDowngrades: true } : {})
       },
       hardenedRuntime: isMacRelease,
@@ -355,7 +377,7 @@ function applyLoupistElectronBuilderOverlay(config) {
         const { digest } = await buildKnowledge(
           platform,
           normalizeElectronArchitecture(context.arch),
-          (file) => signMacHelper(file, 'Knowledge', context.packager, signingOpts)
+          (file) => signMacHelper(file, context.packager, signingOpts)
         )
         context.packager.config.extraMetadata.loupistKnowledgeSha256 = digest
       }
@@ -364,7 +386,6 @@ function applyLoupistElectronBuilderOverlay(config) {
       if (context.electronPlatformName === 'win32') {
         assertWindowsLauncherLayout(context.appOutDir, context.packager.appInfo.productFilename)
       }
-      await upstreamAfterPack(context)
       const resourcesDir =
         context.electronPlatformName === 'darwin'
           ? join(
@@ -374,6 +395,9 @@ function applyLoupistElectronBuilderOverlay(config) {
               'Resources'
             )
           : join(context.appOutDir, 'resources')
+      await (context.electronPlatformName === 'darwin'
+        ? signMacResources(context, resourcesDir, signingOpts, upstreamAfterPack)
+        : upstreamAfterPack(context))
       verifyIssuerResource(resourcesDir)
       if (['darwin', 'win32'].includes(context.electronPlatformName)) {
         stampDistribution(resourcesDir, distribution, context)
