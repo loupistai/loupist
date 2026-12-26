@@ -3,6 +3,7 @@ import { lstat, readFile } from 'node:fs/promises'
 import { connect, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { getAppEnvironment } from '../../../../shared/app-lifecycle/app-environment'
+import { listLegacyMacDaemonJobLabels } from '../../../loupist/upgrade/retired-mac-daemon-cleanup'
 import { captureDescendantSnapshot } from '../../../pty/process-retirement/pty-descendant-termination'
 import {
   endpointIsProvenDead,
@@ -191,7 +192,8 @@ async function sameJob(
     userDataPath,
     runtimeDir,
     job.protocolVersion,
-    job.labelSuffix
+    job.labelSuffix,
+    job.service
   )
   return current?.pid === job.pid && current.launchNonce === job.launchNonce
 }
@@ -286,6 +288,16 @@ export async function recoverRetiredMacDaemonJobs(runtimeDir: string): Promise<v
   }
   for (const { version, labelSuffix } of targets) {
     const job = await readMacDaemonRecoveryJob(userDataPath, runtimeDir, version, labelSuffix)
+    if (job) {
+      await recoverJob(job, userDataPath, runtimeDir)
+    }
+  }
+  for (const { label, version, suffix } of await listLegacyMacDaemonJobLabels(userDataPath)) {
+    if (suffix && suffix !== 'primary-ho') {
+      continue
+    }
+    const service = `gui/${process.getuid?.()}/${label}`
+    const job = await readMacDaemonRecoveryJob(userDataPath, runtimeDir, version, suffix, service)
     if (job) {
       await recoverJob(job, userDataPath, runtimeDir)
     }

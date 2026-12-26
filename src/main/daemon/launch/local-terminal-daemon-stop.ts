@@ -11,6 +11,7 @@ import {
   PREVIOUS_DAEMON_PROTOCOL_VERSIONS,
   PROTOCOL_VERSION
 } from '../protocol/daemon-protocol-version'
+import { releaseStoppedLegacyMacDaemonJobs } from '../../loupist/upgrade/retired-mac-daemon-cleanup'
 import { listLiveDaemonProtocols } from './daemon-generation-liveness'
 import { cleanupDaemonForProtocol } from './daemon-protocol-cleanup'
 
@@ -70,6 +71,9 @@ export async function stopLocalTerminalDaemons(userDataPath: string): Promise<vo
   }
   if (process.platform === 'darwin') {
     await bootOutMacDaemonJobs(userDataPath)
+    if (process.type === 'browser') {
+      await releaseStoppedLegacyMacDaemonJobs(userDataPath, MAC_JOB_EXIT_WAIT_MS)
+    }
   }
   for (const runtimeDir of runtimeDirs) {
     const left = await listLiveDaemonProtocols(runtimeDir, KNOWN_PROTOCOLS)

@@ -6,6 +6,7 @@ import {
   getDaemonSocketPath,
   getDaemonTokenPath
 } from '../../launch/daemon-spawner'
+import { legacyMacDaemonLabel } from '../../../loupist/upgrade/retired-mac-daemon-cleanup'
 import { PROTOCOL_VERSION } from '../../protocol/daemon-protocol-version'
 import { macDaemonJobLabel } from './macos-daemon-job-label'
 
@@ -110,7 +111,8 @@ export async function readMacDaemonRecoveryJob(
   userDataPath: string,
   runtimeDir: string,
   protocolVersion: number,
-  labelSuffix?: string
+  labelSuffix?: string,
+  targetService?: string
 ): Promise<RetiredMacDaemonJob | null> {
   if (
     !Number.isSafeInteger(protocolVersion) ||
@@ -119,7 +121,13 @@ export async function readMacDaemonRecoveryJob(
   ) {
     return null
   }
-  const service = `gui/${process.getuid?.()}/${macDaemonJobLabel(userDataPath, protocolVersion, labelSuffix)}`
+  const label = macDaemonJobLabel(userDataPath, protocolVersion, labelSuffix)
+  const domain = `gui/${process.getuid?.()}/`
+  const service = targetService ?? domain + label
+  const legacy = legacyMacDaemonLabel(label)
+  if (service !== domain + label && (!legacy || service !== domain + legacy)) {
+    return null
+  }
   const output = await launchctl(['print', service])
   if (!output || !/^\tstate = running$/m.test(output)) {
     return null

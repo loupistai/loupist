@@ -237,6 +237,15 @@ async function decideUpgrade(
       return 0
     }
     if (result) {
+      if (process.platform === 'darwin' && app.isPackaged) {
+        try {
+          const { releaseStoppedLegacyMacDaemonJobs } =
+            await import('../../loupist/upgrade/retired-mac-daemon-cleanup')
+          await releaseStoppedLegacyMacDaemonJobs(app.getPath('userData'))
+        } catch (error) {
+          console.warn('[Loupist] Could not inspect retired terminal services after upgrade', error)
+        }
+      }
       return 'relaunch'
     }
   }
