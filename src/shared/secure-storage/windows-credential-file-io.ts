@@ -164,7 +164,6 @@ export async function createWindowsCredentialStage(
   }
 }
 
-const hardenedDirectories = new SecurePathHardeningCache<string>(DEFAULT_HARDENING_CACHE_BOUNDS)
 const hardenedFiles = new SecurePathHardeningCache<string>(DEFAULT_HARDENING_CACHE_BOUNDS)
 async function directoryStamp(path: string): Promise<string> {
   const s = await stat(path, { bigint: true })
@@ -202,18 +201,17 @@ async function hardenWindowsPath(path: string, directory: boolean): Promise<bool
       recordHardeningOutcome(path, false)
       return false
     }
+    // A directory's identity survives in-place ACL changes. Only coalesce concurrent checks.
     const stamp = directory ? await directoryStamp(path) : await fileStamp(path)
-    if ((directory ? hardenedDirectories : hardenedFiles).get(path) === stamp) {
+    if (!directory && hardenedFiles.get(path) === stamp) {
       return true
     }
-    const restricted = await applyWindowsDacl(security, path, directory)
+    const restricted =
+      (await applyWindowsDacl(security, path, directory)) &&
+      (!directory || stamp === (await directoryStamp(path)))
     recordHardeningOutcome(path, restricted)
-    if (restricted) {
-      if (directory) {
-        hardenedDirectories.set(path, await directoryStamp(path))
-      } else {
-        hardenedFiles.set(path, await fileStamp(path))
-      }
+    if (restricted && !directory) {
+      hardenedFiles.set(path, await fileStamp(path))
     }
     return restricted
   } catch (error) {

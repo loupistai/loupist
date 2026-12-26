@@ -9,8 +9,7 @@ import { decode, initializeCache } from './format'
 import type { Operation, Reply, Stored, HintOperation, LocalHint } from './store'
 
 async function connect(directory: string, hints = false) {
-  const db = await openCache(directory, hints ? 'identity-hints-v1.sqlite' : 'openfigi-v3.sqlite')
-  try {
+  return openCache(directory, hints ? 'identity-hints-v1.sqlite' : 'openfigi-v3.sqlite', (db) => {
     if (hints) {
       initializeFormat(db, {
         version: 1,
@@ -27,11 +26,7 @@ async function connect(directory: string, hints = false) {
     } else {
       initializeCache(db)
     }
-    return db
-  } catch (error) {
-    db.close()
-    throw error
-  }
+  })
 }
 
 function digest(query: string) {

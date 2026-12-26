@@ -7,7 +7,13 @@ import { key, requireThat } from '../contract'
 import { exactPassage, labels, source } from '../../../shared/loupist/world-fields'
 import { validateWorldFact } from '../../../shared/loupist/world-relationship'
 import { WORLD_LABEL_BYTES } from '../../../shared/world-editor'
-import type { ProcessingSnapshot } from './settings'
+import type { ProcessingCommand, ProcessingSnapshot } from './settings'
+
+export const reviewBatchSize = 64
+
+export function isProcessingRead(command: ProcessingCommand) {
+  return command.op === 'read' || command.op === 'readMany'
+}
 
 export const extractionTimeoutMs = 180_000
 const effortLevel = lazyZodSchema(() => z.string().regex(AGENT_EFFORT_LEVEL))

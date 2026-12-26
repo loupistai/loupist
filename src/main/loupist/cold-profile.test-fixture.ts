@@ -1,3 +1,4 @@
+// @orca-isolated-worker -- Each suite owns the storage entry mock and native execution count.
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import formats from '../../../shared/loupist/upgrade/formats.json'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+import type { SqliteRow } from '../../sqlite/sqlite-statement'
 import type Database from '../../sqlite/sync-database'
 import { key, requireThat } from '../contract'
 import { route } from './contract'
@@ -135,9 +136,23 @@ export function readReceipt(db: Database, owner: string, run?: string | null): R
   const row = db
     .prepare('SELECT request,body,digest FROM processing_receipts WHERE owner=? AND run=?')
     .get(owner, run)
-  if (!row) {
-    return
+  return row && decodeReceipt(owner, run, row)
+}
+
+export function readReceipts(db: Database, owner: string, runs: string[]) {
+  const rows = db
+    .prepare(`SELECT run,request,body,digest FROM processing_receipts
+    WHERE owner=? AND run IN (SELECT value FROM json_each(?))`)
+    .all(owner, JSON.stringify(runs))
+  const receipts = new Map<string, Receipt>()
+  for (const row of rows) {
+    requireThat(typeof row.run === 'string', 'unsupported')
+    receipts.set(row.run, decodeReceipt(owner, row.run, row))
   }
+  return receipts
+}
+
+function decodeReceipt(owner: string, run: string, row: SqliteRow): Receipt {
   requireThat(
     typeof row.body === 'string' && key('processing.receipt.v3', owner, row.body) === row.digest,
     'unsupported'

@@ -15,7 +15,7 @@ import type {
 import { key, requireThat } from '../contract'
 import type { WorldContext } from '../desktop-knowledge-graph'
 import { createExtractionQueue, type Extraction, type Background } from './extraction-queue'
-import { binding } from './binding'
+import { binding, readReviewStates } from './binding'
 import {
   processingPrompt,
   processingDigest,
@@ -46,7 +46,7 @@ export function createWorldProcessor(
     reviewing = false
   ): WorldProcessingState {
     bound.check()
-    const running = queue.entries(bound.owner)[0]?.meta
+    const running = reviewing ? undefined : queue.entries(bound.owner)[0]?.meta
     return processingState(
       snapshot,
       capability,
@@ -63,18 +63,6 @@ export function createWorldProcessor(
     const bound = bind(context)
     const snapshot = await bound.access({ op: 'read', runId })
     return present(bound, snapshot, await resolve(context, snapshot, mode), runId !== undefined)
-  }
-
-  async function reviews(context: WorldContext, runs: string[]) {
-    const bound = bind(context)
-    const capability = await resolve(context, await bound.access(), 'selected')
-    const states = new Map<string, WorldProcessingState>()
-    for (const runId of runs) {
-      const snapshot = await bound.access({ op: 'read', runId })
-      states.set(runId, present(bound, snapshot, capability, true))
-    }
-    capability.check?.()
-    return states
   }
 
   async function configure(
@@ -253,6 +241,7 @@ export function createWorldProcessor(
     const { revision } = request
     const route = plan.admissionRoute
     let reserved = false
+    let started = false
     const admission =
       background && route
         ? {
@@ -267,15 +256,19 @@ export function createWorldProcessor(
               if (!reserved || bound.signal.aborted) {
                 return
               }
-              const { selected } = await bound.access({ op: 'read', runId })
-              if (selected && !selected.closed) {
-                await bound.access({
-                  op: 'finish',
-                  revision,
-                  runId,
-                  status: stop.signal.aborted ? 'cancelled' : 'unknown'
-                })
+              // Only a started extraction could already have closed its reservation.
+              if (started) {
+                const { selected } = await bound.access({ op: 'read', runId })
+                if (!selected || selected.closed) {
+                  return
+                }
               }
+              await bound.access({
+                op: 'finish',
+                revision,
+                runId,
+                status: stop.signal.aborted ? 'cancelled' : 'unknown'
+              })
             }
           }
         : undefined
@@ -284,7 +277,10 @@ export function createWorldProcessor(
         bound,
         plan.preview,
         turn,
-        (beginCommit) => runExtraction(context, bound, resolve, request, plan, turn, beginCommit),
+        (beginCommit) => {
+          started = true
+          return runExtraction(context, bound, resolve, request, plan, turn, beginCommit)
+        },
         admission
       )
     } catch (error) {
@@ -298,7 +294,8 @@ export function createWorldProcessor(
 
   return {
     state,
-    reviews,
+    reviews: (context: WorldContext, runs: string[]) =>
+      readReviewStates(context, bind(context), resolve, runs),
     configure,
     cancel,
     run,

@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { verify } from '../../../shared/loupist/upgrade/compatibility'
 import { databases, entry, list, type ProfilePlan } from '../../../shared/loupist/upgrade/inventory'
+import { sqliteSidecars } from '../sqlite-format'
 import { tree } from './plan'
 import { checkedPath, pathFor, secureDirectory, secureFile } from './snapshot'
 
@@ -93,10 +94,10 @@ export async function protectDatabaseParents(dir: string) {
     await secureDirectory(parent)
   }
   for (const file of dbFiles) {
-    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    for (const suffix of ['', ...sqliteSidecars]) {
       const candidate = file + suffix
       if (entry(candidate)) {
-        await secureFile(candidate)
+        await secureFile(candidate, suffix ? 'sidecar' : 'database')
       }
     }
   }

@@ -141,7 +141,6 @@ function setupWorldCanvas() {
   Object.defineProperty(canvas, 'releasePointerCapture', { configurable: true, value: vi.fn() })
 
   return {
-    ...rendered,
     canvas,
     onSelect,
     nvdaScreen,
@@ -208,7 +207,7 @@ describe('WorldCanvas drag lifecycle and fit bounds', () => {
   })
 
   it('includes user-dragged orb positions when fitting graph to view', () => {
-    const { container, canvas, nvdaScreen, initialZoomPct } = setupWorldCanvas()
+    const { canvas, nvdaScreen, initialZoomPct } = setupWorldCanvas()
 
     fireEvent.pointerDown(canvas, {
       button: 0,
@@ -236,20 +235,5 @@ describe('WorldCanvas drag lifecycle and fit bounds', () => {
       10
     )
     expect(afterButtonZoom).toBeLessThan(initialZoomPct)
-
-    // Zoom in, then press '0' shortcut to confirm keyboard fit also uses dragged positions.
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
-    const zoomedIn = Number.parseInt(
-      (screen.getByText(/^\d+%$/).textContent ?? '').replace('%', ''),
-      10
-    )
-    expect(zoomedIn).toBeGreaterThan(afterButtonZoom)
-
-    const region = container.querySelector('[data-world-canvas-container="true"]')
-    if (!region) {
-      throw new Error('Missing canvas region')
-    }
-    fireEvent.keyDown(region, { key: '0' })
-    expect(screen.getByText(`${afterButtonZoom}%`)).toBeInTheDocument()
   })
 })

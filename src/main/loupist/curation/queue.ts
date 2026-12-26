@@ -35,8 +35,7 @@ export function signalQueue(directory: string) {
           throw e
         }
       }
-      const conn = await openCache(directory, name)
-      try {
+      db = await openCache(directory, name, (conn) => {
         initializeFormat(conn, {
           version: 1,
           application: 0x4c435552,
@@ -47,11 +46,7 @@ export function signalQueue(directory: string) {
           verify: () => {}
         })
         conn.pragma('journal_mode=WAL')
-        db = conn
-      } catch (error) {
-        conn.close()
-        throw error
-      }
+      })
     }
     live()
     if (op !== 'list') {

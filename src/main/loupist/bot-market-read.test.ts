@@ -5,9 +5,11 @@ import { expect, it, vi, onTestFinished } from 'vitest'
 import { createOrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
 import { makeTestBot } from '../bots/bot.test-fixture'
 import { closeTestStores, createStore, testState } from '../persistence/persistence-test-harness'
+import { drainOwnerSession } from './owner-session.test-fixture'
 import { setStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { createQueuedMessageTestRig } from '../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig.test-fixture'
 import { HOST_TEST_LOCATION } from '../native-chat/agent-session-wire/host/testing/structured-agent-session-host-test-data.test-fixture'
+import { initOrcaProfilePaths } from '../orca-profiles/profile-storage-paths'
 import { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
 import { mainProcessState } from '../startup/main-process-state'
@@ -172,12 +174,16 @@ const spawnToken = 'local-test'
 function localCaller(bot = false) {
   testState.dir = mkdtempSync(join(tmpdir(), 'loupist-market-access-'))
   const db = new OrchestrationDb(':memory:')
+  const store = createStore()
+  initOrcaProfilePaths()
+  const runtime = new OrcaRuntimeService(store)
+  runtime.setOrchestrationDb(db)
   onTestFinished(async () => {
+    runtime.botItems.dispose()
     db.close()
     await closeTestStores()
     rmSync(testState.dir, { recursive: true, force: true })
   })
-  const store = createStore()
   const group = store.createProjectGroup({
     name: 'Local',
     parentPath: testState.dir,
@@ -200,8 +206,6 @@ function localCaller(bot = false) {
       })
     )
   }
-  const runtime = new OrcaRuntimeService(store)
-  runtime.setOrchestrationDb(db)
   const teammates = new Set<string>()
   vi.spyOn(runtime, 'chatTabPersonOf').mockReturnValue('owner')
   vi.spyOn(runtime, 'teammateChatTabSessionIds').mockReturnValue(teammates)
@@ -311,7 +315,11 @@ it('binds chart and watchlist access to the resolved owner workspace and revokes
   } finally {
     revokeSessionCallerToken(sessionId, spawnToken)
     setStructuredAgentSessionHost(null)
-    await rig.dispose()
+    try {
+      await drainOwnerSession(rig, sessionId)
+    } finally {
+      await rig.dispose()
+    }
   }
 })
 

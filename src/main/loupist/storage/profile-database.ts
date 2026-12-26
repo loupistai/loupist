@@ -8,18 +8,12 @@ import {
   verifyInvestmentFormat
 } from './investment-schema'
 import { runBooks } from '../portfolio/ledger'
-import { open } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { secure, present } from './profile-files'
+import { prepareSqliteDatabase, secureSidecars, secureSqlitePath } from './secure-sqlite-files'
 import { isTransientSqliteContention } from '../../sqlite/sqlite-read-failure'
 import Database, { isSqliteAvailable } from '../../sqlite/sync-database'
-import {
-  checkDatabasePath,
-  checkFormat,
-  initializeFormat,
-  openAfterCreation
-} from '../sqlite-format'
+import { checkFormat, initializeFormat } from '../sqlite-format'
 import { pinKnowledgeFile } from '../knowledge-files'
 import type { ChartStore } from '../chart-store'
 import { chartReply } from '../chart-receipt'
@@ -49,32 +43,9 @@ export async function openProfileDatabase(
   if (!isAbsolute(directory) || !(await profilePathMatches(directory, 'profile-database'))) {
     throw new LoupistDomainError('Storage unavailable', 'storage_unavailable')
   }
-  await secure(directory, 'directory')
+  await secureSqlitePath(directory, 'directory')
   const path = join(directory, 'loupist.sqlite')
-  await openAfterCreation(path, () => checkDatabasePath(path), { wal: true })
-  if (!(await present(path))) {
-    try {
-      await (await open(path, 'wx', 0o600)).close()
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
-        throw error
-      }
-    }
-  }
-  await secure(path, 'database')
-  const sides = async () => {
-    for (const suffix of ['-wal', '-shm', '-journal']) {
-      try {
-        await secure(path + suffix, 'sidecar')
-      } catch (error) {
-        // The last SQLite connection can unlink a sidecar during inspection.
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
-          throw error
-        }
-      }
-    }
-  }
-  await sides()
+  await prepareSqliteDatabase(path)
   const lease = pin ? pinKnowledgeFile(path) : undefined
   let db: Database | undefined
   try {
@@ -92,7 +63,7 @@ export async function openProfileDatabase(
     })
     db.exec('PRAGMA foreign_keys=ON')
     await enableWal(db)
-    await sides()
+    await secureSidecars(path)
     let charts: ChartStore | undefined
     if (purpose !== 'journal') {
       charts = new purpose.ChartStore(db)

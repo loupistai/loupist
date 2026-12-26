@@ -1,9 +1,8 @@
 import { ensureProfileFolder } from './profile-folders'
 import { pinKnowledgeFile } from './knowledge-files'
-import { chmod, lstat, open } from 'node:fs/promises'
+import { ensureDatabaseFile } from './storage/secure-sqlite-files'
 import { join } from 'node:path'
 import { isMainThread, parentPort, workerData } from 'node:worker_threads'
-import { hardenWindowsCredentialPath } from '../../shared/secure-storage/windows-credential-file-io'
 import { installWorkerSendLedger } from '../worker-threads/worker-send-ledger'
 import { applyReceiptRequest, Receipts } from './receipts'
 import { openAfterCreation } from './sqlite-format'
@@ -15,21 +14,7 @@ installWorkerSendLedger('loupist-receipts')
 async function openExecutionReceipts(directory: string) {
   const base = await ensureProfileFolder(directory)
   const path = join(base, 'execution-v1.sqlite')
-  try {
-    const file = await open(path, 'wx', 0o600)
-    await file.close()
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
-      throw error
-    }
-  }
-  const file = await lstat(path)
-  requireThat(file.isFile() && file.nlink === 1, 'unavailable')
-  if (process.platform === 'win32') {
-    requireThat(await hardenWindowsCredentialPath(path, false), 'unavailable')
-  } else if ((file.mode & 0o7777) !== 0o600) {
-    await chmod(path, 0o600)
-  }
+  await ensureDatabaseFile(path)
   requireThat(!isMainThread, 'worker_required')
   const lease = pinKnowledgeFile(path)
   try {

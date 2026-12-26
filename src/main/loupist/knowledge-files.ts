@@ -10,8 +10,8 @@ import {
   findSecureDaclViolation
 } from '../../shared/secure-storage/windows-secure-dacl'
 import { requireThat } from './contract'
+import { sqliteSidecars } from './sqlite-format'
 
-const suffixes = ['-wal', '-shm', '-journal']
 type Lease = NonNullable<ReturnType<NonNullable<WindowsSecurity['addon']['pinPath']>>>
 
 export function pinWindowsDatabase(
@@ -65,7 +65,7 @@ export function pinWindowsDatabase(
       if (addon) {
         return
       }
-      for (const suffix of suffixes) {
+      for (const suffix of sqliteSidecars) {
         const side = pinPath!(path + suffix, false, false)
         if (side) {
           try {
@@ -117,7 +117,7 @@ export function pinKnowledgeFile(path: string, addon = false, optional = false) 
   const main = lstatSync(path, { bigint: true, throwIfNoEntry: false })
   requireThat(optional || main, 'unavailable')
   function check() {
-    for (const suffix of ['', ...suffixes]) {
+    for (const suffix of ['', ...sqliteSidecars]) {
       const file = lstatSync(path + suffix, { bigint: true, throwIfNoEntry: false })
       if (!suffix) {
         requireThat(file?.dev === main?.dev && file?.ino === main?.ino, 'unavailable')

@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, win32 } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, toNamespacedPath, win32 } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createDefaultLocalOrcaProfile } from '../../../shared/orca-profiles/orca-profiles'
 import {
@@ -15,6 +15,7 @@ import {
   findSecureDaclViolation
 } from '../../../shared/secure-storage/windows-secure-dacl'
 import { hardenWindowsCredentialPath } from '../../../shared/secure-storage/windows-credential-file-io'
+import { openCache } from '../asset-cache/open-cache'
 import { workerDirectory } from '../worker-directory.test-fixture'
 import { maintainRoot } from './session'
 import { objectPath, temporaryPath } from './snapshot'
@@ -143,7 +144,7 @@ it('protects staged database parents and survives transient Windows rename and r
   }
 })
 
-it('hardens scratch and stage before cloning, secures staged SQLite files, and invalidates directory cache on recreate', async () => {
+it('hardens staged SQLite files and rechecks directories after DACL changes or replacement', async () => {
   const root = workerDirectory('upgrade-win-dacl-')
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
   const security = createFakeWindowsSecurity()
@@ -215,19 +216,65 @@ it('hardens scratch and stage before cloning, secures staged SQLite files, and i
       expect(findPrivateDaclViolation(security.getDaclAces(file), FAKE_USER_SID)).toBeNull()
     }
 
-    const setsBefore = security.callsFor('set', stagedDir).length
-    expect(setsBefore).toBe(1)
+    security.dacls.set(stagedDir, 'D:P(A;OICI;FA;;;WD)')
     expect(await hardenWindowsCredentialPath(stagedDir, true)).toBe(true)
-    expect(security.callsFor('set', stagedDir).length).toBe(1)
+    expect(findSecureDaclViolation(security.getDaclAces(stagedDir), FAKE_USER_SID, true)).toBeNull()
     rmSync(stagedDir, { recursive: true, force: true })
     mkdirSync(stagedDir, { recursive: true })
     security.dacls.delete(stagedDir)
     expect(await hardenWindowsCredentialPath(stagedDir, true)).toBe(true)
-    expect(security.callsFor('set', stagedDir).length).toBe(2)
     expect(findSecureDaclViolation(security.getDaclAces(stagedDir), FAKE_USER_SID, true)).toBeNull()
   } finally {
     locked.clear()
     copied.length = 0
+    resetWindowsSecurityLoadForTests()
+    Object.defineProperty(process, 'platform', platform)
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('protects a replaced cache journal and new WAL files before handing off the connection', async () => {
+  const root = workerDirectory('cache-win-')
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const security = createFakeWindowsSecurity()
+  const name = 'identity-hints-v1.sqlite'
+  const path = join(root, 'loupist-asset-cache', name)
+  const journal = `${path}-journal`
+  let replaced = false
+  try {
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+    setWindowsSecurityForTests({
+      ...security,
+      getDaclAces(file) {
+        if (file === toNamespacedPath(journal) && !replaced) {
+          replaced = true
+          renameSync(file, `${file}.old`)
+          writeFileSync(file, '')
+          throw Object.assign(new Error('Journal replaced'), { code: 'ENOENT' })
+        }
+        return security.getDaclAces(file)
+      }
+    })
+    const initial = await openCache(root, name, (db) =>
+      db.exec('CREATE TABLE probe (id INTEGER PRIMARY KEY)')
+    )
+    initial.close()
+    writeFileSync(journal, '')
+    const db = await openCache(root, name, (db) => {
+      db.pragma('journal_mode=WAL')
+      db.exec('INSERT INTO probe DEFAULT VALUES')
+    })
+    try {
+      expect(replaced).toBe(true)
+      for (const suffix of ['-journal', '-wal', '-shm']) {
+        expect(
+          findPrivateDaclViolation(security.getDaclAces(path + suffix), FAKE_USER_SID)
+        ).toBeNull()
+      }
+    } finally {
+      db.close()
+    }
+  } finally {
     resetWindowsSecurityLoadForTests()
     Object.defineProperty(process, 'platform', platform)
     rmSync(root, { recursive: true, force: true })

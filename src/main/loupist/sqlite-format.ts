@@ -2,6 +2,8 @@ import { lstatSync, type Stats } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import type Database from '../sqlite/sync-database'
 
+export const sqliteSidecars = ['-wal', '-shm', '-journal'] as const
+
 type Format = {
   application: number
   version: number
@@ -46,7 +48,7 @@ export function checkDatabasePath(path: string) {
   }
   let main = stat(path)
   checkFormat(!main || (main.isFile() && main.nlink === 1))
-  for (const suffix of ['-wal', '-shm', '-journal']) {
+  for (const suffix of sqliteSidecars) {
     const sidecar = stat(`${path}${suffix}`)
     if (!sidecar || (sidecar.isFile() && sidecar.nlink === 0)) {
       continue

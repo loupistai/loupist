@@ -12,6 +12,7 @@ import { profileStateJsonExportPaths } from '../../persistence/profile-state/leg
 import { localBindingPath } from '../investment-storage'
 import type { Generation } from '../lens-wiki/source'
 import { localDirectory, localPath, outsideBotHomes } from '../project-data'
+import { sqliteSidecars } from '../sqlite-format'
 import { historicalCatalogs, readHistoricalDomains } from './project-history'
 
 type Row = Record<string, unknown>
@@ -239,7 +240,7 @@ export async function projectCatalog(
       if (!entry(path)) {
         continue
       }
-      if (db && ['-journal', '-wal', '-shm'].some((suffix) => entry(path + suffix))) {
+      if (db && sqliteSidecars.some((suffix) => entry(path + suffix))) {
         continue
       }
       const state = db

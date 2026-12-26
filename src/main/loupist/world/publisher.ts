@@ -17,6 +17,7 @@ import {
   advanceWorld,
   snapshotLifetime,
   withdraw,
+  worldGrantSignal,
   worldReadLifetime
 } from './lifetime'
 import type { AuthorCommand, AuthorResult } from './operation'
@@ -255,7 +256,7 @@ export function editWorld(
       withdraw(context.scope.owner)
     }
     try {
-      const signal = AbortSignal.any([context.signal, configurationLifetime(context.scope.owner)])
+      const signal = worldGrantSignal(context.signal, configurationLifetime(context.scope.owner))
       const { receipt } = await authorized(
         context,
         {

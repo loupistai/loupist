@@ -88,14 +88,23 @@ export function configurationLifetime(owner: string) {
   return lifetime(owner).configuration.signal
 }
 
+// Node 24 may collect a replaced, aborted source before a listener-free composite is polled.
+const grantSources = new WeakMap<AbortSignal, AbortSignal[]>()
+
+export function worldGrantSignal(...sources: AbortSignal[]) {
+  const grant = AbortSignal.any(sources)
+  grantSources.set(grant, sources)
+  return grant
+}
+
 export function snapshotLifetime(signal: AbortSignal, owner: string) {
   const { revocation, configuration } = lifetime(owner)
-  return AbortSignal.any([signal, revocation.signal, configuration.signal])
+  return worldGrantSignal(signal, revocation.signal, configuration.signal)
 }
 
 export function worldReadLifetime(signal: AbortSignal, projectId: string) {
   const { visibility, configuration } = lifetime(JSON.stringify(['project', projectId]))
-  return AbortSignal.any([signal, visibility.signal, configuration.signal])
+  return worldGrantSignal(signal, visibility.signal, configuration.signal)
 }
 
 export function invalidateWorldConfiguration(heads: Set<string>) {

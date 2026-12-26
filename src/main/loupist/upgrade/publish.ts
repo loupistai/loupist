@@ -1,4 +1,5 @@
 import { join, dirname } from 'node:path'
+import { needsShortWindowsPath } from '../storage/secure-sqlite-files'
 import { removeFileWithWindowsRetry } from '../../../shared/file-write/windows-retry-file-operations'
 import { upgradeDirectory, verify } from '../../../shared/loupist/upgrade/compatibility'
 import { entry } from '../../../shared/loupist/upgrade/inventory'
@@ -62,9 +63,9 @@ export async function protectStoreFile(root: string, change: Change, restore = f
   }
   const path = pathFor(root, change.key)
   await secureDirectory(dirname(path))
-  await secureFile(path)
+  await secureFile(path, 'database')
   if (restore && change.journal && entry(`${path}-journal`)) {
-    await secureFile(`${path}-journal`)
+    await secureFile(`${path}-journal`, 'sidecar')
   }
 }
 
@@ -84,7 +85,7 @@ export function replace(
   const expected = restore ? change.saved : change.after
   const parent = directory(dirname(path))
   const temporary = temporaryPath(
-    process.platform === 'win32' && parent.length >= 220 ? join(root, upgradeDirectory) : parent
+    needsShortWindowsPath(parent, 'temporary-parent') ? join(root, upgradeDirectory) : parent
   )
   const journal = restore && change.journal
   try {

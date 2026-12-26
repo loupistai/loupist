@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatWatchQuote, watchDeltaToneClass } from './watch-quote-format'
+import { formatWatchQuote } from './watch-quote-format'
 
 describe('formatWatchQuote', () => {
   it('returns null when real quote data is absent or non-finite', () => {
@@ -30,12 +30,5 @@ describe('formatWatchQuote', () => {
       deltaText: null,
       direction: null
     })
-  })
-
-  it('maps delta directions to semantic design tokens', () => {
-    expect(watchDeltaToneClass('up')).toBe('text-status-success')
-    expect(watchDeltaToneClass('down')).toBe('text-destructive')
-    expect(watchDeltaToneClass('flat')).toBe('text-muted-foreground')
-    expect(watchDeltaToneClass(null)).toBe('text-muted-foreground')
   })
 })

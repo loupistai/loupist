@@ -7,7 +7,7 @@ import type {
   TabGroup,
   TabGroupLayoutNode
 } from '../../../../shared/workspace-layout/tab-groups/tab-types'
-import { emptyWorkspace, viewEntity, type Workspace } from './investment-state'
+import { viewEntity } from './investment-state'
 import type { Context } from './investment-context'
 import { objectEntityId, parseInvestmentEntityId } from './workspace-object-ref'
 import {
@@ -245,7 +245,5 @@ describe('workspace object placement and focusless agent reveal', () => {
         compareResult.tabId
       )
     }
-    const _unused: Workspace = emptyWorkspace
-    expect(_unused.openChartSymbols).toBeUndefined()
   })
 })

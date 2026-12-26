@@ -20,6 +20,8 @@ import { entry, list } from '../../../shared/loupist/upgrade/inventory'
 import { renameDurableSync, syncDirectoryDurablySync } from '../../filesystem/durable-file-write'
 import { writeProfileStateDatabaseSnapshotAsync } from '../../persistence/profile-state/database/profile-state-database-snapshot'
 import Database from '../../sqlite/sync-database'
+import { sqliteSidecars } from '../sqlite-format'
+import { hardenWindowsSqlitePath, needsShortWindowsPath } from '../storage/secure-sqlite-files'
 
 export type Image = {
   key: string
@@ -77,20 +79,16 @@ export function directory(path: string) {
 export async function secureDirectory(path: string) {
   directory(path)
   if (process.platform === 'win32') {
-    const { hardenWindowsCredentialPath } =
-      await import('../../../shared/secure-storage/windows-credential-file-io')
-    verify(await hardenWindowsCredentialPath(path, true))
+    verify(await hardenWindowsSqlitePath(path, 'directory'))
   } else {
     verify((entry(path, true)!.mode & 0o077) === 0)
   }
 }
 
-export async function secureFile(path: string) {
+export async function secureFile(path: string, kind: 'database' | 'sidecar') {
   verify(entry(path))
   if (process.platform === 'win32') {
-    const { hardenWindowsCredentialPath } =
-      await import('../../../shared/secure-storage/windows-credential-file-io')
-    verify(await hardenWindowsCredentialPath(path, false))
+    verify(await hardenWindowsSqlitePath(path, kind))
   } else {
     verify((entry(path)!.mode & 0o077) === 0)
   }
@@ -174,7 +172,7 @@ export function validateDatabase(path: string, staged = false) {
     }
     removeFileWithWindowsRetry(`${path}-journal`)
   }
-  for (const suffix of ['-wal', '-shm', '-journal']) {
+  for (const suffix of sqliteSidecars) {
     verify(!entry(path + suffix))
   }
 }
@@ -235,12 +233,7 @@ export async function backup(root: string, objects: string, key: string): Promis
     clone(path, target)
     clone(`${path}-journal`, `${target}-journal`)
     verify(hash(`${target}-journal`) === original.journal)
-  } else if (
-    sqlite(key) &&
-    statSync(path).size &&
-    process.platform === 'win32' &&
-    path.length >= 240
-  ) {
+  } else if (sqlite(key) && statSync(path).size && needsShortWindowsPath(path, 'database')) {
     // SQLite's default Windows VFS cannot open some live MSIX paths.
     clone(path, target)
     if (original.wal) {

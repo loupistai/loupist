@@ -1,5 +1,6 @@
 import { isDeepStrictEqual as same } from 'node:util'
 import { key, requireThat } from './contract'
+import { isProcessingRead } from './processing/contract'
 import { graphScope } from './graph/desktop'
 import { identity } from './knowledge-boundary'
 import type { DispatchKnowledge, KnowledgeSession } from './knowledge-operations'
@@ -51,7 +52,7 @@ export function bindAuthor(
               value.purpose === 'editor' &&
               (value.structured?.review !== undefined || value.structured?.immediate)
             ) &&
-            (value.purpose !== 'processing' || value.command.op === 'read')) ||
+            (value.purpose !== 'processing' || isProcessingRead(value.command))) ||
             current.permissions.canWrite(structuredClone(actor)) === true) &&
           current.author?.(structuredClone(value)) === true &&
           !active.aborted,

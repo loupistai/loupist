@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { key, requireThat } from '../contract'
 import type { Identity } from '../knowledge-boundary'
-import { processingOwner, processingSubject } from './contract'
+import { isProcessingRead, processingOwner, processingSubject, reviewBatchSize } from './contract'
 import { profileConnection } from '../storage/database'
 import type { receipt } from './store'
 import {
@@ -11,6 +11,7 @@ import {
   writeSettings,
   writeReceipt,
   readReceipt,
+  readReceipts,
   preventReplay,
   preference,
   status
@@ -20,6 +21,11 @@ const hash = lazyZodSchema(() => z.string().regex(/^[a-f0-9]{64}$/))
 const command = lazyZodSchema(() =>
   z.discriminatedUnion('op', [
     z.strictObject({ op: z.literal('read'), runId: z.uuidv4().optional() }),
+    z.strictObject({
+      op: z.literal('readMany'),
+      runIds: z.array(z.uuidv4()).min(1).max(reviewBatchSize),
+      revision: hash
+    }),
     z.strictObject({
       op: z.literal('configure'),
       revision: hash,
@@ -52,6 +58,7 @@ export type ProcessingSnapshot = {
   configuration: string
   last?: z.infer<typeof receipt>
   selected?: z.infer<typeof receipt>
+  reviews?: (z.infer<typeof receipt> | undefined)[]
 }
 
 export async function processingTurn(
@@ -70,7 +77,7 @@ export async function processingTurn(
   const subject = processingSubject(actor)
   const configuration = key('processing.configuration', config)
   const connection = await profileConnection(directory)
-  return connection.processingTransaction(action.op !== 'read', (db) => {
+  return connection.processingTransaction(!isProcessingRead(action), (db) => {
     verify()
     const state = readSettings(db, owner)
     const revision = () =>
@@ -83,7 +90,7 @@ export async function processingTurn(
       )
     const run = action.op === 'read' || action.op === 'finish' ? action.runId : undefined
     const selected = readReceipt(db, owner, run)
-    if (action.op !== 'read') {
+    if (!isProcessingRead(action)) {
       requireThat(revision() === action.revision, 'stale')
       if (action.op === 'configure') {
         requireThat(
@@ -134,12 +141,25 @@ export async function processingTurn(
       live()
     }
     const current = revision()
-    const last = readReceipt(db, owner, state.latest)
+    const visible = (row: ProcessingSnapshot['selected']) =>
+      row?.revision === current &&
+      (row.caller === caller || (row.status === 'completed' && row.subject === subject))
+        ? row
+        : undefined
+    let reviews: ProcessingSnapshot['reviews']
+    let last: ProcessingSnapshot['last']
+    if (action.op === 'readMany') {
+      requireThat(action.revision === current, 'stale')
+      const ids = action.runIds
+      const rows = readReceipts(db, owner, state.latest ? [...ids, state.latest] : ids)
+      last = state.latest ? rows.get(state.latest) : undefined
+      reviews = ids.map((id) => visible(rows.get(id)))
+      verify()
+      live()
+    } else {
+      last = readReceipt(db, owner, state.latest)
+    }
     requireThat(!state.latest || last, 'unsupported')
-    const visible =
-      selected?.revision === current &&
-      (selected.caller === caller ||
-        (selected.status === 'completed' && selected.subject === subject))
     return {
       generation: state.generation,
       mode: state.mode,
@@ -148,7 +168,8 @@ export async function processingTurn(
       revision: current,
       configuration,
       last: last?.caller === caller && last.revision === current ? last : undefined,
-      selected: visible ? selected : undefined
+      selected: visible(selected),
+      ...(reviews && { reviews })
     }
   })
 }

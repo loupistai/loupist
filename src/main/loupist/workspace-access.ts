@@ -8,7 +8,7 @@ import { watchlistScope } from './investment-storage'
 import { resolveWatchOwner } from './watchlist-owner'
 import { marketReader, type MarketReader, type RoomAction } from './bot-market-read'
 import { workspaceKnowledgeClient, type WorldContext } from './desktop-knowledge-graph'
-import { configurationLifetime } from './world/publisher'
+import { configurationLifetime, worldGrantSignal } from './world/lifetime'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
 import type { mainProcessState } from '../startup/main-process-state'
@@ -153,7 +153,7 @@ export function desktopReader(access: Access, signal: AbortSignal) {
     const client = workspaceKnowledgeClient()
     requireThat(client, 'missing-binary')
     const stop = new AbortController()
-    const lifetime = AbortSignal.any([stop.signal, configurationLifetime(owner), signal])
+    const lifetime = worldGrantSignal(stop.signal, configurationLifetime(owner), signal)
     const check = () =>
       requireThat(
         !lifetime.aborted && access.current() && workspaceKnowledgeClient() === client,
