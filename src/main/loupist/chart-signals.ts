@@ -1,14 +1,18 @@
 import { bucket, type ChartResult, type ChartSignalLink } from '../../shared/chart'
-import { aggregationTimezone, resolveChartSeries } from '../../shared/chart-series-resolve'
+import {
+  aggregationTimezone,
+  chartContributors,
+  resolveChartSeries
+} from '../../shared/chart-series-resolve'
 import type { ChartCommand, Timeframe } from '../../shared/rpc-contract/chart-params'
-import { view } from './chart-commands'
+import { signalBars, type SignalBars } from './chart-signal-rows'
 import type { StoredChart } from './chart-drawings'
 import { checkedScriptRows } from './chart-script-run'
 import { key, requireThat } from './contract'
 
-type SignalView = Pick<StoredChart, 'bars' | 'source' | 'symbol' | 'synthetic' | 'resolution'> & {
+type SignalView = Pick<StoredChart, 'source' | 'synthetic' | 'resolution'> & {
+  bars: SignalBars
   priorSource: string
-  priorSymbol: StoredChart['symbol']
   stitchedFrom?: Timeframe
 }
 
@@ -18,6 +22,7 @@ export type SignalSnapshot = Pick<
 > & {
   id: string
   streaming: boolean
+  priorSymbol: StoredChart['symbol']
   incoming: Timeframe
   recoveredThrough?: number
   link?: Pick<Extract<ChartCommand, { action: 'study-update' }>, 'id' | 'signal'>
@@ -66,15 +71,11 @@ export function prepareSignalSnapshot(
   const views = new Map<Timeframe, SignalView>()
   for (const frame of link ? [linkTf] : (signalLinks?.map((item) => item.tf) ?? [])) {
     if (!views.has(frame)) {
-      const { source: priorSource, symbol: priorSymbol } = view(previous, frame)
-      const { bars, source, symbol, synthetic, resolution } = view(next, frame)
-      const { stitchedFrom } = resolveChartSeries(next, frame)
+      const { bars, source, synthetic, resolution, stitchedFrom } = resolveChartSeries(next, frame)
       views.set(frame, {
-        priorSource,
-        priorSymbol,
-        bars,
+        priorSource: chartContributors(previous, frame).selected.source,
+        bars: signalBars(bars),
         source,
-        symbol,
         synthetic,
         resolution,
         stitchedFrom
@@ -88,6 +89,7 @@ export function prepareSignalSnapshot(
     mode,
     sample,
     symbol,
+    priorSymbol: previous.symbol,
     sessionTimezone,
     signalLinks,
     views,
@@ -153,7 +155,7 @@ function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['sign
       const linkTf = signal.tf ?? next.tf
       const study = next.studies.find((s) => s.id === id)
       const { bars, synthetic } = next.views.get(linkTf)!
-      const through = bars.at(-1)?.timestamp
+      const through = bars.times.at(-1)
       requireThat(
         !next.sample &&
           !synthetic &&
@@ -162,6 +164,7 @@ function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['sign
           study.origin.manifest.plots.some((p) => p.kind === 'signal' && p.key === signal.key),
         'Invalid study signal'
       )
+      const rows = checkedScriptRows(study, { scope, id: next.id, tf: linkTf, bars })
       links.push({
         key: signal.key,
         automationId: signal.automationId,
@@ -169,7 +172,7 @@ function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['sign
         studyId: id,
         versionHash: study.origin.versionHash,
         tf: linkTf,
-        active: !!checkedScriptRows(study, bars).at(-1)?.[signal.key],
+        active: !!rows.at(-1)?.[signal.key],
         through
       })
     }
@@ -185,7 +188,7 @@ function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['sign
     const display = next.views.get(link.tf)!
     if (
       display.source !== display.priorSource ||
-      display.symbol !== display.priorSymbol ||
+      next.symbol !== next.priorSymbol ||
       display.synthetic
     ) {
       return { ...link, blocked: true }
@@ -194,11 +197,12 @@ function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['sign
       return link
     }
     const { bars } = display
+    const { times } = bars
     if (!streaming && next.mode === 'live') {
-      link = { ...link, restoredThrough: bars.at(-1)?.timestamp }
+      link = { ...link, restoredThrough: times.at(-1) }
     }
-    const end = bars.length - (streaming || next.mode === 'live' ? 2 : 1)
-    const through = bars[end]?.timestamp
+    const end = times.length - (streaming || next.mode === 'live' ? 2 : 1)
+    const through = times[end]
     if (through === undefined || through <= link.through) {
       return link
     }
@@ -206,7 +210,7 @@ function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['sign
     const advanced: ChartSignalLink = { ...link, through }
     if (study?.origin.kind === 'script' && study.origin.versionHash === link.versionHash) {
       try {
-        const rows = checkedScriptRows(study, bars)
+        const rows = checkedScriptRows(study, { scope, id: next.id, tf: link.tf, bars })
         const restored = streaming ? next.recoveredThrough : undefined
         const lastRecovered = Math.max(
           link.restoredThrough ?? -1,
@@ -215,15 +219,15 @@ function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['sign
             : bucket(restored, link.tf, aggregationTimezone(incoming, next.sessionTimezone))
         )
         let from = end
-        while (from > 0 && bars[from - 1].timestamp > link.through) {
+        while (from > 0 && times[from - 1] > link.through) {
           from--
         }
         let prior = from > 0 ? !!rows[from - 1][link.key] : link.active
         for (let index = from; index <= end; index++) {
-          const at = bars[index].timestamp
+          const at = times[index]
           const active = !!rows[index][link.key]
-          const previousAt = bars[index - 1]?.timestamp ?? link.through
-          const lateClose = streaming && bucket(bars[index + 1].timestamp - 1, link.tf) !== at
+          const previousAt = times[index - 1] ?? link.through
+          const lateClose = streaming && bucket(times[index + 1] - 1, link.tf) !== at
           if (lateClose) {
             advanced.unresolvedThrough = at
           }

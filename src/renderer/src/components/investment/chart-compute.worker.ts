@@ -1,3 +1,4 @@
+import { serveChartWorker } from './chart-worker-pool'
 import { TaKernel } from '../../../../shared/chart-compute/ta-kernel'
 import type { StudyInstance, PlotRow } from '../../../../shared/chart-compute/model'
 import { createScriptKernel, scriptDiagnostic } from '../../../../shared/chart-script'
@@ -25,8 +26,7 @@ type Job = {
   error?: ScriptDiagnostic
 }
 
-let bars: ChartBar[] = []
-const jobs = new Map<string, Job>()
+type StudyState = { bars: ChartBar[]; jobs: Map<string, Job> }
 
 function createKernel(study: StudyInstance) {
   if (study.origin.kind === 'builtin') {
@@ -38,7 +38,7 @@ function createKernel(study: StudyInstance) {
   return createScriptKernel(study.origin.source, study.params)
 }
 
-function rebase(job: Job, roll: NonNullable<StudyRequest['roll']>) {
+function rebase(job: Job, roll: NonNullable<StudyRequest['roll']>, bars: ChartBar[]) {
   const { study, kernel } = job
   if (!kernel || job.error || study.origin.kind !== 'builtin' || study.params.offset) {
     return
@@ -67,7 +67,11 @@ function rebase(job: Job, roll: NonNullable<StudyRequest['roll']>) {
   ]
 }
 
-self.onmessage = ({ data }: MessageEvent<StudyRequest>) => {
+function compute(state: StudyState, data: StudyRequest): StudyReply {
+  if (data.reset && !data.roll) {
+    state.bars = data.bars
+  }
+  const { bars, jobs } = state
   for (const id of data.removed) {
     jobs.delete(id)
   }
@@ -82,9 +86,7 @@ self.onmessage = ({ data }: MessageEvent<StudyRequest>) => {
     if (data.roll.first) {
       bars[0] = data.roll.first
     }
-  } else if (data.reset) {
-    bars = data.bars
-  } else {
+  } else if (!data.reset) {
     for (const bar of data.bars) {
       if (bars.at(-1)?.timestamp === bar.timestamp) {
         bars[bars.length - 1] = bar
@@ -105,7 +107,7 @@ self.onmessage = ({ data }: MessageEvent<StudyRequest>) => {
       continue
     }
     try {
-      const rebased = data.roll && rebase(job, data.roll)
+      const rebased = data.roll && rebase(job, data.roll, bars)
       if (rebased) {
         result.patches[id] = rebased
       } else if (data.reset || !job.kernel) {
@@ -140,5 +142,10 @@ self.onmessage = ({ data }: MessageEvent<StudyRequest>) => {
       }
     }
   }
-  self.postMessage(result)
+  return result
 }
+
+serveChartWorker<StudyRequest, StudyReply>(() => {
+  const state: StudyState = { bars: [], jobs: new Map() }
+  return (data) => compute(state, data)
+})

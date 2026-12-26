@@ -1,7 +1,14 @@
 import type { ChartView } from '../../../../shared/chart'
+import { plainChartBars } from '../../../../shared/chart-buffer'
 import type { StudyInstance } from '../../../../shared/chart-compute'
 import { barChange, studyKey, type BarChange, type StudyValues } from './chart-viewport'
 import type { StudyErrors, StudyReply, StudyRequest } from './chart-compute.worker'
+import { chartWorkerPool } from './chart-worker-pool'
+
+const spawn = () =>
+  new Worker(new URL('./chart-compute.worker.ts', import.meta.url), { type: 'module' })
+const openStudies = chartWorkerPool<StudyRequest, StudyReply>(spawn)
+const openScripts = chartWorkerPool<StudyRequest, StudyReply>(spawn, 30_000)
 
 type Frame = {
   data: ChartView
@@ -12,7 +19,7 @@ const empty: StudyValues = {}
 const noErrors: StudyErrors = {}
 
 class StudyWorker {
-  private worker?: Worker
+  private worker?: ReturnType<typeof openStudies>
   private failed = false
   private ready?: Frame
   private active?: Frame
@@ -20,9 +27,9 @@ class StudyWorker {
   private rows: StudyValues = empty
   private errors: StudyErrors = noErrors
   private suspended = new Map<string, string>()
-  private watchdog?: ReturnType<typeof setTimeout>
 
   constructor(
+    private readonly open: typeof openStudies,
     private readonly show: (rows: StudyValues, pending: boolean, errors: StudyErrors) => void,
     private readonly fail: () => void
   ) {}
@@ -145,32 +152,28 @@ class StudyWorker {
       bars: roll
         ? data.bars.slice(roll.from)
         : change === 'reset'
-          ? data.bars
+          ? plainChartBars(data.bars)
           : typeof change === 'number'
             ? data.bars.slice(change)
             : [],
       added,
       removed
     }
-    try {
-      if (!this.worker) {
-        this.worker = new Worker(new URL('./chart-compute.worker.ts', import.meta.url), {
-          type: 'module'
-        })
-        this.worker.onmessage = ({ data }: MessageEvent<StudyReply>) => this.receive(data)
-        this.worker.onerror = this.worker.onmessageerror = () => this.error()
+    this.worker ??= this.open((failed) => {
+      if (failed) {
+        this.error()
+        return
       }
-      if (studies.some((study) => study.origin.kind === 'script')) {
-        this.watchdog = setTimeout(() => this.error(), 30_000)
+      const desired = this.pending ?? this.active ?? this.ready
+      this.stop()
+      if (desired) {
+        this.update(desired.data, 'reset', desired.studies, false)
       }
-      this.worker.postMessage(request)
-    } catch {
-      this.error()
-    }
+    })
+    this.worker.send(request, (reply) => this.receive(reply))
   }
 
   private receive({ replacements, patches, errors }: StudyReply) {
-    clearTimeout(this.watchdog)
     if (!this.active) {
       return
     }
@@ -234,10 +237,8 @@ class StudyWorker {
   }
 
   stop() {
-    clearTimeout(this.watchdog)
     if (this.worker) {
-      this.worker.onmessage = this.worker.onerror = this.worker.onmessageerror = null
-      this.worker.terminate()
+      this.worker.close()
       this.worker = undefined
     }
     this.active = this.pending = this.ready = undefined
@@ -254,18 +255,22 @@ export class ChartStudyClient {
     show: (rows: StudyValues, pending: boolean, errors: StudyErrors, changed: StudyValues) => void,
     fail: () => void
   ) {
-    this.workers = [0, 1].map(
-      (index) =>
-        new StudyWorker((rows, pending, errors) => {
-          this.rows[index] = rows
-          this.diagnostics[index] = errors
-          show(
-            { ...this.rows[0], ...this.rows[1] },
-            pending,
-            { ...this.diagnostics[0], ...this.diagnostics[1] },
-            rows
-          )
-        }, fail)
+    this.workers = [openStudies, openScripts].map(
+      (open, index) =>
+        new StudyWorker(
+          open,
+          (rows, pending, errors) => {
+            this.rows[index] = rows
+            this.diagnostics[index] = errors
+            show(
+              { ...this.rows[0], ...this.rows[1] },
+              pending,
+              { ...this.diagnostics[0], ...this.diagnostics[1] },
+              rows
+            )
+          },
+          fail
+        )
     )
   }
 

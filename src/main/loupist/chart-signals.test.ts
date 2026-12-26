@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { canWakeFromSignal } from '../../shared/automations/workspace-signal'
 import { ChartParams, type ChartCommand } from '../../shared/rpc-contract/chart-params'
+import { createScriptKernel } from '../../shared/chart-script'
+import { checkedScriptRows } from './chart-script-run'
+import { signalBars } from './chart-signal-rows'
 import { computeSignals } from './chart-signals'
 import { ChartStore } from './chart-store'
 
@@ -287,5 +290,46 @@ it('uses sessionTimezone on recovery, fences stitched 1D loads, and honors expli
   } finally {
     store.close()
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('matches a fresh signal replay when a rolled-back batch retries with identical timestamps', () => {
+  const store = new ChartStore(':memory:')
+  const source = `study("History")
+total = ta.cum(close + nz(volume))
+plot(total,key="total")
+signal(total > 20,"High",key="high")`
+  try {
+    const study = store.run(
+      'ws',
+      {
+        selector: 'ws',
+        objectId: 'LUMA',
+        command: {
+          action: 'script-attach',
+          slug: 'history',
+          source,
+          layoutRevision: 0
+        }
+      },
+      'user'
+    ).script!.study!
+    const replay = (start: number, ...volumes: (number | null)[]) => {
+      const bars = volumes.map((volume, i) => ({
+        timestamp: (start + i) * 60_000,
+        close: 1,
+        volume
+      }))
+      const snapshot = structuredClone(signalBars(bars))
+      const rows = checkedScriptRows(study, { scope: 'ws', id: 'LUMA', tf: '1m', bars: snapshot })
+      expect(rows).toEqual(createScriptKernel(source).reset(bars))
+      return rows.at(-1)
+    }
+    replay(0, 1, 2, 3)
+    replay(0, 1, 2, 4, 5)
+    expect(replay(0, 1, 12, 4, 5)).toEqual({ total: 26, high: 1 })
+    expect(replay(1, null, 4, 5, 6)).toEqual({ total: 19 })
+  } finally {
+    store.close()
   }
 })

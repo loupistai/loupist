@@ -4,7 +4,7 @@ import Database from '../sqlite/sync-database'
 import { chartAndRecordTables, citationViews } from './storage/table-schema'
 import { scopeChartCitation, type CitationSnapshot, type ChartResult } from '../../shared/chart'
 import { supportsTimeframe } from '../../shared/chart-series-resolve'
-import type { ChartRequest } from '../../shared/rpc-contract/chart-params'
+import type { ChartRequest, Timeframe } from '../../shared/rpc-contract/chart-params'
 import { compareObservations, studyPage } from './chart-observations'
 import {
   checkLayout,
@@ -26,7 +26,8 @@ import {
 } from './chart-signals'
 import { requireThat } from './contract'
 import { chartSummary } from './chart-summary'
-import { streamPayload, update, view } from './chart-commands'
+import { streamPayload } from './chart-stream'
+import { update, view } from './chart-commands'
 import type { StoredChart } from './chart-drawings'
 import {
   chartRows,
@@ -37,7 +38,11 @@ import {
   chartSummaries
 } from './chart-directory'
 
-type CachedChart = ReturnType<typeof chartRows> & { state: StoredChart; version: unknown }
+type CachedChart = ReturnType<typeof chartRows> & {
+  state: StoredChart
+  version: unknown
+  panes: Map<Timeframe, number>
+}
 
 export class ChartStore {
   private db: Database
@@ -87,6 +92,7 @@ export class ChartStore {
     try {
       const version = this.db.pragma('data_version', { simple: true })
       const cached = this.hot.get(cacheKey)
+      const panes = cached?.panes ?? new Map<Timeframe, number>()
       let rows = cached && cached.version === version ? cached : chartRows(this.db, scope, id)
       let state =
         cached && rows.chartRaw === cached.chartRaw && rows.tailRaw === cached.tailRaw
@@ -130,7 +136,7 @@ export class ChartStore {
         }
       }
       if (read && !isNew && cached?.version !== version) {
-        loaded = { ...rows, state, version }
+        loaded = { ...rows, state, version, panes }
       }
       if (selection) {
         const pinned = { ...selection, selection }
@@ -161,6 +167,9 @@ export class ChartStore {
           return { objects: [], state: display, summary: chartSummary(display) }
         }
         if (c.action === 'read-selection') {
+          if (c.tf) {
+            panes.set(tf, Date.now())
+          }
           return {
             objects: [],
             deleted: isNew && state.cursor ? { id, cursor: state.cursor } : undefined,
@@ -262,9 +271,16 @@ export class ChartStore {
         check?.()
       }
       this.db.exec('COMMIT')
-      this.hot.set(cacheKey, { ...rows, state: next, version })
+      this.hot.set(cacheKey, { ...rows, state: next, version, panes })
       if (c.action === 'stream') {
-        const { coverage, tail } = streamPayload(state, next, result, c)
+        // A missing sibling triggers a snapshot read, renewing demand after expiry or worker restart.
+        const cutoff = Date.now() - 5 * 60_000
+        for (const [tf, readAt] of panes) {
+          if (readAt < cutoff) {
+            panes.delete(tf)
+          }
+        }
+        const { coverage, tail } = streamPayload(state, next, result, c, panes.keys())
         return {
           objects: [],
           state: result,

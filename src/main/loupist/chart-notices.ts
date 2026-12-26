@@ -1,27 +1,21 @@
-import type { ChartNotice, ChartTail } from '../../shared/chart'
-import { intervals, type ChartBar, type Timeframe } from '../../shared/rpc-contract/chart-params'
+import type { ChartBarPatch, ChartNotice, ChartTail } from '../../shared/chart'
+import { intervals, type Timeframe } from '../../shared/rpc-contract/chart-params'
 import { sendToAllFullWindows } from '../window/app-window-routing'
 const notices = new Map<string, { notice: ChartNotice; timer: NodeJS.Timeout }>()
 
-function mergeSiblingBars(prev: ChartBar[], next: ChartBar[]): ChartBar[] | undefined {
-  if (!next.length) {
-    return prev
+function combine(old: ChartBarPatch, tail: ChartBarPatch): ChartBarPatch {
+  const from = Math.max(0, Math.min(old.from - tail.drop, tail.from))
+  const prefix = old.bars.slice(
+    Math.max(0, tail.drop - old.from),
+    Math.max(0, tail.drop + tail.from - old.from)
+  )
+  return {
+    coverage: tail.coverage,
+    drop: old.drop + tail.drop,
+    first: tail.first ?? (tail.drop ? undefined : old.first),
+    from,
+    bars: prefix.concat(tail.bars)
   }
-  if (!prev.length) {
-    return next
-  }
-  const firstNext = next[0].timestamp
-  if (firstNext > prev.at(-1)!.timestamp) {
-    return prev.concat(next)
-  }
-  let idx = prev.length - 1
-  while (idx >= 0 && prev[idx].timestamp > firstNext) {
-    idx--
-  }
-  if (idx < 0 || prev[idx].timestamp !== firstNext) {
-    return undefined
-  }
-  return prev.slice(0, idx).concat(next)
 }
 
 function mergeSiblings(old: ChartTail, tail: ChartTail): ChartTail['siblings'] {
@@ -34,17 +28,14 @@ function mergeSiblings(old: ChartTail, tail: ChartTail): ChartTail['siblings'] {
   if (!old.siblings || !tail.siblings) {
     return undefined
   }
-  const merged: Partial<Record<Timeframe, ChartBar[]>> = {}
+  const merged: Partial<Record<Timeframe, ChartBarPatch>> = {}
   for (const tf of intervals) {
     const oldBars = old.siblings[tf]
     const tailBars = tail.siblings[tf]
     if (!oldBars || !tailBars) {
       continue
     }
-    const combined = mergeSiblingBars(oldBars, tailBars)
-    if (combined) {
-      merged[tf] = combined
-    }
+    merged[tf] = combine(oldBars, tailBars)
   }
   return Object.keys(merged).length ? merged : undefined
 }
@@ -88,11 +79,6 @@ export function publishChart(notice: ChartNotice) {
     pending.notice = { ...notice, tail: undefined }
     return
   }
-  const from = Math.max(0, Math.min(old.from - tail.drop, tail.from))
-  const prefix = old.bars.slice(
-    Math.max(0, tail.drop - old.from),
-    Math.max(0, tail.drop + tail.from - old.from)
-  )
   pending.notice = {
     ...notice,
     tail: {
@@ -100,10 +86,7 @@ export function publishChart(notice: ChartNotice) {
       baseCursor: old.baseCursor,
       baseRevision: old.baseRevision,
       coalesced: true,
-      drop: old.drop + tail.drop,
-      first: tail.first ?? (tail.drop ? undefined : old.first),
-      from,
-      bars: prefix.concat(tail.bars),
+      ...combine(old, tail),
       siblings: mergeSiblings(old, tail),
       signalLinks: tail.signalLinks ?? old.signalLinks
     }

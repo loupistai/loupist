@@ -1,12 +1,7 @@
+import { shareChartPrefix } from '../../shared/chart-aggregate'
+import { replaceChartTail } from '../../shared/chart-buffer'
 import { createHash } from 'node:crypto'
-import {
-  bucket,
-  isIntraday,
-  normalizeSessionTimezone,
-  type ChartCoverage,
-  type ChartTail,
-  type ChartState
-} from '../../shared/chart'
+import { bucket, isIntraday, normalizeSessionTimezone, type ChartState } from '../../shared/chart'
 import { resolveHeadlineQuote, type ChartQuoteRef } from '../../shared/chart-headline'
 import { maxBars, type ChartBar, type ChartCommand } from '../../shared/rpc-contract/chart-params'
 import type { StoredChart } from './chart-drawings'
@@ -111,7 +106,9 @@ export function applyFrames(state: StoredChart, batch: Batch, now: number): Stor
   const hasBarFrame = frames.some(
     (f) => f.type !== 'heartbeat' && f.type !== 'reconnect' && f.type !== 'quote'
   )
-  const bars = hasBarFrame ? state.bars.slice() : state.bars
+  const correction = frames.some((f) => f.type === 'correct')
+  const prefix = correction ? 0 : Math.max(0, state.bars.length - 1)
+  const bars = state.bars.slice(prefix)
   const tickTz = isIntraday(state.resolution)
     ? undefined
     : normalizeSessionTimezone(state.sessionTimezone)
@@ -211,7 +208,15 @@ export function applyFrames(state: StoredChart, batch: Batch, now: number): Stor
     }
     changed = true
   }
-  const nextBars = bars.length > maxBars ? bars.slice(-maxBars) : bars
+  const drop = Math.max(0, prefix + bars.length - maxBars)
+  const nextBars = !hasBarFrame
+    ? state.bars
+    : correction
+      ? bars.slice(drop)
+      : replaceChartTail(state.bars, prefix - drop, bars, drop)
+  if (!correction) {
+    shareChartPrefix(state.bars, nextBars, drop)
+  }
   const last = nextBars.at(-1)
   if (!quoted && prev?.recovering) {
     feed.recovering = true
@@ -245,48 +250,4 @@ export function applyFrames(state: StoredChart, batch: Batch, now: number): Stor
     feed.quote = refreshFeedQuote(nextState, baseQuote)
   }
   return nextState
-}
-
-// Both inputs are displayed buckets. Eviction can also change the first partial bucket.
-export function chartTail(
-  before: ChartState,
-  after: ChartState,
-  batch: Batch,
-  coverage: ChartCoverage
-): ChartTail | undefined {
-  if (after.cursor === before.cursor || batch.frames.some((f) => f.type === 'correct')) {
-    return
-  }
-  const { revision, tf, feed, bars, quoteRef, headline } = after
-  const base = {
-    signalLinks: before.signalLinks === after.signalLinks ? undefined : after.signalLinks,
-    baseCursor: before.cursor,
-    baseRevision: before.revision,
-    revision,
-    tf,
-    feed,
-    quoteRef,
-    headline,
-    coverage
-  }
-  if (before.revision === revision || !bars.length) {
-    return { ...base, drop: 0, from: before.bars.length, bars: [] }
-  }
-  let drop = 0
-  while (drop < before.bars.length && before.bars[drop].timestamp < bars[0].timestamp) {
-    drop++
-  }
-  if (before.bars.length - drop > bars.length) {
-    return
-  }
-  const from = Math.max(0, before.bars.length - drop - 1)
-  const first =
-    from &&
-    (drop ||
-      (tf !== before.resolution &&
-        before.bars[0].timestamp === bars[0].timestamp &&
-        JSON.stringify(bars[0]) !== JSON.stringify(before.bars[0])))
-      ? bars[0]
-      : undefined
-  return { ...base, drop, first, from, bars: bars.slice(from) }
 }

@@ -136,7 +136,14 @@ export type ChartState = ChartView & {
   templates?: ChartTemplate[]
   templateVersion?: number
 }
-export type ChartTail = {
+export type ChartBarPatch = {
+  coverage: ChartCoverage
+  drop: number
+  first?: ChartBar
+  from: number
+  bars: ChartBar[]
+}
+export type ChartTail = ChartBarPatch & {
   coalesced?: boolean
   signalLinks?: ChartSignalLink[]
   baseCursor: number
@@ -146,12 +153,7 @@ export type ChartTail = {
   feed?: Feed
   quoteRef?: ChartQuoteRef
   headline?: HeadlineQuote
-  coverage: ChartCoverage
-  drop: number
-  first?: ChartBar
-  from: number
-  bars: ChartBar[]
-  siblings?: Partial<Record<Timeframe, ChartBar[]>>
+  siblings?: Partial<Record<Timeframe, ChartBarPatch>>
 }
 export type ChartStream = Pick<
   ChartState,

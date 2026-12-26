@@ -4,6 +4,7 @@ import type { ChartBar, ChartLayout, Timeframe } from '../../../../shared/rpc-co
 import type { StudyInstance } from '../../../../shared/chart-compute/model'
 import { studyLead } from '../../../../shared/chart-compute/ta-kernel'
 import { pricePrecision } from './chart-labels'
+import { observeChart } from './chart-observers'
 import { chartMarks } from './chart-marks'
 import { studyPlots } from './chart-study-plots'
 import { style, updateLastPriceMark } from './chart-theme'
@@ -60,8 +61,6 @@ export function mountChart(
   let layout: ChartLayout = {}
   let fittedSpace = chart.getBarSpace().bar
   let restoring = false
-  let lastWidth = node.clientWidth
-  let lastHeight = node.clientHeight
   let push: ((bar: KLineData) => void) | undefined
   chart.setDataLoader({
     getBars: ({ callback }) =>
@@ -118,30 +117,24 @@ export function mountChart(
     }
   })
   node.addEventListener('mouseleave', clearCrosshair)
-  const resize = new ResizeObserver(() => {
-    const { clientWidth: width, clientHeight: height } = node
-    if (!width || !height || (width === lastWidth && height === lastHeight)) {
-      return
+  const observers = observeChart(
+    node,
+    (widthChanged) => {
+      const atTail = isViewportAtTail(chart, bars.length)
+      chart.resize()
+      if (widthChanged && atTail && chart.getBarSpace().bar === fittedSpace) {
+        fittedSpace = balancedBarSpace(node.clientWidth, bars.length, projection, !!line)
+        chart.setBarSpace(fittedSpace)
+      }
+      panes.measure()
+      syncAtLatest()
+    },
+    () => {
+      style(chart, node, layout.series ?? 'candles', barColor, lastDirection)
+      marks.refreshTheme()
+      plots.update(studies, true, layout.leftAxis)
     }
-    const widthChanged = width !== lastWidth
-    lastWidth = width
-    lastHeight = height
-    const atTail = isViewportAtTail(chart, bars.length)
-    chart.resize()
-    if (widthChanged && atTail && chart.getBarSpace().bar === fittedSpace) {
-      fittedSpace = balancedBarSpace(width, bars.length, projection, !!line)
-      chart.setBarSpace(fittedSpace)
-    }
-    panes.measure()
-    syncAtLatest()
-  })
-  resize.observe(node)
-  const theme = new MutationObserver(() => {
-    style(chart, node, layout.series ?? 'candles', barColor, lastDirection)
-    marks.refreshTheme()
-    plots.update(studies, true, layout.leftAxis)
-  })
-  theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] })
+  )
 
   return {
     update(data, change, nextLayout, nextStudies, display) {
@@ -260,13 +253,8 @@ export function mountChart(
       syncAtLatest()
     },
     visible(value: boolean) {
-      if (value) {
-        resize.observe(node)
-        panes.observe(true)
-      } else {
-        resize.disconnect()
-        panes.observe(false)
-      }
+      observers.visible(value)
+      panes.observe(value)
     },
     setValues: plots.setValues,
     paint: marks.paint,
@@ -289,8 +277,7 @@ export function mountChart(
       return undefined
     },
     destroy() {
-      theme.disconnect()
-      resize.disconnect()
+      observers.disconnect()
       panes.destroy()
       marks.destroy()
       node.removeEventListener('mouseleave', clearCrosshair)

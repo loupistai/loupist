@@ -9,15 +9,18 @@ import type {
   ScriptSummary
 } from '../../shared/chart-script/contracts'
 import { key, requireThat } from './contract'
+import { signalRows, type SignalHistory } from './chart-signal-rows'
 import { scriptHash, scriptRecord } from './chart-script-store'
 
 export type Trial = Extract<ChartCommand, { action: 'script-test' | 'script-preview' }>
 type Test = Extract<Trial, { action: 'script-test' }>
 
-export function checkedScriptRows(study: StudyInstance, bars: ChartBar[]) {
-  const { source } = scriptRecord(study)
+export function checkedScriptRows(study: StudyInstance, bars: ChartBar[] | SignalHistory) {
+  const { source, versionHash } = scriptRecord(study)
   try {
-    return createScriptKernel(source, study.params).reset(bars)
+    return Array.isArray(bars)
+      ? createScriptKernel(source, study.params).reset(bars)
+      : signalRows(study, bars, source, versionHash)
   } catch (error) {
     const { code, line, col, message } = scriptDiagnostic(error)
     throw new LoupistDomainError(`Invalid study: ${code} at ${line}:${col} · ${message}`)

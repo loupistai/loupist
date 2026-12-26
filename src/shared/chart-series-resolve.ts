@@ -1,5 +1,7 @@
+import { cachedAggregate, shareChartPrefix } from './chart-aggregate'
+import { replaceChartTail } from './chart-buffer'
 import { sampleMinutes, sampleSource } from './chart-sample'
-import { aggregate, aggregationTimezone, bucket, isIntraday, supports } from './chart-time'
+import { aggregationTimezone, bucket, isIntraday, supports } from './chart-time'
 import {
   intervals,
   type ChartBar,
@@ -75,19 +77,12 @@ export function mergeChartEvents(
   return merged
 }
 
-export function firstBucketMatch(
-  bars: ChartBar[],
-  target: number,
-  tf: Timeframe,
-  tz: string | undefined,
-  strictlyAfter: boolean
-): number {
+function firstBucketMatch(bars: ChartBar[], target: number): number {
   let lo = 0
   let hi = bars.length
   while (lo < hi) {
     const mid = (lo + hi) >>> 1
-    const value = bucket(bars[mid].timestamp, tf, tz)
-    if (strictlyAfter ? value <= target : value < target) {
+    if (bars[mid].timestamp < target) {
       lo = mid + 1
     } else {
       hi = mid
@@ -127,45 +122,21 @@ export function stitchBaseBars(
   }
   const finerTz = aggregationTimezone(finerResolution, sessionTimezone)
   if (!baseBars.length) {
-    return { bars: aggregate(finerBars, baseResolution, finerTz), stitched: true }
+    return { bars: cachedAggregate(finerBars, baseResolution, finerTz), stitched: true }
   }
   const baseLast = baseBars.at(-1)!
   if (bucket(finerBars.at(-1)!.timestamp, baseResolution, finerTz) < baseLast.timestamp) {
     return { bars: baseBars, stitched: false }
   }
-  const start = firstBucketMatch(finerBars, baseLast.timestamp, baseResolution, finerTz, false)
-  const stitchedTail = aggregate(finerBars.slice(start), baseResolution, finerTz)
-  if (!stitchedTail.length) {
-    return { bars: baseBars, stitched: false }
+  const aggregated = cachedAggregate(finerBars, baseResolution, finerTz)
+  const start = firstBucketMatch(aggregated, baseLast.timestamp)
+  const tail = aggregated.slice(start)
+  const overlap = tail[0].timestamp === baseLast.timestamp
+  if (overlap) {
+    tail[0] = mergeSameBucket(baseLast, tail[0])
   }
-  if (stitchedTail[0].timestamp === baseLast.timestamp) {
-    return {
-      bars: [
-        ...baseBars.slice(0, -1),
-        mergeSameBucket(baseLast, stitchedTail[0]),
-        ...stitchedTail.slice(1)
-      ],
-      stitched: true
-    }
-  }
-  return { bars: baseBars.concat(stitchedTail), stitched: true }
-}
-
-const aggregateCache = new WeakMap<ChartBar[], Map<string, ChartBar[]>>()
-
-function cachedAggregate(bars: ChartBar[], tf: Timeframe, tz?: string): ChartBar[] {
-  const key = `${tf}\0${tz ?? ''}`
-  let byKey = aggregateCache.get(bars)
-  if (!byKey) {
-    byKey = new Map()
-    aggregateCache.set(bars, byKey)
-  }
-  let result = byKey.get(key)
-  if (!result) {
-    result = aggregate(bars, tf, tz)
-    byKey.set(key, result)
-  }
-  return result
+  const bars = replaceChartTail(baseBars, baseBars.length - Number(overlap), tail)
+  return { bars, stitched: true }
 }
 
 type SeriesRank = { bucketTs: number; observedMs: number; index: number }
@@ -201,7 +172,7 @@ export function pickFreshestIntradayBars(stored: SeriesCollection): ChartBar[] |
   return best?.bars
 }
 
-export function pickFinerSeries(
+function pickFinerSeries(
   stored: SeriesCollection,
   baseResolution: Timeframe,
   baseBars: ChartBar[],
@@ -236,11 +207,17 @@ export function pickFinerSeries(
   return best && { resolution: best.resolution, slice: best.slice }
 }
 
-export function resolveChartSeries(stored: SeriesCollection, tf: Timeframe): ResolvedChartSeries {
+export function chartContributors(stored: SeriesCollection, tf: Timeframe) {
   const resolutions = intervals.filter((r) => stored.resolution === r || stored.series?.[r])
   const baseResolution = resolutions.findLast((r) => supports(r, tf)) ?? stored.resolution
   const selected =
     baseResolution === stored.resolution ? stored : (stored.series?.[baseResolution] ?? stored)
+  const finer = pickFinerSeries(stored, baseResolution, selected.bars, tf)
+  return { resolutions, baseResolution, selected, finer }
+}
+
+export function resolveChartSeries(stored: SeriesCollection, tf: Timeframe): ResolvedChartSeries {
+  const { resolutions, baseResolution, selected, finer } = chartContributors(stored, tf)
   const events = mergeChartEvents(stored)
   if (!supports(baseResolution, tf)) {
     const fallback = selected.source === sampleSource ? cachedAggregate(sampleMinutes(), tf) : []
@@ -254,7 +231,6 @@ export function resolveChartSeries(stored: SeriesCollection, tf: Timeframe): Res
       stitched: false
     }
   }
-  const finer = pickFinerSeries(stored, baseResolution, selected.bars, tf)
   const stitchedResult = finer
     ? stitchBaseBars(
         selected.bars,
@@ -265,12 +241,12 @@ export function resolveChartSeries(stored: SeriesCollection, tf: Timeframe): Res
       )
     : { bars: selected.bars, stitched: false }
   const tz = aggregationTimezone(baseResolution, stored.sessionTimezone)
+  if (tf !== baseResolution && stitchedResult.stitched && selected.bars.length > 1) {
+    cachedAggregate(selected.bars, tf, tz)
+    shareChartPrefix(selected.bars, stitchedResult.bars)
+  }
   const bars =
-    tf === baseResolution
-      ? stitchedResult.bars
-      : stitchedResult.stitched
-        ? aggregate(stitchedResult.bars, tf, tz)
-        : cachedAggregate(stitchedResult.bars, tf, tz)
+    tf === baseResolution ? stitchedResult.bars : cachedAggregate(stitchedResult.bars, tf, tz)
   return {
     bars,
     resolution: baseResolution,

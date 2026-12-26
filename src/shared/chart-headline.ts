@@ -1,6 +1,6 @@
+import { cachedAggregate } from './chart-aggregate'
 import {
   DAY_MS,
-  aggregate,
   aggregationTimezone,
   bucket,
   isIntraday,
@@ -130,7 +130,7 @@ export function resolveHeadlineQuote(
   const hasNativeDaily = stored.resolution === '1D' || Boolean(stored.series?.['1D']?.bars.length)
   const stitchedDaily = hasNativeDaily ? resolveChartSeries(stored, '1D').bars : undefined
   const intraday = !hasNativeDaily ? pickFreshestIntradayBars(stored) : undefined
-  const derivedDaily = intraday ? aggregate(intraday, '1D', tz) : undefined
+  const derivedDaily = intraday ? cachedAggregate(intraday, '1D', tz) : undefined
   const dailyForValidity = stitchedDaily ?? derivedDaily
 
   // Tier 1: producer-supplied quote reference

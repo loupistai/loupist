@@ -274,15 +274,14 @@ export function readChart(
   const { selectionId, histories: chunks, ...stored } = normalizeLayout(raw)
   if (chunks) {
     // Profile merges can copy a manifest. Shared chunks detach on the first write.
-    const shared = db.prepare(
-      'SELECT 1 FROM charts WHERE id=? AND scope<>? AND instr(data,?)>0 LIMIT 1'
-    )
+    const peers = db.prepare('SELECT scope FROM charts WHERE id=? AND scope<>?').all(id, scope)
+    const shared = db.prepare('SELECT 1 FROM charts WHERE scope=? AND id=? AND instr(data,?)>0')
     for (const [tf, history] of Object.entries(chunks)) {
       const resolution = intervals.find((value) => value === tf)
       const target = tf === stored.resolution ? stored : resolution && stored.series?.[resolution]
       requireThat(target, 'Unknown chart resolution')
       target.bars = restoreChunks(db, history)
-      if (shared.get(id, scope, history.id)) {
+      if (peers.some((peer) => shared.get(peer.scope, id, history.id))) {
         delete chunks[tf]
       }
     }

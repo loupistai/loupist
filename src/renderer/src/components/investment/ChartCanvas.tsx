@@ -198,11 +198,19 @@ export default function ChartCanvas({
     }
   }, [controlsRef, data.bars, ready])
   useLayoutEffect(() => {
-    mounted.current?.viewport.visible(shown)
+    const current = mounted.current
+    current?.viewport.visible(shown)
+    if (!shown) {
+      current?.client.stop()
+      current?.series.stop()
+    }
   }, [shown, ready])
   const preview =
     tool === 'select' && data.layoutRevision === selection?.layoutRevision ? selection : undefined
   const paint = useEffectEvent((frame: ChartView) => {
+    if (!shown) {
+      return
+    }
     mounted.current?.viewport.paint({
       data: frame,
       tool,
@@ -222,7 +230,7 @@ export default function ChartCanvas({
 
   useLayoutEffect(() => {
     const current = mounted.current
-    if (!current) {
+    if (!current || !shown) {
       return
     }
     const show = (bars: ChartBar[]) => {
@@ -241,7 +249,7 @@ export default function ChartCanvas({
       current.series.stop()
       show(data.bars)
     }
-  }, [data, layout, available, visible, pinned, ready])
+  }, [data, layout, available, visible, pinned, ready, shown])
 
   function point(event: PointerEvent<HTMLDivElement>) {
     const rect = event.currentTarget.getBoundingClientRect()

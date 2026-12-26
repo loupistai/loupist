@@ -1,3 +1,4 @@
+import { plainChartBars } from '../../shared/chart-buffer'
 import { chartLink } from '../../shared/loupist/object-link'
 import {
   chartCoverage,
@@ -37,6 +38,14 @@ export function chartReply(
     ['study-list', 'study-values', 'read-selection'].includes(command.action)
   ) {
     return { objects: [], receipt: chartReceipt(result, command) }
+  }
+  if (result.state || result.current) {
+    const plain = (state: ChartState) => ({ ...state, bars: plainChartBars(state.bars) })
+    return {
+      ...result,
+      state: result.state && plain(result.state),
+      current: result.current && plain(result.current)
+    }
   }
   return result
 }

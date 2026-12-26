@@ -56,11 +56,23 @@ export function mergePaneTfState(
   if (!desiredTf || incoming.tf === desiredTf) {
     return { ...incoming, scopeKey }
   }
-  if (prev && incoming.revision === prev.revision) {
+  if (
+    prev &&
+    prev.scopeKey === scopeKey &&
+    prev.objectRef.id === incoming.objectRef.id &&
+    prev.tf === desiredTf &&
+    incoming.revision === prev.revision
+  ) {
     return {
       ...incoming,
       tf: prev.tf,
       resolution: prev.resolution,
+      source: prev.source,
+      synthetic: prev.synthetic,
+      events: prev.events,
+      previousClose: prev.previousClose,
+      studyValues: prev.studyValues,
+      studyErrors: prev.studyErrors,
       bars: prev.bars,
       coverage: prev.coverage,
       delta: undefined,
@@ -120,7 +132,7 @@ export function subscribeChartPrograms(
   }
 }
 
-export function fetchChartProgram(
+function fetchChartProgram(
   api: DesktopAssets,
   selector: string,
   symbol: string,
