@@ -9,6 +9,7 @@ import {
   type LensSuggestion
 } from '../../../shared/loupist/lens-page'
 import { isPublicSourceUrl } from '../../../shared/loupist/public-source-url'
+import { mentions, normalize } from '../../../shared/loupist/world-fields'
 import type { WorldHit } from '../../../shared/loupist/world-query'
 import { omitUserSections, restoreUserSections } from '../lens-wiki/markdown'
 import { guardEvidence, citationRefs } from '../lens-wiki/guards'
@@ -43,7 +44,15 @@ const answer = lazyZodSchema(() =>
 const structural = (kind: ProposalKind) => kind === 'duplicate_merge' || kind === 'split_proposal'
 export type Passage = Pick<
   WorldHit,
-  'revisionId' | 'url' | 'title' | 'excerpt' | 'historical' | 'contested' | 'recordedAt'
+  | 'revisionId'
+  | 'from'
+  | 'to'
+  | 'url'
+  | 'title'
+  | 'excerpt'
+  | 'historical'
+  | 'contested'
+  | 'recordedAt'
 > & {
   metric?: string
   supersedes?: { priorDate: string; effectiveDate: string }
@@ -55,6 +64,7 @@ export type Topic = {
   kind: ProposalKind
   evidence: Passage[]
   related?: string
+  relatedRevision?: number
 }
 export function evidenceFingerprint(topic: Topic) {
   const { kind, pageId, evidence, related } = topic
@@ -130,6 +140,18 @@ function subject(lib: LensLibrary, topic: Topic) {
       !page.id.startsWith('thesis/migrated-'),
     'stale'
   )
+  if (topic.kind === 'duplicate_merge') {
+    const other = lib.pages.find((p) => p.id === topic.related)
+    requireThat(
+      other &&
+        other !== page &&
+        other.revision === topic.relatedRevision &&
+        !other.archived &&
+        !other.restricted &&
+        other.updatedBy !== 'import',
+      'stale'
+    )
+  }
   const veto = evidenceFingerprint(topic)
   requireThat(
     lib.suggestions.length < 5 &&
@@ -162,22 +184,46 @@ export function verifyChanges(before: string, after: string) {
   requireThat(omitUserSections(after) === after, 'user_owned_section_protected')
   restoreUserSections(before, after)
 }
-function validSentence(text: string, quote: string, excerpt: string) {
+function validSentence(text: string) {
   requireThat(
-    !/[\p{Cc}\p{Cf}<>[\]`#]/u.test(text) && !/(?:https?:|www\.|[a-f0-9]{64})/i.test(text),
+    text.length <= 480 &&
+      !/[\p{Cc}\p{Cf}<>[\]`#]/u.test(text) &&
+      !/(?:https?:|www\.|[a-f0-9]{64})/i.test(text),
     'invalid'
   )
-  // Preserve the full source line, including accounting signs, currency and scale in any language.
-  if (/\p{N}/u.test(quote)) {
-    requireThat(
-      excerpt.split(/\r?\n/).some((line) => line.trim() === quote.trim()),
-      'invalid'
-    )
+}
+
+function groundedSentence(kind: ProposalKind, source: Passage, quote: string, text: string) {
+  validSentence(text)
+  const exact = quote.trim()
+  if (source.metric) {
+    requireThat(quote === source.excerpt && text === exact, 'invalid')
   }
   if (/\p{N}/u.test(text)) {
-    requireThat(text === quote.trim(), 'invalid')
+    requireThat(text === exact, 'invalid')
   }
+  if (structural(kind)) {
+    const line = normalize(exact)
+    requireThat(
+      mentions(line, normalize(source.from)) &&
+        (kind !== 'split_proposal' || mentions(line, normalize(source.to))),
+      'invalid_citation'
+    )
+  }
+  // A shortened quote and paraphrase can both omit the same distinguishing suffix.
+  const lines = source.excerpt.split(/\r?\n/)
+  const numeric = lines.some((line) => line.includes(quote) && /\p{N}/u.test(line))
+  if (structural(kind) || numeric || /\p{N}/u.test(quote)) {
+    requireThat(
+      lines.some((line) => line.trim() === exact),
+      'invalid_citation'
+    )
+    validSentence(exact)
+    return exact
+  }
+  return text
 }
+
 export function stageSuggestion(lib: LensLibrary, topic: Topic, raw: string) {
   requireThat(Buffer.byteLength(raw) <= 8192, 'invalid')
   const { heading, sentences } = answer.parse(JSON.parse(raw))
@@ -187,19 +233,20 @@ export function stageSuggestion(lib: LensLibrary, topic: Topic, raw: string) {
   const page = subject(lib, topic)
   const draft = pickDraft(page, false)
   requireThat(topic.kind === 'contradiction_review' || sentences.length <= 3, 'invalid')
+  if (structural(topic.kind)) {
+    requireThat(sentences.length === 1 && sentences[0].handle === 0, 'invalid')
+  }
   const citations = collectCitations(lib, page)
-  const lines = sentences.map(({ text, handle, quote }) => {
+  const lines = sentences.map((sentence) => {
+    const { handle, quote } = sentence
     const source = topic.evidence[handle]
     requireThat(
       source && sourceWindows(source).some((window) => window.includes(quote)),
       'invalid_citation'
     )
-    if (source.metric) {
-      requireThat(quote === source.excerpt && text === quote.trim(), 'invalid')
-    }
-    validSentence(text, quote, source.excerpt)
+    sentence.text = groundedSentence(topic.kind, source, quote, sentence.text)
     const id = citations.reference(source, quote)
-    return `- ${text} [^${id}]`
+    return `- ${sentence.text} [^${id}]`
   })
   if (topic.kind === 'contradiction_review') {
     requireThat(

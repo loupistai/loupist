@@ -104,6 +104,54 @@ it('stages a dated replacement and an exact observation in the affected public s
   expect(reopened.citations.map((c) => c.quote)).toEqual([current.excerpt, '9.10'])
 })
 
+it('stages only the complete bound split target even when a paraphrase omits its suffix', () => {
+  const lib = decode(new Map())
+  const id = 'entity/aster'
+  const notes = '## My Notes\n秘密  \n'
+  const body = `## Juniper\nDetails\n${notes}`
+  savePage(lib, pageDraft.parse({ id, kind: 'entity', title: 'Aster', body }), 0, [], 'user')
+  const line = 'Aster disclosed revenue for Juniper ３.'
+  const other = 'Aster disclosed revenue for Juniper ３０.'
+  const hit = { ...source(1, `${other}\n${line}`), to: 'Juniper ３' }
+  const topic = topicFor(
+    hygiene(lib, 0, []).candidates[0],
+    [hit],
+    [{ kind: 'long_page', pageId: id }]
+  )
+  assert(topic)
+  const select = (quote: string) =>
+    JSON.stringify({ sentences: [{ handle: 0, text: 'Split Juniper?', quote }] })
+  expect(() => stageSuggestion(lib, topic, select(other))).toThrow()
+  expect(() => stageSuggestion(lib, topic, select('Aster disclosed revenue for Juniper'))).toThrow()
+  expect(stageSuggestion(lib, topic, select(line))).toBe(true)
+  const [suggestion] = lib.suggestions
+  expect(suggestion.summary).toBe(line)
+  resolveSuggestion(lib, suggestion.id, true, 1)
+  expect(lib.pages[0].body).toContain(line)
+  expect(lib.pages[0].body.endsWith(notes)).toBe(true)
+})
+
+it('binds a duplicate review to the scanned sibling revision and keeps invented targets out', () => {
+  const lib = decode(new Map())
+  for (const id of ['entity/aster', 'entity/other']) {
+    const draft = pageDraft.parse({ id, kind: 'entity', title: 'Aster', body: 'Profile' })
+    savePage(lib, draft, 0, [], 'user')
+  }
+  const { candidates, issues } = hygiene(lib, 0, [])
+  const quote = 'Aster operates the Juniper facility.'
+  const topic = topicFor(candidates[0], [source(1, quote)], issues)
+  assert(topic)
+  const answer = JSON.stringify({
+    sentences: [{ handle: 0, text: 'Merge the facility profile?', quote }]
+  })
+  const changed = structuredClone(lib)
+  changed.pages[1].revision++
+  expect(() => stageSuggestion(changed, topic, answer)).toThrow()
+  expect(stageSuggestion(lib, topic, answer)).toBe(true)
+  expect(lib.suggestions[0].summary).toBe(quote)
+  expect(lib.suggestions[0].draft.body).not.toContain('facility profile')
+})
+
 it('covers every subject despite a persistent issue and an out-of-slice manual review', () => {
   const lib = decode(new Map())
   const draft = pageDraft.parse({ id: 'entity/a', kind: 'entity', title: 'Aster', body: 'Public' })

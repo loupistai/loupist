@@ -205,6 +205,7 @@ export function hygiene(
     return {
       pageId,
       duplicate,
+      ...(duplicate && { duplicateRevision: indexed.get(duplicate)?.revision }),
       pending: lib.suggestions.some((s) => s.pageId === pageId),
       revision: page.revision,
       updatedAt: page.updatedAt,

@@ -15,7 +15,7 @@ import { curate } from '../lens-wiki/curation'
 import { readManifest, manifestFile } from '../lens-wiki/probe'
 
 const pageId = 'entity/alpha'
-const quote = 'The first estimate fell by 0.30% in Q1 2025.'
+const quote = 'Alpha cut its estimate for Sierra by 0.30% in Q1 2025.'
 const notes = '## My Notes\nPRIVATE  \n### Child\n秘密\n'
 const topic: Topic = {
   pageId,
@@ -24,6 +24,8 @@ const topic: Topic = {
   evidence: [
     {
       revisionId: 'a'.repeat(64),
+      from: 'Alpha',
+      to: 'Sierra',
       url: 'https://www.bea.gov/news/example',
       title: 'Synthetic first estimate',
       excerpt: quote,
@@ -191,7 +193,10 @@ it('rejects clipped accounting negatives, currency, units and magnitude even wit
     expect(() => stageSuggestion(lib, next, result(text, excerpt))).toThrow()
   }
   expect(() => stageSuggestion(lib, next, result('margin +25', 'margin +25'))).toThrow()
-  expect(stageSuggestion(lib, next, result(excerpt, excerpt))).toBe(true)
+  expect(() => stageSuggestion(lib, next, result('EPS rose.', 'on revenue'))).toThrow()
+  expect(stageSuggestion(lib, next, result('EPS rose.', excerpt))).toBe(true)
+  expect(lib.suggestions[0].summary).toBe(excerpt)
+  expect(lib.suggestions[0].draft.body).toContain(excerpt)
 })
 it('allocates a new public citation after an accepted bullet is removed or moved to private notes', () => {
   for (const moved of [false, true]) {
