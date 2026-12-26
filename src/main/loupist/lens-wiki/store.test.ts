@@ -166,6 +166,45 @@ it('rejects disguised wiki excerpts and duplicate cases or primary sources witho
   })
 })
 
+it('checks lightly edited evidence against historical public prose without blocking fresh figures or private notes', () => {
+  const root = setup()
+  const prior = '部分原材料供应紧张可能导致新生产线投产时间进一步延后'
+  const figure = 'Orders for the new shipyard in January grew by 16 percent despite uncertainty.'
+  const privateText = '해외 공장 신규 설비 공급 지연 여파로 올해 수출 물량이 줄어들 것으로 예상된다'
+  withLens(root, (library) => {
+    savePage(library, { ...draft, body: `Public\n## My Notes\n${privateText}` }, 0, [], 'user')
+    savePage(library, { ...draft, body: `${prior}\n${figure}\n` }, 1, [], 'agent')
+    savePage(library, { ...draft, body: 'Revised\n' }, 2, [], 'agent')
+  })
+  withLens(root, (library) => {
+    const method = pageDraft.parse({
+      id: 'method/review',
+      kind: 'method',
+      title: 'Review',
+      body: 'Claim[^source][^other]',
+      entities: [
+        { key: 'a', name: 'Aster' },
+        { key: 'b', name: 'Beryl' }
+      ]
+    })
+    const source = (id: string, quote: string): CitationSnapshot => ({
+      id,
+      pageIds: [method.id],
+      title: id,
+      quote,
+      sourceType: 'report',
+      publisher: id,
+      origin: 'external_source',
+      capturedAt: '2026-01-01T00:00:00Z'
+    })
+    const other = source('other', privateText.replace('올해', '금년'))
+    const save = (quote: string) =>
+      savePage(library, method, 0, [source('source', quote), other], 'agent')
+    expect(() => save(prior.replace('可能', '或许'))).toThrow('wiki_is_not_primary_evidence')
+    expect(save(figure.replace('16', '14')).status).toBe('saved')
+  })
+})
+
 it('recovers incomplete transactions and requires reactivation after external rules changes', () => {
   const root = setup()
   withLens(root, (library) => saveRules(library, 'First rule', true, 0))

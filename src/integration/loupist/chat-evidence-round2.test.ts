@@ -692,3 +692,90 @@ nativeTest(
     }
   }
 )
+
+nativeTest(
+  'keeps recycled Lens evidence out of shared World writes while retaining independent edges',
+  async () => {
+    const { directory, start, close } = fixture()
+    try {
+      const storage = await openStorage(directory)
+      const ctx = start()
+      await initializeWorld(ctx)
+      const service = builtin(
+        storage,
+        'fixture',
+        () => true,
+        ctx.signal,
+        () => {}
+      )
+      const scopeKey = 'a'.repeat(64)
+      const body = 'Aster supplies Beryl with advanced components for northern warehouse expansion.'
+      await storage.lens(
+        {
+          scopeKey,
+          actor: 'agent',
+          request: {
+            action: 'page.create',
+            input: { id: 'note/earlier', kind: 'note', title: 'Earlier', body }
+          }
+        },
+        () => true,
+        ctx.signal
+      )
+      const echoed = body.replace('advanced', 'specialized')
+      const result = await recordResearch(
+        {
+          async call<T>(method: string, params: unknown) {
+            const run = () => {
+              const request = KnowledgeParams.parse(params)
+              assert(request.action === 'world')
+              return service.run((_view, fn) => fn(ctx), request, undefined, false, true)
+            }
+            const result =
+              method === 'investment.lens'
+                ? await storage.lens(
+                    { scopeKey, actor: 'agent', request: LensParams.parse(params).lens },
+                    () => true,
+                    ctx.signal
+                  )
+                : await run()
+            return {
+              id: 'record',
+              ok: true as const,
+              _meta: { runtimeId: 'fixture' },
+              // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the dispatch above parses both RPC payloads before calling their native services.
+              result: result as T
+            }
+          }
+        },
+        'id:fixture',
+        'mixed-evidence',
+        JSON.stringify({
+          title: 'Report',
+          url: 'https://example.org/dispatch',
+          quotes: [echoed, 'Cedar supplies Delta.'],
+          lens: {
+            id: 'note/new',
+            title: 'New',
+            revision: 0,
+            heading: 'Supply',
+            claims: [{ text: 'Finding', quotes: [1] }]
+          },
+          world: [
+            { from: 'Aster', relation: 'supplies', to: 'Beryl', quote: 1 },
+            { from: 'Cedar', relation: 'supplies', to: 'Delta', quote: 2 }
+          ]
+        })
+      )
+      expect(result).toMatchObject({
+        status: 'partial',
+        lens: { error: 'wiki_is_not_primary_evidence' },
+        world: [{ status: 'skipped' }, { status: 'committed' }]
+      })
+      const hits = await authorizedWorldHits((_view, fn) => fn(ctx), ctx.signal, false, true)
+      expect(hits.map((hit) => hit.excerpt)).toEqual(['Cedar supplies Delta.'])
+    } finally {
+      await close()
+    }
+  }
+)

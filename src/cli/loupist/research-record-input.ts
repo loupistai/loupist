@@ -108,6 +108,7 @@ function prepare(selector: string, requestId: string, input: string) {
   }
   const base = LensParams.pick({ selector: true, requestId: true }).parse({ selector, requestId })
   const ingestRequest = prepareFigures(selector, requestId, figures, quotes, metadata)
+  const worldQuotes: string[] = []
   const proposals = world.map((value, index) => {
     const context = {
       edge: index + 1,
@@ -128,6 +129,7 @@ function prepare(selector: string, requestId: string, input: string) {
           expected: `1–${quotes.length}`
         })
       }
+      worldQuotes.push(text)
       const literal = mentionsEndpoints(text, edge)
       const legacy = literal && Object.values(edge).every((v) => Buffer.byteLength(v) <= 96)
       fact = {
@@ -272,7 +274,11 @@ function prepare(selector: string, requestId: string, input: string) {
     proposals,
     ingestRequest,
     page,
-    citationIds: evidence.map((item) => item.id)
+    citationIds: evidence.map((item) => item.id),
+    sharedEvidence: {
+      world: worldQuotes.map((text) => citations.has(text)),
+      figures: figures.some(({ quote }) => quote !== undefined && citations.has(quotes[quote - 1]))
+    }
   }
 }
 

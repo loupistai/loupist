@@ -12,6 +12,57 @@ const key = (text: string) =>
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu, '')
+
+// Sample ordered character shingles so scripts without word separators get the same check.
+function quoteMatcher(text: string) {
+  const quote = key(text)
+  const chars = Array.from(quote)
+  const parts = new Set<string>()
+  if (chars.length >= 20) {
+    for (let i = 0; i < 24; i++) {
+      const at = Math.floor(((chars.length - 4) * i) / 23)
+      parts.add(chars.slice(at, at + 4).join(''))
+    }
+  }
+  const numbers = quote.match(/\p{N}+/gu)?.join('|')
+  const minimum = Math.ceil(parts.size * 0.75)
+  return (body: string) => {
+    if (body.includes(quote)) {
+      return !!quote
+    }
+    if (parts.size < 16 || body.length < quote.length * 0.75) {
+      return false
+    }
+    let remaining = parts.size
+    let hits = 0
+    let first = 0
+    let last = -1
+    for (const part of parts) {
+      if (hits + remaining-- < minimum) {
+        return false
+      }
+      const at = body.indexOf(part, last + 1)
+      if (at === -1) {
+        continue
+      }
+      // A repeated heading or a distant paragraph cannot supply the rest of a match.
+      if (!hits || at - first > quote.length * 1.25) {
+        first = at
+        hits = 0
+      }
+      last = at
+      hits++
+    }
+    return (
+      hits >= minimum &&
+      body
+        .slice(first, last + 4)
+        .match(/\p{N}+/gu)
+        ?.join('|') === numbers
+    )
+  }
+}
+
 function identity(ref: EntityRef) {
   const ids = ref.identifiers
   const values = [
@@ -113,11 +164,9 @@ export function guardEvidence(
   const evidence = [...available.values()].filter(
     (item) => refs.includes(item.id) || incoming.includes(item)
   )
-  const generated = incoming.length
-    ? library.revisions
-        .filter((p) => !p.restricted && (p.updatedBy === 'agent' || p.kind === 'method'))
-        .map((page) => key(omitUserSections(page.body)))
-    : []
+  if (evidence.some((item) => item.sourceType === 'wiki' || item.sourceType === 'method')) {
+    throw new LoupistDomainError('wiki_is_not_primary_evidence')
+  }
   // An original excerpt can recur in a synthesis after a subject page quoted it verbatim.
   const alreadySourced = (item: CitationSnapshot) => {
     const incomingUrl = item.url ? canonicalSourceUrl(item.url) : undefined
@@ -146,17 +195,23 @@ export function guardEvidence(
       )
     )
   }
-  for (const item of evidence) {
-    const quote = key(item.quote)
-    if (
-      item.sourceType === 'wiki' ||
-      item.sourceType === 'method' ||
-      (incoming.includes(item) &&
-        quote &&
-        generated.some((body) => body.includes(quote)) &&
-        !alreadySourced(item))
-    ) {
-      throw new LoupistDomainError('wiki_is_not_primary_evidence')
+  const pending = incoming.map((item) => ({ item, matches: quoteMatcher(item.quote) }))
+  for (const revision of library.revisions) {
+    if (!pending.length) {
+      break
+    }
+    if (revision.restricted || (revision.updatedBy !== 'agent' && revision.kind !== 'method')) {
+      continue
+    }
+    const body = key(omitUserSections(revision.body))
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const { item, matches } = pending[i]
+      if (matches(body)) {
+        if (!alreadySourced(item)) {
+          throw new LoupistDomainError('wiki_is_not_primary_evidence')
+        }
+        pending.splice(i, 1)
+      }
     }
   }
   if (!automaticMethod) {
