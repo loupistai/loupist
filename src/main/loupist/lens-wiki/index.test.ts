@@ -120,3 +120,114 @@ it('ranks title matches first, expands starter cross-lingual aliases, and suppor
     db.close()
   }
 })
+
+it('handles >8-word queries and Simplified-to-Traditional Chinese cross-script recall', () => {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+  const db = new DatabaseSync(':memory:')
+  try {
+    const time = '2026-01-01T00:00:00.000Z'
+    const pages = [
+      lensPage.parse({
+        id: 'entity/grid-interconnect',
+        kind: 'entity',
+        title: 'Thermal Reserve Adequacy Framework',
+        body: 'Secured 18 MW under sovereign grid interconnect thermal reserve adequacy curtailment settlement rules.',
+        revision: 1,
+        updatedBy: 'agent',
+        updatedAt: time,
+        archived: false,
+        restricted: false
+      }),
+      lensPage.parse({
+        id: 'entity/hant-foundry',
+        kind: 'entity',
+        title: '積體電路先進封裝產能觀察',
+        body: '先進封裝產能利用率達到91.2%，擴建測試線。',
+        revision: 1,
+        updatedBy: 'agent',
+        updatedAt: time,
+        archived: false,
+        restricted: false
+      })
+    ]
+    ensureIndex(db, { pages, citations: [] })
+    expect(
+      searchPages(
+        db,
+        'sovereign grid interconnect thermal reserve adequacy curtailment settlement framework details'
+      )
+    ).toEqual(['entity/grid-interconnect'])
+    expect(searchPages(db, '积体电路先进封装产能')).toEqual(['entity/hant-foundry'])
+  } finally {
+    db.close()
+  }
+})
+
+it('recovers rare terms across noisy prompts while keeping private matches out of public ranking', () => {
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+  const db = new DatabaseSync(':memory:')
+  const page = (name: string, title: string, body: string) =>
+    lensPage.parse({
+      id: `theme/${name}`,
+      kind: 'theme',
+      title,
+      body,
+      revision: 1,
+      updatedBy: 'user',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      archived: false,
+      restricted: false
+    })
+  try {
+    const pages = [
+      page('grid', 'Curtailment settlement', 'Sovereign grid thermal reserve adequacy'),
+      page('mill', 'Papierfabrik', 'Rohstoffkosten des Frischfaserbedarfs'),
+      page('robot', '産業用ロボット', '減速機の輸出規制で受注見通し変更。'),
+      page('battery', '배터리 공급망', '음극재 가격과 재고'),
+      page('foundry', '積體電路先進封裝產能觀察', '先進封裝產能利用率達到91.2%，擴建測試線。'),
+      page('memory', 'HBM5', '封裝\n## My Notes\nPrivateMarker'),
+      page('symbol', 'VW', 'Neue Daten'),
+      page('other', 'Volkswagen', 'Neue Daten'),
+      ...Array.from({ length: 128 }, (_, i) =>
+        page(
+          `report-${i}`,
+          `Report ${i}`,
+          'please review the current analysis and market volatility details financial demand company annual reports in depth avec des risques des problèmes 日本 分析 影响 前景 资料 请帮我 조사 내용 분석 지금 현재 요청 드립니다 기업 분석 결과 이번 분기 시장 세계'
+        )
+      )
+    ]
+    ensureIndex(db, { pages, citations: [] })
+    for (const [id, query] of [
+      [
+        'grid',
+        'Can you please review the annual reports in depth and describe grid curtailment settlement?'
+      ],
+      [
+        'mill',
+        'Quels sont les risques concernant les stocks de matières premières Rohstoffkosten?'
+      ],
+      [
+        'robot',
+        'この分野で今期予定していた輸出規制について業界の反応と今後の見通しをまとめてください'
+      ],
+      [
+        'battery',
+        '최근 발표된 새로운 자료 기반으로 이번 분기 시장 전망과 배터리의 음극재를 분석해 주세요'
+      ],
+      ['foundry', '请帮我按照之前的标准研究最近影响先进封装产能利用率的原因是什么？'],
+      ['memory', '기업 분석 결과 지금 시장 가치 日本 新聞 业界 哪家公司 HBM5?'],
+      [
+        'symbol',
+        'please review the current analysis and market volatility details financial demand company annual reports in depth regulations industrial equipment VW?'
+      ],
+      ['symbol', 'VW Neue']
+    ]) {
+      expect(searchPages(db, query)[0], query).toBe(`theme/${id}`)
+    }
+    const query = 'unmatched unseen hidden masked protected archived unrelated absent PrivateMarker'
+    expect(searchPages(db, query)).toEqual([])
+    expect(searchPages(db, query, true)).toEqual(['theme/memory'])
+  } finally {
+    db.close()
+  }
+})

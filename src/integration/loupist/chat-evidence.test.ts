@@ -449,3 +449,90 @@ nativeTest(
     }
   }
 )
+
+nativeTest(
+  'keeps four-hop paths and associative recall inside the authorized chat graph',
+  async () => {
+    const { directory, start, close } = fixture()
+    try {
+      const storage = await openStorage(directory)
+      const ctx = start()
+      const service = builtin(
+        storage,
+        'fixture',
+        () => true,
+        ctx.signal,
+        () => {}
+      )
+      const base = { selector: 'id:fixture', action: 'world', requestId: 'read' } as const
+      const run = (request: Parameters<typeof service.run>[1], chat = true) =>
+        service.run((_view, fn) => fn(ctx), request, undefined, false, chat)
+      for (const [from, to] of [
+        ['Aster', 'Beryl'],
+        ['Beryl', 'Cedar'],
+        ['Cedar', 'Delta'],
+        ['Delta', 'Elm'],
+        ['Elm', 'Private']
+      ]) {
+        const source = `${from} supplies ${to}`
+        await run(
+          {
+            ...base,
+            verb: 'propose',
+            requestId: from,
+            input: JSON.stringify({
+              title: 'Supply',
+              source,
+              start: 0,
+              end: source.length,
+              from,
+              relation: 'supplies',
+              to
+            })
+          },
+          to !== 'Private'
+        )
+      }
+      const path = { ...base, verb: 'paths', from: 'Aster', to: 'Elm', hops: 4 } as const
+      const visible = (response: unknown) =>
+        z
+          .object({ hits: z.array(z.object({ data: z.string() })) })
+          .parse(response)
+          .hits.map(
+            ({ data }) => z.object({ to: z.string() }).parse(JSON.parse(data.split('\n')[1])).to
+          )
+      expect(visible(await run({ ...path, hops: 3 }))).toEqual([])
+      expect(visible(await run(path))).toEqual(['Beryl', 'Cedar', 'Delta', 'Elm'])
+      await expect(run(path, false)).rejects.toThrow('entity_not_found')
+      const result = await recallResearch(
+        {
+          async call<T>(_method: string, params?: unknown) {
+            const request = KnowledgeParams.parse(params)
+            assert(request.action === 'world')
+            const result = await run(request)
+            return {
+              id: 'read',
+              ok: true as const,
+              _meta: { runtimeId: 'fixture' },
+              // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the real Knowledge handler returns the requested RPC result.
+              result: result as T
+            }
+          }
+        },
+        base.selector,
+        'Aster',
+        'world'
+      )
+      assert(result.world && 'hits' in result.world)
+      expect(visible({ hits: result.world.hits.map((data) => ({ data })) })).toEqual([
+        'Beryl',
+        'Cedar',
+        'Delta',
+        'Elm'
+      ])
+    } finally {
+      await retireStorage(directory)
+      await close()
+    }
+  }
+)

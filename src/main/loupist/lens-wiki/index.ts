@@ -3,12 +3,16 @@ import { lensListLimit, type LensRequest } from '../../../shared/loupist/lens-re
 import { requireThat } from '../contract'
 import type { DatabaseSync } from 'node:sqlite'
 import type { CitationSnapshot, LensPage, LensSuggestion } from '../../../shared/loupist/lens-page'
+import { toSimplifiedHan } from './cjk-normalize'
 import { digest } from './files'
 import { citationForPage, citationRefs } from './guards'
 import { omitUserSections } from './markdown'
+import { searchIndex } from './search'
 import type { LensLibrary } from './store'
 
 export const linkKey = (text: string) => text.normalize('NFKC').trim().toLowerCase()
+
+const searchKey = (text: string) => toSimplifiedHan(linkKey(text))
 
 function starterAliases(terms: (string | undefined)[]): string[] {
   const expanded = new Set<string>()
@@ -39,7 +43,7 @@ function indexDelta(
       .map((row) => [String(row.id), String(row.fingerprint)])
   )
   // Older builds replace v1 on rebuild. Never trust our per-page rows after a downgrade.
-  const version = `v6:${issuerIndexVersion()}:${includePrivate}`
+  const version = `v7:${issuerIndexVersion()}:${includePrivate}`
   const reset = previous.get('v1') !== version
   previous.delete('v1')
   let relink = reset
@@ -190,79 +194,14 @@ function indexedFields(page: LensPage, body: string, sources: Map<string, Citati
   ])
   return [
     page.id,
-    linkKey(page.title),
-    linkKey([page.id, ...page.aliases, ...page.tags, ...names, ...ownAliases].join('\n')),
-    linkKey([body, ...evidence].join('\n'))
+    searchKey(page.title),
+    searchKey([page.id, ...page.aliases, ...page.tags, ...names, ...ownAliases].join('\n')),
+    searchKey([body, ...evidence].join('\n'))
   ]
 }
 
-function matchTerm(db: DatabaseSync, table: string, term: string): Map<string, number> {
-  const scores = new Map<string, number>()
-  if (Array.from(term).length < 3) {
-    // unicode61 alone loses substrings inside unspaced CJK. Boost whole titles and metadata values first.
-    const rows = db
-      .prepare(
-        `SELECT id, instr(title,$term) AS t, instr(metadata,$term) AS m, instr(content,$term) AS c,
-           CASE WHEN title=$term THEN -20
-                WHEN instr(char(10)||metadata||char(10), char(10)||$term||char(10)) THEN -15
-                WHEN instr(title,$term) THEN -10 WHEN instr(metadata,$term) THEN -5 ELSE -1 END AS weight
-         FROM ${table} WHERE t OR m OR c
-         ORDER BY weight, CASE WHEN t THEN t WHEN m THEN m ELSE c END, id`
-      )
-      .all({ $term: term })
-    rows.forEach((row, idx) => {
-      scores.set(String(row.id), Number(row.weight) + idx * 0.0001)
-    })
-    return scores
-  }
-  const rows = db
-    .prepare(
-      `SELECT id, bm25(${table}, 0.0, 10.0, 5.0, 1.0) AS score FROM ${table} WHERE ${table} MATCH ? ORDER BY score, id`
-    )
-    .all(`"${term.replaceAll('"', '""')}"`)
-  for (const row of rows) {
-    scores.set(String(row.id), Number(row.score))
-  }
-  return scores
-}
-
 export function searchPages(db: DatabaseSync, query: string, includePrivate = false): string[] {
-  const table = includePrivate ? 'local_pages_v2' : 'public_pages_v2'
-  const term = linkKey(query)
-  if (!term) {
-    return []
-  }
-  const phrase = matchTerm(db, table, term)
-  const words = [...new Set(term.split(/\s+/).filter(Boolean))]
-  if (words.length <= 1 || words.length > 8) {
-    return [...phrase.keys()]
-  }
-  const perWord = words.map((word) => matchTerm(db, table, word))
-  const combined = new Map<string, { count: number; score: number }>()
-  for (const hits of perWord) {
-    for (const [id, score] of hits) {
-      const current = combined.get(id) ?? { count: 0, score: 0 }
-      current.count += 1
-      current.score += score
-      combined.set(id, current)
-    }
-  }
-  const ranked = (entries: [string, { count: number; score: number }][]) =>
-    entries
-      .sort(
-        (a, b) => b[1].count - a[1].count || a[1].score - b[1].score || a[0].localeCompare(b[0])
-      )
-      .map(([id]) => id)
-  const ordered = [...phrase.keys()]
-  const seen = new Set(ordered)
-  const allTerms = ranked(
-    [...combined.entries()].filter(([id, meta]) => meta.count === words.length && !seen.has(id))
-  )
-  ordered.push(...allTerms)
-  if (ordered.length > 0) {
-    return ordered
-  }
-  return ranked([...combined.entries()])
+  return searchIndex(db, searchKey(query), includePrivate)
 }
 
 export function backlinks(db: DatabaseSync, id: string, includePrivate = false): string[] {

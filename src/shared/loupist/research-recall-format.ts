@@ -40,61 +40,7 @@ export function briefBody(text: string) {
   return body
 }
 
-export function excerptBody(text: string, limit = 4096) {
-  if (text.length <= limit) {
-    return text.toWellFormed()
-  }
-  const sections = split(text)
-  const headParts: string[] = []
-  let headLength = 0
-  let headEnd = 0
-  for (let i = 0; i < sections.length; i++) {
-    const part = sections[i].text
-    if (headLength > 0 && headLength + part.length > 1800) {
-      break
-    }
-    headParts.push(part)
-    headLength += part.length
-    headEnd = i + 1
-    if (headLength >= 1800) {
-      break
-    }
-  }
-  let head = headParts.join('')
-  if (head.length > 1800) {
-    head = head.slice(0, 1800).toWellFormed()
-  }
-  const tailBudget = Math.max(800, limit - head.length - 160)
-  const tailParts: string[] = []
-  let tailLength = 0
-  let tailStart = sections.length
-  for (let i = sections.length - 1; i >= headEnd; i--) {
-    const part = sections[i].text
-    if (tailLength > 0 && tailLength + part.length > tailBudget) {
-      break
-    }
-    tailParts.unshift(part)
-    tailLength += part.length
-    tailStart = i
-    if (tailLength >= tailBudget) {
-      break
-    }
-  }
-  let tail = tailParts.join('')
-  if (!tail) {
-    tail = text.slice(-tailBudget).toWellFormed()
-  } else if (tail.length > tailBudget) {
-    tail = tail.slice(-tailBudget).toWellFormed()
-  }
-  const omitted = sections
-    .slice(headEnd, tailStart)
-    .map((section) => section.heading)
-    .filter((heading): heading is string => !!heading?.trim())
-  const marker = omitted.length
-    ? `\n\n[… omitted sections: ${omitted.join(', ')} …]\n\n`
-    : '\n\n[…]\n\n'
-  return `${head.trimEnd()}${marker}${tail.trimStart()}`.toWellFormed()
-}
+export { excerptBody } from './research-recall-excerpt'
 
 function mergeSourceMeta(existing: Source, incoming: Omit<Source, 'quotes'>): void {
   mergeCompatibleSourceMeta(existing, incoming)

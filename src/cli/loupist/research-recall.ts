@@ -1,5 +1,5 @@
 import { recallHealth } from '../../shared/loupist/recall-health'
-import { randomUUID } from 'node:crypto'
+import { recallWorld } from './research-recall-world'
 import { forecastPreview } from '../../shared/loupist/forecast-history'
 import type { CitationSnapshot, EvolutionEntry, LensPage } from '../../shared/loupist/lens-page'
 import { RuntimeClientError } from '../runtime/connection/types'
@@ -23,8 +23,6 @@ type Page = {
   evolution: EvolutionEntry[]
 }
 type LensMatch = PageRef & { excerpt?: Page }
-type Search = { hits: { data?: string }[]; truncated: boolean }
-type WorldResult = { hits: string[]; status?: string; timeBasis: string; truncated: boolean }
 type LensResult = { pages: Excerpt[]; otherPages?: PageRef[]; otherMatches?: PageRef[] }
 
 async function searchLens(
@@ -44,7 +42,8 @@ async function loadLensExcerpts(
   client: ResearchClient,
   selector: string,
   matches: LensMatch[],
-  brief: boolean
+  brief: boolean,
+  query: string
 ): Promise<LensResult> {
   const pages: Excerpt[] = []
   const seen = new Set<string>()
@@ -100,7 +99,7 @@ async function loadLensExcerpts(
     const grouped = groupLensCitations(citations, remaining)
     const { sources, refs } = grouped
     remaining = grouped.remaining
-    const body = excerptBody(page.body, 4096).replace(
+    const body = excerptBody(page.body, 4096, query).replace(
       /\[\^([a-zA-Z0-9_-]{1,96})\]/g,
       (_, refId: string) => `[^${refs.get(refId) ?? '?'}]`
     )
@@ -140,47 +139,7 @@ async function recallLens(
     ).result.map(({ id, title, revision }) => ({ id, title, revision }))
     return { pages: [], otherPages }
   }
-  return loadLensExcerpts(client, selector, matches, brief)
-}
-
-async function recallWorld(
-  client: ResearchClient,
-  selector: string,
-  query: string,
-  brief: boolean
-): Promise<WorldResult> {
-  const limit = brief ? 4 : 16
-  const lookup = async (exact: boolean) =>
-    (
-      await client.call<Search>('investment.knowledge', {
-        selector,
-        requestId: randomUUID(),
-        action: 'world',
-        recall: true,
-        ...(exact
-          ? { verb: 'graph', mode: 'neighborhood', from: query, hops: 1 }
-          : { verb: 'search', query }),
-        limit
-      })
-    ).result
-  // For an unambiguous subject, prefer its current relationships over text similarity.
-  const exact = await lookup(true).catch((error: unknown) => {
-    if (
-      (error instanceof RuntimeClientError && error.code === 'entity_not_found') ||
-      (error instanceof Error && error.message === 'missing')
-    ) {
-      return undefined
-    }
-    throw error
-  })
-  const result = exact && exact.hits.length > 0 ? exact : await lookup(false)
-  const hits = result.hits.flatMap(({ data }) => (data ? [data] : []))
-  return {
-    hits,
-    ...(!hits.length && { status: 'no_accessible_matches' }),
-    timeBasis: 'recorded_at',
-    truncated: result.truncated
-  }
+  return loadLensExcerpts(client, selector, matches, brief, query)
 }
 
 async function available<T>(result: Promise<T>) {
@@ -220,7 +179,7 @@ export async function recallResearch(
       const terms = lensExpansionTerms(lens.pages[0], query)
       if (terms.length > 0) {
         const extras = await Promise.all(
-          terms.map((term) => available(recallWorld(client, selector, term, brief)))
+          terms.map((term) => available(recallWorld(client, selector, term, brief, false)))
         )
         const merged = mergeWorldHits(
           [...world.hits, ...extras.flatMap((extra) => ('hits' in extra ? extra.hits : []))],
@@ -256,7 +215,7 @@ export async function recallResearch(
           }
         }
         if (matches.length > 0) {
-          lens = await loadLensExcerpts(client, selector, matches, brief)
+          lens = await loadLensExcerpts(client, selector, matches, brief, query)
         }
       }
     }
