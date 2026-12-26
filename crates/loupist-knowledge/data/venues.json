@@ -16,7 +16,8 @@
     "LSE": "XLON",
     "HKEX": "XHKG",
     "TWSE": "XTAI",
-    "XETRA": "XETR"
+    "XETRA": "XETR",
+    "NYSE AMERICAN": "XASE"
   },
   "suffixes": {
     "KS": "XKRX",
@@ -26,5 +27,45 @@
     "HK": "XHKG",
     "TW": "XTAI",
     "DE": "XFRA"
-  }
+  },
+  "sec": ["Nasdaq", "NYSE", "NYSE American"],
+  "openFigi": {
+    "KP": "XKRX",
+    "KQ": "XKOS",
+    "UW": "XNGS",
+    "UQ": "XNMS",
+    "UR": "XNCM",
+    "UN": "XNYS",
+    "JT": "XTKS",
+    "HK": "XHKG",
+    "GF": "XFRA",
+    "GY": "XETR",
+    "FP": "XPAR",
+    "CG": "XSHG",
+    "CS": "XSHE",
+    "LN": "XLON",
+    "TT": "XTAI",
+    "TT (Taiwan Stock Exchange)": "XTAI",
+    "CT": "XTSE",
+    "AT": "XASX",
+    "SE": "XSWX",
+    "IB": "XBOM",
+    "IS": "XNSE",
+    "IM": "XMIL",
+    "NA": "XAMS",
+    "SP": "XSES",
+    "SJ": "XJSE",
+    "SS": "XSTO",
+    "TB": "XBKK",
+    "BB": "XBRU",
+    "MF": "XMEX"
+  },
+  "scopedOpenFigi": {
+    "KS": "XKRX",
+    "SW": "XSWX"
+  },
+  "segments": {
+    "XNAS": ["XNGS", "XNMS", "XNCM"]
+  },
+  "unpaddedTickers": ["XHKG"]
 }

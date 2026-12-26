@@ -6,7 +6,9 @@ function createFormats(locale: string) {
     format,
     decimal: format.formatToParts(1.1).find((part) => part.type === 'decimal')?.value ?? '.',
     price: new Intl.NumberFormat(locale, { maximumSignificantDigits: 12 }),
-    change: new Intl.NumberFormat(locale, {
+    exact: new Intl.NumberFormat(locale, { maximumSignificantDigits: 21 }),
+    percent: new Intl.NumberFormat(locale, {
+      style: 'percent',
       signDisplay: 'exceptZero',
       minimumFractionDigits: 2,
       maximumFractionDigits: 2
@@ -20,7 +22,10 @@ export function decimalFormats(locale: string) {
   if (!value) {
     value = createFormats(locale)
     if (formats.size >= 16) {
-      formats.delete(formats.keys().next().value!)
+      const oldest = formats.keys().next()
+      if (!oldest.done) {
+        formats.delete(oldest.value)
+      }
     }
     formats.set(locale, value)
   }

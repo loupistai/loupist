@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1.json'
-import { marketMic } from '../asset-cache/entity-ref'
+import { marketMic } from '../../../shared/loupist/venues'
 import type { EntityRef } from '../../../shared/loupist/lens-wiki'
 import type { StorageClient } from '../storage/client'
 import { issuerRefTerms, issuerBatch, type IssuerLookup } from '../asset-cache/issuer-lookup'

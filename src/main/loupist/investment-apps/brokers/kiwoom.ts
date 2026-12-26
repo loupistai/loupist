@@ -15,11 +15,18 @@ export async function kiwoom(ctx: Context, operation: Operation): Promise<unknow
   const origin =
     ctx.environment === 'paper' ? 'https://mockapi.kiwoom.com' : 'https://api.kiwoom.com'
   const contentType = { 'Content-Type': 'application/json;charset=UTF-8' }
-  const request = await authorize(ctx, `${origin}/oauth2/token`, appkey, secretkey, {
-    method: 'POST',
-    headers: contentType,
-    body: JSON.stringify({ grant_type: 'client_credentials', appkey, secretkey })
-  })
+  const request = await authorize(
+    ctx,
+    `${origin}/oauth2/token`,
+    appkey,
+    secretkey,
+    {
+      method: 'POST',
+      headers: contentType,
+      body: JSON.stringify({ grant_type: 'client_credentials', appkey, secretkey })
+    },
+    { field: 'token' }
+  )
   const send = async (
     path: string,
     id: string,

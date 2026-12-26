@@ -251,30 +251,46 @@ export function dataTools(ctx: Context): AdapterTool[] {
   }
 }
 
+const samples = new Map<
+  string,
+  { input: Record<string, unknown>; alternate?: Record<string, unknown> }
+>([
+  ['defillama-public', { input: { protocol: 'aave' } }],
+  ['binance-public', { input: { symbol: 'BTCUSDT' } }],
+  ['sec', { input: { cik: '320193', limit: 1 } }],
+  ['fred', { input: { series_id: 'GDP', limit: 1 } }],
+  ['dart', { input: { page_count: 1 } }],
+  [
+    'ecos',
+    {
+      input: {
+        table: '722Y001',
+        cycle: 'M',
+        start: '202401',
+        end: '202402',
+        items: ['0101000'],
+        limit: 1
+      }
+    }
+  ],
+  // KRX approves access to each market separately.
+  [
+    'krx',
+    { input: { date: '20240102', market: 'KOSPI', limit: 1 }, alternate: { market: 'KOSDAQ' } }
+  ]
+])
+
 export async function verifyData(ctx: Context) {
-  const samples: Record<string, Record<string, unknown>> = {
-    'defillama-public': { protocol: 'aave' },
-    'binance-public': { symbol: 'BTCUSDT' },
-    sec: { cik: '320193', limit: 1 },
-    fred: { series_id: 'GDP', limit: 1 },
-    dart: { page_count: 1 },
-    ecos: {
-      table: '722Y001',
-      cycle: 'M',
-      start: '202401',
-      end: '202402',
-      items: ['0101000'],
-      limit: 1
-    },
-    krx: { date: '20240102', market: 'KOSPI', limit: 1 }
+  const sample = samples.get(ctx.id)
+  const [probe] = dataTools(ctx)
+  if (!sample || !probe) {
+    throw new Error('Missing data source probe.')
   }
-  const probe = dataTools(ctx)[0]!
   try {
-    await probe.run(samples[ctx.id])
+    await probe.run(sample.input)
   } catch (error) {
-    // KRX approves access to each market separately.
     if (
-      ctx.id !== 'krx' ||
+      !sample.alternate ||
       !(
         (error instanceof VerificationError && error.reason === 'ACCESS') ||
         (error instanceof Error && error.message === 'Unauthorized')
@@ -282,6 +298,6 @@ export async function verifyData(ctx: Context) {
     ) {
       throw error
     }
-    await probe.run({ ...samples.krx, market: 'KOSDAQ' })
+    await probe.run({ ...sample.input, ...sample.alternate })
   }
 }

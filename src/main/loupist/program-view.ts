@@ -2,7 +2,10 @@ import { redactSecretLike } from '../../shared/crash-reporting/crash-report-reda
 import { clampUtf8TextPrefix } from '../../shared/text/utf8-byte-limits'
 import type { ProgramRequest, Program, ProgramRun } from '../../shared/rpc-contract/program-params'
 import { mayBeRunning } from './program-recovery'
-import { requireThat } from './contract'
+import { z } from 'zod'
+import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
+import { ProgramParams } from '../../shared/rpc-contract/program-params'
+import { readJson } from './persisted-json'
 
 export function revoke(p: StoredProgram) {
   delete p.approvedDigest
@@ -20,13 +23,61 @@ export function detachProgram(p: StoredProgram) {
   }
 }
 
-export function readPrograms(body: Buffer | null): StoredProgram[] {
-  if (!body) {
-    return []
-  }
-  const saved = JSON.parse(body.toString())
-  requireThat(saved?.schemaVersion === 2 && Array.isArray(saved?.items), 'invalid')
-  return saved.items
+const library = lazyZodSchema(() => {
+  const text = z.string().min(1)
+  const digest = z.string().regex(/^[0-9a-f]{64}$/)
+  const time = z.int().nonnegative()
+  const binding = z.strictObject({ workspace: text, grant: text })
+  const definition = ProgramParams.options[3].shape.definition
+  const program = definition.extend({
+    id: text,
+    revision: text,
+    status: z.enum(['stopped', 'running', 'waiting', 'modified', 'error']),
+    file: z.string().optional(),
+    mutable: z.boolean().optional(),
+    autoStart: z.boolean().optional(),
+    paused: z.boolean().optional(),
+    background: z.boolean().optional(),
+    backgroundAvailable: z.boolean().optional(),
+    pendingLaunch: z.boolean().optional(),
+    canAutoStart: z.boolean().optional(),
+    approvedDigest: digest.optional(),
+    pausedDigest: digest.optional(),
+    controllerDigest: digest.optional(),
+    processId: time.optional(),
+    remoteSession: text.optional(),
+    recovery: z.enum(['unavailable', 'retrying', 'exhausted', 'unconfirmed']).optional(),
+    connectionState: z
+      .strictObject({
+        status: z.enum(['connecting', 'connected', 'disconnected', 'unknown', 'stopped']),
+        received: time.optional(),
+        observed: time.optional(),
+        applied: time.optional()
+      })
+      .optional(),
+    next: time.optional(),
+    last: z
+      .strictObject({
+        started: time,
+        ended: time.optional(),
+        exitCode: z.int().nullish(),
+        signal: z.string().nullish(),
+        log: z.string()
+      })
+      .optional()
+  })
+  return binding
+    .partial()
+    .extend({
+      schemaVersion: z.literal(2),
+      items: program.array().max(256),
+      bindings: z.record(text, binding).optional()
+    })
+    .refine(({ items }) => new Set(items.map((item) => item.id)).size === items.length)
+})
+
+export function readProgramLibrary(body: Buffer) {
+  return readJson(library, body, 'invalid')
 }
 
 export type ProgramBinding = { workspace: string; grant: string }

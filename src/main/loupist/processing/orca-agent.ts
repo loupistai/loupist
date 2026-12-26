@@ -48,7 +48,7 @@ export const WORLD_PROCESSING_AGENTS = [
   'omp'
 ] as const
 
-export type WorldProcessingAgent = (typeof WORLD_PROCESSING_AGENTS)[number]
+type WorldProcessingAgent = (typeof WORLD_PROCESSING_AGENTS)[number]
 
 const WORLD_PROCESSING_AGENT_SET: ReadonlySet<string> = new Set(WORLD_PROCESSING_AGENTS)
 

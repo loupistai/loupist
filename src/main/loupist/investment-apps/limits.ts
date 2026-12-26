@@ -16,20 +16,21 @@ export class RateLimit extends Error {
 }
 
 const cooldowns = new BoundedMap<string, Cooldown>({ maxEntries: 4096 })
-const secAdmissions: number[] = []
+const admissions = new Map<string, number[]>()
 const DAY_MS = 86_400_000
-const KOREA_OFFSET_MS = 9 * 3_600_000
 
-// SEC's ten requests per second apply across bots, accounts and contact addresses.
-function admitSec(): void {
+// Shared limits apply across bots, accounts and contact addresses.
+function admit(id: string, maximum: number): void {
   const now = performance.now()
-  while (secAdmissions.length && secAdmissions[0]! <= now - 1_000) {
-    secAdmissions.shift()
+  const times = admissions.get(id) ?? []
+  while (times[0] !== undefined && times[0] <= now - 1_000) {
+    times.shift()
   }
-  if (secAdmissions.length >= 10) {
+  if (times.length >= maximum) {
     throw new RateLimit('RATE_LIMIT', 1)
   }
-  secAdmissions.push(now)
+  times.push(now)
+  admissions.set(id, times)
 }
 
 function retryAfter(header: string | null, now: number): number {
@@ -40,9 +41,9 @@ function retryAfter(header: string | null, now: number): number {
 }
 
 export function limits(c: Connection, fields: Record<string, string>, token?: string) {
-  const sec = c.app.id === 'sec'
-  const key = sec
-    ? 'sec'
+  const { requestsPerSecond, dailyQuota } = c.app
+  const key = requestsPerSecond
+    ? c.app.id
     : createHash('sha256')
         .update(
           JSON.stringify([
@@ -74,8 +75,8 @@ export function limits(c: Connection, fields: Record<string, string>, token?: st
         }
         cooldowns.delete(key)
       }
-      if (sec) {
-        admitSec()
+      if (requestsPerSecond) {
+        admit(c.app.id, requestsPerSecond)
       }
     },
     response(response: Response): void {
@@ -89,10 +90,13 @@ export function limits(c: Connection, fields: Record<string, string>, token?: st
       }
     },
     quota(): never {
+      if (!dailyQuota) {
+        throw new Error('Unknown daily quota policy.')
+      }
       const now = Date.now()
       return deny(now, {
         code: 'DAILY_QUOTA',
-        until: now + DAY_MS - ((now + KOREA_OFFSET_MS) % DAY_MS)
+        until: now + DAY_MS - ((now + dailyQuota.utcOffsetMinutes * 60_000) % DAY_MS)
       })
     }
   }

@@ -1,48 +1,20 @@
 import { BINANCE_MCP_URL } from './binance-mcp'
 
-export type InvestmentField = {
-  key: string
-  optional?: boolean
-  visible?: boolean
-  hint?: string
-  pattern?: RegExp
-}
-export type InvestmentSlot = 'filings' | 'macro' | 'market' | 'crypto' | 'broker' | 'earnings'
-export type InvestmentMarket = 'global' | 'us' | 'kr' | 'crypto'
-export type InvestmentAuth = 'keyless' | 'api-key' | 'oauth' | 'broker'
-
-export type InvestmentApp = {
-  slots: readonly InvestmentSlot[]
-  markets: readonly InvestmentMarket[]
-  auth: InvestmentAuth
-  neverAutoAttach: boolean
-  publicFeed?: boolean
-  id: string
-  name: string
-  region: 'global' | 'kr'
-  kind: 'remote' | 'builtin' | 'local'
-  docs: string
-  fields: readonly InvestmentField[]
-  url?: string
-  alternate?: { field: string; url: string; oauth: boolean }
-  paper?: boolean
-  orders?: boolean
-  oauth?: boolean
-  aliases?: string
-  command?: string
-}
-
-const key = (key: string, pattern?: RegExp): InvestmentField => ({ key, pattern })
-const optional = (key: string): InvestmentField => ({ key, optional: true })
-const visibleField = (key: string, pattern: RegExp): InvestmentField => ({
+import {
   key,
-  pattern,
-  visible: true
-})
-const stockAccount = (key: 'KIS_ACCOUNT' | 'KIWOOM_ACCOUNT'): InvestmentField => ({
-  ...visibleField(key, /^\d{10}$/),
-  optional: true
-})
+  optional,
+  visibleField,
+  stockAccount,
+  stocks,
+  exchange,
+  type InvestmentApp
+} from './investment-capabilities'
+export type {
+  InvestmentField,
+  InvestmentSlot,
+  InvestmentMarket,
+  InvestmentApp
+} from './investment-capabilities'
 
 const globalApp = {
   region: 'global',
@@ -60,7 +32,8 @@ const kr = {
   kind: 'builtin'
 } as const
 const accountOnly = { auth: 'broker', slots: ['broker', 'market'], neverAutoAttach: true } as const
-const broker = { ...kr, ...accountOnly, orders: true } as const
+const remoteBroker = { ...accountOnly, readPolicy: 'broker', trading: 'live' } as const
+const broker = { ...kr, ...accountOnly, orders: true, trading: 'live' } as const
 export const INVESTMENT_APPS: readonly InvestmentApp[] = [
   {
     ...globalApp,
@@ -73,12 +46,12 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     kind: 'remote',
     url: 'https://mcp.api.coingecko.com/mcp',
     docs: 'https://docs.coingecko.com/ai-integration/mcp-server',
-    fields: [{ ...optional('COINGECKO_PRO'), visible: true, pattern: /^true$/ }],
+    fields: [{ ...optional('COINGECKO_PRO'), input: 'toggle', visible: true, pattern: /^true$/ }],
     alternate: { field: 'COINGECKO_PRO', url: 'https://mcp.pro-api.coingecko.com/mcp', oauth: true }
   },
   {
     ...globalApp,
-    ...accountOnly,
+    ...remoteBroker,
     markets: ['crypto'],
     slots: ['broker', 'crypto', 'market'],
     id: 'binance',
@@ -125,12 +98,13 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     ...globalApp,
     slots: ['market', 'macro', 'earnings'],
     id: 'eodhd',
+    apiKey: { field: 'EODHD_API_KEY', location: 'query', name: 'apikey' },
     name: 'EODHD',
     kind: 'remote',
     url: 'https://mcpv2.eodhd.dev/v2/mcp',
     oauth: true,
     docs: 'https://eodhd.com/financial-apis/mcp-server-for-financial-data-by-eodhd',
-    fields: [optional('EODHD_API_KEY')],
+    fields: [{ ...optional('EODHD_API_KEY'), hint: 'sign-in' }],
     alternate: { field: 'EODHD_API_KEY', url: 'https://mcpv2.eodhd.dev/v1/mcp', oauth: false }
   },
   {
@@ -148,6 +122,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     auth: 'api-key',
     slots: ['market', 'earnings', 'filings'],
     id: 'fmp',
+    apiKey: { field: 'FMP_API_KEY', location: 'header', name: 'X-API-Key' },
     name: 'Financial Modeling Prep (FMP)',
     kind: 'remote',
     url: 'https://financialmodelingprep.com/mcp',
@@ -166,7 +141,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
   },
   {
     ...globalApp,
-    ...accountOnly,
+    ...remoteBroker,
     id: 'ibkr',
     name: 'Interactive Brokers (IBKR)',
     kind: 'remote',
@@ -180,10 +155,11 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     markets: ['us'],
     slots: ['filings'],
     id: 'sec',
+    requestsPerSecond: 10,
     name: 'SEC EDGAR',
     kind: 'builtin',
     docs: 'https://www.sec.gov/about/developer-resources',
-    fields: [visibleField('SEC_CONTACT', /^[^\s@]+@[^\s@]+\.[^\s@]+$/)],
+    fields: [{ ...visibleField('SEC_CONTACT', /^[^\s@]+@[^\s@]+\.[^\s@]+$/), input: 'email' }],
     aliases: 'XBRL 13F'
   },
   {
@@ -192,10 +168,11 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     markets: ['us'],
     slots: ['macro'],
     id: 'fred',
+    authError: { code: 400, message: /\bapi_key\b/i },
     name: 'FRED',
     kind: 'builtin',
     docs: 'https://fred.stlouisfed.org/docs/api/api_key.html',
-    fields: [key('FRED_API_KEY', /^[a-z0-9]{32}$/)]
+    fields: [{ ...key('FRED_API_KEY', /^[a-z0-9]{32}$/), lowercase: true, hint: 'lower32' }]
   },
   {
     ...globalApp,
@@ -203,6 +180,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     markets: ['us', 'crypto'],
     slots: ['broker', 'market', 'crypto'],
     id: 'alpaca',
+    trading: 'paper',
     name: 'Alpaca',
     kind: 'local',
     command: 'alpaca-mcp-server',
@@ -215,6 +193,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     auth: 'keyless',
     neverAutoAttach: true,
     id: 'ccxt',
+    trading: 'live',
     name: 'CCXT',
     kind: 'local',
     command: 'ccxt-mcp',
@@ -224,9 +203,10 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     ...kr,
     slots: ['filings'],
     id: 'dart',
+    dailyQuota: { status: '020', utcOffsetMinutes: 540 },
     name: 'OpenDART',
     docs: 'https://opendart.fss.or.kr/',
-    fields: [key('DART_API_KEY', /^[A-Za-z0-9]{40}$/)],
+    fields: [{ ...key('DART_API_KEY', /^[A-Za-z0-9]{40}$/), hint: 'key40' }],
     aliases: '전자공시 금융감독원'
   },
   {
@@ -250,36 +230,53 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
   {
     ...broker,
     id: 'toss',
+    broker: {
+      ...stocks,
+      driver: 'toss' as const,
+      accountDescription: 'Holdings and valuation. Cash balance is excluded.',
+      accountScopeKey: 'TOSS_CLIENT_ID'
+    },
     name: '토스증권 (Toss Securities)',
     docs: 'https://developers.tossinvest.com/docs',
     fields: [
       key('TOSS_CLIENT_ID'),
       key('TOSS_CLIENT_SECRET'),
-      { ...visibleField('TOSS_ACCOUNT', /^[1-9]\d{0,15}$/), optional: true }
+      { ...visibleField('TOSS_ACCOUNT', /^[1-9]\d{0,15}$/), account: 'sequence', optional: true }
     ]
   },
   {
     ...broker,
     id: 'kis',
+    broker: { ...stocks, driver: 'kis' },
     name: '한국투자증권 (KIS)',
     docs: 'https://apiportal.koreainvestment.com/',
     aliases: '한투 Korea Investment',
-    paper: true,
-    fields: [key('KIS_APP_KEY'), key('KIS_APP_SECRET'), stockAccount('KIS_ACCOUNT')]
+    trading: 'both',
+    fields: [
+      key('KIS_APP_KEY'),
+      key('KIS_APP_SECRET'),
+      stockAccount('KIS_ACCOUNT', 'default-suffix')
+    ]
   },
   {
     ...broker,
     id: 'kiwoom',
+    broker: { ...stocks, driver: 'kiwoom' },
     name: '키움증권 (Kiwoom)',
     docs: 'https://openapi.kiwoom.com/',
-    paper: true,
-    fields: [key('KIWOOM_APP_KEY'), key('KIWOOM_SECRET_KEY'), stockAccount('KIWOOM_ACCOUNT')]
+    trading: 'both',
+    fields: [
+      key('KIWOOM_APP_KEY'),
+      key('KIWOOM_SECRET_KEY'),
+      stockAccount('KIWOOM_ACCOUNT', 'ten-digits')
+    ]
   },
   {
     ...broker,
     markets: ['kr', 'crypto'],
     slots: ['broker', 'market', 'crypto'],
     id: 'upbit',
+    broker: { ...exchange, driver: 'upbit' as const },
     name: '업비트 (Upbit)',
     docs: 'https://docs.upbit.com/',
     fields: [optional('UPBIT_ACCESS_KEY'), optional('UPBIT_SECRET_KEY')]
@@ -289,6 +286,7 @@ export const INVESTMENT_APPS: readonly InvestmentApp[] = [
     markets: ['kr', 'crypto'],
     slots: ['broker', 'market', 'crypto'],
     id: 'bithumb',
+    broker: { ...exchange, driver: 'bithumb' as const },
     name: '빗썸 (Bithumb)',
     docs: 'https://apidocs.bithumb.com/',
     fields: [optional('BITHUMB_ACCESS_KEY'), optional('BITHUMB_SECRET_KEY')]

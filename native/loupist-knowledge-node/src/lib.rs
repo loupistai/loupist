@@ -66,25 +66,25 @@ unsafe extern "C" fn knowledge_destroy(owner: *mut Owner) {
 
 fn unpack(input: &[u8]) -> Result<Vec<u8>, Failure> {
     use sha2::{Digest, Sha256};
-    let invalid = Failure::Invalid;
-    if input.len() < 44 || &input[..4] != b"LOU1" {
-        return Err(invalid);
-    }
-    let size = u32::from_be_bytes(input[4..8].try_into().unwrap()) as usize;
     const CHUNK: usize = 65536;
-    if size == 0 || size > 128 * 1024 * 1024 || input.len() != 40 + size + 4 * size.div_ceil(CHUNK)
-    {
-        return Err(invalid);
+    let (size, frame) = input
+        .strip_prefix(b"LOU1")
+        .and_then(<[u8]>::split_first_chunk::<4>)
+        .ok_or(Failure::Invalid)?;
+    let (checksum, body) = frame.split_first_chunk::<32>().ok_or(Failure::Invalid)?;
+    let size = u32::from_be_bytes(*size) as usize;
+    if size == 0 || size > 128 * 1024 * 1024 || body.len() != size + 4 * size.div_ceil(CHUNK) {
+        return Err(Failure::Invalid);
     }
     let mut output = Vec::with_capacity(size);
-    for (seq, chunk) in input[40..].chunks(CHUNK + 4).enumerate() {
-        if chunk[..4] != (seq as u32).to_be_bytes() {
-            return Err(invalid);
-        }
-        output.extend_from_slice(&chunk[4..]);
+    for (seq, chunk) in body.chunks(CHUNK + 4).enumerate() {
+        let data = chunk
+            .strip_prefix(&(seq as u32).to_be_bytes())
+            .ok_or(Failure::Invalid)?;
+        output.extend_from_slice(data);
     }
-    if Sha256::digest(&output)[..] != input[8..40] {
-        return Err(invalid);
+    if Sha256::digest(&output)[..] != checksum[..] {
+        return Err(Failure::Invalid);
     }
     Ok(output)
 }

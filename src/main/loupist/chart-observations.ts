@@ -160,11 +160,12 @@ export function studyPage(state: ChartState, c: Extract<ChartCommand, { action: 
       'Indicator values were not saved'
     )
   }
-  const rows = c.revision
-    ? frozen!
-    : study.origin.kind === 'script'
-      ? checkedScriptRows(study, state.bars)
-      : series(state, study)
+  const rows =
+    c.revision && frozen
+      ? frozen
+      : study.origin.kind === 'script'
+        ? checkedScriptRows(study, state.bars)
+        : series(state, study)
   const first = state.bars.findIndex((b) => b.timestamp >= (c.from ?? 0))
   const end = state.bars.findLastIndex((b) => b.timestamp <= (c.to ?? Infinity)) + 1
   const limit = c.tail ?? (c.from !== undefined || c.to !== undefined ? 500 : 1)

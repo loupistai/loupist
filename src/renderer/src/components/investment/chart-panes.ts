@@ -171,11 +171,11 @@ export function chartPanes(
   if (main) {
     observer.observe(main)
   }
-  const win = node.ownerDocument.defaultView!
+  const win = node.ownerDocument.defaultView
   chart.subscribeAction('onPaneDrag', drag)
-  win.addEventListener('pointerup', commit, true)
-  win.addEventListener('pointercancel', commit, true)
-  win.addEventListener('blur', commit)
+  win?.addEventListener('pointerup', commit, true)
+  win?.addEventListener('pointercancel', commit, true)
+  win?.addEventListener('blur', commit)
 
   return {
     measure,
@@ -270,9 +270,9 @@ export function chartPanes(
     destroy() {
       generation++
       chart.unsubscribeAction('onPaneDrag', drag)
-      win.removeEventListener('pointerup', commit, true)
-      win.removeEventListener('pointercancel', commit, true)
-      win.removeEventListener('blur', commit)
+      win?.removeEventListener('pointerup', commit, true)
+      win?.removeEventListener('pointercancel', commit, true)
+      win?.removeEventListener('blur', commit)
       observer.disconnect()
       clearTimeout(refresh)
       cancelAnimationFrame(frame)

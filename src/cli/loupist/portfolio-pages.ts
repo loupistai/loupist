@@ -113,7 +113,11 @@ export class PortfolioPages {
     this.batch = undefined
     const snapshot: Snapshot = {
       ...metadata,
-      holdings: Array.from({ length: pages }, (_, index) => batch.rows.get(index + 1)!).flat()
+      holdings: Array.from(
+        { length: pages },
+        (_, index) =>
+          batch.rows.get(index + 1) ?? invalid('Incomplete portfolio snapshot. Resend all pages.')
+      ).flat()
     }
     const combined = this.parse(snapshot)
     if (combined.kind !== 'snapshot' || !batch.pending.length) {

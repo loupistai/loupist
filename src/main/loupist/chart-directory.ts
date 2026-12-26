@@ -8,7 +8,7 @@ import {
   type Histories
 } from './chart-history-chunks'
 import { intervals, type ChartBar, type ChartCommand } from '../../shared/rpc-contract/chart-params'
-import { LoupistDomainError } from '../../shared/loupist/domain-error'
+import { readChartRecord, readTail, type TailPatch } from './chart-codec'
 import { isChartReplay, initialChart } from '../../shared/chart-sample'
 import { normalizeLayout } from './chart-layout'
 import type { ChartResult, ChartSummary, CitationSnapshot } from '../../shared/chart'
@@ -16,7 +16,7 @@ import { upgradeLegacyTail } from './chart-legacy-summary'
 import type Database from '../sqlite/sync-database'
 import type { StoredChart } from './chart-drawings'
 
-type SavedChart = StoredChart & { selectionId?: string; histories?: Histories }
+type SavedChart = StoredChart & { deleted?: never; selectionId?: string; histories?: Histories }
 const histories = new WeakMap<StoredChart, Histories>()
 
 function persistHistories(
@@ -101,14 +101,13 @@ function persistHistories(
   return { histories: saved, bars: [], series }
 }
 type DeletedChart = Pick<StoredChart, 'cursor' | 'layoutRevision' | 'revision'> & { deleted: true }
-type Tail = { summary?: ChartSummary; last?: StoredChart['bars'][number] } & Partial<
-  Pick<StoredChart, 'cursor' | 'revision' | 'feed' | 'updatedAt' | 'quoteRef'>
->
-
-export function restoreTail(stored: StoredChart, patch?: Tail) {
-  if (!patch?.last || patch.cursor === undefined || patch.revision === undefined) {
-    return
-  }
+export function restoreTail(stored: StoredChart, patch: TailPatch) {
+  requireThat(
+    patch.cursor >= stored.cursor &&
+      patch.revision >= stored.revision &&
+      stored.bars.at(-1)?.timestamp === patch.last.timestamp,
+    'Invalid chart tail'
+  )
   stored.bars[stored.bars.length - 1] = patch.last
   Object.assign(stored, {
     revision: patch.revision,
@@ -129,8 +128,8 @@ export function listCharts(db: Database, scope: string, includeDeleted = false):
         'SELECT c.id,c.data FROM charts c LEFT JOIN tails t USING(scope,id) WHERE c.scope=? AND t.id IS NULL'
       )
       .iterate(scope)) {
-      const record: SavedChart | DeletedChart = JSON.parse(String(row.data))
-      if ('deleted' in record) {
+      const record = readChartRecord(String(row.data), String(row.id))
+      if (record.deleted) {
         result.tombstones.push({ id: String(row.id), cursor: record.cursor })
       }
     }
@@ -148,10 +147,7 @@ export function chartSummaries(db: Database, scope: string, ids?: string[]): Cha
   for (const row of rows) {
     const id = String(row.id)
     const tailRaw = String(row.data)
-    const tail: Tail = JSON.parse(tailRaw)
-    if (!tail.summary || !Number.isSafeInteger(tail.summary.barCount)) {
-      throw new LoupistDomainError('Invalid chart summary')
-    }
+    const tail = readTail(tailRaw, id)
     if (tail.summary.barCount > 0 && tail.summary.observedMs === undefined) {
       const { stored, isNew } = readChart(db, scope, id, undefined, {
         ...chartRows(db, scope, id),
@@ -209,16 +205,17 @@ export function saveChart(
   previousRaw: string | undefined
 ) {
   const { id } = next.objectRef
+  const previousChunks = histories.get(previous)
   if (
     command.action === 'stream' &&
-    histories.get(previous)?.[previous.resolution] &&
+    previousChunks?.[previous.resolution] &&
     previous.mode === next.mode &&
     previous.resolution === next.resolution &&
     previous.bars.at(-1)?.timestamp === next.bars.at(-1)?.timestamp &&
     next.bars.length &&
     !command.frames.some((f) => f.type === 'correct')
   ) {
-    histories.set(next, histories.get(previous)!)
+    histories.set(next, previousChunks)
     const tailRaw = JSON.stringify({
       summary,
       cursor: next.cursor,
@@ -259,18 +256,17 @@ export function readChart(
   { chartRaw, tailRaw }: ReturnType<typeof chartRows>
 ) {
   const record: SavedChart | DeletedChart | undefined =
-    chartRaw === undefined ? undefined : JSON.parse(chartRaw)
-  const isNew = !record || 'deleted' in record
+    chartRaw === undefined ? undefined : readChartRecord(chartRaw, id)
+  const isNew = !record || !!record.deleted
   const initial = (): SavedChart => ({ ...initialChart(id), mode: 'fixed', acceptFirstFeed: true })
-  const raw: SavedChart =
-    record && 'deleted' in record
-      ? {
-          ...initial(),
-          cursor: record.cursor,
-          layoutRevision: record.layoutRevision,
-          revision: record.revision
-        }
-      : (record ?? initial())
+  const raw: SavedChart = record?.deleted
+    ? {
+        ...initial(),
+        cursor: record.cursor,
+        layoutRevision: record.layoutRevision,
+        revision: record.revision
+      }
+    : (record ?? initial())
   const { selectionId, histories: chunks, ...stored } = normalizeLayout(raw)
   if (chunks) {
     // Profile merges can copy a manifest. Shared chunks detach on the first write.
@@ -295,7 +291,10 @@ export function readChart(
     stored.selection = citation(selectionId)
   }
   if (tailRaw !== undefined && !isNew) {
-    restoreTail(stored, JSON.parse(tailRaw))
+    const tail = readTail(tailRaw, id)
+    if ('last' in tail) {
+      restoreTail(stored, tail)
+    }
   }
   return { stored, isNew }
 }

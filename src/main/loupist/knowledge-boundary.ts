@@ -101,26 +101,29 @@ export const decision = lazyZodSchema(() =>
     receipt: receipt.optional()
   })
 )
+
+export const nativeFailureCode = lazyZodSchema(() =>
+  z.enum([
+    'upgrade_required',
+    'newer_data',
+    'upgrade_in_progress',
+    'recovery_required',
+    'invalid',
+    'denied',
+    'unsupported',
+    'missing',
+    'entity_not_found',
+    'community_not_found',
+    'unconfirmed',
+    'stale',
+    'conflict',
+    'unavailable'
+  ])
+)
+
 export class KnowledgeFailure extends Error {
   constructor(
-    code:
-      | 'invalid'
-      | 'denied'
-      | 'upgrade_required'
-      | 'newer_data'
-      | 'recovery_required'
-      | 'upgrade_in_progress'
-      | 'unsupported'
-      | 'missing'
-      | 'entity_not_found'
-      | 'community_not_found'
-      | 'unconfirmed'
-      | 'stale'
-      | 'conflict'
-      | 'setup-required'
-      | 'missing-binary'
-      | 'disabled'
-      | 'unavailable'
+    code: z.infer<typeof nativeFailureCode> | 'setup-required' | 'missing-binary' | 'disabled'
   ) {
     super(code)
   }

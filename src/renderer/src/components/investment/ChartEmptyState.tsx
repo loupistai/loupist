@@ -178,7 +178,7 @@ export function ChartEmptyState({ model, error }: { model: InvestmentModel; erro
                 const detail = [
                   chart.symbol !== chart.name && chart.symbol,
                   chart.tf,
-                  chart.source !== 'No data' && chart.source
+                  (chart.barCount > 0 || chart.feed) && chart.source
                 ]
                   .filter(Boolean)
                   .join(' · ')

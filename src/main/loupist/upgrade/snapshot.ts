@@ -81,16 +81,18 @@ export async function secureDirectory(path: string) {
   if (process.platform === 'win32') {
     verify(await hardenWindowsSqlitePath(path, 'directory'))
   } else {
-    verify((entry(path, true)!.mode & 0o077) === 0)
+    const stat = entry(path, true)
+    verify(stat && (stat.mode & 0o077) === 0)
   }
 }
 
 export async function secureFile(path: string, kind: 'database' | 'sidecar') {
-  verify(entry(path))
+  const file = entry(path)
+  verify(file)
   if (process.platform === 'win32') {
     verify(await hardenWindowsSqlitePath(path, kind))
   } else {
-    verify((entry(path)!.mode & 0o077) === 0)
+    verify((file.mode & 0o077) === 0)
   }
 }
 

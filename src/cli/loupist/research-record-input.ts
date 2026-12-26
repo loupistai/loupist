@@ -209,7 +209,10 @@ function prepare(selector: string, requestId: string, input: string) {
       )
       .join('\n\n')
   } else {
-    markdown = rawMarkdown!.trim().replace(/\[\^([^\]\r\n]+)\]/g, (_match, ref: string) => {
+    if (rawMarkdown === undefined) {
+      invalid('Provide lens.markdown.')
+    }
+    markdown = rawMarkdown.trim().replace(/\[\^([^\]\r\n]+)\]/g, (_match, ref: string) => {
       if (/^\d+$/.test(ref)) {
         const index = Number(ref)
         const passage = index >= 1 ? quotes[index - 1] : undefined
@@ -257,10 +260,10 @@ function prepare(selector: string, requestId: string, input: string) {
             id,
             expectedRevision: revision,
             input: {
-              sections: [{ op: op ?? 'append', heading: heading!, markdown }],
+              sections: [{ op: op ?? 'append', heading, markdown }],
               ...(Object.keys(identity).length && { addIdentity: identity }),
               citations: evidence,
-              summary: summary ?? heading!
+              summary: summary ?? heading
             }
           }
   })

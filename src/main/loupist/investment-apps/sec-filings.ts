@@ -1,3 +1,4 @@
+import { secMic } from '../../../shared/loupist/venues'
 import { isResponseObject, type Context } from './types'
 export function record(value: unknown) {
   if (!isResponseObject(value)) {
@@ -54,11 +55,7 @@ export async function filings(ctx: Context, cik: string, form: string | undefine
   ) {
     ctx.hints?.(
       data.tickers.flatMap((ticker, i) => {
-        const mic = new Map([
-          ['Nasdaq', 'XNAS'],
-          ['NYSE', 'XNYS'],
-          ['NYSE American', 'XASE']
-        ]).get(exchanges[i])
+        const mic = secMic(exchanges[i])
         return typeof ticker === 'string' && mic
           ? [{ ticker, name, mic, source: `sec:${cik}` }]
           : []

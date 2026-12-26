@@ -8,89 +8,72 @@ import {
   type QuoteSession
 } from '../../../../shared/chart'
 import type { WatchEntry, WatchQuote } from '../../../../shared/desktop-assets'
+import { decimalFormats } from '../../../../shared/loupist/decimal'
 import type { Timeframe } from '../../../../shared/rpc-contract/chart-params'
 import { isListingId, watchChartId } from '../../../../shared/watch-listing'
 
-const intradayFormatters = new Map<string, Intl.DateTimeFormat>()
-const zoneNameFormatters = new Map<string, Intl.DateTimeFormat>()
+const dateFormats = new Map<string, Intl.DateTimeFormat>()
+const timeOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const
+const dateOptions = { year: 'numeric', month: '2-digit', day: '2-digit' } as const
+const styles = {
+  date: dateOptions,
+  intraday: { ...dateOptions, ...timeOptions },
+  zone: { timeZoneName: 'short' },
+  freshness: { month: 'short', day: 'numeric', ...timeOptions }
+} as const
 
-function getIntradayFormatter(timeZone: string) {
-  let formatter = intradayFormatters.get(timeZone)
+function dateFormat(locale: string, timeZone: string, style: keyof typeof styles) {
+  const key = `${locale}:${timeZone}:${style}`
+  let formatter = dateFormats.get(key)
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23'
-    })
-    if (intradayFormatters.size < 64) {
-      intradayFormatters.set(timeZone, formatter)
+    formatter = new Intl.DateTimeFormat(locale, { timeZone, ...styles[style] })
+    if (dateFormats.size >= 64) {
+      const oldest = dateFormats.keys().next()
+      if (!oldest.done) {
+        dateFormats.delete(oldest.value)
+      }
     }
+    dateFormats.set(key, formatter)
   }
   return formatter
 }
 
-function getZoneNameFormatter(timeZone: string) {
-  let formatter = zoneNameFormatters.get(timeZone)
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      timeZoneName: 'short'
-    })
-    if (zoneNameFormatters.size < 64) {
-      zoneNameFormatters.set(timeZone, formatter)
-    }
-  }
-  return formatter
-}
-
-export function shortTimezoneLabel(ms: number, sessionTimezone?: string): string {
-  const tz = normalizeSessionTimezone(sessionTimezone)
-  if (!tz) {
-    return 'UTC'
-  }
-  try {
-    const part = getZoneNameFormatter(tz)
-      .formatToParts(new Date(ms))
-      .find((entry) => entry.type === 'timeZoneName')
-    return part?.value || tz
-  } catch {
-    return tz
-  }
-}
-
-export function formatChartTime(ms: number, tf: Timeframe, sessionTimezone?: string): string {
-  if (!isIntraday(tf)) {
-    return new Date(ms).toISOString().slice(0, 10)
-  }
+export function shortTimezoneLabel(locale: string, ms: number, sessionTimezone?: string): string {
   const tz = normalizeSessionTimezone(sessionTimezone) ?? 'UTC'
-  const parts: Record<string, string> = {}
-  for (const part of getIntradayFormatter(tz).formatToParts(new Date(ms))) {
-    if (part.type !== 'literal') {
-      parts[part.type] = part.value
-    }
+  const part = dateFormat(locale, tz, 'zone')
+    .formatToParts(ms)
+    .find((entry) => entry.type === 'timeZoneName')
+  return part?.value || tz
+}
+
+export function formatChartTime(
+  locale: string,
+  ms: number,
+  tf: Timeframe,
+  sessionTimezone?: string
+): string {
+  if (!isIntraday(tf)) {
+    return dateFormat(locale, 'UTC', 'date').format(ms)
   }
-  const hour = parts.hour === '24' ? '00' : parts.hour
-  return `${parts.year}-${parts.month}-${parts.day} ${hour}:${parts.minute}`
+  return dateFormat(locale, normalizeSessionTimezone(sessionTimezone) ?? 'UTC', 'intraday').format(
+    ms
+  )
+}
+
+export function formatChartTimeWithZone(
+  locale: string,
+  ms: number,
+  tf: Timeframe,
+  sessionTimezone?: string
+) {
+  const stamp = formatChartTime(locale, ms, tf, sessionTimezone)
+  return isIntraday(tf) ? `${stamp} ${shortTimezoneLabel(locale, ms, sessionTimezone)}` : stamp
 }
 
 export function formatFreshnessStamp(locale: string, ms: number, sessionTimezone?: string): string {
-  const tz = normalizeSessionTimezone(sessionTimezone) ?? 'UTC'
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      timeZone: tz,
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23'
-    }).format(new Date(ms))
-  } catch {
-    return new Date(ms).toISOString().slice(5, 16).replace('T', ' ')
-  }
+  return dateFormat(locale, normalizeSessionTimezone(sessionTimezone) ?? 'UTC', 'freshness').format(
+    ms
+  )
 }
 
 export function formatHeadlineBasisTag(
@@ -147,7 +130,7 @@ export function formatHeadlineTooltip(
 ): string {
   const parts = [basisLabel(t, headline.basis, headline.period)]
   if (headline.referenceClose !== undefined && Number.isFinite(headline.referenceClose)) {
-    parts.push(headline.referenceClose.toLocaleString(locale, { maximumSignificantDigits: 12 }))
+    parts.push(decimalFormats(locale).price.format(headline.referenceClose))
   }
   if (headline.session) {
     parts.push(
@@ -162,7 +145,7 @@ export function formatHeadlineTooltip(
   }
   if (headline.observedMs > 0) {
     parts.push(
-      `${formatFreshnessStamp(locale, headline.observedMs, sessionTimezone)} ${shortTimezoneLabel(headline.observedMs, sessionTimezone)}`
+      `${formatFreshnessStamp(locale, headline.observedMs, sessionTimezone)} ${shortTimezoneLabel(locale, headline.observedMs, sessionTimezone)}`
     )
   }
   return parts.join(' · ')
@@ -197,12 +180,7 @@ export function formatSignedDelta(
   if (percent == null || !Number.isFinite(percent)) {
     return amount
   }
-  const pct = (percent / 100).toLocaleString(locale, {
-    style: 'percent',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-    signDisplay: 'exceptZero'
-  })
+  const pct = decimalFormats(locale).percent.format(percent / 100)
   return `${amount} (${pct})`
 }
 

@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { indirectFiles, hashPath, scriptInvocation, runnerConfigs } from './program-inputs'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -244,7 +245,10 @@ export async function programTarget(workspace: string, p: Definition, approve: b
           invocation?.script
         ) {
           try {
-            if (Object.hasOwn(JSON.parse(bytes.toString()).scripts ?? {}, invocation.script)) {
+            const metadata = z
+              .object({ scripts: z.record(z.string(), z.unknown()).optional() })
+              .parse(JSON.parse(bytes.toString()))
+            if (Object.hasOwn(metadata.scripts ?? {}, invocation.script)) {
               eligible = false
             }
           } catch {

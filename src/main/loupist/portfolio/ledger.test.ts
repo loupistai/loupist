@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, afterEach, expect, it } from 'vitest'
 import { PortfolioParams, portfolioFrame } from '../../../shared/rpc-contract/loupist-params'
+import Database from '../../sqlite/sync-database'
 import { connect } from '../storage/database'
 
 let directory: string
@@ -57,6 +58,42 @@ const first = {
   kind: 'snapshot',
   complete: true
 }
+
+it('reopens a v0.3.x position and refuses to overwrite a malformed holding', async () => {
+  run('stream', { frame: { ...first, holdings: [row('legacy')] } })
+  const db = new Database(join(directory, 'loupist.sqlite'))
+  try {
+    const update = db.prepare("UPDATE positions SET body=? WHERE position='legacy'")
+    update.run(
+      '{"positionId":"legacy","name":"株式","unit":"shares","quantity":{"value":"9007199254740993.25","scale":2}}'
+    )
+    await reopen()
+    expect(run('list')).toMatchObject({
+      books: [
+        {
+          positions: [
+            {
+              name: '株式',
+              quantity: { value: '9007199254740993.25', scale: 2 }
+            }
+          ]
+        }
+      ]
+    })
+    for (const invalid of [
+      '{',
+      'null',
+      '{"positionId":"legacy","quantity":false}',
+      '{"positionId":"legacy","name":"株式","unit":"shares","quantity":{"value":"9007199254740993","scale":2}}'
+    ]) {
+      update.run(invalid)
+      expect(() => run('delete', { book: 'demo' })).toThrow('corrupt')
+      expect(db.prepare('SELECT body FROM positions').get()?.body).toBe(invalid)
+    }
+  } finally {
+    db.close()
+  }
+})
 
 it('reports new live positions once across replay and stream recovery', async () => {
   const initial = { ...first, holdings: [row('a')] }

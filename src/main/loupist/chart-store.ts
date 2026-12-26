@@ -1,8 +1,9 @@
+import { readCitation } from './chart-codec'
 import { LoupistDomainError } from '../../shared/loupist/domain-error'
 import { BoundedMap } from '../../shared/collections/bounded-map'
 import Database from '../sqlite/sync-database'
 import { chartAndRecordTables, citationViews } from './storage/table-schema'
-import { scopeChartCitation, type CitationSnapshot, type ChartResult } from '../../shared/chart'
+import { scopeChartCitation, type ChartResult } from '../../shared/chart'
 import { supportsTimeframe } from '../../shared/chart-series-resolve'
 import type { ChartRequest, Timeframe } from '../../shared/rpc-contract/chart-params'
 import { compareObservations, studyPage } from './chart-observations'
@@ -105,8 +106,7 @@ export class ChartStore {
              USING(scope,id,revision) WHERE scope=? AND id=? AND revision=?`)
           .get(scope, id, revision)
         requireThat(row, 'Unknown citation revision')
-        const snapshot: CitationSnapshot = JSON.parse(String(row.data))
-        return scopeChartCitation(normalizeLayout(snapshot))
+        return scopeChartCitation(normalizeLayout(readCitation(row.data, id, revision)))
       }
       const selection =
         'revision' in c && typeof c.revision === 'string' ? citation(c.revision) : undefined

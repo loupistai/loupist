@@ -27,7 +27,7 @@ const COMPOUND_SCALES_BY_LANG: Record<string, readonly { word: string; power: nu
   ]
 }
 
-export type CompoundAsianAmount = {
+type CompoundAsianAmount = {
   startPrefixEnd: number
   endOfLastToken: number
   sumInt: bigint
@@ -53,7 +53,7 @@ function pow10(n: number): bigint {
   return 10n ** BigInt(n)
 }
 
-export function exactScaledBigIntEqual(
+function exactScaledBigIntEqual(
   sumInt: bigint,
   expectedMagnitude: string,
   expectedPower: number

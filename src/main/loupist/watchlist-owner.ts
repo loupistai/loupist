@@ -29,7 +29,7 @@ export async function resolveWatchOwner(
   const source = folder ?? repo
   const connection = workspace.connectionId ?? (source && getRepoDialableSshTargetId(source))
   const host = getConnectionExecutionHostId(connection)
-  requireThat(host === watchHost && (folder || repo), 'unsupported_host')
+  requireThat(host === watchHost && source, 'unsupported_host')
   // SSH watchlists are desktop profile records. Never resolve remote paths through local filesystem APIs.
   if (host !== 'local') {
     requireThat(
@@ -38,7 +38,7 @@ export async function resolveWatchOwner(
     )
     const owner = {
       id: JSON.stringify(['ssh', host, folder ? 'folder' : 'repo', folder?.id ?? repo?.id]),
-      createdAt: folder?.createdAt ?? repo!.addedAt
+      createdAt: 'folderPath' in source ? source.createdAt : source.addedAt
     }
     const instance = repo
       ? store.peekWorktreeMetaForHost(workspace.id, host)?.instanceId
@@ -46,7 +46,7 @@ export async function resolveWatchOwner(
     const current = () => {
       const record = folder
         ? store.getFolderWorkspace(folder.id)
-        : store.getRepoForHost(repo!.id, host)
+        : store.getRepoForHost(source.id, host)
       if (
         !record ||
         botOwnerOf(store, {
@@ -97,7 +97,7 @@ export async function resolveWatchOwner(
       projectName: repo?.displayName
     }
   }
-  const root = folder ? folder.folderPath : repo!.path
+  const root = 'folderPath' in source ? source.folderPath : source.path
   const rootPath = localBindingPath(root)
   const path = localBindingPath(workspace.path)
   const resolve = () => {

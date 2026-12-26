@@ -12,10 +12,10 @@ export function drawingCoordinates(
   // Touch ends use the destination widget's coordinates. Mouse releases use the source.
   function insidePrice(event: PointerEvent | OverlayEvent<unknown>) {
     const pane = chart.getSize(pricePane, 'main')
-    if (!pane || event.pageX == null || event.pageY == null) {
+    const win = node.ownerDocument.defaultView
+    if (!win || !pane || event.pageX == null || event.pageY == null) {
       return false
     }
-    const win = node.ownerDocument.defaultView!
     const rect = node.getBoundingClientRect()
     const x = event.pageX - win.scrollX - rect.left - pane.left
     const y = event.pageY - win.scrollY - rect.top - pane.top

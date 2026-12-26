@@ -23,8 +23,8 @@ export type { AssetLookup, AssetRevision, CandidateEvidence } from './evidence'
 
 /** Bind one immutable host grant to one scope and abort its signal when the authority changes. */
 export type AssetGrant = Readonly<{ scope: string; signal: AbortSignal }>
-export type LookupMode = 'local' | 'public' | 'refresh'
-export type MappingMode = LookupMode | 'refresh-snapshot'
+type LookupMode = 'local' | 'public' | 'refresh'
+type MappingMode = LookupMode | 'refresh-snapshot'
 export type AssetCacheOptions = {
   worker: WorkerThreadFactory | AssetStorage
   /** Resolve the live host grant by identity. Approve exact public fields for each outbound mode. */

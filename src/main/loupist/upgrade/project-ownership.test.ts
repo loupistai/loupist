@@ -236,7 +236,7 @@ for (const upgrade of [false, true]) {
         const db = new Database(join(directory, 'loupist.sqlite'))
         try {
           db.exec(`UPDATE records SET body=CAST(json_set(CAST(body AS TEXT),
-            '$.items[0].approvedDigest', 'prior-approval', '$.items[0].background', json('true')) AS BLOB)
+            '$.items[0].approvedDigest', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '$.items[0].background', json('true')) AS BLOB)
             WHERE family='programs'`)
         } finally {
           db.close()

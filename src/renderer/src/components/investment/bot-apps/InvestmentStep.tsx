@@ -25,7 +25,7 @@ import { LOCAL_EXECUTION_HOST_ID } from '../../../../../shared/execution-host/ex
 import { privateBot } from '../../../../../shared/loupist/private-bot'
 import { investmentProfile } from '../../../../../shared/loupist/investment-profiles'
 import { INVESTMENT_APPS } from '../../../../../shared/loupist/investment-apps'
-import { setupError, AppMark, appLine, hasTradingEnvironment } from './investment-app-presentation'
+import { setupError, AppMark, appLine } from './investment-app-presentation'
 import { ReadGrants, type GrantSelection } from './ReadGrants'
 import { InvestmentFields, fieldsValid, useInvestmentFields, SavedFields } from './InvestmentFields'
 
@@ -79,7 +79,9 @@ export function InvestmentSetup(
   const allowOrders = getRuntimeTargetHostId(target) === LOCAL_EXECUTION_HOST_ID
   const priorOrders = previous?.managed?.meta?.orders === true && !previous.keyMissing
   const [environment, setEnvironment] = useState<'paper' | 'live'>(
-    app?.id === 'alpaca' || (app?.paper && priorEnvironment !== 'live') ? 'paper' : 'live'
+    app?.trading === 'paper' || (app?.trading === 'both' && priorEnvironment !== 'live')
+      ? 'paper'
+      : 'live'
   )
   const [reviewVersion, setReviewVersion] = useState(0)
   const [grants, setGrants] = useState<GrantSelection>()
@@ -132,11 +134,8 @@ export function InvestmentSetup(
   // A remote bot is local to the host that receives the setup request.
   const eligible = !bot || privateBot({ ...bot, hostId: LOCAL_EXECUTION_HOST_ID })
   const canConfigureOrders = app.orders && (!profile || profile.managed?.meta?.account === true)
-  const accountField = app.fields.find((field) => field.key.endsWith('_ACCOUNT'))
-  const canRotate = app.orders
-    ? edit.keepAccount && (id !== 'toss' || !!edit.keys?.checked)
-    : !app.alternate ||
-      (id === 'coingecko' ? !fields.COINGECKO_PRO : !!(edit.keys?.checked || fields.EODHD_API_KEY))
+  const accountField = app.fields.find((field) => field.account)
+  const canRotate = edit.canRotate
   const formApp = { ...app, fields: edit.fields }
   const editing = !bot && previous && !previous.keyMissing && app.fields.length > 0
   const unchanged =
@@ -318,7 +317,7 @@ export function InvestmentSetup(
               )}
             </p>
           ) : null}
-          {app.paper && !reuse ? (
+          {app.trading === 'both' && !reuse ? (
             <TradingEnvironment
               environment={environment}
               busy={busy}
@@ -357,7 +356,7 @@ export function InvestmentSetup(
               />
             </>
           ) : null}
-          {hasTradingEnvironment(app) ? (
+          {app.trading ? (
             <TradingAccess
               environment={environment}
               busy={busy}

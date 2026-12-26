@@ -21,7 +21,7 @@ export async function submitOrder(
   })
   try {
     const check = async () => {
-      if (!(await grantActive?.()) || (c.environment === 'paper' && !c.app.paper)) {
+      if (!(await grantActive?.()) || (c.environment === 'paper' && c.app.trading !== 'both')) {
         throw new OrderDenied()
       }
       signal.throwIfAborted()

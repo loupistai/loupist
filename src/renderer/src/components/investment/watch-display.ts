@@ -1,45 +1,16 @@
+import { knownMic, marketMic } from '../../../../shared/loupist/venues'
 import { watchChartId } from '../../../../shared/watch-listing'
 import { searchAssetCatalog, type CatalogAsset } from '../../../../shared/asset-catalog'
 
 const RAW_FIGI_RE = /^(?:BBG|KKG)[0-9A-Z]{9}$/i
 
-const PRESERVED_ACRONYMS = new Set([
-  'SK',
-  'LG',
-  'KT',
-  'KB',
-  'HD',
-  'HMM',
-  'NAVER',
-  'NVIDIA',
-  'TSMC',
-  'AMD',
-  'IBM',
-  'ASML',
-  'LVMH',
-  'DBS',
-  'BHP',
-  'ETF',
-  'ETP',
-  'ADR',
-  'AI',
-  'US',
-  'USA',
-  'TR',
-  'SDI',
-  'SDS',
-  'KODEX',
-  'TIGER',
-  'ORIX',
-  'HSBC',
-  'SAP',
-  'KTB'
-])
-
+const CATALOG_BRANDS = new Set(['NAVER', 'NVIDIA', 'KODEX', 'TIGER'])
+const LEGAL_FORM =
+  /^(?:株式会社|有限会社|주식회사|\(주\)|㈜)\s*|\s*(?:株式会社|有限会社|주식회사|\(주\)|㈜|股份有限公司|有限公司)$/gu
 const TRAILING_LEGAL_SUFFIX_RE =
-  /(?:\s+(?:CO\.?\s*LTD\.?|CORP(?:ORATION)?|INC\.?|PLC|LTD\.?|N\.?V\.?|S\.?E\.?|S\.?A\.?))+$/i
+  /(?:\s+(?:CO\.?\s*LTD\.?|CORP(?:ORATION)?|INC\.?|PLC|LTD\.?|N\.?V\.?|S\.?E\.?|S\.?A\.?|GMBH|AG|B\.?V\.?|S\.?P\.?A\.?))+$/i
 
-export type WatchDisplay = {
+type WatchDisplay = {
   primaryName: string
   ticker: string
   exchange: string
@@ -54,40 +25,38 @@ export function isRawFigi(value: string): boolean {
   return RAW_FIGI_RE.test(value.trim())
 }
 
-export function formatExchangeCode(exchCode: string | null | undefined): string {
+function formatExchangeCode(exchCode: string | null | undefined): string {
   return exchCode?.trim().toUpperCase() ?? ''
 }
 
-/** Formats an uppercase catalog security name into clean title case while preserving market acronyms. */
-export function formatCatalogCompanyName(rawName: string): string {
-  const collapsed = rawName.trim().replace(/\s+/g, ' ')
-  if (!collapsed) {
-    return ''
-  }
-  if (/-SP ADR$/i.test(collapsed)) {
-    const base = formatCatalogCompanyName(collapsed.replace(/-SP ADR$/i, ''))
-    return `${base} (ADR)`
-  }
-  if (/-PREF$/i.test(collapsed)) {
-    const base = formatCatalogCompanyName(collapsed.replace(/-PREF$/i, ''))
-    return `${base} (Pref)`
-  }
-  const withoutSuffix = collapsed.replace(TRAILING_LEGAL_SUFFIX_RE, '').trim() || collapsed
-  return withoutSuffix
+function formatCatalogCompanyName(candidate: CatalogAsset, locale: string): string {
+  const collapsed = candidate.name.trim().replace(/\s+/g, ' ')
+  const marker = /-(?:SP ADR|PREF)$/i.exec(collapsed)?.[0] ?? ''
+  const base = collapsed.slice(0, collapsed.length - marker.length)
+  const name = base.replace(LEGAL_FORM, '').replace(TRAILING_LEGAL_SUFFIX_RE, '').trim() || base
+  const ticker = candidate.ticker.toUpperCase()
+  const title = name
     .split(' ')
-    .map((word) => formatTitleWord(word))
+    .map((word) => {
+      if (/\p{Ll}/u.test(word)) {
+        return word
+      }
+      const upper = word.toUpperCase()
+      const mic = marketMic(upper)
+      if (
+        upper === ticker ||
+        CATALOG_BRANDS.has(upper) ||
+        (mic && knownMic(mic)) ||
+        /^(?:[A-Z]{1,4}|(?:\p{Lu}\.){2,}|[A-Z0-9]+&[A-Z0-9]+|[0-9]+[A-Z]+)$/u.test(upper)
+      ) {
+        return word
+      }
+      return word
+        .toLocaleLowerCase(locale)
+        .replace(/^\p{L}/u, (first) => first.toLocaleUpperCase(locale))
+    })
     .join(' ')
-}
-
-function formatTitleWord(word: string): string {
-  const upper = word.toUpperCase()
-  if (PRESERVED_ACRONYMS.has(upper) || /^[A-Z0-9]+&[A-Z0-9]+$/.test(upper)) {
-    return upper
-  }
-  if (/^[0-9]+[A-Z]+$/.test(upper)) {
-    return upper
-  }
-  return upper.charAt(0) + upper.slice(1).toLowerCase()
+  return title + marker
 }
 
 function resolveUserNote(typedName: string, primaryName: string, candidate: CatalogAsset): string {
@@ -124,7 +93,7 @@ export function resolveWatchDisplay(
     currency: string
     candidate?: CatalogAsset
   },
-  _locale: string,
+  locale: string,
   entryId?: string
 ): WatchDisplay {
   const candidate = asset.candidate
@@ -142,7 +111,7 @@ export function resolveWatchDisplay(
         : (asset.ticker ?? cleanName).toUpperCase()
     }
   }
-  const formattedName = formatCatalogCompanyName(candidate.name)
+  const formattedName = formatCatalogCompanyName(candidate, locale)
   const primaryName =
     asset.ticker && asset.name !== asset.ticker ? asset.name : formattedName || candidate.ticker
   const ticker = candidate.ticker.trim()
@@ -165,7 +134,7 @@ export function watchListingLabel({ primaryName, ticker, exchange, currency }: W
 
 export function lookupChartCatalogMeta(
   symbol: string,
-  _locale: string
+  locale: string
 ): { companyName: string; exchange: string } | null {
   const clean = symbol.trim()
   if (!clean) {
@@ -181,7 +150,7 @@ export function lookupChartCatalogMeta(
     return null
   }
   return {
-    companyName: formatCatalogCompanyName(exact.name) || exact.ticker,
+    companyName: formatCatalogCompanyName(exact, locale) || exact.ticker,
     exchange: formatExchangeCode(exact.exchCode)
   }
 }

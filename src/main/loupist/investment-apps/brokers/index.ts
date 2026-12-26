@@ -1,28 +1,27 @@
+import { INVESTMENT_APPS } from '../../../../shared/loupist/investment-apps'
 import type { Context, Order } from '../types'
 import type { Operation } from './broker'
-import { exchange } from './exchanges'
+import { bithumb, upbit } from './exchanges'
 import { kis } from './kis'
 import { kiwoom } from './kiwoom'
 import { toss } from './toss'
 
-function run(ctx: Context, operation: Operation): Promise<unknown> {
+const drivers = { kis, kiwoom, toss, bithumb, upbit }
+
+function brokerApp(ctx: Context) {
+  const app = INVESTMENT_APPS.find((candidate) => candidate.id === ctx.id)
   if (
-    (ctx.environment === 'paper' && (ctx.id === 'kis' || ctx.id === 'kiwoom')) ||
-    ctx.environment === 'live'
+    !app?.orders ||
+    !(ctx.environment === 'live' || (ctx.environment === 'paper' && app.trading === 'both'))
   ) {
-    switch (ctx.id) {
-      case 'kis':
-        return kis(ctx, operation)
-      case 'kiwoom':
-        return kiwoom(ctx, operation)
-      case 'toss':
-        return toss(ctx, operation)
-      case 'upbit':
-      case 'bithumb':
-        return exchange(ctx, operation)
-    }
+    throw new Error('Unsupported broker or environment.')
   }
-  throw new Error('Unsupported broker or environment.')
+  return app
+}
+
+function run(ctx: Context, operation: Operation): Promise<unknown> {
+  const { broker } = brokerApp(ctx)
+  return drivers[broker.driver](ctx, operation)
 }
 
 export async function quote(ctx: Context, symbol: string): Promise<unknown> {
@@ -34,17 +33,10 @@ export async function balance(ctx: Context): Promise<unknown> {
 }
 
 export async function verify(ctx: Context): Promise<void> {
-  if (
-    (ctx.id === 'kis' && !ctx.fields.KIS_ACCOUNT) ||
-    (ctx.id === 'kiwoom' && !ctx.fields.KIWOOM_ACCOUNT) ||
-    (ctx.id === 'toss' && !ctx.fields.TOSS_ACCOUNT)
-  ) {
-    await quote(ctx, '005930')
-    return
-  }
-  const publicOnly =
-    (ctx.id === 'upbit' || ctx.id === 'bithumb') && !Object.values(ctx.fields).some(Boolean)
-  await (publicOnly ? quote(ctx, 'KRW-BTC') : balance(ctx))
+  const { broker, fields } = brokerApp(ctx)
+  const account = fields.find((field) => field.account)
+  const publicOnly = account ? !ctx.fields[account.key] : !Object.values(ctx.fields).some(Boolean)
+  await (publicOnly ? quote(ctx, broker.probeSymbol) : balance(ctx))
 }
 
 export async function place(ctx: Context, order: Order): Promise<unknown> {

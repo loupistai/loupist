@@ -113,7 +113,7 @@ pub fn dispatch(
         return Err(Failure::Denied);
     }
     if let Capabilities {} = command {
-        return Ok(Store::capabilities());
+        return Store::capabilities().map_err(Failure::from);
     }
     let maintenance = matches!(command, Upgrade { .. });
     if let Open { path } | Upgrade { path } = command {

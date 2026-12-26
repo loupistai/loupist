@@ -131,10 +131,11 @@ export function WorkspaceObjectTree({
     const items = Array.from(
       treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []
     )
-    const currentIndex =
+    const target =
       event.target instanceof HTMLElement
-        ? items.indexOf(event.target.closest('[role="treeitem"]')!)
-        : -1
+        ? event.target.closest<HTMLElement>('[role="treeitem"]')
+        : null
+    const currentIndex = target ? items.indexOf(target) : -1
     if (currentIndex === -1) {
       return
     }

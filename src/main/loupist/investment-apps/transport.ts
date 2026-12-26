@@ -1,8 +1,15 @@
+import { INVESTMENT_APPS } from '../../../shared/loupist/investment-apps'
 import { readFetchResponseJsonWithinLimit } from '../../../shared/network/fetch-response-body'
 import { getMainHttpClient } from '../../network/http-client'
 import { limits, RateLimit } from './limits'
 import type { Connection } from './index'
 import { VerificationError, type Context } from './types'
+
+const accountFields = new Map(
+  INVESTMENT_APPS.flatMap(({ fields }) =>
+    fields.map((field) => [field.key, field.account] as const)
+  )
+)
 
 function validDate(raw: string) {
   const iso = `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6)}`
@@ -21,11 +28,16 @@ export function protection(values: Record<string, string>, token?: string) {
     secrets.add(encodeURIComponent(value))
     secrets.add(new URLSearchParams({ v: value }).toString().slice(2))
   }
+  let hasSequence = false
   for (const [key, value] of Object.entries(values)) {
-    if (key !== 'TOSS_ACCOUNT' || value.length >= 6) {
+    const account = accountFields.get(key)
+    if (account === 'sequence' && value) {
+      hasSequence = true
+    }
+    if (account !== 'sequence' || value.length >= 6) {
       protect(value)
     }
-    if (key === 'KIS_ACCOUNT' || key === 'KIWOOM_ACCOUNT') {
+    if (account === 'ten-digits' || account === 'default-suffix') {
       prefixes.add(value.slice(0, 8))
       protect(`${value.slice(0, 8)}-${value.slice(8)}`)
     }
@@ -67,11 +79,7 @@ export function protection(values: Record<string, string>, token?: string) {
           return Object.fromEntries(
             Object.entries(v).map(([k, x]) => [
               redact(k),
-              values.TOSS_ACCOUNT &&
-              /^account$/i.test(k) &&
-              x &&
-              typeof x === 'object' &&
-              !Array.isArray(x)
+              hasSequence && /^account$/i.test(k) && x && typeof x === 'object' && !Array.isArray(x)
                 ? scrub(
                     Object.fromEntries(
                       Object.entries(x).filter(([field]) =>
@@ -81,7 +89,7 @@ export function protection(values: Record<string, string>, token?: string) {
                       )
                     )
                   )
-                : values.TOSS_ACCOUNT &&
+                : hasSequence &&
                     /^(?:x-tossinvest-account|(?:account|acct)(?:[_-]?(?:seq|number|no|id))?)$/i.test(
                       k
                     )
@@ -146,17 +154,18 @@ export function context(
         return null
       })
       if (result && typeof result === 'object') {
-        if (c.app.id === 'dart' && 'status' in result && result.status === '020') {
+        const { dailyQuota, authError } = c.app
+        if (dailyQuota && 'status' in result && result.status === dailyQuota.status) {
           gate.quota()
         }
         const code =
           'error_code' in result ? result.error_code : 'msg_cd' in result ? result.msg_cd : null
         if (
-          c.app.id === 'fred' &&
-          code === 400 &&
+          authError &&
+          code === authError.code &&
           'error_message' in result &&
           typeof result.error_message === 'string' &&
-          /\bapi_key\b/i.test(result.error_message)
+          authError.message.test(result.error_message)
         ) {
           throw new VerificationError('AUTH')
         }

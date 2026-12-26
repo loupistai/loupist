@@ -45,7 +45,10 @@ export async function investmentGrants(
     .parse(raw)
   const folder = mcpHostListFolder()
   const { server } = await entryById(folder, profileId)
-  requireThat('url' in server && server.credential?.startsWith('investment_profile_'), 'denied')
+  requireThat(
+    'url' in server && server.credential && server.credential.startsWith('investment_profile_'),
+    'denied'
+  )
   const source = connections.get(server.url)
   requireThat(source && source.app.kind !== 'local', 'denied')
   const profile = await storedView(folder, profileId)
@@ -220,7 +223,7 @@ export async function investmentGrants(
     epoch: botToolsEpoch(path)
   }))
   try {
-    let credential = server.credential!
+    let credential = server.credential
     if (apply.rotate) {
       const saved = (await readBotToolCredentialsReader(folder)).credential(credential)
       requireThat(
@@ -243,7 +246,10 @@ export async function investmentGrants(
       credential = replacement
     }
     if (spaces.length) {
-      const scopes = spaces.map((r) => r.workspace!)
+      const scopes = spaces.map((r) => {
+        requireThat(r.workspace, 'denied')
+        return r.workspace
+      })
       await changeHostEntries(folder, (entries) => {
         const entry = entries.find((e) => e.id === profileId)
         requireThat(

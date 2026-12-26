@@ -1,4 +1,4 @@
-export type CitationMeta = {
+type CitationMeta = {
   title: string
   publisher?: string
   publishedAt?: string
@@ -81,7 +81,7 @@ function titlesCompatible(
   return sameMarkerSet(periodA, periodB)
 }
 
-export function citationsCompatibleOnUrl(existing: CitationMeta, incoming: CitationMeta): boolean {
+function citationsCompatibleOnUrl(existing: CitationMeta, incoming: CitationMeta): boolean {
   if (existing.sourceType && incoming.sourceType && existing.sourceType !== incoming.sourceType) {
     return false
   }
@@ -235,7 +235,7 @@ export function assignUrlCitationGroups<T extends CitationMeta>(
   const ambiguousMaximal = new Set(
     maximal
       .filter((m) => {
-        const n = maxCompat.get(m.key)!
+        const n = maxCompat.get(m.key) ?? []
         return n.some((a, i) =>
           n.slice(i + 1).some((b) => !citationsCompatibleOnUrl(a.meta, b.meta))
         )
@@ -255,10 +255,9 @@ export function assignUrlCitationGroups<T extends CitationMeta>(
     }
     const members: Profile[] = []
     const queue: Profile[] = [m]
-    while (queue.length > 0) {
-      const curr = queue.shift()!
+    for (const curr of queue) {
       members.push(curr)
-      for (const next of maxCompat.get(curr.key)!) {
+      for (const next of maxCompat.get(curr.key) ?? []) {
         if (!ambiguousMaximal.has(next.key) && !visited.has(next.key)) {
           visited.add(next.key)
           queue.push(next)
@@ -293,5 +292,11 @@ export function assignUrlCitationGroups<T extends CitationMeta>(
         : { groupKey: s.key, meta: { ...s.meta } }
     )
   }
-  return itemKeys.map((key) => assigned.get(key)!)
+  return itemKeys.map((key) => {
+    const group = assigned.get(key)
+    if (!group) {
+      throw new Error('Unassigned citation')
+    }
+    return group
+  })
 }

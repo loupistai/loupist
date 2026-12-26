@@ -34,14 +34,14 @@ export function connection(
 export const connections = new Map<string, Connection>()
 for (const app of INVESTMENT_APPS) {
   const add = (c: Connection) => connections.set(c.url, c)
-  add(connection(app, app.id === 'alpaca' ? 'paper' : 'live', false))
+  add(connection(app, app.trading === 'paper' ? 'paper' : 'live', false))
   if (app.alternate) {
     add(connection(app, 'live', false, true))
   }
   if (app.orders) {
     add(connection(app, 'live', true))
   }
-  if (app.paper) {
+  if (app.trading === 'both') {
     add(connection(app, 'paper', false))
     add(connection(app, 'paper', true))
   }

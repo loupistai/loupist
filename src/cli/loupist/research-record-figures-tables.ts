@@ -1,40 +1,15 @@
-import { units } from '../../../crates/loupist-knowledge/data/number_scales_units.v1.json'
-// Keep in sync with crates/loupist-knowledge/data/number_scales_units.v1.json.
+import { scales, units } from '../../../crates/loupist-knowledge/data/number_scales_units.v1.json'
 export type UnitKind = 'money' | 'percent' | 'shares' | 'per_share' | 'custom'
 export type TokenUnit = 'percent' | 'bps' | 'shares' | 'per_share' | 'multiple'
 
 export const SCALES_BY_LANG: Record<string, Record<string, number>> = {
-  en: {
-    thousand: 3,
-    thousands: 3,
-    million: 6,
-    millions: 6,
-    billion: 9,
-    billions: 9,
-    trillion: 12,
-    trillions: 12
-  },
-  ko: { 백: 2, 천: 3, 만: 4, 백만: 6, 억: 8, 조: 12 },
-  ja: { 百: 2, 千: 3, 万: 4, 百万: 6, 億: 8, 兆: 12 },
-  'zh-Hans': { 佰: 2, 仟: 3, 百: 2, 千: 3, 万: 4, 百万: 6, 亿: 8 },
-  'zh-Hant': { 佰: 2, 仟: 3, 百: 2, 千: 3, 萬: 4, 百萬: 6, 億: 8 },
-  es: { mil: 3, millón: 6, millones: 6, 'mil millones': 9, billón: 12, billones: 12 },
-  de: {
-    tausend: 3,
-    'mio.': 6,
-    million: 6,
-    millionen: 6,
-    'mrd.': 9,
-    milliarde: 9,
-    milliarden: 9,
-    billion: 12,
-    billionen: 12,
-    'bio.': 12
-  },
-  fr: { mille: 3, million: 6, millions: 6, milliard: 9, milliards: 9, billion: 12, billions: 12 }
+  ...scales,
+  en: { ...scales.en, thousands: 3, millions: 6, billions: 9, trillions: 12 },
+  de: { ...scales.de, millionen: 6, milliarden: 9, billionen: 12 },
+  fr: { ...scales.fr, billions: 12 }
 }
 
-export const SCALE_ABBR_ATTACHED: Record<string, number> = {
+export const SCALE_ABBREVIATIONS: Record<string, number> = {
   k: 3,
   m: 6,
   b: 9,
@@ -44,18 +19,7 @@ export const SCALE_ABBR_ATTACHED: Record<string, number> = {
   bn: 9,
   tn: 12
 }
-export const SCALE_ABBR_SPACED: Record<string, number> = {
-  k: 3,
-  m: 6,
-  b: 9,
-  t: 12,
-  mn: 6,
-  mm: 6,
-  bn: 9,
-  tn: 12
-}
-
-export const UNIT_ALIASES = {
+const UNIT_ALIASES = {
   money: new Set(units.money),
   percent: new Set(units.percent),
   shares: new Set(units.shares),
@@ -223,7 +187,7 @@ export const TOKEN_UNIT_PATTERNS: readonly [RegExp, TokenUnit][] = [
     'percent'
   ],
   [
-    /^ *(?:basis points?\b|bps\.?(?![a-z])|b\.p\.s\.?(?![a-z])|bp\.?(?![a-z])|베이시스\s*포인트)/i,
+    /^ *(?:basis points?\b|puntos? básicos?\b|basispunkte?\b|points? de base\b|基点|基點|bps\.?(?![a-z])|b\.p\.s\.?(?![a-z])|bp\.?(?![a-z])|베이시스\s*포인트)/i,
     'bps'
   ],
   [

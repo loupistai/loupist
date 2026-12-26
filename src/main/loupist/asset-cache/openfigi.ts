@@ -49,7 +49,7 @@ export function normalizeAssetQuery(input: AssetQuery): NormalizedQuery {
       isin: validIsin,
       ticker: (value: string) => /^[A-Za-z0-9][A-Za-z0-9./_-]{0,39}$/.test(value),
       'english-name': (value: string) =>
-        /^[A-Za-z0-9][A-Za-z0-9 &.,'()-]*$/.test(value) && /[A-Za-z]/.test(value)
+        /^[\p{L}\p{N}][\p{L}\p{N}\p{M} &.,'’()-]*$/u.test(value) && /\p{L}/u.test(value)
     }
     if (valid[q.kind](q.value) && !(q.exchCode && q.micCode)) {
       return Object.freeze(q)

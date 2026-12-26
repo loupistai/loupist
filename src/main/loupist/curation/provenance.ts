@@ -17,7 +17,7 @@ import { pickDraft } from '../lens-wiki/page-input'
 import type { LensLibrary } from '../lens-wiki/store'
 import { requireThat } from '../contract'
 
-export const proposalKinds = [
+const proposalKinds = [
   'world_distillation',
   'contradiction_review',
   'stale_refresh',

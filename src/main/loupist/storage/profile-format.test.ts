@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import Database from '../../sqlite/sync-database'
-import { readPrograms } from '../program-view'
+import { readProgramLibrary } from '../program-view'
 import { connect } from './database'
 
 it('refuses a linked profile before database creation without misreporting schema damage', async () => {
@@ -48,11 +48,30 @@ it('rejects a profile write after a peer upgrades the open database', async () =
 it('only reads the upgraded program format and refuses older or newer records', () => {
   const record = {
     workspace: 'folder:sample',
-    items: [{ id: 'one', revision: 'first', status: 'stopped' }]
+    items: [
+      {
+        id: 'one',
+        revision: 'first',
+        status: 'stopped',
+        name: 'Prices',
+        command: 'python',
+        args: ['feed.py'],
+        kind: 'daemon',
+        cwd: '.'
+      }
+    ]
   }
   const read = (schemaVersion?: number) =>
-    readPrograms(Buffer.from(JSON.stringify({ ...record, schemaVersion })))
-  expect(read(2)).toEqual(record.items)
+    readProgramLibrary(Buffer.from(JSON.stringify({ ...record, schemaVersion })))
+  expect(read(2).items).toEqual(record.items)
+  const invalid = (item: object) =>
+    readProgramLibrary(
+      Buffer.from(
+        JSON.stringify({ ...record, schemaVersion: 2, items: [{ ...record.items[0], ...item }] })
+      )
+    )
+  expect(() => invalid({ approvedDigest: true })).toThrow('invalid')
+  expect(() => invalid({ args: [null] })).toThrow('invalid')
   expect(() => read()).toThrow('invalid')
   expect(() => read(1)).toThrow('invalid')
   expect(() => read(3)).toThrow('invalid')

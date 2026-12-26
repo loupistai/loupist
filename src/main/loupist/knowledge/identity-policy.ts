@@ -42,7 +42,7 @@ export type Projection = {
 }
 const pair = (a: string, b: string) => JSON.stringify([normalize(a), normalize(b)].sort())
 
-export function projectDecisions(rows: Decision[], asOf?: string, validAt?: string): Projection {
+function projectDecisions(rows: Decision[], asOf?: string, validAt?: string): Projection {
   const identity = new Map<string, Decision>()
   const claims = new Map<string, Decision>()
   for (const row of rows) {

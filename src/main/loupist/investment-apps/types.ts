@@ -20,6 +20,8 @@ export function denied(reason: InvestmentProblem, managedDenial: InvestmentDenia
   })
 }
 
+export class QuoteUnavailable extends Error {}
+
 export class VerificationError extends Error {
   constructor(readonly reason: 'AUTH' | 'ACCESS' | 'NETWORK' | 'SERVICE') {
     super(`INVESTMENT_${reason}`)

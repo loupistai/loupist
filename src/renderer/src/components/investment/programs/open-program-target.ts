@@ -13,7 +13,11 @@ export async function openProgramTarget(
   t: Translate
 ): Promise<boolean> {
   if (kind === 'chart') {
-    const charts = await window.api.assets!.chart({
+    const assets = window.api.assets
+    if (!assets) {
+      throw new Error('unavailable')
+    }
+    const charts = await assets.chart({
       selector: `id:${workspace}`,
       objectId: 'list',
       command: { action: 'list' }

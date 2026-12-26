@@ -27,7 +27,7 @@ export function computeWorkspaceTreeMaxHeight(
   )
 }
 
-export function measureWorkspaceTreeMaxHeight(section: HTMLElement): number {
+function measureWorkspaceTreeMaxHeight(section: HTMLElement): number {
   const projectsSlot = section.parentElement?.querySelector<HTMLElement>(
     ':scope > [data-sidebar-projects-list]'
   )

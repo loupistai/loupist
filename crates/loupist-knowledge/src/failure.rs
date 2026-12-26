@@ -2,23 +2,18 @@ use super::Error;
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[serde(rename_all = "snake_case")]
 pub enum Failure {
-    #[serde(rename = "upgrade_required")]
     UpgradeRequired,
-    #[serde(rename = "newer_data")]
     NewerData,
-    #[serde(rename = "upgrade_in_progress")]
     UpgradeInProgress,
-    #[serde(rename = "recovery_required")]
     RecoveryRequired,
     Invalid,
     Denied,
     Unsupported,
     Missing,
-    #[serde(rename = "entity_not_found")]
     EntityNotFound,
-    #[serde(rename = "community_not_found")]
     CommunityNotFound,
     Unconfirmed,
     Stale,
@@ -43,4 +38,20 @@ impl From<Error> for Failure {
             Error::Storage | Error::Divergent | Error::Unavailable => Self::Unavailable,
         }
     }
+}
+
+#[test]
+fn serialized_failures_match_native_contract() -> serde_json::Result<()> {
+    use serde::de::value::{Error, U32Deserializer};
+    use serde::Deserialize;
+
+    let expected: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../tests/native-failures.json"))?;
+    // Enumerate Serde's unit variant indices so new variants cannot escape the contract.
+    let replies = (0..)
+        .map_while(|i| Failure::deserialize(U32Deserializer::<Error>::new(i)).ok())
+        .map(|failure| serde_json::to_value(Result::<(), _>::Err(failure)))
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    assert_eq!(replies, expected);
+    Ok(())
 }

@@ -25,21 +25,27 @@ pub(super) struct Communities {
 }
 
 impl Communities {
-    pub fn build(entities: &[Entity], rows: &[Assertion]) -> Self {
+    pub fn build(entities: &[Entity], rows: &[Assertion]) -> Result<Self> {
         let mut groups: Vec<Group> = vec![];
         let mut membership = vec![];
         let mut labels = HashMap::new();
         for (i, e) in entities.iter().enumerate() {
+            if e.facts.is_empty() {
+                return Err(Error::Storage);
+            }
             let mut votes = HashMap::from([(i, 1)]);
             for &j in &e.facts {
-                if let Some(other) = rows[j].other(i) {
+                if let Some(other) = rows.get(j).ok_or(Error::Storage)?.other(i) {
+                    if other >= entities.len() {
+                        return Err(Error::Storage);
+                    }
                     *votes.entry(other).or_default() += 1;
                 }
             }
             let label = votes
                 .into_iter()
                 .max_by_key(|(n, v)| (*v, entities[*n].degree, Reverse(&entities[*n].id)))
-                .unwrap()
+                .ok_or(Error::Storage)?
                 .0;
             let index = *labels.entry(label).or_insert_with(|| {
                 groups.push(Group {
@@ -54,14 +60,18 @@ impl Communities {
             membership.push(index);
         }
         for (i, a) in rows.iter().enumerate() {
-            let from = membership[a.from];
+            let group = |n: usize| membership.get(n).copied().ok_or(Error::Storage);
+            let from = group(a.from)?;
             groups[from].facts.push(i);
-            if let Some(to) = a.to.map(|n| membership[n]).filter(|&to| to != from) {
+            if let Some(to) = a.to.map(group).transpose()?.filter(|&to| to != from) {
                 groups[to].facts.push(i);
                 groups[from].edges.entry(to).or_default().push(i);
             }
         }
         for g in &mut groups {
+            if g.facts.is_empty() {
+                return Err(Error::Storage);
+            }
             g.members.sort_unstable_by_key(|&n| {
                 let e = &entities[n];
                 (rows[e.facts[0]].priority().0, Reverse(e.degree), &e.id)
@@ -77,11 +87,11 @@ impl Communities {
                 &groups[g].id,
             )
         });
-        Self {
+        Ok(Self {
             groups,
             membership,
             order,
-        }
+        })
     }
     pub fn find(&self, id: &str) -> Result<&Group> {
         self.groups
@@ -210,7 +220,8 @@ impl WorldCsr {
         let mut truncated = false;
         let evidence_page = q.evidence_page();
         let rows = if evidence_page {
-            &result.rows[offset.min(result.rows.len())..(offset + limit).min(result.rows.len())]
+            &result.rows
+                [offset.min(result.rows.len())..offset.saturating_add(limit).min(result.rows.len())]
         } else {
             &result.rows
         };

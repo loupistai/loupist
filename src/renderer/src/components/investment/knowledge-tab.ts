@@ -5,7 +5,7 @@ import { workspaceKey, type InvestmentScope } from './investment-state'
 import type { WorldExplorerState } from './world-canvas/world-explorer-state'
 import type { LensComparisonSeed } from './world-canvas/WorldInspectorPanel'
 
-export type KnowledgeNavigation = {
+type KnowledgeNavigation = {
   seed?: LensComparisonSeed
   world?: WorldExplorerState
   forceGraph?: boolean

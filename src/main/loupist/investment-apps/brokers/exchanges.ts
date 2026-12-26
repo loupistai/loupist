@@ -6,23 +6,33 @@ function encode(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString('base64url')
 }
 
-function signedToken(ctx: Context, params?: Record<string, string>): string {
-  const bithumb = ctx.id === 'bithumb'
-  const access = bithumb ? ctx.fields.BITHUMB_ACCESS_KEY : ctx.fields.UPBIT_ACCESS_KEY
-  const secret = bithumb ? ctx.fields.BITHUMB_SECRET_KEY : ctx.fields.UPBIT_SECRET_KEY
+type Exchange = {
+  origin: string
+  access: string
+  secret: string
+  algorithm: 'HS256' | 'HS512'
+  timestamp: boolean
+  orderPath: string
+  orderType: string
+  receiptKey: string
+}
+
+function signedToken(ctx: Context, api: Exchange, params?: Record<string, string>): string {
+  const access = ctx.fields[api.access]
+  const secret = ctx.fields[api.secret]
   credentials(access, secret)
-  const header = encode({ alg: bithumb ? 'HS256' : 'HS512', typ: 'JWT' })
+  const header = encode({ alg: api.algorithm, typ: 'JWT' })
   const payload = encode({
     access_key: access,
     nonce: randomUUID(),
-    ...(bithumb && { timestamp: Date.now() }),
+    ...(api.timestamp && { timestamp: Date.now() }),
     ...(params && {
       query_hash: createHash('sha512').update(new URLSearchParams(params).toString()).digest('hex'),
       query_hash_alg: 'SHA512'
     })
   })
   const unsigned = `${header}.${payload}`
-  const signature = createHmac(bithumb ? 'sha256' : 'sha512', secret)
+  const signature = createHmac(api.algorithm === 'HS256' ? 'sha256' : 'sha512', secret)
     .update(unsigned)
     .digest('base64url')
   const token = `${unsigned}.${signature}`
@@ -30,33 +40,61 @@ function signedToken(ctx: Context, params?: Record<string, string>): string {
   return `Bearer ${token}`
 }
 
-export async function exchange(ctx: Context, operation: Operation): Promise<unknown> {
-  const bithumb = ctx.id === 'bithumb'
-  const origin = bithumb ? 'https://api.bithumb.com' : 'https://api.upbit.com'
-  if (operation.kind === 'order') {
-    const { symbol, quantity, price, side } = operation.order
-    const params = {
-      market: symbol,
-      side: side === 'buy' ? 'bid' : 'ask',
-      volume: quantity,
-      price,
-      [bithumb ? 'order_type' : 'ord_type']: 'limit'
+function exchange(api: Exchange) {
+  return async (ctx: Context, operation: Operation): Promise<unknown> => {
+    const { origin } = api
+    if (operation.kind === 'order') {
+      const { symbol, quantity, price, side } = operation.order
+      const params = {
+        market: symbol,
+        side: side === 'buy' ? 'bid' : 'ask',
+        volume: quantity,
+        price,
+        [api.orderType]: 'limit'
+      }
+      const data = response(
+        await ctx.request(origin + api.orderPath, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: signedToken(ctx, api, params)
+          },
+          body: JSON.stringify(params)
+        })
+      )
+      return receipt(data[api.receiptKey])
     }
-    const data = response(
-      await ctx.request(origin + (bithumb ? '/v2/orders' : '/v1/orders'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: signedToken(ctx, params) },
-        body: JSON.stringify(params)
-      })
-    )
-    return receipt(bithumb ? data.order_id : data.uuid)
+    const result =
+      operation.kind === 'quote'
+        ? await ctx.request(`${origin}/v1/ticker?markets=${encodeURIComponent(operation.symbol)}`)
+        : await ctx.request(`${origin}/v1/accounts`, {
+            headers: { Authorization: signedToken(ctx, api) }
+          })
+    if (!Array.isArray(result) || (operation.kind === 'quote' && !result.length)) {
+      throw new Error('Unexpected exchange response.')
+    }
+    return result
   }
-  const result =
-    operation.kind === 'quote'
-      ? await ctx.request(`${origin}/v1/ticker?markets=${encodeURIComponent(operation.symbol)}`)
-      : await ctx.request(`${origin}/v1/accounts`, { headers: { Authorization: signedToken(ctx) } })
-  if (!Array.isArray(result) || (operation.kind === 'quote' && !result.length)) {
-    throw new Error('Unexpected exchange response.')
-  }
-  return result
 }
+
+export const upbit = exchange({
+  origin: 'https://api.upbit.com',
+  access: 'UPBIT_ACCESS_KEY',
+  secret: 'UPBIT_SECRET_KEY',
+  algorithm: 'HS512',
+  timestamp: false,
+  orderPath: '/v1/orders',
+  orderType: 'ord_type',
+  receiptKey: 'uuid'
+})
+
+export const bithumb = exchange({
+  origin: 'https://api.bithumb.com',
+  access: 'BITHUMB_ACCESS_KEY',
+  secret: 'BITHUMB_SECRET_KEY',
+  algorithm: 'HS256',
+  timestamp: true,
+  orderPath: '/v2/orders',
+  orderType: 'order_type',
+  receiptKey: 'order_id'
+})

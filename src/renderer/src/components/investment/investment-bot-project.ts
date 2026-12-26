@@ -61,7 +61,7 @@ function localWorkspaces(
   }
 }
 
-export function suggestedInvestmentProject(
+function suggestedInvestmentProject(
   state: Pick<AppState, (typeof projectFields)[number]>,
   projects: readonly Project[]
 ): string | undefined {

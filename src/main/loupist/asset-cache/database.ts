@@ -60,8 +60,10 @@ function execute(
     try {
       reply.batch = input.queries.map((query) => {
         const rows = latest.all(scope, query, scope, digest(query))
-        const evicted = rows[0]?.kind === 'evicted' ? Number(rows.shift()!.revision) : undefined
-        return { rows: rows.map(decode), evicted }
+        const [first, ...rest] = rows
+        return first?.kind === 'evicted'
+          ? { rows: rest.map(decode), evicted: Number(first.revision) }
+          : { rows: rows.map(decode), evicted: undefined }
       })
       return []
     } finally {

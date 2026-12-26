@@ -207,6 +207,7 @@ impl WorldCsr {
             lookup,
             by_seq,
         } = identity::resolve(facts, workspace, reviews)?;
+        crate::ingest::check_resources()?;
         conflicts(&mut assertions)?;
         apply_claims(&mut assertions, claims)?;
         let mut ordered: Vec<_> = (0..assertions.len()).collect();
@@ -226,7 +227,7 @@ impl WorldCsr {
                 .collect::<HashSet<_>>()
                 .len();
         }
-        let groups = Communities::build(&entities, &assertions);
+        let groups = Communities::build(&entities, &assertions)?;
         let base = entities.len();
         let spans = base + assertions.len();
         let mut span_ids = HashMap::new();

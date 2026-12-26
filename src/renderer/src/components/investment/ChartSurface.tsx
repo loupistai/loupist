@@ -1,5 +1,5 @@
 import { useChartSelection } from './use-chart-selection'
-import { useTranslate } from '@/i18n/use-translate'
+import { useTranslate, useIntlLocale } from '@/i18n/use-translate'
 import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useLatestHandler } from '@/lib/use-latest-handler'
@@ -37,6 +37,7 @@ export function ChartSurface({
   revision?: string
 }) {
   const t = useTranslate()
+  const locale = useIntlLocale()
   const { workspace, host } = model.scope
   const api = host === 'local' ? window.api?.assets : undefined
   const pinned = revision
@@ -299,7 +300,7 @@ export function ChartSurface({
                         '{{tf}} data starts {{date}} · Showing latest bars',
                         {
                           tf: clampedTf,
-                          date: formatChartTime(startsAt, clampedTf, data.sessionTimezone)
+                          date: formatChartTime(locale, startsAt, clampedTf, data.sessionTimezone)
                         }
                       )
                     )

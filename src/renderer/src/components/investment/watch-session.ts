@@ -12,7 +12,7 @@ import type {
 } from '../../../../shared/desktop-assets'
 import { sameAssetSelection, type AssetSelection } from '../../../../shared/asset-selection'
 
-export type ReusedEntry = AssetFields & AssetMatch & { selection: AssetSelection; origin: string }
+type ReusedEntry = AssetFields & AssetMatch & { selection: AssetSelection; origin: string }
 export type WatchResult = 'saved' | 'changed' | 'unavailable' | 'closed'
 export type WatchSession = {
   sessionId: string

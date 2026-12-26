@@ -23,7 +23,7 @@ import {
   type PaneBounds
 } from './chart-viewport'
 
-export type ChartEngineCallbacks = {
+type ChartEngineCallbacks = {
   onAtLatestChange?: (atLatest: boolean) => void
   onRangeClamped?: (tf: Timeframe, startsAt: number) => void
 }

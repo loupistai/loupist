@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { resolution } from '../knowledge-boundary'
 import { citationSnapshot, lensPage, evolutionEntry } from '../../../shared/loupist/lens-page'
 import { isReservedLensId } from '../../../shared/loupist/lens-id'
@@ -216,7 +217,10 @@ export function projectLensHistory(
             route: p.routeId,
             source: p.object.sourceId,
             digest: p.digest,
-            object: JSON.stringify([JSON.parse(scope).hostId, p.object])
+            object: JSON.stringify([
+              z.object({ hostId: z.string().min(1) }).parse(JSON.parse(scope)).hostId,
+              p.object
+            ])
           }
         })
       } else {

@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { isResponseObject, type Context } from '../types'
+import { isResponseObject, QuoteUnavailable, type Context } from '../types'
 import { receipt, response, type Operation } from './broker'
 import { authorize } from './tokens'
-
-export class NoTossQuote extends Error {}
 
 const origin = 'https://openapi.tossinvest.com'
 
@@ -58,7 +56,7 @@ export async function toss(ctx: Context, operation: Operation): Promise<unknown>
         (row) => isResponseObject(row) && row.symbol === operation.symbol && row.currency === 'KRW'
       )
     if (!matches || !matches.length) {
-      throw new NoTossQuote()
+      throw new QuoteUnavailable('Toss returned no matching KRX quote. Check the symbol.')
     }
     return matches
   }

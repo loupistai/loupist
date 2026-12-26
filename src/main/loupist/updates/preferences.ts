@@ -1,9 +1,18 @@
+import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { renameFileWithWindowsRetryAsync } from '../../../shared/file-write/windows-retry-file-operations'
 import { stableVersion } from './policy'
 
+const preferences = lazyZodSchema(() =>
+  z.object({
+    automatic: z.boolean().optional(),
+    retryAt: z.int().nonnegative().optional(),
+    snooze: z.object({ version: z.string().regex(stableVersion), until: z.int() }).optional()
+  })
+)
 export type Snooze = { version: string; until: number }
 
 export async function updatePreferences(profile: string) {
@@ -14,19 +23,11 @@ export async function updatePreferences(profile: string) {
   try {
     const stat = await lstat(file)
     if (stat.isFile() && stat.size <= 1024) {
-      const settings = JSON.parse(await readFile(file, 'utf8'))
+      const settings = preferences.parse(JSON.parse(await readFile(file, 'utf8')))
       automatic = settings.automatic === true
-      if (Number.isSafeInteger(settings.retryAt)) {
-        retryAt = settings.retryAt
-      }
-      const reminder = settings.snooze
-      if (
-        typeof reminder?.version === 'string' &&
-        stableVersion.test(reminder.version) &&
-        Number.isSafeInteger(reminder.until) &&
-        reminder.until > Date.now()
-      ) {
-        snooze = { version: reminder.version, until: reminder.until }
+      retryAt = settings.retryAt ?? 0
+      if (settings.snooze && settings.snooze.until > Date.now()) {
+        snooze = settings.snooze
       }
     }
   } catch (error) {

@@ -98,9 +98,12 @@ function writer(path: string) {
     connections.delete(path)
   }
   if (connections.size >= 16) {
-    const oldest = connections.keys().next().value!
-    connections.get(oldest)!.db.close()
-    connections.delete(oldest)
+    const oldest = connections.entries().next()
+    if (!oldest.done) {
+      const [key, connection] = oldest.value
+      connection.db.close()
+      connections.delete(key)
+    }
   }
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
   const db = new DatabaseSync(sqlitePath(path))

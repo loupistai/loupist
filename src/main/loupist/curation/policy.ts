@@ -118,8 +118,8 @@ export async function control(
   const available = !!snapshot && approved(snapshot, snapshot.revision)
   if (verb === 'curation.configure') {
     const next = parseInput(() => setting.parse(JSON.parse(input ?? '')))
-    requireThat(stamp === next.stamp && (!next.enabled || available), 'stale')
-    await policy.configure(state.version, next.enabled ? snapshot!.revision : null)
+    requireThat(stamp === next.stamp && (!next.enabled || (available && snapshot)), 'stale')
+    await policy.configure(state.version, next.enabled && snapshot ? snapshot.revision : null)
     return { status: 'saved' }
   }
   const items = await storage.signals({ op: 'list', scope }, current, signal)

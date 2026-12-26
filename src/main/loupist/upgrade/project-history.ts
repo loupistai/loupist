@@ -6,9 +6,9 @@ import Database from '../../sqlite/sync-database'
 import { PROFILE_STATE_DATABASE_SCHEMA_VERSION } from '../../persistence/profile-state/database/profile-state-database-schema'
 import { verifyProfileStateSchema } from '../../persistence/profile-state/database/profile-state-database-validation'
 import { readProfileStateDomainsWithRevisionFromDatabase } from '../../persistence/profile-state/documents/profile-state-domain-reader'
-import { readVerified } from './plan'
-import { checkedPath, hash, objectPath, pathFor, type Image } from './snapshot'
-import type { Plan } from './stage'
+import { readVerified, planSchema, manifestSchema } from './plan'
+import { checkedPath, hash, objectPath, pathFor } from './snapshot'
+import { readJson } from '../persisted-json'
 
 export function historicalCatalogs(root: string, profile: ProfilePlan) {
   const control = join(root, upgradeDirectory)
@@ -22,7 +22,8 @@ export function historicalCatalogs(root: string, profile: ProfilePlan) {
       if (complete?.id !== id || typeof complete.planDigest !== 'string') {
         continue
       }
-      const plan = readVerified<Plan>(
+      const plan = readVerified(
+        planSchema,
         join(control, 'sessions', id, 'plan.json'),
         complete.planDigest
       )
@@ -34,7 +35,7 @@ export function historicalCatalogs(root: string, profile: ProfilePlan) {
       }
       const manifest = checkedPath(control, `backups/${id}/manifest.json`)
       verify(entry(manifest))
-      const images: Image[] = JSON.parse(readFileSync(manifest, 'utf8'))
+      const images = readJson(manifestSchema, readFileSync(manifest))
       const objects = join(control, 'backups', id, 'objects')
       verify(entry(objects, true))
       for (const key of [

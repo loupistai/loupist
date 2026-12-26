@@ -47,8 +47,8 @@ export function drawingGestures(
     () => current?.data.bars
   )
   const mode = () => (temporary ? 'weak_magnet' : (current?.magnet ?? 'normal'))
-  const win = node.ownerDocument.defaultView!
-  const mac = win.navigator.userAgent.includes('Mac')
+  const win = node.ownerDocument.defaultView
+  const mac = win?.navigator.userAgent.includes('Mac')
   function modifier(event: KeyboardEvent | PointerEvent) {
     temporary = mac ? event.metaKey : event.ctrlKey
   }
@@ -219,9 +219,9 @@ export function drawingGestures(
     }
   }
 
-  win.addEventListener('keydown', modifier)
-  win.addEventListener('keyup', modifier)
-  win.addEventListener('blur', release)
+  win?.addEventListener('keydown', modifier)
+  win?.addEventListener('keyup', modifier)
+  win?.addEventListener('blur', release)
   node.addEventListener('pointermove', arm)
   node.addEventListener('pointerdown', arm)
   return {
@@ -239,9 +239,9 @@ export function drawingGestures(
     },
     interactions,
     destroy() {
-      win.removeEventListener('keydown', modifier)
-      win.removeEventListener('keyup', modifier)
-      win.removeEventListener('blur', release)
+      win?.removeEventListener('keydown', modifier)
+      win?.removeEventListener('keyup', modifier)
+      win?.removeEventListener('blur', release)
       node.removeEventListener('pointermove', arm)
       node.removeEventListener('pointerdown', arm)
     }

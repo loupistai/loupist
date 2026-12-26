@@ -1,0 +1,44 @@
+[
+  {
+    "Err": "upgrade_required"
+  },
+  {
+    "Err": "newer_data"
+  },
+  {
+    "Err": "upgrade_in_progress"
+  },
+  {
+    "Err": "recovery_required"
+  },
+  {
+    "Err": "invalid"
+  },
+  {
+    "Err": "denied"
+  },
+  {
+    "Err": "unsupported"
+  },
+  {
+    "Err": "missing"
+  },
+  {
+    "Err": "entity_not_found"
+  },
+  {
+    "Err": "community_not_found"
+  },
+  {
+    "Err": "unconfirmed"
+  },
+  {
+    "Err": "stale"
+  },
+  {
+    "Err": "conflict"
+  },
+  {
+    "Err": "unavailable"
+  }
+]

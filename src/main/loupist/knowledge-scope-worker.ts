@@ -1,4 +1,6 @@
 import { join } from 'node:path'
+import { z } from 'zod'
+import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
 import Database from '../sqlite/sync-database'
 import { requireThat } from './contract'
 import { KnowledgeFailure, type Identity } from './knowledge-boundary'
@@ -55,6 +57,21 @@ export async function prepareScope(
   await provisionKnowledgeScope(directory, actor, live, provision, live)
   requireThat(live(), 'denied')
 }
+
+const disabledDocument = lazyZodSchema(() =>
+  z.strictObject({ settings: z.literal('off'), pins: z.array(z.never()).optional() })
+)
+
+function isDisabledDocument(body: string) {
+  try {
+    const value: unknown = JSON.parse(body)
+    return disabledDocument.safeParse(value).success
+  } catch {
+    // Preserve the original denial when the stored document cannot explain it.
+    return false
+  }
+}
+
 export function explainDeniedScope(directory: string, actor: Identity) {
   const path = join(directory, 'loupist', 'knowledge-v1.sqlite')
   const lease = pinKnowledgeFile(path)
@@ -78,11 +95,7 @@ export function explainDeniedScope(directory: string, actor: Identity) {
       if (!config) {
         throw new KnowledgeFailure('setup-required')
       }
-      if (
-        access &&
-        typeof config.document === 'string' &&
-        JSON.parse(config.document).settings === 'off'
-      ) {
+      if (access && typeof config.document === 'string' && isDisabledDocument(config.document)) {
         throw new KnowledgeFailure('disabled')
       }
     } finally {

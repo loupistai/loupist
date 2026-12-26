@@ -1,4 +1,4 @@
-import { remoteRead, unsafeInput, historyFilter } from './read-tools'
+import { brokerRead, unsafeInput, historyFilter } from './read-tools'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
@@ -93,18 +93,18 @@ function remote(
     }
     protect(token)
     headers.set('authorization', `Bearer ${token}`)
-  } else if (c.app.id === 'eodhd') {
-    if (!fields.EODHD_API_KEY) {
+  } else if (c.app.apiKey) {
+    const { field, location, name } = c.app.apiKey
+    const key = fields[field]
+    if (!key) {
       throw new Error('Missing key')
     }
-    protect(fields.EODHD_API_KEY)
-    endpoint.searchParams.set('apikey', fields.EODHD_API_KEY)
-  } else if (c.app.id === 'fmp') {
-    if (!fields.FMP_API_KEY) {
-      throw new Error('Missing key')
+    protect(key)
+    if (location === 'query') {
+      endpoint.searchParams.set(name, key)
+    } else {
+      headers.set(name, key)
     }
-    protect(fields.FMP_API_KEY)
-    headers.set('X-API-Key', fields.FMP_API_KEY)
   }
 
   return new StreamableHTTPClientTransport(url, {
@@ -220,7 +220,7 @@ export async function external(
       throw new Error('Unavailable tool')
     }
     if (
-      (app.id === 'binance' || app.id === 'ibkr' || app.kind === 'local') &&
+      (app.readPolicy === 'broker' || app.kind === 'local') &&
       unsafeInput(call.arguments, historyFilter(selected))
     ) {
       throw new Error('Invalid arguments')
@@ -244,9 +244,9 @@ export async function external(
     if (!destination || destination.url !== c.url || Boolean(destination.oauth) !== c.oauth) {
       throw new Error('Invalid endpoint')
     }
-    const transport = remote(c, fields, token, active, protect)
+    const transport = remote({ ...c, app }, fields, token, active, protect)
     try {
-      return await run(transport, (tool) => remoteRead(app.id, tool))
+      return await run(transport, (tool) => app.readPolicy !== 'broker' || brokerRead(tool))
     } finally {
       await terminateSessionWithTimeout(transport, TERMINATE_SESSION_TIMEOUT_MS)
     }

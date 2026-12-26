@@ -301,5 +301,3 @@ export function createChatKnowledgeStore(
     }
   }
 }
-
-export type ChatKnowledgeStore = ReturnType<typeof createChatKnowledgeStore>

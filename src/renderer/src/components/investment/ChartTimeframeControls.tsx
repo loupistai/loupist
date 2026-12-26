@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, Code2, MessageSquarePlus } from 'lucide-react'
 import { toast } from 'sonner'
-import { useTranslate, type Translate } from '@/i18n/use-translate'
+import { useIntlLocale, useTranslate, type Translate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store'
 import { supports, type BoundChart, type ChartView } from '../../../../shared/chart'
 import { intervals, type Timeframe } from '../../../../shared/rpc-contract/chart-params'
@@ -20,13 +20,14 @@ import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import type { InvestmentModel } from './investment-context'
 import { investmentSessionTabs } from './investment-sessions'
+import { chartSource } from './chart-labels'
 import { SessionChoices } from './SessionChoices'
 
 const QUICK_INTERVALS: readonly Timeframe[] = ['1m', '5m', '15m', '1H', '1D', '1W']
 
-export type IntervalState = 'active' | 'available' | 'unloaded' | 'disabled'
+type IntervalState = 'active' | 'available' | 'unloaded' | 'disabled'
 
-export function resolveIntervalStatus(
+function resolveIntervalStatus(
   data: ChartView,
   value: Timeframe,
   pinned: boolean,
@@ -41,7 +42,7 @@ export function resolveIntervalStatus(
       reason: t('investment.chart.tfPinned', 'Pinned snapshots keep their original timeframe.')
     }
   }
-  const resolutions = data.resolutions ?? [data.resolution]
+  const resolutions = data.resolutions?.length ? data.resolutions : [data.resolution]
   if (data.sample || resolutions.some((resolution) => supports(resolution, value))) {
     return { status: 'available' }
   }
@@ -92,26 +93,44 @@ export function ChartTimeframeControls({
   setTimeframe: (tf: Timeframe) => void
 }) {
   const t = useTranslate()
+  const locale = useIntlLocale()
+  const programId = program?.programId
   const [unloadedTf, setUnloadedTf] = useState<Timeframe | null>(null)
   const [choosingSession, setChoosingSession] = useState(false)
 
-  const resolutions = data.resolutions ?? [data.resolution]
+  const resolutions = data.resolutions?.length ? data.resolutions : [data.resolution]
   const sortedRes = [...resolutions].sort((a, b) => intervals.indexOf(a) - intervals.indexOf(b))
   const minLocal = sortedRes[0]
-  const maxLocal = sortedRes.some((r) => supports(r, '1M')) ? '1M' : sortedRes.at(-1)
+  const maxLocal = sortedRes.some((r) => supports(r, '1M')) ? '1M' : (sortedRes.at(-1) ?? minLocal)
   const inlineIntervals = intervals.filter(
     (value) => QUICK_INTERVALS.includes(value) || value === data.tf
   )
 
+  function loadDescription(tf: Timeframe) {
+    return t(
+      'investment.chart.loadTfBody',
+      'Available locally: {{min}}–{{max}}. Load {{tf}} bars to view intraday candles (your daily history and drawings stay intact).',
+      { min: minLocal, max: maxLocal, tf }
+    )
+  }
+
   function buildDraft(tf: Timeframe) {
-    const parts = [
-      `Load ${tf} bars into chart "${data.objectRef.id}"`,
-      data.symbol ? `(symbol ${data.symbol})` : '',
-      data.source && data.source !== 'No data' ? `from source "${data.source}"` : '',
-      `while keeping existing ${minLocal}–${maxLocal} history and drawings intact.`,
-      'Include quote.referenceClose, quote.basis, and sessionTimezone if available.'
-    ]
-    return parts.filter(Boolean).join(' ')
+    const optional = new Intl.ListFormat(locale).format([
+      'quote.referenceClose',
+      'quote.basis',
+      'sessionTimezone'
+    ])
+    return [
+      [
+        t('investment.chart.paneTitle', '{{symbol}} · Chart', { symbol: data.objectRef.id }),
+        data.symbol,
+        chartSource(t, data)
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      loadDescription(tf),
+      `${t('investment.apps.optional', 'Optional')} · ${optional}`
+    ].join('\n')
   }
 
   function sendDraft(tf: Timeframe, sessionId: string) {
@@ -291,13 +310,7 @@ export function ChartTimeframeControls({
                       tf: unloadedTf
                     })}
                   </p>
-                  <p className="text-muted-foreground">
-                    {t(
-                      'investment.chart.loadTfBody',
-                      'Available locally: {{min}}–{{max}}. Load {{tf}} bars to view intraday candles (your daily history and drawings stay intact).',
-                      { min: minLocal, max: maxLocal, tf: unloadedTf }
-                    )}
-                  </p>
+                  <p className="text-muted-foreground">{loadDescription(unloadedTf)}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button size="xs" onClick={() => askAgent(unloadedTf)}>
@@ -306,7 +319,7 @@ export function ChartTimeframeControls({
                       tf: unloadedTf
                     })}
                   </Button>
-                  {program?.programId && (
+                  {programId && (
                     <Button
                       size="xs"
                       variant="secondary"
@@ -314,7 +327,7 @@ export function ChartTimeframeControls({
                         setUnloadedTf(null)
                         openWorkspaceAutomations({
                           page: 'list',
-                          programs: { workspace: model.scope.workspace, id: program.programId! }
+                          programs: { workspace: model.scope.workspace, id: programId }
                         })
                       }}
                     >

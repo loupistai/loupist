@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import { assetDatabase } from './database'
 import { issuerFor, searchIssuerCatalog, prepareIssuers } from './issuers'
 import { publicMapping, aliasHints, selectHint } from './identity-hints'
-import { expandPublicQueries, listingQuery, verifiedMic } from './public-lookup'
+import { expandPublicQueries, listingQuery } from './public-lookup'
+import { secMic, verifiedMic } from '../../../shared/loupist/venues'
+import { listingIdentity } from './entity-ref'
 import { normalizeAssetQuery, type AssetCandidate } from './openfigi'
 import type { AssetLookup } from './index'
 import { bindingLinks } from '../knowledge/identity-policy'
@@ -63,6 +65,22 @@ it('sends only public structured identifiers and checks a venue independently', 
   expect(verifiedMic({ exchCode: 'KS' })).toBeUndefined()
   expect(verifiedMic({ exchCode: 'SW' }, 'XNAS')).toBeUndefined()
   expect(verifiedMic({ micCode: 'XKRX', exchCode: 'KQ' })).toBeUndefined()
+})
+
+it('reconciles listing aliases and SEC names without treating ambiguous vendor codes as venues', () => {
+  expect(listingIdentity({ ticker: 'NYSE AMERICAN:ABC', mic: secMic('NYSE American') })).toEqual({
+    ticker: 'ABC',
+    market: 'XASE'
+  })
+  expect(listingIdentity({ ticker: 'NYSE:ABC', mic: secMic('Nasdaq') })).toBeUndefined()
+  expect(listingIdentity({ ticker: '005930.KS' })).toEqual({ ticker: '005930', market: 'XKRX' })
+  expect(verifiedMic({ exchCode: 'KS' })).toBeUndefined()
+  expect(verifiedMic({ exchCode: 'KS' }, 'XKRX')).toBe('XKRX')
+  expect(listingQuery({ query: 'ABC', market: 'KS' })).toBeUndefined()
+  expect(listingQuery({ query: 'ABC', market: 'NYSE American' })?.micCode).toBe('XASE')
+  expect(normalizeAssetQuery({ kind: 'english-name', value: 'Société Générale' }).value).toBe(
+    'Société Générale'
+  )
 })
 
 it('uses an overlapping strong key while rejecting contradictory classes, networks and affiliates', async () => {

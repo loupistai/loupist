@@ -244,9 +244,9 @@ export function applyFrames(state: StoredChart, batch: Batch, now: number): Stor
   }
   if ((changed || quoteUpdated) && last && (quoted || feed.quote)) {
     const baseQuote =
-      quoted || changed
+      quoted || changed || !feed.quote
         ? { price: last.close, observedMs: feed.lastTick ?? last.timestamp }
-        : { price: feed.quote!.price, observedMs: feed.quote!.observedMs }
+        : { price: feed.quote.price, observedMs: feed.quote.observedMs }
     feed.quote = refreshFeedQuote(nextState, baseQuote)
   }
   return nextState

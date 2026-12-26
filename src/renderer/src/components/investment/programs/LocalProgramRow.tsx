@@ -1,3 +1,4 @@
+import { requestProgram } from './program-request'
 import { useEffect, useRef, useState } from 'react'
 import {
   Bot,
@@ -79,7 +80,7 @@ export function LocalProgramRow({
   const scriptPath = scriptDisplayPath(p)
   const { running, canApproveRestart, canRestart, showScheduledRun } = programActionFlags(p)
   const logs = async () =>
-    (await window.api.loupist!.programs({ program: 'logs', selector, id }))[0]?.last?.log ?? ''
+    (await requestProgram({ program: 'logs', selector, id }))[0]?.last?.log ?? ''
   const ask = async () => {
     const tail = (await logs()).slice(-2000)
     const { beginStructuredAgentLaunchSettlement } = await loadChat()
@@ -272,7 +273,7 @@ export function LocalProgramRow({
                 disabled={busy}
                 onClick={() =>
                   void perform(() =>
-                    window.api.loupist!.programs({
+                    requestProgram({
                       selector,
                       id,
                       expectedRevision: revision,
@@ -374,7 +375,7 @@ export function LocalProgramRow({
               disabled={busy}
               onSave={(targets) =>
                 void perform(() =>
-                  window.api.loupist!.programs({
+                  requestProgram({
                     selector,
                     id,
                     program: 'edit',

@@ -1,3 +1,4 @@
+import { lensPage } from '../../../shared/loupist/lens-page'
 import { sqlitePath } from '../../../shared/filesystem/sqlite-path'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -95,7 +96,9 @@ export function discoverLensSources(
           typeof row.viewer === 'string' &&
           typeof row.destination === 'string'
       )
-      const installation = JSON.parse(row.scope)?.hostId
+      const installation = z
+        .object({ hostId: z.string().optional() })
+        .parse(JSON.parse(row.scope)).hostId
       if (typeof installation === 'string' && installation) {
         hosts.add(installation)
         heads.set(row.destination, { scope: row.scope, viewer: row.viewer })
@@ -199,18 +202,19 @@ function verifiedProjection(
         )
       }
       if (file.startsWith('meta/revisions/') && tree.has(file)) {
-        const old = tree.get(file)!
+        const old = tree.get(file)
+        verify(old !== undefined)
         if (value.length <= old.length || !value.startsWith(old)) {
           verify(
             isDeepStrictEqual(
               old
                 .trim()
                 .split('\n')
-                .map((row) => JSON.parse(row)),
+                .map((row) => lensPage.parse(JSON.parse(row))),
               value
                 .trim()
                 .split('\n')
-                .map((row) => JSON.parse(row))
+                .map((row) => lensPage.parse(JSON.parse(row)))
             )
           )
           continue

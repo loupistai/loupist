@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import Database from '../../sqlite/sync-database'
-import type { ChartTemplate, CitationSnapshot } from '../../../shared/chart'
+import { z } from 'zod'
+import { readJson } from '../persisted-json'
+import { chartSchemas } from '../chart-codec'
 import { normalizeStudies } from '../../../shared/chart-compute'
 import { legacySampleSource, sampleSource } from '../../../shared/chart-sample'
 import { checkDatabasePath, checkFormat, verifyCatalog } from '../sqlite-format'
@@ -93,18 +95,35 @@ export function importCharts(db: Database, path: string) {
   }
 }
 
+function legacyCharts() {
+  const { citation, savedChart, deletedChart, legacyTail } = chartSchemas()
+  const studies = z.unknown().transform(normalizeStudies)
+  const legacyLayout = { studies, layoutRevision: z.int().nonnegative().default(0) }
+  const legacyCitation = citation.extend(legacyLayout)
+  const legacyChart = z.union([
+    deletedChart.partial({ layoutRevision: true }),
+    savedChart.extend({
+      ...legacyLayout,
+      // The evidence bytes, including property order, must match an existing citation.
+      selection: z
+        .record(z.string(), z.unknown())
+        .transform((value) => ({
+          id: legacyCitation.parse(value).id,
+          encoded: JSON.stringify(value)
+        }))
+        .optional()
+    })
+  ])
+
+  return { legacyChart, legacyCitation, legacyTail }
+}
+
 export function convertTemplates(bytes: Buffer) {
-  const templates: ChartTemplate[] = JSON.parse(
-    new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  )
-  checkFormat(Array.isArray(templates) && templates.length <= 32)
+  const legacyTemplate = chartSchemas().template.extend({
+    studies: z.unknown().transform(normalizeStudies)
+  })
+  const templates = readJson(legacyTemplate.array().max(32), bytes)
   for (const template of templates) {
-    checkFormat(
-      typeof template.name === 'string' &&
-        template.name.length <= 64 &&
-        (template.author === 'user' || template.author === 'agent')
-    )
-    template.studies = normalizeStudies(template.studies)
     if (template.layout) {
       paneLayout(template.layout, template.studies)
     }
@@ -113,23 +132,16 @@ export function convertTemplates(bytes: Buffer) {
 }
 
 function convertLayout<T extends StoredChart>(record: T, id: string) {
-  checkFormat(record.objectRef.id === id && Array.isArray(record.bars))
-  record.layoutRevision ??= 0
+  checkFormat(record.objectRef.id === id)
   record.mode ??= record.feed ? 'live' : 'fixed'
-  checkFormat(
-    Number.isSafeInteger(record.cursor) &&
-      Number.isSafeInteger(record.revision) &&
-      Number.isSafeInteger(record.layoutRevision) &&
-      ['live', 'batch', 'fixed'].includes(record.mode)
-  )
   if (record.sample && record.source === legacySampleSource) {
     record.source = sampleSource
   }
-  record.studies = normalizeStudies(record.studies)
   return normalizeLayout(record)
 }
 
 export function convertCharts(db: Database) {
+  const { legacyChart, legacyCitation, legacyTail } = legacyCharts()
   checkFormat(
     !db
       .prepare('SELECT 1 FROM tails LEFT JOIN charts USING(scope,id) WHERE charts.id IS NULL')
@@ -139,10 +151,10 @@ export function convertCharts(db: Database) {
   const tail = db.prepare('SELECT data FROM tails WHERE scope=? AND id=?')
   for (const { scope, id, data } of db.prepare('SELECT scope,id,data FROM charts').iterate()) {
     checkFormat(typeof scope === 'string' && typeof id === 'string' && typeof data === 'string')
-    const raw: StoredChart & { deleted?: true; selectionId?: string } = JSON.parse(data)
+    const raw = readJson(legacyChart, data, 'Unsupported or damaged database')
     const patch = tail.get(scope, id)
     if (raw.deleted) {
-      checkFormat(!patch && Number.isSafeInteger(raw.cursor) && Number.isSafeInteger(raw.revision))
+      checkFormat(!patch)
       if (raw.layoutRevision === undefined) {
         raw.layoutRevision = 0
         db.prepare('UPDATE charts SET data=? WHERE scope=? AND id=?').run(
@@ -150,45 +162,28 @@ export function convertCharts(db: Database) {
           scope,
           id
         )
-      } else {
-        checkFormat(Number.isSafeInteger(raw.layoutRevision) && raw.layoutRevision >= 0)
       }
       continue
     }
+    const { selection: snapshot, ...chart } = raw
     if (patch) {
       checkFormat(typeof patch.data === 'string')
-      const value = JSON.parse(patch.data)
-      if (Object.hasOwn(value, 'last')) {
-        checkFormat(
-          Number.isSafeInteger(value.cursor) &&
-            value.cursor >= raw.cursor &&
-            Number.isSafeInteger(value.revision) &&
-            value.revision >= raw.revision &&
-            raw.bars.length &&
-            Number.isFinite(value.last?.close) &&
-            value.last.timestamp === raw.bars.at(-1)?.timestamp
-        )
-        restoreTail(raw, value)
-      } else {
-        checkFormat(value.summary && Object.keys(value).length === 1)
+      const value = readJson(legacyTail, patch.data)
+      if ('last' in value) {
+        restoreTail(chart, value)
       }
     }
-    const record = convertLayout(raw, id)
-    if (record.selection) {
-      const snapshot = record.selection
-      checkFormat(
-        typeof snapshot.id === 'string' &&
-          (!record.selectionId || record.selectionId === snapshot.id)
-      )
+    const record = convertLayout(chart, id)
+    if (snapshot) {
+      checkFormat(!record.selectionId || record.selectionId === snapshot.id)
       const prior = select.get(scope, id, snapshot.id)
-      const encoded = JSON.stringify(snapshot)
+      const { encoded } = snapshot
       if (prior) {
         checkFormat(prior.data === encoded)
       } else {
         db.prepare('INSERT INTO citations VALUES(?,?,?,?)').run(scope, id, snapshot.id, encoded)
       }
       record.selectionId = snapshot.id
-      delete record.selection
     }
     if (record.selectionId) {
       checkFormat(select.get(scope, id, record.selectionId))
@@ -213,7 +208,7 @@ export function convertCharts(db: Database) {
         typeof scope === 'string' &&
         typeof revision === 'string'
     )
-    const snapshot: CitationSnapshot = JSON.parse(data)
+    const snapshot = readJson(legacyCitation, data)
     checkFormat(snapshot.id === revision)
     const next = JSON.stringify(convertLayout(snapshot, id))
     if (next !== data) {

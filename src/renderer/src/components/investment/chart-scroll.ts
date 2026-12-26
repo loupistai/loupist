@@ -1,7 +1,7 @@
 import type { Chart } from 'klinecharts'
 import type { ChartBar, Timeframe } from '../../../../shared/rpc-contract/chart-params'
 
-export type ScrollAnchor = {
+type ScrollAnchor = {
   prevOffsetRight: number
   atTail: boolean
   anchorTs?: number

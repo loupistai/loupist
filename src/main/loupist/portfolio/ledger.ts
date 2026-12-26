@@ -1,3 +1,6 @@
+import { position } from '../../../shared/rpc-contract/loupist-params'
+import { portfolioSchemas } from './codec'
+import { readJson } from '../persisted-json'
 import type Database from '../../sqlite/sync-database'
 import type {
   Book,
@@ -6,7 +9,7 @@ import type {
   PortfolioCommit
 } from '../../../shared/loupist/portfolio'
 import { requireThat } from '../contract'
-import { addsPosition, describe, inverse, previousBook, type Before } from './history'
+import { addsPosition, describe, inverse, previousBook } from './history'
 import type { BooksOperation, BooksResult } from '../storage/protocol'
 import { transact } from './transaction'
 
@@ -28,15 +31,11 @@ export const ledgerSchema = {
     'CREATE TABLE streams(scope TEXT, book TEXT, stream TEXT, seq INTEGER, digest TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(scope,book,stream,seq)) STRICT',
   portfolio_changes: 'CREATE INDEX portfolio_changes ON changes(family,scope,version)'
 }
-function parse<T>(value: unknown): T {
-  requireThat(typeof value === 'string', 'corrupt')
-  return JSON.parse(value)
-}
 function record(row: Record<string, unknown> | undefined) {
   if (!row) {
     return
   }
-  const { originalBook, ...receipt } = parse<PortfolioReceipt & { originalBook?: string }>(row.body)
+  const { originalBook, ...receipt } = readJson(portfolioSchemas().savedReceipt, row.body)
   return { digest: row.digest, receipt, originalBook }
 }
 
@@ -55,7 +54,7 @@ function ledger(
       'SELECT body FROM proposals WHERE scope=? AND workspace=? AND expires>? ORDER BY rowid'
     )
     .all(project, workspace, Date.now())
-    .map((row) => parse<Proposal>(row.body))
+    .map((row) => readJson(portfolioSchemas().proposal, row.body))
   const update = db.prepare('INSERT OR REPLACE INTO books VALUES (?,?,?)')
   function saveHead(book: Book) {
     const { positions, ...head } = book
@@ -69,7 +68,7 @@ function ledger(
     if (!row) {
       return
     }
-    return previousBook(name, parse(row.before), current)
+    return previousBook(name, readJson(portfolioSchemas().beforeBook, row.before), current)
   }
   // Freeze an active inverse delta before marks change the live rows it depends on.
   function preserveHistory(prior: Book) {
@@ -81,7 +80,7 @@ function ledger(
     if (!row) {
       return
     }
-    const stored = parse<Before>(row.before)
+    const stored = readJson(portfolioSchemas().beforeBook, row.before)
     const before = previousBook(prior.book, stored, prior)
     const { change } = stored
     requireThat(change, 'corrupt')
@@ -94,23 +93,28 @@ function ledger(
   }
   function books(name?: string) {
     const heads = name
-      ? db.prepare('SELECT head FROM books WHERE scope=? AND book=?').all(scope, name)
-      : db.prepare('SELECT head FROM books WHERE scope=? ORDER BY book').all(scope)
+      ? db.prepare('SELECT book,head FROM books WHERE scope=? AND book=?').all(scope, name)
+      : db.prepare('SELECT book,head FROM books WHERE scope=? ORDER BY book').all(scope)
     const books = new Map<string, Book>()
-    for (const { head } of heads) {
-      const book = parse<Book>(head)
-      book.positions = []
+    for (const { book: name, head } of heads) {
+      const book: Book = { ...readJson(portfolioSchemas().bookHead, head), positions: [] }
+      requireThat(book.book === name, 'corrupt')
       books.set(book.book, book)
     }
     const rows = name
       ? db
-          .prepare('SELECT book,body FROM positions WHERE scope=? AND book=? ORDER BY ordinal')
+          .prepare(
+            'SELECT book,position,body FROM positions WHERE scope=? AND book=? ORDER BY ordinal'
+          )
           .iterate(scope, name)
       : db
-          .prepare('SELECT book,body FROM positions WHERE scope=? ORDER BY book,ordinal')
+          .prepare('SELECT book,position,body FROM positions WHERE scope=? ORDER BY book,ordinal')
           .iterate(scope)
-    for (const { book, body } of rows) {
-      books.get(String(book))?.positions.push(parse<Book['positions'][number]>(body))
+    for (const { book, position: id, body } of rows) {
+      const target = books.get(String(book))
+      const row = readJson(position, body)
+      requireThat(target && row.positionId === id, 'corrupt')
+      target.positions.push(row)
     }
     return [...books.values()]
   }
@@ -124,7 +128,7 @@ function ledger(
         .prepare(`SELECT json_extract(before,'$.change') AS metadata FROM commits
          WHERE scope=? AND book=? AND revision<? ORDER BY revision DESC LIMIT ?`)
         .all(scope, name, beforeRevision, limit)
-      return rows.map((row) => parse<PortfolioCommit>(row.metadata))
+      return rows.map((row) => readJson(portfolioSchemas().commit, row.metadata))
     },
     receipt(id: string) {
       const saved = record(

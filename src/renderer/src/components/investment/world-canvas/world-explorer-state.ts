@@ -3,7 +3,7 @@ import {
   type WorldQuery
 } from '../../../../../shared/loupist/world-query'
 
-export type WorldSearchMode = 'ppr' | 'neighborhood'
+type WorldSearchMode = 'ppr' | 'neighborhood'
 export type WorldTimeSlice = 'latest' | '7d' | '30d' | '90d' | '1y' | 'custom'
 export type WorldSelection = { kind: 'node'; id: string } | { kind: 'edge'; id: string }
 

@@ -1,3 +1,4 @@
+import { requestProgram } from './program-request'
 import { useState } from 'react'
 import { Folder } from 'lucide-react'
 import { useTranslate, type Translate } from '@/i18n/use-translate'
@@ -73,31 +74,29 @@ export function ProgramForm({
         const read = (key: string) => String(data.get(key) ?? '').trim()
         updateBusy(true)
         setError(false)
-        void window.api
-          .loupist!.programs({
-            selector,
-            program: 'register',
-            definition: {
-              name: read('name'),
-              command: read('command'),
-              cwd: read('cwd') || '.',
-              args: args ? args.split(/\r?\n/) : [],
-              kind,
-              mode,
-              targets,
-              schedule: kind === 'scheduled' ? read('schedule') : undefined
-            }
-          })
-          .then(
-            () => {
-              updateBusy(false)
-              close()
-            },
-            () => {
-              updateBusy(false)
-              setError(true)
-            }
-          )
+        void requestProgram({
+          selector,
+          program: 'register',
+          definition: {
+            name: read('name'),
+            command: read('command'),
+            cwd: read('cwd') || '.',
+            args: args ? args.split(/\r?\n/) : [],
+            kind,
+            mode,
+            targets,
+            schedule: kind === 'scheduled' ? read('schedule') : undefined
+          }
+        }).then(
+          () => {
+            updateBusy(false)
+            close()
+          },
+          () => {
+            updateBusy(false)
+            setError(true)
+          }
+        )
       }}
     >
       <label className="grid gap-1.5 text-foreground">

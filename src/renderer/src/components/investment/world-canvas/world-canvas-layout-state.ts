@@ -7,7 +7,7 @@ import { SpatialGrid } from './world-spatial'
 import type { WorldCamera } from './world-canvas-viewport'
 
 type Inputs = Omit<WorldLayoutRequest, 'aspect' | 'token'> & { view: string }
-export type WorldLayoutState = {
+type WorldLayoutState = {
   inputs: Inputs
   aspect: number
   positions: WorldLayoutPositions

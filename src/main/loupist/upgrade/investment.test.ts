@@ -129,7 +129,17 @@ it('upgrades existing program approvals once without granting login or server ac
     createInvestmentV1(path).close()
     upgradeInvestment(path)
     const db = new Database(path)
-    const row = { id: randomUUID(), revision: randomUUID(), approvedDigest: 'd'.repeat(64) }
+    const row = {
+      id: randomUUID(),
+      revision: randomUUID(),
+      approvedDigest: 'd'.repeat(64),
+      name: 'Feed',
+      kind: 'daemon',
+      command: 'python',
+      args: ['feed.py'],
+      cwd: '.',
+      status: 'stopped'
+    }
     try {
       db.exec(
         "PRAGMA user_version=2;UPDATE imports SET digest='investment-v2' WHERE family='investment' AND scope='*'"

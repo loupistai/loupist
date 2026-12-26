@@ -25,7 +25,7 @@ export type WorkspaceObjectRef = {
   sampleId?: string
 }
 
-export type ParsedInvestmentEntity = {
+type ParsedInvestmentEntity = {
   host: string
   ownerKind: 'project' | 'bot'
   owner: string
@@ -237,7 +237,7 @@ function matchesTab(
   )
 }
 
-export const EMPTY_CHART_OBJECT_ID = '__empty__'
+const EMPTY_CHART_OBJECT_ID = '__empty__'
 
 export function isEmptyChartObjectId(objectId: string | undefined | null): boolean {
   return !objectId || objectId === EMPTY_CHART_OBJECT_ID

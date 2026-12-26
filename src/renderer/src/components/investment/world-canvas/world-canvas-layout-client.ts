@@ -17,7 +17,7 @@ export type LayoutWorkerLike = {
   terminate: () => void
 }
 
-export type LayoutComputeResult =
+type LayoutComputeResult =
   | { status: 'ready'; positions: WorldLayoutPositions; fromCache: boolean }
   | { status: 'cancelled' }
 

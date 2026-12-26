@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { realpathSync, rmSync } from 'node:fs'
 import {
-  sessionKey,
   checkLedger,
   older,
   upgradeDirectory,
@@ -12,7 +11,17 @@ import {
 import formats from '../../../shared/loupist/upgrade/formats.json'
 import { entry, inventory, metadata } from '../../../shared/loupist/upgrade/inventory'
 import { acquireProfileStateMaintenance } from '../../persistence/profile-state/access/profile-state-access'
-import { digest, recipe, resources, readVerified } from './plan'
+import {
+  digest,
+  recipe,
+  resources,
+  readVerified,
+  fenceSchema,
+  type Fence,
+  manifestSchema,
+  publicationSchema,
+  planSchema
+} from './plan'
 import {
   atomic,
   backup,
@@ -24,7 +33,6 @@ import {
   reserveSpace,
   secureDirectory,
   retain,
-  type Change,
   type Image
 } from './snapshot'
 import { remove, replace, protectNewStore, protectStoreFile, verifyPublished } from './publish'
@@ -38,16 +46,7 @@ export type Phase =
   | 'replaced'
   | 'committed'
   | 'restoring'
-type Fence = {
-  id: string
-  planDigest: string
-  protocol: number
-  seal?: string
-  publication?: string
-  restoring?: boolean
-  touched?: number
-}
-export type MaintenanceOptions = {
+type MaintenanceOptions = {
   addon?: Addon
   rollback?: boolean
   cancelled?: () => boolean
@@ -56,7 +55,6 @@ export type MaintenanceOptions = {
   progress?: (phase: Phase, completed: number, total: number) => void
   check?: () => void
 }
-type Publication = { changes: Change[]; rebuilt: number }
 
 export async function maintainRoot(requested: string, options: MaintenanceOptions = {}) {
   const root = realpathSync(requested)
@@ -80,33 +78,16 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
     let plan: Plan
     let fence: Fence
     if (prior) {
-      verify(
-        typeof prior.id === 'string' &&
-          sessionKey.test(prior.id) &&
-          typeof prior.planDigest === 'string'
-      )
       verify(!older(prior.protocol, formats.protocol))
-      fence = { id: prior.id, planDigest: prior.planDigest, protocol: formats.protocol }
-      for (const field of ['seal', 'publication'] as const) {
-        if (prior[field] !== undefined) {
-          verify(typeof prior[field] === 'string')
-          fence[field] = prior[field]
-        }
-      }
-      fence.restoring = prior.restoring === true
-      if (prior.touched !== undefined) {
-        verify(
-          typeof prior.touched === 'number' &&
-            Number.isSafeInteger(prior.touched) &&
-            prior.touched >= 0 &&
-            fence.publication
-        )
-        fence.touched = prior.touched
-      }
+      fence = fenceSchema.parse(prior)
       verify(
         entry(join(control, 'sessions'), true) && entry(join(control, 'sessions', fence.id), true)
       )
-      plan = readVerified(join(control, 'sessions', fence.id, 'plan.json'), fence.planDigest)
+      plan = readVerified(
+        planSchema,
+        join(control, 'sessions', fence.id, 'plan.json'),
+        fence.planDigest
+      )
       verify(plan.id === fence.id && (!fence.publication || fence.seal))
       verify(!fence.restoring || fence.publication)
       await secureDirectory(control)
@@ -159,7 +140,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
     }
     if (metadata(current)?.session === plan.id) {
       verify(fence.publication && metadata(current)?.planDigest === fence.planDigest)
-      const { changes } = readVerified<Publication>(publication, fence.publication)
+      const { changes } = readVerified(publicationSchema, publication, fence.publication)
       verifyPublished(root, changes)
       finish(true)
       return { snapshots: 0, writes: 0, rebuilt: 0 }
@@ -199,7 +180,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       progress('sealed', images.length)
     }
     verify(entry(objects, true))
-    const images = readVerified<Image[]>(manifest, fence.seal)
+    const images = readVerified(manifestSchema, manifest, fence.seal)
     verify(images.length === plan.keys.length)
     for (const [i, image] of images.entries()) {
       pathFor(root, image.key)
@@ -239,7 +220,7 @@ export async function maintainRoot(requested: string, options: MaintenanceOption
       atomic(active, fence)
       progress('converted')
     }
-    const { changes, rebuilt } = readVerified<Publication>(publication, fence.publication)
+    const { changes, rebuilt } = readVerified(publicationSchema, publication, fence.publication)
     verify((fence.touched ?? 0) <= changes.length)
     async function restore() {
       check()

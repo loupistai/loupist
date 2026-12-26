@@ -88,7 +88,7 @@ function logStream(targetKey: string, { selector, id, revision, runStarted, runn
 
 const streams = new Map<string, ReturnType<typeof logStream>>()
 
-export function useProgramLogs({
+function useProgramLogs({
   selector,
   id,
   revision,

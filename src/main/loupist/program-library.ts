@@ -3,7 +3,7 @@ import { requireThat } from './contract'
 import type { Owner } from './program-runtime'
 import {
   detachProgram,
-  readPrograms,
+  readProgramLibrary,
   type StoredProgram,
   type ProgramBinding
 } from './program-view'
@@ -11,14 +11,16 @@ import {
 type Saved = { binding: ProgramBinding; original: StoredProgram; view: StoredProgram }
 
 export function programLibrary(body: Buffer | null, owner: Owner, bookkeeping: boolean) {
-  const all = readPrograms(body)
-  const row = body ? JSON.parse(body.toString()) : {}
+  const row = body && readProgramLibrary(body)
+  const all = row?.items ?? []
   const previous = new Map<string, Saved>()
   const items: StoredProgram[] = []
   const binding = { workspace: owner.workspace, grant: owner.scope }
   for (const item of all) {
-    const saved = row.bindings?.[item.id] ?? row
-    if (owner.data && (saved.grant !== owner.scope || saved.workspace !== owner.workspace)) {
+    const saved =
+      row?.bindings && Object.hasOwn(row.bindings, item.id) ? row.bindings[item.id] : row
+    if (owner.data && (saved?.grant !== owner.scope || saved.workspace !== owner.workspace)) {
+      requireThat(saved?.workspace && saved.grant, 'invalid')
       const view = structuredClone(item)
       detachProgram(view)
       previous.set(item.id, {

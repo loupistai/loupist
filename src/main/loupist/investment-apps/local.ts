@@ -70,6 +70,35 @@ const alpacaReads = new Set([
   'get_news'
 ])
 
+type LocalPreset = {
+  reads: ReadonlySet<string>
+  credentials: readonly string[]
+  environment: Record<string, string>
+}
+
+const presets = new Map<string, LocalPreset>([
+  [
+    'alpaca-mcp-server',
+    {
+      reads: alpacaReads,
+      credentials: ['ALPACA_API_KEY', 'ALPACA_SECRET_KEY'],
+      environment: {
+        ALPACA_PAPER_TRADE: 'true',
+        ALPACA_TOOLSETS: 'assets,stock-data,crypto-data,option-data,news,account'
+      }
+    }
+  ],
+  ['ccxt-mcp', { reads: ccxtReads, credentials: [], environment: {} }]
+])
+
+function preset(command: string) {
+  const config = presets.get(command)
+  if (!config) {
+    throw new Error('Invalid preset')
+  }
+  return config
+}
+
 const inherited = new Set([
   'PATH',
   'PATHEXT',
@@ -88,6 +117,7 @@ export function presetEnvironment(
   protect: (value: string) => void
 ): Record<string, string> {
   // Both servers discover credentials in the working directory or user profile.
+  const { credentials, environment } = preset(command)
   const env: Record<string, string> = {
     HOME: home,
     USERPROFILE: home,
@@ -102,22 +132,15 @@ export function presetEnvironment(
     if (inherited.has(key)) {
       env[key] = value
     }
-    if (
-      command === 'alpaca-mcp-server' &&
-      (key === 'ALPACA_API_KEY' || key === 'ALPACA_SECRET_KEY')
-    ) {
+    if (credentials.includes(key)) {
       protect(value)
       env[key] = value
     }
   }
-  if (command === 'alpaca-mcp-server') {
-    if (!env.ALPACA_API_KEY || !env.ALPACA_SECRET_KEY) {
-      throw new Error('Missing paper credentials')
-    }
-    env.ALPACA_PAPER_TRADE = 'true'
-    env.ALPACA_TOOLSETS = 'assets,stock-data,crypto-data,option-data,news,account'
+  if (credentials.some((key) => !env[key])) {
+    throw new Error('Missing credentials')
   }
-  return env
+  return { ...env, ...environment }
 }
 
 export async function local(
@@ -126,10 +149,7 @@ export async function local(
   protect: (value: string) => void,
   run: (transport: Transport, permitted: (tool: Tool) => boolean) => Promise<unknown>
 ): Promise<unknown> {
-  if (command !== 'alpaca-mcp-server' && command !== 'ccxt-mcp') {
-    throw new Error('Invalid preset')
-  }
-  const reads = command === 'alpaca-mcp-server' ? alpacaReads : ccxtReads
+  const { reads } = preset(command)
   signal.throwIfAborted()
   const home = await mkdtemp(join(tmpdir(), 'loupist-mcp-'))
   try {

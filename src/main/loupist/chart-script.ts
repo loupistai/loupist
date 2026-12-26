@@ -188,14 +188,13 @@ export function scriptCommand(
     case 'script-restore':
     case 'script-put': {
       const library = readScripts(db, scope)
-      const archived =
-        c.action === 'script-restore' ? library.archived(c.slug, c.versionHash) : undefined
+      const { source, author } =
+        c.action === 'script-restore'
+          ? library.archived(c.slug, c.versionHash)
+          : { source: c.source, author: actor }
       let draft: ScriptRecord
       try {
-        draft =
-          c.action === 'script-put'
-            ? definition(c.source, c.slug, actor)
-            : definition(archived!.source, c.slug, archived!.author)
+        draft = definition(source, c.slug, author)
       } catch (error) {
         return { script: { ok: false, diagnostic: scriptDiagnostic(error) } }
       }
@@ -208,7 +207,8 @@ export function scriptCommand(
     case 'script-test':
     case 'script-preview': {
       requireThat(!!c.slug !== !!c.source, 'Invalid study: specify one script slug or source')
-      const source = c.source ?? readScripts(db, scope).get(c.slug!).source
+      const source = c.slug ? readScripts(db, scope).get(c.slug).source : c.source
+      requireThat(source, 'Invalid study source')
       return { script: runTrial(scope, view(state, state.tf), source, c) }
     }
     case 'script-attach':

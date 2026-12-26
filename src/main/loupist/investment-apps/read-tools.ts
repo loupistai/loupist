@@ -16,10 +16,7 @@ const brokerData = new Set(
     .split(/\s+/)
 )
 
-export function remoteRead(id: string, tool: Tool): boolean {
-  if (id !== 'ibkr' && id !== 'binance') {
-    return true
-  }
+export function brokerRead(tool: Tool): boolean {
   const name = tool.name
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()

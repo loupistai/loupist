@@ -4,10 +4,35 @@ import manifest from '../../../crates/loupist-knowledge/schema-manifest.json' wi
 import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { KnowledgeFailure } from './knowledge-boundary'
+import { KnowledgeFailure, nativeFailureCode } from './knowledge-boundary'
 
 function unavailable(): never {
   throw new KnowledgeFailure('unavailable')
+}
+
+export function decodeKnowledgeReply(result: unknown): unknown {
+  if (typeof result !== 'string') {
+    return unavailable()
+  }
+  let reply: unknown
+  try {
+    reply = JSON.parse(result)
+  } catch {
+    return unavailable()
+  }
+  if (!reply || typeof reply !== 'object' || Object.keys(reply).length !== 1) {
+    return unavailable()
+  }
+  if ('Ok' in reply && Object.hasOwn(reply, 'Ok')) {
+    return reply.Ok
+  }
+  if ('Err' in reply && Object.hasOwn(reply, 'Err')) {
+    const code = nativeFailureCode.safeParse(reply.Err)
+    if (code.success) {
+      throw new KnowledgeFailure(code.data)
+    }
+  }
+  return unavailable()
 }
 
 export function binaryEnvelope(payload: Buffer) {
@@ -96,9 +121,9 @@ async function verifiedAddon(addonPath: string, addonSha256: string) {
       ? addon.knowledgeBinaryV1
       : unavailable()
 
-  const capabilities = JSON.parse(
+  const capabilities = decodeKnowledgeReply(
     dispatch(JSON.stringify({ session: '', command: { op: 'capabilities' } }))
-  ).Ok
+  )
   if (
     !isDeepStrictEqual(capabilities, {
       protocol: formats.protocol,

@@ -1,3 +1,7 @@
+import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+import { z } from 'zod'
+import { readJson } from '../persisted-json'
+import { readProgramLibrary } from '../program-view'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
@@ -85,11 +89,19 @@ export function save(db: Database, family: string, scope: string, version: numbe
   ).run(family, scope, version, body)
 }
 
-const decode = (bytes: Buffer) =>
-  JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+const legacyPrograms = lazyZodSchema(() =>
+  z.looseObject({
+    schemaVersion: z.literal(1).optional(),
+    workspace: z.string().optional(),
+    items: z
+      .looseObject({ id: z.string().min(1), revision: z.string().min(1) })
+      .array()
+      .max(256)
+  })
+)
 
 function convertWatch(bytes: Buffer, scope: string) {
-  const value = decode(bytes)
+  const value = readJson(z.looseObject({ scope: z.string() }), bytes)
   checkFormat(value.scope === scope)
   const parsed = watchlist.parse({ revision: 0, ...value })
   return Buffer.from(JSON.stringify(parsed))
@@ -125,9 +137,10 @@ function importWatch(db: Database, path: string) {
 
 function convertChat(bytes: Buffer) {
   try {
-    const raw = decode(bytes)
+    const raw = readJson(z.looseObject({ sessions: z.unknown() }), bytes)
     if (
-      !Object.hasOwn(raw, 'worldReuseScope') ||
+      !raw.sessions ||
+      typeof raw.sessions !== 'object' ||
       typeof raw.worldReuseScope !== 'string' ||
       !/^[a-f0-9]{64}$/.test(raw.worldReuseScope) ||
       Object.hasOwn(raw.sessions, '__proto__')
@@ -151,18 +164,8 @@ function convertPrograms(db: Database) {
     checkFormat(
       typeof scope === 'string' && typeof version === 'number' && body instanceof Uint8Array
     )
-    const previous = decode(Buffer.from(body))
-    checkFormat(
-      (previous?.schemaVersion === undefined || previous.schemaVersion === 1) &&
-        Array.isArray(previous?.items)
-    )
+    const previous = readJson(legacyPrograms, body)
     for (const row of previous.items) {
-      checkFormat(
-        row &&
-          typeof row === 'object' &&
-          typeof row.id === 'string' &&
-          typeof row.revision === 'string'
-      )
       for (const field of [
         'background',
         'pausedDigest',
@@ -179,13 +182,9 @@ function convertPrograms(db: Database) {
         delete row.canAutoStart
       }
     }
-    save(
-      db,
-      'programs',
-      scope,
-      version + 1,
-      Buffer.from(JSON.stringify({ ...previous, schemaVersion: 2 }))
-    )
+    const converted = Buffer.from(JSON.stringify({ ...previous, schemaVersion: 2 }))
+    readProgramLibrary(converted)
+    save(db, 'programs', scope, version + 1, converted)
   }
 }
 

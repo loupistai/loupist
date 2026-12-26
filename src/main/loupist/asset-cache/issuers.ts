@@ -1,3 +1,6 @@
+import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+import { z } from 'zod'
+import { readJson } from '../persisted-json'
 import { lstat, open } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -13,6 +16,17 @@ import {
 
 declare const LOUPIST_ISSUER_SHA256: string
 export { issuerFor, issuerNames, issuerForRef } from './issuer-lookup'
+const issuerEntry = lazyZodSchema(() =>
+  z.strictObject({
+    row: z.tuple([
+      z.string(),
+      z.string(),
+      z.string().array(),
+      z.tuple([z.string(), z.string()]).array()
+    ]),
+    names: z.string().array()
+  })
+)
 const filename = 'global_issuers.v2.sqlite'
 function issuerFile() {
   const dir = resolveMainBundleDir(__dirname)
@@ -69,7 +83,7 @@ async function openIndex() {
       if (!hit) {
         return
       }
-      const entry: IssuerEntry = JSON.parse(String(hit.entry))
+      const entry = readJson(issuerEntry, hit.entry)
       if (recent.size >= 256) {
         recent.delete(recent.keys().next().value!)
       }

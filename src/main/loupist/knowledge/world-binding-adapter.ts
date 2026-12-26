@@ -1,3 +1,4 @@
+import { requireThat } from '../contract'
 import type { bindingLinks } from './identity-policy'
 import {
   listingAnchor,
@@ -209,10 +210,10 @@ function importedSubjects(world: ImportedWorld) {
   }
   for (const row of world.observations) {
     const { periodSelector: period } = row.dimension
-    if (period.mode !== 'exact') {
-      throw new LoupistDomainError('invalid_period')
-    }
-    index.get(row.from)!.observations.push({
+    requireThat(period.mode === 'exact', 'invalid_period')
+    const entity = index.get(row.from)
+    requireThat(entity, 'invalid_entity')
+    entity.observations.push({
       imported: true,
       restricted: true,
       sourceTitle: row.title,

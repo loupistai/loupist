@@ -19,7 +19,7 @@ import {
 import type { ChartMode, Feed } from '../../../../shared/chart'
 import type { Context } from './investment-context'
 
-export type WorkspaceTreeChartDelta = {
+type WorkspaceTreeChartDelta = {
   text: string
   positive: boolean
   flat?: boolean

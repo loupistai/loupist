@@ -15,7 +15,7 @@ import { DialogCancel, DialogError } from '../ui/dialog-parts'
 import { Input } from '../ui/input'
 import { isValidPortfolioBookId, slugifyPortfolioBookId } from './portfolio-review'
 
-export function PortfolioScopeNote() {
+function PortfolioScopeNote() {
   const t = useTranslate()
   return (
     <span className="block text-xs text-muted-foreground">

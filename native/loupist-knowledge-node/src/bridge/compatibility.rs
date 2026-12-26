@@ -87,13 +87,15 @@ impl Guard {
 }
 
 fn verify(bytes: &[u8]) -> Result<(), Failure> {
-    static FORMATS: OnceLock<Formats> = OnceLock::new();
-    let expected = FORMATS.get_or_init(|| {
-        serde_json::from_str(include_str!(
-            "../../../../src/shared/loupist/upgrade/formats.json"
-        ))
-        .expect("formats")
-    });
+    static FORMATS: OnceLock<serde_json::Result<Formats>> = OnceLock::new();
+    let expected = FORMATS
+        .get_or_init(|| {
+            serde_json::from_str(include_str!(
+                "../../../../src/shared/loupist/upgrade/formats.json"
+            ))
+        })
+        .as_ref()
+        .map_err(|_| Failure::Unavailable)?;
     let ledger: Ledger = serde_json::from_slice(bytes).map_err(|_| Failure::RecoveryRequired)?;
     let actual = ledger.formats;
     if actual.generation > expected.generation

@@ -1,9 +1,9 @@
 import { decimalFormats } from '../../../../shared/loupist/decimal'
 import type { WatchQuote } from '../../../../shared/desktop-assets'
 
-export type WatchQuoteDirection = 'up' | 'down' | 'flat'
+type WatchQuoteDirection = 'up' | 'down' | 'flat'
 
-export type FormattedWatchQuote = {
+type FormattedWatchQuote = {
   priceText: string
   deltaText: string | null
   direction: WatchQuoteDirection | null
@@ -31,7 +31,7 @@ export function formatWatchQuote(
     return { priceText, deltaText: null, direction: null }
   }
   const change = quote.changePercent
-  const deltaText = `${formats.change.format(change)}%`
+  const deltaText = formats.percent.format(change / 100)
   const direction: WatchQuoteDirection = change > 0 ? 'up' : change < 0 ? 'down' : 'flat'
   return { priceText, deltaText, direction }
 }

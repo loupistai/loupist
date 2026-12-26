@@ -8,12 +8,14 @@ pub(super) struct AliasGroups {
 
 impl AliasGroups {
     fn new(workspace: &[Vec<String>], facts: &Facts) -> Result<Self> {
-        static ALIASES: std::sync::OnceLock<Vec<Vec<String>>> = std::sync::OnceLock::new();
+        static ALIASES: std::sync::OnceLock<serde_json::Result<Vec<Vec<String>>>> =
+            std::sync::OnceLock::new();
         let mut groups = ALIASES
             .get_or_init(|| {
                 serde_json::from_str(include_str!("../../../../data/world_aliases.v1.json"))
-                    .expect("bundled aliases")
             })
+            .as_ref()
+            .map_err(|_| Error::Unavailable)?
             .clone();
         let mut by_name = HashMap::new();
         for (i, names) in groups.iter().enumerate() {

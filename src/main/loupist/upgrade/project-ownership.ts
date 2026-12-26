@@ -16,7 +16,7 @@ import {
 } from '../project-data'
 import {
   detachProgram,
-  readPrograms,
+  readProgramLibrary,
   type StoredProgram,
   type ProgramBinding
 } from '../program-view'
@@ -82,8 +82,9 @@ function attachPrograms(db: Database, address: string, sources: Checkout[]) {
     if (!body) {
       continue
     }
-    verify(JSON.parse(body.toString()).workspace === source.workspace)
-    for (const item of readPrograms(body)) {
+    const library = readProgramLibrary(body)
+    verify(library.workspace === source.workspace)
+    for (const item of library.items) {
       if (items.has(item.id) || items.size >= 64) {
         continue
       }
@@ -227,7 +228,9 @@ function attach(
     for (const source of legacy) {
       restoreCharts(db, target ?? key('local.chart', address), source, () => {
         verify(approve)
-        decision ??= approve(paths.get(address)!)
+        const path = paths.get(address)
+        verify(path)
+        decision ??= approve(path)
         return decision
       })
     }

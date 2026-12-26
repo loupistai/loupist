@@ -65,10 +65,22 @@ export function ChartActions({
     if (busy) {
       return
     }
+    function reportFailure() {
+      if (command.action === 'mode') {
+        toast.error(t('investment.chart.updateFailed', 'Could not update this chart. Try again.'))
+      } else {
+        setFailed(true)
+      }
+    }
+    const assets = window.api.assets
+    if (!assets) {
+      reportFailure()
+      return
+    }
     setBusy(true)
     setFailed(false)
     try {
-      await window.api.assets!.chart({
+      await assets.chart({
         selector: `id:${workspace}`,
         objectId: chart.id,
         expectedScope: scopeKey,
@@ -76,11 +88,7 @@ export function ChartActions({
       })
       setEditing(undefined)
     } catch {
-      if (command.action === 'mode') {
-        toast.error(t('investment.chart.updateFailed', 'Could not update this chart. Try again.'))
-      } else {
-        setFailed(true)
-      }
+      reportFailure()
     }
     setBusy(false)
   }

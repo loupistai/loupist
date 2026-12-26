@@ -117,6 +117,12 @@ fn figure_dimension(key: &str) -> bool {
         )
 }
 
+pub(crate) fn check_resources() -> Result<()> {
+    resolve::check_issuers()?;
+    crate::identity_review::check_group_names()?;
+    metrics::check_dictionary()
+}
+
 pub(crate) struct SourceRows(Vec<Row>);
 
 impl SourceRows {
@@ -347,6 +353,7 @@ pub(crate) fn build(
         batch.chart = chart(&mut rows, &mut batch.issues);
     } else {
         figures(raw, &rows, session, &mut registry, &mut batch)?;
+        check_resources()?;
     }
     if !batch.issues.is_empty() {
         batch.figures.clear();

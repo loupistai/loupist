@@ -1,7 +1,7 @@
 use super::{key, parse::Row};
 use crate::{
     records::{currency, text},
-    Decimal, Denomination, Measurement,
+    Decimal, Denomination, Error, Measurement, Result,
 };
 use serde::Deserialize;
 use std::{
@@ -15,47 +15,66 @@ struct Dictionary {
     scales: HashMap<String, HashMap<String, u8>>,
     units: HashMap<String, Vec<String>>,
 }
-static DICT: LazyLock<Dictionary> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../data/number_scales_units.v1.json")).unwrap()
-});
-type Labels = HashMap<String, [String; 8]>;
-static METRICS: LazyLock<Labels> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../data/financial_metrics.v1.json")).unwrap()
-});
-static INDEX: LazyLock<HashMap<(String, String), String>> = LazyLock::new(|| {
+struct Catalog {
+    dictionary: Dictionary,
+    labels: HashMap<String, [String; 8]>,
+    index: HashMap<(String, String), String>,
+    terms: HashSet<String>,
+}
+
+static CATALOG: LazyLock<Result<Catalog>> = LazyLock::new(|| {
+    let dictionary: Dictionary =
+        serde_json::from_str(include_str!("../../data/number_scales_units.v1.json"))
+            .map_err(|_| Error::Unavailable)?;
+    let labels: HashMap<String, [String; 8]> =
+        serde_json::from_str(include_str!("../../data/financial_metrics.v1.json"))
+            .map_err(|_| Error::Unavailable)?;
+    let extra: HashMap<&str, &str> =
+        serde_json::from_str(include_str!("../../data/world_literals.v1.json"))
+            .map_err(|_| Error::Unavailable)?;
     let mut index = HashMap::new();
-    for (metric, labels) in METRICS.iter() {
-        for (lang, label) in DICT.languages.iter().zip(labels) {
+    for (metric, names) in &labels {
+        for (lang, label) in dictionary.languages.iter().zip(names) {
             for alias in [metric_key(label), metric.clone()] {
-                if let Some(old) = index.insert((lang.clone(), alias), metric.clone()) {
-                    assert_eq!(&old, metric)
+                if index
+                    .insert((lang.clone(), alias), metric.clone())
+                    .is_some_and(|old| &old != metric)
+                {
+                    return Err(Error::Unavailable);
                 }
             }
         }
     }
-    index
+    let terms = extra
+        .into_values()
+        .chain(
+            dictionary
+                .scales
+                .values()
+                .flat_map(|scales| scales.keys().map(String::as_str)),
+        )
+        .chain(dictionary.units.values().flatten().map(String::as_str))
+        .flat_map(|s| s.split(|c: char| !c.is_alphabetic()))
+        .map(str::to_owned)
+        .collect();
+    Ok(Catalog {
+        dictionary,
+        labels,
+        index,
+        terms,
+    })
 });
 
-fn subject_words(name: &str) -> String {
-    static TERMS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
-        let extra: HashMap<&str, &str> =
-            serde_json::from_str(include_str!("../../data/world_literals.v1.json")).unwrap();
-        extra
-            .into_values()
-            .chain(
-                DICT.scales
-                    .values()
-                    .flat_map(|scales| scales.keys().map(String::as_str)),
-            )
-            .chain(DICT.units.values().flatten().map(String::as_str))
-            .flat_map(|s| s.split(|c: char| !c.is_alphabetic()))
-            .collect()
-    });
+pub(super) fn check_dictionary() -> Result<()> {
+    CATALOG.as_ref().map(|_| ()).map_err(|_| Error::Unavailable)
+}
+
+fn subject_words(name: &str, terms: &HashSet<String>) -> String {
     name.split(|c: char| !c.is_alphabetic())
         .map(|part| part.trim_start_matches(|c: char| "백천만억조佰仟百千万萬亿億兆".contains(c)))
         .filter(|word| {
             !word.is_empty()
-                && !TERMS.contains(word)
+                && !terms.contains(*word)
                 && !(name.contains('$') && name.contains(&format!("{word}$")))
         })
         .collect::<Vec<_>>()
@@ -63,13 +82,7 @@ fn subject_words(name: &str) -> String {
 }
 
 pub(crate) fn quantity_label(name: &str) -> bool {
-    static METRIC_NAMES: LazyLock<HashSet<String>> = LazyLock::new(|| {
-        METRICS
-            .values()
-            .flatten()
-            .map(|s| subject_words(&key(s)))
-            .collect()
-    });
+    static METRIC_NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
     if !name.chars().any(char::is_numeric) {
         return false;
     }
@@ -84,19 +97,30 @@ pub(crate) fn quantity_label(name: &str) -> bool {
     {
         return false;
     }
-    let words = subject_words(name);
-    words.is_empty() || METRIC_NAMES.contains(&words)
+    let Ok(catalog) = CATALOG.as_ref() else {
+        return true;
+    };
+    let names = METRIC_NAMES.get_or_init(|| {
+        catalog
+            .labels
+            .values()
+            .flatten()
+            .map(|s| subject_words(&key(s), &catalog.terms))
+            .collect()
+    });
+    let words = subject_words(name, &catalog.terms);
+    words.is_empty() || names.contains(&words)
 }
 
 pub(crate) fn labels(metric: &str) -> Option<&'static [String; 8]> {
-    METRICS.get(metric)
+    CATALOG.as_ref().ok()?.labels.get(metric)
 }
 
 fn metric_key(label: &str) -> String {
     key(label).replace('’', "'")
 }
 
-fn language(tag: &str) -> &str {
+fn language<'a>(tag: &'a str, dictionary: &'a Dictionary) -> &'a str {
     let lower = tag.trim().to_ascii_lowercase();
     let (base, region) = lower.split_once('-').unwrap_or((&lower, ""));
     if base == "zh" {
@@ -116,7 +140,7 @@ fn language(tag: &str) -> &str {
         || (region.len() == 2 && region.bytes().all(|c| c.is_ascii_alphabetic()))
         || (region.len() == 3 && region.bytes().all(|c| c.is_ascii_digit()))
     {
-        if let Some(found) = DICT.languages.iter().find(|v| v.as_str() == base) {
+        if let Some(found) = dictionary.languages.iter().find(|v| v.as_str() == base) {
             return found;
         }
     }
@@ -145,7 +169,10 @@ pub fn metric(lang: &str, label: &str) -> Option<String> {
         "earnings per share" => "eps",
         v => v,
     };
-    let name = INDEX.get(&(language(lang).into(), base.into()))?;
+    let catalog = CATALOG.as_ref().ok()?;
+    let name = catalog
+        .index
+        .get(&(language(lang, &catalog.dictionary).into(), base.into()))?;
     Some(if prefix.is_empty() {
         name.clone()
     } else {
@@ -165,14 +192,22 @@ pub fn scale(lang: &str, token: &str) -> Option<u8> {
     if token == "1" {
         return Some(0);
     }
-    DICT.scales.get(language(lang))?.get(&token).copied()
+    let dictionary = &CATALOG.as_ref().ok()?.dictionary;
+    dictionary
+        .scales
+        .get(language(lang, dictionary))?
+        .get(&token)
+        .copied()
 }
 fn unit(label: &str, code: Option<&str>, custom: bool) -> Option<(String, Denomination)> {
     let token = key(label);
     let name = if Some(label) == code {
         "money"
     } else {
-        let named = DICT
+        let named = CATALOG
+            .as_ref()
+            .ok()?
+            .dictionary
             .units
             .iter()
             .find(|(k, v)| **k == token || v.contains(&token));
@@ -180,10 +215,10 @@ fn unit(label: &str, code: Option<&str>, custom: bool) -> Option<(String, Denomi
             Some((name, _)) => name.as_str(),
             None if custom
                 && label.len() <= 16
-                && label.as_bytes().first()?.is_ascii_alphabetic()
+                && label.chars().next()?.is_alphabetic()
                 && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b)) =>
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "._-/".contains(c)) =>
             {
                 label
             }

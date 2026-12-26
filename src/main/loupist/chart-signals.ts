@@ -148,13 +148,18 @@ export function advanceChartSignals(
 }
 
 function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['signals'] {
+  function signalView(tf: Timeframe) {
+    const display = next.views.get(tf)
+    requireThat(display, 'Invalid study signal')
+    return display
+  }
   if (next.link) {
     const { id, signal } = next.link
     const links = next.signalLinks?.filter((link) => link.studyId !== id) ?? []
     if (signal) {
       const linkTf = signal.tf ?? next.tf
       const study = next.studies.find((s) => s.id === id)
-      const { bars, synthetic } = next.views.get(linkTf)!
+      const { bars, synthetic } = signalView(linkTf)
       const through = bars.times.at(-1)
       requireThat(
         !next.sample &&
@@ -185,7 +190,7 @@ function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['sign
   const { streaming, incoming } = next
   const groups = new Map<string, ChartSignalLink[]>()
   next.signalLinks = next.signalLinks.map((link): ChartSignalLink => {
-    const display = next.views.get(link.tf)!
+    const display = signalView(link.tf)
     if (
       display.source !== display.priorSource ||
       next.symbol !== next.priorSymbol ||
@@ -264,15 +269,7 @@ function evaluateSignals(scope: string, next: SignalSnapshot): ChartResult['sign
   return Array.from(groups, ([automationId, links]) => {
     const members = links
       .map(({ generation, studyId, versionHash, key, tf, through }) =>
-        JSON.stringify([
-          generation,
-          studyId,
-          versionHash,
-          key,
-          tf,
-          through,
-          next.views.get(tf)!.source
-        ])
+        JSON.stringify([generation, studyId, versionHash, key, tf, through, signalView(tf).source])
       )
       .sort()
     const signalId = key('chart-signal', scope, next.id, next.symbol, automationId, members)

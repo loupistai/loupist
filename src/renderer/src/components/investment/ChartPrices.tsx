@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { useWindowedVirtualizer } from '@/lib/list-interaction/use-windowed-command-virtualizer'
 import { useStore } from 'zustand'
 import type { ChartReadout } from './chart-studies'
+import { decimalFormats } from '../../../../shared/loupist/decimal'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { isIntraday, priceChangePercent, type ChartView } from '../../../../shared/chart'
 import { Button } from '../ui/button'
@@ -22,6 +23,8 @@ export function ChartTable({
   choose?: (index: number, extend: boolean) => void
 }) {
   const t = useTranslate()
+  const locale = useIntlLocale()
+  const exact = decimalFormats(locale).exact
   const headings = chartFieldLabels(t)
   const scroll = useRef<HTMLDivElement>(null)
   const {
@@ -35,7 +38,7 @@ export function ChartTable({
     overscan: 10
   })
   const zoneLabel = isIntraday(data.tf)
-    ? shortTimezoneLabel(data.bars[0]?.timestamp ?? 0, data.sessionTimezone)
+    ? shortTimezoneLabel(locale, data.bars[0]?.timestamp ?? 0, data.sessionTimezone)
     : t('investment.chart.utc', 'UTC')
   return (
     <div ref={scroll} className="min-h-40 flex-1 overflow-auto scrollbar-sleek">
@@ -70,17 +73,17 @@ export function ChartTable({
                       variant="ghost"
                       onClick={(e) => choose(index, e.shiftKey)}
                     >
-                      {formatChartTime(row.timestamp, data.tf, data.sessionTimezone)}
+                      {formatChartTime(locale, row.timestamp, data.tf, data.sessionTimezone)}
                     </Button>
                   ) : (
                     <span className="px-2">
-                      {formatChartTime(row.timestamp, data.tf, data.sessionTimezone)}
+                      {formatChartTime(locale, row.timestamp, data.tf, data.sessionTimezone)}
                     </span>
                   )}
                 </td>
                 {fields.map((key) => (
                   <td key={key} className="px-2">
-                    {row[key] ?? '—'}
+                    {row[key] == null ? '—' : exact.format(row[key])}
                   </td>
                 ))}
               </tr>
@@ -111,8 +114,8 @@ export function Legend({ data, readout }: { data: ChartView; readout: ChartReado
   return (
     <div className="flex flex-nowrap items-center gap-x-3 overflow-x-auto whitespace-nowrap px-3 py-1 font-mono text-2xs tabular-nums scrollbar-none">
       <span className="shrink-0 text-muted-foreground">
-        {formatChartTime(bar.timestamp, data.tf, data.sessionTimezone)}
-        {intraday ? ` ${shortTimezoneLabel(bar.timestamp, data.sessionTimezone)}` : ''}
+        {formatChartTime(locale, bar.timestamp, data.tf, data.sessionTimezone)}
+        {intraday ? ` ${shortTimezoneLabel(locale, bar.timestamp, data.sessionTimezone)}` : ''}
       </span>
       {fields.map((key) => {
         const val = bar[key]

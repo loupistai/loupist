@@ -29,11 +29,16 @@ struct Venues {
     venues: HashMap<String, String>,
     suffixes: HashMap<String, String>,
 }
-static VENUES: LazyLock<Venues> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../data/venues.json")).unwrap());
+fn venues() -> Resolution<&'static Venues> {
+    static REGISTRY: LazyLock<serde_json::Result<Venues>> =
+        LazyLock::new(|| serde_json::from_str(include_str!("../../data/venues.json")));
+    REGISTRY
+        .as_ref()
+        .map_err(|_| "The exchange registry is unavailable.")
+}
 
 pub(super) fn mic(venue: &str) -> Resolution<&str> {
-    if let Some(id) = VENUES.venues.get(venue) {
+    if let Some(id) = venues()?.venues.get(venue) {
         Ok(id)
     } else if venue.len() == 4 && venue.bytes().all(|c| c.is_ascii_alphanumeric()) {
         Ok(venue)
@@ -57,7 +62,7 @@ fn market_symbol(input: &str, venue: &mut String) -> Resolution<String> {
         ticker = code;
     }
     if let Some((code, market)) = ticker.rsplit_once('.') {
-        if let Some(mic) = VENUES.suffixes.get(market) {
+        if let Some(mic) = venues()?.suffixes.get(market) {
             qualify(mic)?;
             ticker = code;
         }
@@ -68,16 +73,16 @@ fn market_symbol(input: &str, venue: &mut String) -> Resolution<String> {
     Ok(ticker.into())
 }
 
-fn digits(value: &str) -> Vec<u32> {
+fn digits(value: &str) -> Option<Vec<u32>> {
     let mut result = vec![];
     for c in value.chars() {
-        let n = c.to_digit(36).unwrap();
+        let n = c.to_digit(36)?;
         if n >= 10 {
             result.push(n / 10);
         }
         result.push(n % 10);
     }
-    result
+    Some(result)
 }
 
 fn valid_isin(value: &str) -> bool {
@@ -85,23 +90,25 @@ fn valid_isin(value: &str) -> bool {
         && value.bytes().all(|b| b.is_ascii_alphanumeric())
         && value[..2].bytes().all(|b| b.is_ascii_uppercase())
         && value.as_bytes()[11].is_ascii_digit()
-        && digits(value)
-            .iter()
-            .rev()
-            .enumerate()
-            .map(|(i, d)| {
-                let v = d * (1 + i as u32 % 2);
-                v / 10 + v % 10
-            })
-            .sum::<u32>()
-            .is_multiple_of(10)
+        && digits(value).is_some_and(|digits| {
+            digits
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(i, d)| {
+                    let v = d * (1 + i as u32 % 2);
+                    v / 10 + v % 10
+                })
+                .sum::<u32>()
+                .is_multiple_of(10)
+        })
 }
 
 fn valid_lei(value: &str) -> bool {
     value.len() == 20
         && value.bytes().all(|b| b.is_ascii_alphanumeric())
         && value[18..].bytes().all(|b| b.is_ascii_digit())
-        && digits(value).iter().fold(0, |v, d| (v * 10 + d) % 97) == 1
+        && digits(value).is_some_and(|digits| digits.iter().fold(0, |v, d| (v * 10 + d) % 97) == 1)
 }
 
 // Source claims live with the reviewed figure. They never register an asset or verify a provider.

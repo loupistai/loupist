@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Context } from '../types'
 import { credentials, response } from './broker'
 
+type TokenPolicy = { field: 'token' | 'access_token'; cooldownMs?: number }
 type Token = { value: string; expires: number }
 type Entry = { pending: Promise<Token>; expires?: number; expiryTimer?: NodeJS.Timeout }
 type Send = (
@@ -29,8 +30,14 @@ function expiresAt(data: Record<string, unknown>): number {
   return Date.now() + Number(data.expires_in) * 1000
 }
 
-async function issue(ctx: Context, url: string, key: string, body: RequestInit): Promise<Token> {
-  if (ctx.id === 'kis') {
+async function issue(
+  ctx: Context,
+  url: string,
+  key: string,
+  body: RequestInit,
+  policy: TokenPolicy
+): Promise<Token> {
+  if (policy.cooldownMs) {
     const scope = fingerprint(url, key)
     const now = performance.now()
     for (const [id, until] of nextIssue) {
@@ -41,13 +48,13 @@ async function issue(ctx: Context, url: string, key: string, body: RequestInit):
     if (nextIssue.has(scope)) {
       throw new Error('EGW00133')
     }
-    nextIssue.set(scope, now + 60_000)
+    nextIssue.set(scope, now + policy.cooldownMs)
   }
   const data = response(await ctx.request(url, body))
   if (data.error_code === 'EGW00133' || data.msg_cd === 'EGW00133') {
     throw new Error('EGW00133')
   }
-  const value = ctx.id === 'kiwoom' ? data.token : data.access_token
+  const value = data[policy.field]
   const expires = Math.min(expiresAt(data), Date.now() + 86_400_000) - 60_000
   if (
     typeof value !== 'string' ||
@@ -95,7 +102,8 @@ export async function authorize(
   url: string,
   key: string,
   secret: string,
-  body: RequestInit
+  body: RequestInit,
+  policy: TokenPolicy = { field: 'access_token' }
 ): Promise<Send> {
   credentials(key, secret)
   const scope = fingerprint(url, key, secret)
@@ -103,7 +111,7 @@ export async function authorize(
   const entry =
     current && (current.expires === undefined || current.expires > Date.now())
       ? current
-      : cache(scope, issue(ctx, url, key, body))
+      : cache(scope, issue(ctx, url, key, body, policy))
   const token = await entry.pending
   ctx.protect(token.value)
   return async (target, init) => {

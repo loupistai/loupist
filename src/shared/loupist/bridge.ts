@@ -28,7 +28,7 @@ export type Notice = {
   lensAlert?: boolean
   chatKnowledge?: boolean
 }
-export type ChatKnowledgeRequest =
+type ChatKnowledgeRequest =
   | { selector: string; action: 'get'; sessionId?: string }
   | { selector: string; action: 'setWorkspaceDefault'; enabled: boolean; sessionId?: string }
   | { selector: string; action: 'setSessionOverride'; sessionId: string; enabled: boolean | null }

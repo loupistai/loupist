@@ -129,7 +129,10 @@ export default function ChartCanvas({
 
   const [ready, setReady] = useState(false)
   useLayoutEffect(() => {
-    const node = root.current!
+    const node = root.current
+    if (!node) {
+      return
+    }
     const measure = () => {
       if (node.clientWidth && node.clientHeight) {
         setReady(true)
@@ -142,11 +145,12 @@ export default function ChartCanvas({
     return () => observer.disconnect()
   }, [])
   useLayoutEffect(() => {
-    if (!ready) {
+    const node = root.current
+    if (!ready || !node) {
       return
     }
     const viewport = mountChart(
-      root.current!,
+      node,
       (index) => reportHover(index),
       (panes) => reportPanes(panes),
       {

@@ -35,7 +35,7 @@ export function requireThat(check: unknown, reason: string): asserts check {
 export const resultValues = lazyZodSchema(() =>
   z.record(z.string(), z.union([z.number(), z.string(), z.boolean()]))
 )
-export type TypedResult = z.infer<typeof resultValues>
+type TypedResult = z.infer<typeof resultValues>
 const frame = lazyZodSchema(() =>
   z.strictObject({
     type: z.literal('loupist.result'),

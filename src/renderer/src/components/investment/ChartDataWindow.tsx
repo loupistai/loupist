@@ -1,17 +1,13 @@
 import { useStore } from 'zustand'
 import { Copy, Quote, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { decimalFormats } from '../../../../shared/loupist/decimal'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { cn } from '@/lib/class-names'
-import {
-  isIntraday,
-  priceChangePercent,
-  type ChartCoverage,
-  type ChartView
-} from '../../../../shared/chart'
+import { priceChangePercent, type ChartCoverage, type ChartView } from '../../../../shared/chart'
 import { activePlots, plotStyle } from '../../../../shared/chart-compute'
 import { Button } from '../ui/button'
-import { formatChartTime, formatSignedDelta, shortTimezoneLabel } from './chart-headline-format'
+import { formatChartTimeWithZone, formatSignedDelta } from './chart-headline-format'
 import { chartFieldLabels } from './chart-labels'
 import { AgentBadge, StudyAction } from './ChartStudyActions'
 import {
@@ -43,6 +39,7 @@ export function ChartDataWindow({
 }) {
   const t = useTranslate()
   const locale = useIntlLocale()
+  const exact = decimalFormats(locale).exact
   const { index, rows, errors } = useStore(readout.store)
   const at = data.bars[index] ? index : data.bars.length - 1
   const bar = data.bars[at]
@@ -51,10 +48,7 @@ export function ChartDataWindow({
   const percent = priceChangePercent(bar.close, base)
   const labels = chartFieldLabels(t)
   const utc = new Date(bar.timestamp).toISOString()
-  const stamp = formatChartTime(bar.timestamp, data.tf, data.sessionTimezone)
-  const zone = isIntraday(data.tf)
-    ? ` ${shortTimezoneLabel(bar.timestamp, data.sessionTimezone)}`
-    : ''
+  const stamp = formatChartTimeWithZone(locale, bar.timestamp, data.tf, data.sessionTimezone)
   const items = data.studies.map((study) => {
     const row = rows[study.id]?.[at]
     const unavailable =
@@ -124,7 +118,6 @@ export function ChartDataWindow({
       <div className="flex items-center justify-between gap-1 px-3 py-1">
         <time className="font-mono text-2xs text-muted-foreground" dateTime={utc}>
           {stamp}
-          {zone}
         </time>
         <Button size="xs" variant="ghost" disabled={index < 0} onClick={() => readout.hover(-1)}>
           {t('investment.study.latest', 'Latest')}
@@ -135,7 +128,9 @@ export function ChartDataWindow({
           {fields.map((field) => (
             <div key={field} className="flex flex-wrap justify-between gap-x-2">
               <dt className="font-sans text-muted-foreground">{labels[field]}</dt>
-              <dd className="ml-auto wrap-anywhere">{bar[field] ?? '—'}</dd>
+              <dd className="ml-auto wrap-anywhere">
+                {bar[field] == null ? '—' : exact.format(bar[field])}
+              </dd>
             </div>
           ))}
           <div className="flex flex-wrap justify-between gap-x-2">
@@ -192,7 +187,9 @@ export function ChartDataWindow({
                         {study.origin.kind === 'script' ? plot.label : fieldLabel(t, plot.label)}
                       </dt>
                       <dd className="ml-auto text-right wrap-anywhere">
-                        {value ?? (row ? '—' : '…')}
+                        {typeof value === 'number'
+                          ? exact.format(value)
+                          : (value ?? (row ? '—' : '…'))}
                       </dd>
                     </div>
                   )

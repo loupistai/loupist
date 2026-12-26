@@ -1,3 +1,4 @@
+import { requestProgram } from './program-request'
 import { type MouseEvent, type ReactNode, useState } from 'react'
 import { RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
@@ -135,7 +136,7 @@ export function useProgramActions({ p, workspace }: ProgramProps) {
   const control =
     (program: ProgramControl['program']) => (event: MouseEvent<HTMLButtonElement>) => {
       if (event.nativeEvent.isTrusted) {
-        void perform(() => window.api.loupist!.programs({ program, selector, id, revision }))
+        void perform(() => requestProgram({ program, selector, id, revision }))
       }
     }
   const open = async () => {

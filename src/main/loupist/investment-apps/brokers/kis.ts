@@ -13,11 +13,18 @@ export async function kis(ctx: Context, operation: Operation): Promise<unknown> 
     ? 'https://openapivts.koreainvestment.com:29443'
     : 'https://openapi.koreainvestment.com:9443'
   const contentType = { 'Content-Type': 'application/json; charset=utf-8' }
-  const request = await authorize(ctx, `${origin}/oauth2/tokenP`, appkey, appsecret, {
-    method: 'POST',
-    headers: contentType,
-    body: JSON.stringify({ grant_type: 'client_credentials', appkey, appsecret })
-  })
+  const request = await authorize(
+    ctx,
+    `${origin}/oauth2/tokenP`,
+    appkey,
+    appsecret,
+    {
+      method: 'POST',
+      headers: contentType,
+      body: JSON.stringify({ grant_type: 'client_credentials', appkey, appsecret })
+    },
+    { field: 'access_token', cooldownMs: 60_000 }
+  )
   const accountParams = () => ({ CANO: account.slice(0, 8), ACNT_PRDT_CD: account.slice(8) })
   const send = async (
     path: string,

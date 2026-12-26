@@ -20,14 +20,6 @@ export function chartFieldLabels(t: Translate) {
   }
 }
 
-export function chartTime(ms: number) {
-  return new Date(ms)
-    .toISOString()
-    .slice(0, 16)
-    .replace('T', ' ')
-    .replace(/ 00:00$/, '')
-}
-
 export function chartSource(t: Translate, data: ChartView) {
   if (isChartReplay(data)) {
     return t('investment.chart.simulatedMinutes', 'Simulated minute bars')
@@ -35,7 +27,7 @@ export function chartSource(t: Translate, data: ChartView) {
   if (data.sample) {
     return t('investment.chart.simulatedDays', 'Sample data · USD')
   }
-  return data.source === 'No data' ? '' : data.source
+  return data.bars.length || data.headline ? data.source : ''
 }
 
 export function pricePrecision(bars: ChartBar[], start = 0, minimum = 2) {

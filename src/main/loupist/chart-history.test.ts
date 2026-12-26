@@ -90,6 +90,8 @@ it('reuses history across unrelated peer commits but observes changed tails and 
     peer.exec("INSERT INTO records VALUES('watch','peer',1,x'00')")
     expect(run({ action: 'read-selection' }).bars).toBe(current.bars)
     peer.exec("UPDATE tails SET data=json_set(data,'$.last.close',77)")
+    expect(() => run({ action: 'read-selection' })).toThrow('Invalid chart summary')
+    peer.exec("UPDATE tails SET data=json_set(data,'$.last.high',77)")
     expect(run({ action: 'read-selection' }).bars.at(-1)?.close).toBe(77)
     peer.exec("UPDATE charts SET data=json_set(data,'$.studies[#-1].origin.source','changed')")
     expect(() => run({ action: 'study-list' })).toThrow('Invalid script version')

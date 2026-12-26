@@ -13,48 +13,44 @@ export function investmentAppOf(tool: BotOwnTool): InvestmentApp | undefined {
     : undefined
 }
 
+const binanceLine = (t: Translate) =>
+  t('investment.apps.binance', 'Crypto markets · Regional restrictions apply')
+const marketsLine = (t: Translate) =>
+  t('investment.apps.markets', 'Market data and company financials')
+const cryptoLine = (t: Translate) =>
+  t('investment.apps.crypto', 'Public quotes · Add both keys for account access')
+const stocksLine = (t: Translate) =>
+  t('investment.apps.stocks', 'Korean stocks · Quotes, balances and orders')
+const appLines = new Map<string, (t: Translate) => string>([
+  ['coingecko', (t) => t('investment.apps.coingecko', 'Crypto prices · Free or Pro')],
+  ['binance-public', binanceLine],
+  ['binance', binanceLine],
+  ['defillama-public', (t) => t('investment.apps.defillama', 'DeFi protocols and liquidity')],
+  ['defillama', (t) => t('investment.apps.defillamaPlan', 'DeFi data · API plan required')],
+  ['eodhd', (t) => t('investment.apps.eodhd', 'Market history · Sign in or use an API key')],
+  ['alphavantage', marketsLine],
+  ['fmp', marketsLine],
+  ['quartr', (t) => t('investment.apps.quartr', 'Earnings calls and presentations')],
+  ['ibkr', (t) => t('investment.apps.ibkr', 'Use an AI Partition with Review & Approve')],
+  ['sec', (t) => t('investment.apps.sec', 'US filings, XBRL facts and 13F holdings')],
+  ['fred', (t) => t('investment.apps.fred', 'US economic data')],
+  ['alpaca', (t) => t('investment.apps.alpaca', 'Local app · Paper trading')],
+  ['ccxt', (t) => t('investment.apps.ccxt', 'Local app · Crypto exchanges')],
+  ['dart', (t) => t('investment.apps.dart', 'Korean company filings')],
+  ['ecos', (t) => t('investment.apps.ecos', 'Korean economic data')],
+  ['krx', (t) => t('investment.apps.krx', 'Korean stock market data')],
+  [
+    'toss',
+    (t) => t('investment.apps.toss', 'Korean stocks · Quotes, holdings, valuation and orders')
+  ],
+  ['upbit', cryptoLine],
+  ['bithumb', cryptoLine],
+  ['kis', stocksLine],
+  ['kiwoom', stocksLine]
+])
+
 export function appLine(app: InvestmentApp, t: Translate): string {
-  switch (app.id) {
-    case 'coingecko':
-      return t('investment.apps.coingecko', 'Crypto prices · Free or Pro')
-    case 'binance-public':
-    case 'binance':
-      return t('investment.apps.binance', 'Crypto markets · Regional restrictions apply')
-    case 'defillama-public':
-      return t('investment.apps.defillama', 'DeFi protocols and liquidity')
-    case 'defillama':
-      return t('investment.apps.defillamaPlan', 'DeFi data · API plan required')
-    case 'eodhd':
-      return t('investment.apps.eodhd', 'Market history · Sign in or use an API key')
-    case 'alphavantage':
-    case 'fmp':
-      return t('investment.apps.markets', 'Market data and company financials')
-    case 'quartr':
-      return t('investment.apps.quartr', 'Earnings calls and presentations')
-    case 'ibkr':
-      return t('investment.apps.ibkr', 'Use an AI Partition with Review & Approve')
-    case 'sec':
-      return t('investment.apps.sec', 'US filings, XBRL facts and 13F holdings')
-    case 'fred':
-      return t('investment.apps.fred', 'US economic data')
-    case 'alpaca':
-      return t('investment.apps.alpaca', 'Local app · Paper trading')
-    case 'ccxt':
-      return t('investment.apps.ccxt', 'Local app · Crypto exchanges')
-    case 'dart':
-      return t('investment.apps.dart', 'Korean company filings')
-    case 'ecos':
-      return t('investment.apps.ecos', 'Korean economic data')
-    case 'krx':
-      return t('investment.apps.krx', 'Korean stock market data')
-    case 'toss':
-      return t('investment.apps.toss', 'Korean stocks · Quotes, holdings, valuation and orders')
-    case 'upbit':
-    case 'bithumb':
-      return t('investment.apps.crypto', 'Public quotes · Add both keys for account access')
-    default:
-      return t('investment.apps.stocks', 'Korean stocks · Quotes, balances and orders')
-  }
+  return appLines.get(app.id)?.(t) ?? app.name
 }
 
 export function AppMark({
@@ -82,10 +78,6 @@ export function AppMark({
       }
     />
   )
-}
-
-export function hasTradingEnvironment(app: InvestmentApp): boolean {
-  return Boolean(app.orders) || ['alpaca', 'ibkr', 'binance', 'ccxt'].includes(app.id)
 }
 
 export function accessBadge(
@@ -120,9 +112,9 @@ export function describeOwnTool(tool: BotOwnTool, t: Translate) {
     return undefined
   }
   const meta = tool.managed?.meta
-  const environment = app.id === 'alpaca' ? 'paper' : meta?.environment
+  const environment = app.trading === 'paper' ? 'paper' : meta?.environment
   const badge =
-    hasTradingEnvironment(app) &&
+    app.trading &&
     (environment === 'live' || environment === 'paper') &&
     typeof meta?.orders === 'boolean'
       ? accessBadge(environment, meta.orders, t)

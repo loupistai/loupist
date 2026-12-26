@@ -1,5 +1,6 @@
 import { matchCurrencyAtEnd, scanTokenSuffix } from './research-record-figures-suffix'
 import {
+  CJK_CHAR_RE,
   COMMA_DECIMAL_LANGS,
   SYMBOL_PREFIX_CHARS,
   canonicalDecimal,
@@ -14,8 +15,6 @@ export type NumericToken = {
   end: number
 }
 
-export const escapeRegex = (v: string): string => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
 const GROUPING_SPACES = new Set(['\u00a0', '\u202f', '\u2009', '\u2007'])
 const LINE_BREAK_CHARS = new Set(['\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'])
 const TRAILING_SIGN_RE = /([+±∓\p{Dash}])([ \n]*)$/u
@@ -24,7 +23,7 @@ const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 
 export function normalizeQuoteChars(quote: string): string {
   const mapped = Array.from(quote, (ch) => {
-    const code = ch.codePointAt(0)!
+    const code = ch.charCodeAt(0)
     return code >= 0xff01 && code <= 0xff5e
       ? String.fromCodePoint(code - 0xfee0)
       : ({ 0xffe5: '¥', 0xffe6: '₩' }[code] ?? ch)
@@ -33,8 +32,7 @@ export function normalizeQuoteChars(quote: string): string {
   for (let i = 0; i < mapped.length; i++) {
     const ch = mapped[i]
     if (GROUPING_SPACES.has(ch)) {
-      const betweenDigits =
-        i > 0 && i + 1 < mapped.length && isDigit(mapped[i - 1]) && isDigit(mapped[i + 1])
+      const betweenDigits = isDigit(mapped[i - 1]) && isDigit(mapped[i + 1])
       out += betweenDigits ? '\u202f' : ' '
     } else if (ch === '\r' && mapped[i + 1] === '\n') {
       out += '\n'
@@ -128,7 +126,8 @@ type PrevTokenState = {
   openUnresolvedParen: boolean
 }
 
-const RATE_CADENCE_RE = /^ *(?:\n *)?(?:[mqy]\/[mqy]|[mqy]-o-[mqy]|[mqy]o[mqy]|p\.a\.)(?![a-z0-9])/i
+const RATE_CADENCE_RE =
+  /^ *(?:\n *)?(?:[mqy]\/[mqy]|[mqy]-o-[mqy]|[mqy]o[mqy]|p\.a\.)(?![\p{L}\p{M}\p{N}])/iu
 
 // Keep currency/% prefixes bound to a trailing minus attached to the next token.
 function hasSignedPrefix(gap: string, symbol: string, afterHasCurrency: boolean): boolean {
@@ -284,8 +283,10 @@ export function extractNumericTokens(normalizedQuote: string, lang: string): Num
       charBefore === '.' ||
       charBefore === ',' ||
       (span[0] === '.' || span[0] === ','
-        ? /[a-zA-Z0-9]/.test(charBefore)
-        : /[a-zA-Z]/.test(charBefore) && !matchCurrencyAtEnd(before))
+        ? /[\p{L}\p{M}\p{N}]$/u.test(before)
+        : /[\p{L}\p{M}\p{N}]$/u.test(before) &&
+          !CJK_CHAR_RE.test(charBefore) &&
+          !matchCurrencyAtEnd(before))
         ? undefined
         : parseGroupedSpan(span, lang)
     if (!parsed) {

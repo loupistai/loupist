@@ -1,3 +1,5 @@
+import { readJson } from './persisted-json'
+import { chartSchemas } from './chart-codec'
 import { randomUUID } from 'node:crypto'
 import type { Family } from './storage/protocol'
 import type Database from '../sqlite/sync-database'
@@ -15,7 +17,6 @@ import {
   studyVisible,
   createStudy,
   normalizeStudies,
-  savedStudies,
   patchStudy,
   studySpec,
   type StudyInstance
@@ -88,7 +89,7 @@ export function paneLayout(input: ChartLayout, studies: StudyInstance[]): ChartL
 export function normalizeLayout<T extends ChartView>(view: T): T {
   const layoutRevision = view.layoutRevision
   requireThat(Number.isSafeInteger(layoutRevision) && layoutRevision >= 0, 'Invalid chart layout')
-  const studies = savedStudies(view.studies)
+  const { studies } = view
   return {
     ...view,
     layoutRevision,
@@ -235,16 +236,13 @@ export function readTemplates(db: Database, scope: string): Templates {
     return { templates: [], templateVersion: 0 }
   }
   requireThat(row.body instanceof Uint8Array, 'Invalid chart layout')
-  const data: ChartTemplate[] = JSON.parse(Buffer.from(row.body).toString())
-  requireThat(Array.isArray(data) && data.length <= 256, 'Invalid chart layout')
-  const templates = data.map(({ name, author, studies, layout }) => {
-    requireThat(
-      typeof name === 'string' && name.length <= 64 && (author === 'agent' || author === 'user'),
-      'Invalid chart layout'
-    )
-    const normalized = savedStudies(studies)
-    return { name, author, studies: normalized, layout: layout && paneLayout(layout, normalized) }
-  })
+  const data = readJson(chartSchemas().template.array().max(256), row.body, 'Invalid chart layout')
+  const templates = data.map(({ name, author, studies, layout }) => ({
+    name,
+    author,
+    studies,
+    layout: layout && paneLayout(layout, studies)
+  }))
   return { templates, templateVersion: Number(row.version) }
 }
 

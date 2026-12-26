@@ -1,4 +1,4 @@
-import { useTranslate } from '@/i18n/use-translate'
+import { useTranslate, useIntlLocale } from '@/i18n/use-translate'
 import { useState } from 'react'
 import { Quote, X } from 'lucide-react'
 import type { ChartComparison, CitationSnapshot } from '../../../../shared/chart'
@@ -18,7 +18,9 @@ import { addQuoteToWorkspaceChat } from '../native-chat/selection-quotes/native-
 import type { InvestmentModel } from './investment-context'
 import type { Session } from './investment-state'
 import { chartTerminalDrafts } from './chart-terminal-drafts'
-import { chartBarCount, chartFieldLabels, chartSource, chartTime } from './chart-labels'
+import { chartBarCount, chartFieldLabels, chartSource } from './chart-labels'
+import { formatChartTimeWithZone } from './chart-headline-format'
+import { decimalFormats } from '../../../../shared/loupist/decimal'
 
 export function ChartCitation({
   model,
@@ -34,6 +36,11 @@ export function ChartCitation({
   pinned: boolean
 }) {
   const t = useTranslate()
+  const locale = useIntlLocale()
+  const exact = decimalFormats(locale).exact
+  const value = (n: number | undefined | null) => (n == null ? '—' : exact.format(n))
+  const chartTime = (ms: number) =>
+    formatChartTimeWithZone(locale, ms, snapshot.tf, snapshot.sessionTimezone)
   const [draft, setDraft] = useState('')
   const [terminals, setTerminals] = useState<ReturnType<typeof chartTerminalDrafts>>([])
   const destinations = [...model.sessions, ...terminals]
@@ -109,8 +116,8 @@ export function ChartCitation({
         .filter(({ key }) => last?.[key] !== undefined)
         .map(({ key, label }) =>
           label === study.origin.type
-            ? String(last?.[key])
-            : `${study.origin.kind === 'script' ? label : fieldLabel(t, label)} ${last?.[key]}`
+            ? value(last?.[key])
+            : `${study.origin.kind === 'script' ? label : fieldLabel(t, label)} ${value(last?.[key])}`
         )
       return plots.length ? [`${studySummary(study)} · ${plots.join(' · ')}`] : []
     })
@@ -126,7 +133,7 @@ export function ChartCitation({
         bars: count
       }
     ),
-    `${labels.close} ${bars[0].close}${bars.length > 1 ? ` → ${bars.at(-1)!.close}` : ''}`,
+    `${labels.close} ${value(bars[0]?.close)}${bars.length > 1 ? ` → ${value(bars.at(-1)?.close)}` : ''}`,
     ...values,
     link && `[${snapshot.id.slice(0, 8)}](${link})`,
     draft
@@ -207,7 +214,7 @@ export function ChartCitation({
           )}
           {comparison.bars.map((c) => (
             <div className="font-mono" key={c.timestamp + c.field}>
-              {chartTime(c.timestamp)} · {labels[c.field]} {c.before ?? '—'} → {c.after ?? '—'}
+              {chartTime(c.timestamp)} · {labels[c.field]} {value(c.before)} → {value(c.after)}
             </div>
           ))}
           {comparison.plots.map((c) => {
@@ -217,8 +224,8 @@ export function ChartCitation({
                   plot: studyLabel(c.id, c.plot.slice(0, -'$color'.length))
                 })
               : studyLabel(c.id, c.plot)
-            const before = color ? packedColor(c.before) : c.before
-            const after = color ? packedColor(c.after) : c.after
+            const before = color ? packedColor(c.before) : value(c.before)
+            const after = color ? packedColor(c.after) : value(c.after)
             return (
               <div className="font-mono" key={c.timestamp + c.id + c.plot}>
                 {chartTime(c.timestamp)} · {label} {before ?? '—'} → {after ?? '—'}

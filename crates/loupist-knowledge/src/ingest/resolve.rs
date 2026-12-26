@@ -7,10 +7,13 @@ use crate::{
     digest, fingerprint,
     identity_review::{group_name, group_prefix},
     scope::Session,
-    AssetKind, SecurityLink, Validity,
+    AssetKind, Error, SecurityLink, Validity,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, OnceLock},
+};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -39,24 +42,28 @@ struct Listing {
     terms: String,
 }
 
-static PACK: LazyLock<Vec<Issuer>> = LazyLock::new(|| {
+static PACK: LazyLock<crate::Result<Vec<Issuer>>> = LazyLock::new(|| {
     let bytes = include_bytes!("../../data/global_issuers.v1.json");
-    assert_eq!(
-        digest(bytes),
-        include_str!("../../data/global_issuers.v1.json.sha256").trim()
-    );
-    serde_json::from_slice(bytes).expect("checked issuer pack")
+    if digest(bytes) != include_str!("../../data/global_issuers.v1.json.sha256").trim() {
+        return Err(Error::Unavailable);
+    }
+    serde_json::from_slice(bytes).map_err(|_| Error::Unavailable)
 });
 
 pub(super) fn known_ticker(code: &str) -> bool {
-    PACK.iter()
-        .any(|issuer| issuer.listings.iter().any(|l| l.ticker == code))
+    PACK.as_ref().is_ok_and(|issuers| {
+        issuers
+            .iter()
+            .any(|issuer| issuer.listings.iter().any(|l| l.ticker == code))
+    })
 }
 
 fn starter_issuer(label: &str) -> Option<&'static Issuer> {
-    static INDEX: LazyLock<HashMap<String, Option<&Issuer>>> = LazyLock::new(|| {
+    static INDEX: OnceLock<HashMap<String, Option<&Issuer>>> = OnceLock::new();
+    let pack = PACK.as_ref().ok()?;
+    let issuers = INDEX.get_or_init(|| {
         let mut index = HashMap::new();
-        for issuer in PACK.iter() {
+        for issuer in pack {
             for name in issuer
                 .aliases
                 .iter()
@@ -75,25 +82,37 @@ fn starter_issuer(label: &str) -> Option<&'static Issuer> {
     if group_name(&norm) {
         return None;
     }
-    INDEX.get(&norm).copied().flatten()
+    issuers.get(&norm).copied().flatten()
 }
 
 #[derive(Deserialize)]
 struct GlobalIssuer(String, String, Vec<String>, Vec<(String, String)>);
 
-static GLOBAL: LazyLock<Vec<GlobalIssuer>> = LazyLock::new(|| {
+static GLOBAL: OnceLock<crate::Result<Vec<GlobalIssuer>>> = OnceLock::new();
+
+fn global_issuers() -> crate::Result<Vec<GlobalIssuer>> {
     let bytes = include_bytes!("../../data/global_issuers.v2.json.gz");
-    assert_eq!(
-        digest(bytes),
-        include_str!("../../data/global_issuers.v2.json.gz.sha256").trim()
-    );
-    serde_json::from_reader(flate2::read::GzDecoder::new(&bytes[..])).expect("checked issuer pack")
-});
+    if digest(bytes) != include_str!("../../data/global_issuers.v2.json.gz.sha256").trim() {
+        return Err(Error::Unavailable);
+    }
+    serde_json::from_reader(flate2::read::GzDecoder::new(&bytes[..]))
+        .map_err(|_| Error::Unavailable)
+}
+
+// Optional lookups may miss, but a broken bundle must never publish a partial resolution.
+pub(super) fn check_issuers() -> crate::Result<()> {
+    if PACK.is_err() || GLOBAL.get().is_some_and(Result::is_err) {
+        return Err(Error::Unavailable);
+    }
+    Ok(())
+}
 
 fn global(label: &str) -> Option<&'static GlobalIssuer> {
-    static INDEX: LazyLock<HashMap<String, Option<usize>>> = LazyLock::new(|| {
+    static INDEX: OnceLock<HashMap<String, Option<usize>>> = OnceLock::new();
+    let pack = GLOBAL.get_or_init(global_issuers).as_ref().ok()?;
+    let issuers = INDEX.get_or_init(|| {
         let mut index = HashMap::new();
-        for (i, issuer) in GLOBAL.iter().enumerate() {
+        for (i, issuer) in pack.iter().enumerate() {
             for name in issuer
                 .2
                 .iter()
@@ -113,7 +132,7 @@ fn global(label: &str) -> Option<&'static GlobalIssuer> {
         index
     });
     let norm = key(label);
-    let issuer = &GLOBAL[INDEX.get(&norm).copied().flatten()?];
+    let issuer = pack.get(issuers.get(&norm).copied().flatten()?)?;
     let named = issuer.2.iter().any(|a| key(a) == norm);
     if !named && norm != key(&issuer.1) && (issuer.3.len() != 1 || norm.len() < 4 || norm == "sol")
     {
@@ -123,7 +142,7 @@ fn global(label: &str) -> Option<&'static GlobalIssuer> {
 }
 
 impl GlobalIssuer {
-    fn issuer_id(&self) -> String {
+    fn issuer_id(&self) -> Resolution<String> {
         if self.1.is_empty() {
             id("wikidata", &[&self.0])
         } else {
@@ -133,9 +152,10 @@ impl GlobalIssuer {
 }
 
 pub(crate) fn starter_issuer_id(label: &str) -> Option<String> {
-    starter_issuer(label)
-        .map(|issuer| id("issuer", &[&issuer.lei]))
-        .or_else(|| global(label).map(GlobalIssuer::issuer_id))
+    if let Some(issuer) = starter_issuer(label) {
+        return id("issuer", &[&issuer.lei]).ok();
+    }
+    global(label)?.issuer_id().ok()
 }
 
 pub(crate) fn starter_listing(label: &str) -> bool {
@@ -169,11 +189,11 @@ pub(crate) fn starter_aliases(label: &str) -> Option<(String, Vec<String>)> {
         if !issuer.1.is_empty() {
             names.push(issuer.1.clone());
         }
-        if issuer.3.len() == 1 {
-            names.push(issuer.3[0].1.clone());
+        if let [(_, ticker)] = issuer.3.as_slice() {
+            names.push(ticker.clone());
         }
         names.retain(|name| global(name).is_some_and(|other| other.0 == issuer.0));
-        return Some((issuer.issuer_id(), names));
+        return Some((issuer.issuer_id().ok()?, names));
     };
     let mut aliases: Vec<String> = issuer.aliases.iter().map(|a| a.name.clone()).collect();
     for l in &issuer.listings {
@@ -189,14 +209,14 @@ pub(crate) fn starter_aliases(label: &str) -> Option<(String, Vec<String>)> {
             .listings
             .iter()
             .find(|l| key(&l.ticker) == norm || key(&l.symbol) == norm)?;
-        let sec = security(&id("issuer", &[&issuer.lei]), &l.terms);
+        let sec = security(&id("issuer", &[&issuer.lei]).ok()?, &l.terms).ok()?;
         return Some((
-            id("listing", &[&sec, &l.venue, &l.ticker, &l.currency]),
+            id("listing", &[&sec, &l.venue, &l.ticker, &l.currency]).ok()?,
             vec![l.ticker.clone(), l.symbol.clone()],
         ));
     }
     aliases.retain(|name| !starter_listing(name) && !group_name(&key(name)));
-    Some((id("issuer", &[&issuer.lei]), aliases))
+    Some((id("issuer", &[&issuer.lei]).ok()?, aliases))
 }
 
 #[derive(Clone, Serialize)]
@@ -212,17 +232,22 @@ pub struct Subject {
     pub(crate) claim: Option<Claim>,
 }
 
-fn id(level: &str, parts: &[&str]) -> String {
-    fingerprint(level, parts).unwrap()[..32].to_string()
+fn id(level: &str, parts: &[&str]) -> Resolution<String> {
+    let mut hash = fingerprint(level, parts).map_err(|_| "Unable to identify the asset.")?;
+    hash.truncate(32);
+    Ok(hash)
 }
-fn security(issuer: &str, terms: &str) -> String {
+fn security(issuer: &str, terms: &str) -> Resolution<String> {
     id("security", &[issuer, terms])
 }
 
 fn seeded(c: &Claim, at: i64) -> Resolution<Option<Subject>> {
     let mut known = false;
     let mut hits = vec![];
-    for issuer in PACK.iter() {
+    for issuer in PACK
+        .as_ref()
+        .map_err(|_| "The issuer list is unavailable.")?
+    {
         let alias = !c.entity.is_empty() && issuer.aliases.iter().any(|a| key(&a.name) == c.entity);
         let listing = issuer.listings.iter().any(|l| l.ticker == c.ticker);
         known |= alias || listing || c.lei == issuer.lei;
@@ -233,9 +258,14 @@ fn seeded(c: &Claim, at: i64) -> Resolution<Option<Subject>> {
         {
             continue;
         }
-        let issuer_id = id("issuer", &[&issuer.lei]);
+        let issuer_id = id("issuer", &[&issuer.lei])?;
         let subject = Subject {
-            name: issuer.aliases[0].name.clone(),
+            name: issuer
+                .aliases
+                .first()
+                .ok_or("The issuer name is missing.")?
+                .name
+                .clone(),
             asset_id: issuer_id.clone(),
             aliases: issuer.aliases.clone(),
             reference: format!(
@@ -256,9 +286,9 @@ fn seeded(c: &Claim, at: i64) -> Resolution<Option<Subject>> {
                     continue;
                 }
                 let mut item = subject.clone();
-                let sec = security(&issuer_id, &l.terms);
-                let underlying = (l.terms == "ADR").then(|| {
-                    let ordinary = security(&issuer_id, "ordinary");
+                let sec = security(&issuer_id, &l.terms)?;
+                let underlying = if l.terms == "ADR" {
+                    let ordinary = security(&issuer_id, "ordinary")?;
                     item.assets.push((
                         ordinary.clone(),
                         AssetKind::Security {
@@ -267,11 +297,13 @@ fn seeded(c: &Claim, at: i64) -> Resolution<Option<Subject>> {
                             underlying: None,
                         },
                     ));
-                    SecurityLink {
+                    Some(SecurityLink {
                         relation: "depositary_receipt".into(),
                         security_id: ordinary,
-                    }
-                });
+                    })
+                } else {
+                    None
+                };
                 item.assets.push((
                     sec.clone(),
                     AssetKind::Security {
@@ -280,7 +312,7 @@ fn seeded(c: &Claim, at: i64) -> Resolution<Option<Subject>> {
                         underlying,
                     },
                 ));
-                item.asset_id = id("listing", &[&sec, &l.venue, &l.ticker, &l.currency]);
+                item.asset_id = id("listing", &[&sec, &l.venue, &l.ticker, &l.currency])?;
                 item.symbol = Some(l.symbol.clone());
                 item.assets.push((
                     item.asset_id.clone(),
@@ -323,7 +355,7 @@ fn seeded(c: &Claim, at: i64) -> Resolution<Option<Subject>> {
     Ok(hits.pop())
 }
 
-fn instrument(c: &Claim, name: &str, symbol: Option<String>) -> Subject {
+fn instrument(c: &Claim, name: &str, symbol: Option<String>) -> Resolution<Subject> {
     let mut parts = vec![
         c.instrument.as_str(),
         &c.ticker,
@@ -335,8 +367,8 @@ fn instrument(c: &Claim, name: &str, symbol: Option<String>) -> Subject {
     if !c.network.is_empty() {
         parts.extend([c.network.as_str(), &c.contract]);
     }
-    let asset_id = id("instrument", &parts);
-    Subject {
+    let asset_id = id("instrument", &parts)?;
+    Ok(Subject {
         name: name.into(),
         symbol,
         aliases: vec![],
@@ -349,10 +381,10 @@ fn instrument(c: &Claim, name: &str, symbol: Option<String>) -> Subject {
         )],
         asset_id,
         claim: Some(c.clone()),
-    }
+    })
 }
 
-fn source_id(c: &Claim) -> String {
+fn source_id(c: &Claim) -> Resolution<String> {
     if !c.ticker.is_empty() {
         id("source-ticker", &[&c.venue, &c.ticker])
     } else if !c.figi.is_empty() {
@@ -375,9 +407,9 @@ pub(super) fn resolve(row: &Row, at: i64, session: Option<&Session<'_>>) -> Reso
         .or(row.get("figi"))
         .or(row.get("isin"))
         .or(row.get("lei"))
-        .unwrap();
+        .ok_or("Supply an entity, symbol, ticker, LEI, ISIN or FIGI.")?;
     if !c.instrument.is_empty() && !c.listed() {
-        return Ok(instrument(&c, term, symbol.clone()));
+        return instrument(&c, term, symbol.clone());
     }
     let known = seeded(&c, at)?;
     if let Some(s) = session {
@@ -431,7 +463,7 @@ pub(super) fn resolve(row: &Row, at: i64, session: Option<&Session<'_>>) -> Reso
         return Ok(subject);
     }
     if !c.instrument.is_empty() {
-        return Ok(instrument(&c, term, symbol.clone()));
+        return instrument(&c, term, symbol.clone());
     }
     if group_name(&c.entity) {
         return Err(
@@ -440,7 +472,7 @@ pub(super) fn resolve(row: &Row, at: i64, session: Option<&Session<'_>>) -> Reso
     }
     Ok(Subject {
         name: term.into(),
-        asset_id: source_id(&c),
+        asset_id: source_id(&c)?,
         assets: vec![],
         aliases: vec![],
         reference: "source".into(),

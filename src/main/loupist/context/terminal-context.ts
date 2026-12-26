@@ -69,7 +69,7 @@ const routes = {
 
 type Route = (typeof routes)[keyof typeof routes]
 
-export function terminalContextRoute(agent: TuiAgent): Route | undefined {
+function terminalContextRoute(agent: TuiAgent): Route | undefined {
   const supported: Partial<Record<TuiAgent, Route>> = routes
   return Object.hasOwn(supported, agent) ? supported[agent] : undefined
 }

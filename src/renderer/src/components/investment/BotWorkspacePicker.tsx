@@ -62,8 +62,11 @@ function WorkspaceChoices({ bot, close }: { bot: Bot; close: () => void }) {
   const [retry, setRetry] = useState(0)
   const { id: botId, createdAt } = bot
   const selectedAt = bot.investmentSource?.selectedAt
-  const post = window.api.loupist!.botRules!
+  const post = window.api.loupist?.botRules
   useEffect(() => {
+    if (!post) {
+      return
+    }
     let live = true
     void post({ action: 'source-list', botId, createdAt, selectedAt }).then(
       (view) => {
@@ -83,7 +86,7 @@ function WorkspaceChoices({ bot, close }: { bot: Bot; close: () => void }) {
   }, [post, botId, createdAt, selectedAt, retry])
 
   async function select(choice: string) {
-    if (saving) {
+    if (!post || saving) {
       return
     }
     setSaving(choice)
@@ -100,7 +103,7 @@ function WorkspaceChoices({ bot, close }: { bot: Bot; close: () => void }) {
     }
   }
 
-  if (failure) {
+  if (!post || failure) {
     return (
       <div className="space-y-2 p-3 text-xs">
         <p role="alert" className="text-destructive">

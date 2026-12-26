@@ -1,17 +1,10 @@
-import venues from '../../../../crates/loupist-knowledge/data/venues.json'
+import { marketMic, suffixMic } from '../../../shared/loupist/venues'
 import type { CatalogAsset } from '../../../shared/asset-catalog'
 import type { WatchEntry } from '../../../shared/desktop-assets'
 import { entityRef, type EntityRef } from '../../../shared/loupist/lens-wiki'
 
 type Listing = NonNullable<NonNullable<EntityRef['identifiers']>['listing']>
-const exchanges = new Map(Object.entries(venues.venues))
-const suffixes = new Map(Object.entries(venues.suffixes))
 const upper = (value: string) => value.replace(/[a-z]/g, (letter) => letter.toUpperCase())
-
-export function marketMic(value: string) {
-  const code = upper(value)
-  return exchanges.get(code) ?? (/^[A-Z0-9]{4}$/.test(code) ? code : undefined)
-}
 
 export function listingIdentity({ ticker, mic, exchange }: Listing) {
   let symbol = upper(ticker)
@@ -32,7 +25,7 @@ export function listingIdentity({ ticker, mic, exchange }: Listing) {
     symbol = symbol.slice(colon + 1)
   }
   const dot = symbol.lastIndexOf('.')
-  const suffix = dot !== -1 && suffixes.get(symbol.slice(dot + 1))
+  const suffix = dot !== -1 && suffixMic(symbol.slice(dot + 1))
   if (suffix) {
     markets.add(suffix)
     symbol = symbol.slice(0, dot)

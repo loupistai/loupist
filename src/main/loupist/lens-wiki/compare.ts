@@ -58,7 +58,7 @@ function comparisonDimensions(
   return [...rows.values()]
 }
 
-export function comparePeers(
+function comparePeers(
   peers: EntityRef[],
   dimensions: PortableDimension[],
   checks: LensCheck[],

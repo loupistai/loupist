@@ -40,7 +40,7 @@ export type { OpenWorkspaceObjectResult } from '../../../../shared/chart-placeme
 // Window-local set of tabs created purely as focusless agent reveals; avoids cross-kind `isPreview` collisions.
 const agentRevealedTabIds = new Set<string>()
 
-export function markWorkspaceObjectTabUserOwned(tabId: string): void {
+function markWorkspaceObjectTabUserOwned(tabId: string): void {
   agentRevealedTabIds.delete(tabId)
 }
 
@@ -193,7 +193,7 @@ export function openWorkspaceObject(
           throw new Error('Workspace scope changed before reveal committed')
         }
       },
-      ...(singleGroupOnly
+      ...(!neighbor
         ? {
             split: {
               sourceGroupId: origin.sourceGroupId,
@@ -201,7 +201,7 @@ export function openWorkspaceObject(
               activate: false
             }
           }
-        : { targetGroupId: neighbor!.groupId }),
+        : { targetGroupId: neighbor.groupId }),
       activate: false,
       showInGroup: true,
       recordInteraction: false

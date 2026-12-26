@@ -62,7 +62,10 @@ export function groupCitedSources(body: string, citations: CitationSnapshot[]) {
     const canonical = item.url ? canonicalSourceUrl(item.url) : undefined
     let group: GroupedCitedSource | undefined
     if (canonical) {
-      const urlGroupKey = resolvedById.get(id)!
+      const urlGroupKey = resolvedById.get(id)
+      if (!urlGroupKey) {
+        throw new Error('Unassigned citation')
+      }
       group = byUrlGroup.get(urlGroupKey)
       if (!group) {
         const count = urlGroupCount.get(canonical) ?? 0
@@ -77,7 +80,6 @@ export function groupCitedSources(body: string, citations: CitationSnapshot[]) {
         }
         byUrlGroup.set(urlGroupKey, group)
         groups.push(group)
-        seenQuotes.set(key, new Map())
       } else {
         const merged = { ...richerCitation(group.primary, item) }
         mergeCompatibleSourceMeta(merged, group.primary)
@@ -97,7 +99,6 @@ export function groupCitedSources(body: string, citations: CitationSnapshot[]) {
         }
         byDocKey.set(key, group)
         groups.push(group)
-        seenQuotes.set(key, new Map())
       } else {
         group.primary = richerCitation(group.primary, item)
       }
@@ -105,7 +106,11 @@ export function groupCitedSources(body: string, citations: CitationSnapshot[]) {
     group.citationIds.push(id)
     byId.set(id, group)
     const normalizedQuote = normSourceText(item.quote)
-    const seen = seenQuotes.get(group.key)!
+    let seen = seenQuotes.get(group.key)
+    if (!seen) {
+      seen = new Map()
+      seenQuotes.set(group.key, seen)
+    }
     const existingQuote = seen.get(normalizedQuote)
     if (!existingQuote) {
       const entry = { id, ids: [id], quote: item.quote }

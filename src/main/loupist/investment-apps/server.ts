@@ -12,12 +12,17 @@ import type { Connection } from './index'
 import { RateLimit } from './limits'
 import { OrderDenied, submitOrder } from './orders'
 import { context, protection } from './transport'
-import { NoTossQuote } from './brokers/toss'
 import {
   investmentProblems,
   type InvestmentProblem
 } from '../../../shared/loupist/investment-problems'
-import { denied, isResponseObject, VerificationError, type Context } from './types'
+import {
+  denied,
+  isResponseObject,
+  QuoteUnavailable,
+  VerificationError,
+  type Context
+} from './types'
 
 export function adapterTools(
   c: Connection,
@@ -28,46 +33,29 @@ export function adapterTools(
   if (!c.app.orders) {
     return dataTools(ctx)
   }
-  const crypto = ctx.id === 'upbit' || ctx.id === 'bithumb'
-  const symbol = z.string().regex(crypto ? /^KRW-[A-Z0-9]{1,16}$/ : /^\d{6}$/)
-  const toss = ctx.id === 'toss'
-  const quoteSymbol = z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(crypto ? /^KRW-[A-Z0-9]{1,16}$/ : /^[0-9A-Z]{6}$/)
+  const { broker } = c.app
+  const symbol = z.string().regex(broker.orderSymbol)
+  const quoteSymbol = z.string().trim().toUpperCase().regex(broker.quoteSymbol)
   const amount = z
     .string()
-    .regex(crypto ? /^(?:0|[1-9]\d{0,14})(?:\.\d{1,8})?$/ : /^[1-9]\d{0,11}$/)
+    .regex(broker.amount)
     .refine((v) => Number(v) > 0)
   const tools = [
-    tool(
-      'quote',
-      crypto
-        ? 'KRW market quote, e.g. KRW-BTC.'
-        : 'KRX quote for a six-character Korean symbol, e.g. 0101N0.',
-      z.strictObject({ symbol: quoteSymbol }),
-      (p) => brokers.quote(ctx, p.symbol)
+    tool('quote', broker.quoteDescription, z.strictObject({ symbol: quoteSymbol }), (p) =>
+      brokers.quote(ctx, p.symbol)
     )
   ]
   if (!hasBrokerAccount(c.app, ctx.fields)) {
     return tools
   }
   tools.push(
-    tool(
-      'account',
-      toss
-        ? 'Holdings and valuation. Cash balance is excluded.'
-        : 'Balances and holdings. KIS and Kiwoom return the first page only.',
-      z.strictObject({}),
-      () => brokers.balance(ctx)
-    )
+    tool('account', broker.accountDescription, z.strictObject({}), () => brokers.balance(ctx))
   )
   if (c.orders) {
     tools.push(
       tool(
         'limit_order',
-        `Submit one ${c.environment} KRW limit order. Only submit an order on a direct owner request. Do not retry automatically.`,
+        `Submit one ${c.environment} ${broker.currency} limit order. Only submit an order on a direct owner request. Do not retry automatically.`,
         z.strictObject({ symbol, side: z.enum(['buy', 'sell']), quantity: amount, price: amount }),
         (order) => submitOrder(c, ctx, order, signal, grantActive),
         true
@@ -121,7 +109,7 @@ export async function serveInvestment(
   let order = false
   let calling = false
   let managedProblem: InvestmentProblem | undefined
-  const broker = c.app.orders || ['alpaca', 'binance', 'ibkr', 'ccxt'].includes(c.app.id)
+  const broker = c.app.trading
   const label = broker ? (c.environment === 'paper' ? 'Paper (simulated)' : 'Live') : ''
   const meta = {
     'loupist.com/source': 'external',
@@ -216,7 +204,7 @@ export async function serveInvestment(
     if (!selected) {
       if (
         (target.name === 'account' || target.name === 'limit_order') &&
-        c.app.fields.some((field) => field.key.endsWith('_ACCOUNT')) &&
+        c.app.fields.some((field) => field.account) &&
         !hasBrokerAccount(c.app, fields)
       ) {
         managedProblem = 'ACCOUNT'
@@ -251,8 +239,8 @@ export async function serveInvestment(
             { managedProblem }
           )
     }
-    if (error instanceof NoTossQuote) {
-      return reply(content('Toss returned no matching KRX quote. Check the symbol.', true))
+    if (error instanceof QuoteUnavailable) {
+      return reply(content(error.message, true))
     }
     if (!order) {
       managedProblem =

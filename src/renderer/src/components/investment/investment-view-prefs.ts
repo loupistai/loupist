@@ -14,7 +14,7 @@ export type WatchlistViewPrefs = {
   sortBy: 'added' | 'name' | 'symbol'
 }
 
-export type KnowledgeViewPrefs = {
+type KnowledgeViewPrefs = {
   viewMode: 'cards' | 'graph'
   worldViewMode: 'graph' | 'list'
   showDates: boolean
@@ -39,13 +39,13 @@ export type SidebarTreePrefs = {
   treeHeight: number | null
 }
 
-export type ChartPresetPrefs = {
+type ChartPresetPrefs = {
   favorites: string[]
 }
 
 export const WATCHLIST_PREFS_KEY = 'loupist:prefs:watchlist:v1'
 export const KNOWLEDGE_PREFS_KEY = 'loupist:prefs:knowledge:v1'
-export const SIDEBAR_TREE_PREFS_KEY = 'loupist:prefs:sidebar-tree:v1'
+const SIDEBAR_TREE_PREFS_KEY = 'loupist:prefs:sidebar-tree:v1'
 export const CHART_PRESETS_KEY = 'loupist:prefs:chart-presets:v1'
 
 export const DEFAULT_WATCHLIST_PREFS: WatchlistViewPrefs = {
@@ -65,7 +65,7 @@ export const DEFAULT_KNOWLEDGE_PREFS: KnowledgeViewPrefs = {
   showRevisions: false
 }
 
-export const DEFAULT_SIDEBAR_TREE_PREFS: SidebarTreePrefs = {
+const DEFAULT_SIDEBAR_TREE_PREFS: SidebarTreePrefs = {
   hideCharts: false,
   hideAutomations: false,
   treeHeight: null

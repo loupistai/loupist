@@ -1,14 +1,22 @@
 import { sqlitePath } from '../../shared/filesystem/sqlite-path'
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
-import { verify } from '../../shared/loupist/upgrade/compatibility'
+import { UpgradeError, verify } from '../../shared/loupist/upgrade/compatibility'
 import formats from '../../shared/loupist/upgrade/formats.json'
-import { binaryEnvelope, loadKnowledgeAddon } from './knowledge-addon'
+import { binaryEnvelope, decodeKnowledgeReply, loadKnowledgeAddon } from './knowledge-addon'
 import { pinKnowledgeFile } from './knowledge-files'
 import { inspectKnowledgeFiles } from './knowledge-provision'
 import { adoptJournals } from './world/upgrade'
 
 type Addon = { addonPath: string; addonSha256: string }
+
+function upgradeReply(value: unknown) {
+  try {
+    return decodeKnowledgeReply(value)
+  } catch (cause) {
+    throw new UpgradeError('recovery_required', { cause })
+  }
+}
 
 export async function verifyKnowledgeAddon(addon?: Addon) {
   verify(addon)
@@ -26,18 +34,18 @@ export async function upgradeKnowledgeStage(
   verify(original && formats.knowledgeInputs.includes(original.version))
   const lease = pinKnowledgeFile(path)
   const session = randomUUID()
-  const invoke = (command: object) => JSON.parse(dispatch(JSON.stringify({ session, command })))
+  const invoke = (command: object) => upgradeReply(dispatch(JSON.stringify({ session, command })))
   try {
     verify(original.ino === lease.ino)
     try {
-      verify(invoke({ op: 'upgrade', path: sqlitePath(path) }).Ok === 1)
+      verify(invoke({ op: 'upgrade', path: sqlitePath(path) }) === 1)
       const word = new Int32Array(new SharedArrayBuffer(4))
       adoptJournals(path, directory, profileId, (data) => {
         const bytes = Buffer.from(JSON.stringify({ session, command: { op: 'adopt', ...data } }))
-        verify(JSON.parse(binary(binaryEnvelope(bytes), word)).Ok === 1)
+        verify(upgradeReply(binary(binaryEnvelope(bytes), word)) === 1)
       })
     } finally {
-      verify(invoke({ op: 'close' }).Ok === null)
+      verify(invoke({ op: 'close' }) === null)
     }
     lease.check()
     const after = await inspectKnowledgeFiles(path)

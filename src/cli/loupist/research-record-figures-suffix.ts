@@ -1,8 +1,7 @@
 import {
   CJK_CHAR_RE,
   SCALES_BY_LANG,
-  SCALE_ABBR_ATTACHED,
-  SCALE_ABBR_SPACED,
+  SCALE_ABBREVIATIONS,
   SORTED_CURRENCY_MARKERS,
   TOKEN_UNIT_PATTERNS,
   isRateTokenUnit,
@@ -22,8 +21,7 @@ export function matchCurrencyAtEnd(
     }
     const startIdx = trimmedEnd.length - marker.length
     if (/^[a-z]/i.test(marker)) {
-      const charBefore = startIdx > 0 ? trimmedEnd[startIdx - 1] : ''
-      if (/[a-z0-9]/i.test(charBefore)) {
+      if (/[\p{L}\p{M}\p{N}]$/u.test(trimmedEnd.slice(0, startIdx))) {
         continue
       }
       if (/^[A-Z]{3,}$/.test(marker) && trailingSpaces === 0) {
@@ -49,8 +47,7 @@ function matchCurrencyAtStart(
       continue
     }
     if (/[a-z]$/i.test(marker)) {
-      const charAfter = trimmedStart[marker.length] ?? ''
-      if (/[a-z0-9]/i.test(charAfter)) {
+      if (/^[\p{L}\p{M}\p{N}]/u.test(trimmedStart.slice(marker.length))) {
         continue
       }
       if (/^[A-Z]{3,}$/.test(marker)) {
@@ -82,7 +79,7 @@ function matchScaleInDict(
     if (!lower.startsWith(word)) {
       continue
     }
-    if (/^[a-z]/i.test(word) && /[a-z0-9]/i.test(trimmedStart[word.length] ?? '')) {
+    if (/^[a-z]/i.test(word) && /^[\p{L}\p{M}\p{N}]/u.test(trimmedStart.slice(word.length))) {
       continue
     }
     return { power, length: leadingSpaces + word.length, word }
@@ -124,9 +121,10 @@ function matchScaleAtStart(
   const trimmedStart = text.replace(/^ +/, '')
   const leadingSpaces = text.length - trimmedStart.length
   const lower = trimmedStart.toLowerCase()
-  const abbrTable = leadingSpaces === 0 ? SCALE_ABBR_ATTACHED : SCALE_ABBR_SPACED
-  for (const [abbr, power] of Object.entries(abbrTable).sort((a, b) => b[0].length - a[0].length)) {
-    if (!lower.startsWith(abbr) || /[a-z0-9]/i.test(trimmedStart[abbr.length] ?? '')) {
+  for (const [abbr, power] of Object.entries(SCALE_ABBREVIATIONS).sort(
+    (a, b) => b[0].length - a[0].length
+  )) {
+    if (!lower.startsWith(abbr) || /^[\p{L}\p{M}\p{N}]/u.test(trimmedStart.slice(abbr.length))) {
       continue
     }
     return { power, length: leadingSpaces + abbr.length }
@@ -231,12 +229,14 @@ export function scanTokenSuffix(after: string, lang: string) {
       rest = rest.slice(matchedCurrency.length)
       continue
     }
-    const connector = (scale !== undefined ? /^ +(?:of|in)(?= +)/i : /^ +in(?= +)/i).exec(rest)
+    const connector = (
+      scale !== undefined ? /^ +(?:(?:of|in|de|en)(?= +)|d['’])/i : /^ +(?:in|en)(?= +)/i
+    ).exec(rest)
     if (connector) {
       const afterConn = rest.slice(connector[0].length)
       const connCurr = matchCurrencyAtStart(afterConn)
       if (connCurr && !/^(?:\d|[.,]\d)/.test(afterConn.slice(connCurr.length))) {
-        if (connector[0].trim().toLowerCase() === 'in') {
+        if (/^(?:en|in)$/i.test(connector[0].trim())) {
           reportingCurrencies.push(connCurr.codes)
         } else {
           currencies.push(connCurr.codes)

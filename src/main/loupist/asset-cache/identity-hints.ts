@@ -3,13 +3,8 @@ import { AssetCache, type AssetLookup, type MappingQuery, type NormalizedQuery }
 import { validFigi, validIsin } from '../../../shared/loupist/security-identifiers'
 import { readSessionKnowledgePolicy } from '../context/chat-knowledge-settings'
 import type { LocalHint } from './store'
-import {
-  expandPublicQueries,
-  listingQuery,
-  openFigiPost,
-  operatingMic,
-  verifiedMic
-} from './public-lookup'
+import { expandPublicQueries, listingQuery, openFigiPost } from './public-lookup'
+import { operatingMic, verifiedMic } from '../../../shared/loupist/venues'
 import { normalizeAssetQuery } from './openfigi'
 import { ambiguousName, issuerFor, issuerBatch, type IssuerLookup } from './issuer-lookup'
 

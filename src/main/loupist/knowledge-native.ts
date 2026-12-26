@@ -1,7 +1,7 @@
 import { sqlitePath } from '../../shared/filesystem/sqlite-path'
 import { pinKnowledgeFile } from './knowledge-files'
 import { randomUUID } from 'node:crypto'
-import { binaryEnvelope, loadKnowledgeAddon } from './knowledge-addon'
+import { binaryEnvelope, decodeKnowledgeReply, loadKnowledgeAddon } from './knowledge-addon'
 import { extname, isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isMainThread } from 'node:worker_threads'
@@ -17,38 +17,6 @@ type Options = {
 
 function unavailable(): never {
   throw new KnowledgeFailure('unavailable')
-}
-
-function decode(result: unknown): unknown {
-  if (typeof result !== 'string') {
-    return unavailable()
-  }
-  const reply: unknown = JSON.parse(result)
-  if (!reply || typeof reply !== 'object' || Object.keys(reply).length !== 1) {
-    return unavailable()
-  }
-  if ('Ok' in reply) {
-    return reply.Ok
-  }
-  if ('Err' in reply) {
-    switch (reply.Err) {
-      case 'upgrade_required':
-      case 'newer_data':
-      case 'recovery_required':
-      case 'upgrade_in_progress':
-      case 'invalid':
-      case 'unsupported':
-      case 'missing':
-      case 'entity_not_found':
-      case 'community_not_found':
-      case 'denied':
-      case 'stale':
-      case 'conflict':
-      case 'unconfirmed':
-        throw new KnowledgeFailure(reply.Err)
-    }
-  }
-  return unavailable()
 }
 
 // Keep failed cleanup reachable even if the open reply was lost and no owner escaped.
@@ -80,9 +48,9 @@ export async function openKnowledgeNative(options: Options) {
       }
       const bytes = JSON.stringify({ session, command })
       if (revoked && (framed || Buffer.byteLength(bytes) > 131072)) {
-        return decode(binary(binaryEnvelope(Buffer.from(bytes)), revoked))
+        return decodeKnowledgeReply(binary(binaryEnvelope(Buffer.from(bytes)), revoked))
       }
-      return decode(revoked ? dispatch(bytes, revoked) : dispatch(bytes))
+      return decodeKnowledgeReply(revoked ? dispatch(bytes, revoked) : dispatch(bytes))
     } catch (error) {
       if (error instanceof KnowledgeFailure) {
         throw error

@@ -147,13 +147,24 @@ impl Session<'_> {
     }
 }
 
-static GROUP_NAMES: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
-    serde_json::from_str(include_str!("../data/group-names.json")).expect("bundled group names")
-});
+static GROUP_NAMES: std::sync::LazyLock<serde_json::Result<Vec<&str>>> =
+    std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../data/group-names.json")));
+
+pub(crate) fn check_group_names() -> Result<()> {
+    GROUP_NAMES
+        .as_ref()
+        .map(|_| ())
+        .map_err(|_| Error::Unavailable)
+}
+
 pub(crate) fn group_prefix(normalized: &str) -> bool {
-    GROUP_NAMES.iter().any(|name| normalized.starts_with(name))
+    GROUP_NAMES
+        .as_ref()
+        .is_ok_and(|names| names.iter().any(|name| normalized.starts_with(name)))
 }
 
 pub(crate) fn group_name(normalized: &str) -> bool {
-    GROUP_NAMES.contains(&normalized)
+    GROUP_NAMES
+        .as_ref()
+        .is_ok_and(|names| names.contains(&normalized))
 }

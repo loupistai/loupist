@@ -35,7 +35,7 @@ export function parseSetup(input: ManagedBotToolInput) {
     (environment !== 'live' && environment !== 'paper') ||
     typeof orders !== 'boolean' ||
     (orders && !app.orders) ||
-    (environment === 'paper' && !app.paper && app.id !== 'alpaca')
+    (environment === 'paper' && app.trading !== 'both' && app.trading !== 'paper')
   ) {
     throw invalid()
   }
@@ -45,7 +45,7 @@ export function parseSetup(input: ManagedBotToolInput) {
   for (const field of app.fields) {
     const value = investmentFieldValue(app, field, input.fields, orders)
     if (value === undefined) {
-      if (field.optional && field.key.endsWith('_ACCOUNT')) {
+      if (field.optional && field.account) {
         throw new Error('INVESTMENT_ACCOUNT')
       }
       throw invalid()
@@ -56,7 +56,7 @@ export function parseSetup(input: ManagedBotToolInput) {
   }
   const c = connection(
     app,
-    app.id === 'alpaca' ? 'paper' : environment,
+    app.trading === 'paper' ? 'paper' : environment,
     orders,
     Boolean(app.alternate && fields[app.alternate.field])
   )
@@ -78,12 +78,13 @@ export function matchingReadAccount(
   ) {
     return false
   }
-  const account = source.app.fields.find((field) => field.key.endsWith('_ACCOUNT'))?.key
+  const account = source.app.fields.find((field) => field.account)?.key
   if (account) {
+    const scope = source.app.broker?.accountScopeKey
     return (
       !!previous[account] &&
       previous[account] === next.fields[account] &&
-      (source.app.id !== 'toss' || previous.TOSS_CLIENT_ID === next.fields.TOSS_CLIENT_ID)
+      (!scope || (!!previous[scope] && previous[scope] === next.fields[scope]))
     )
   }
   return !source.app.orders
@@ -168,6 +169,14 @@ export async function registerProfile(
   return storedView(folder, id)
 }
 
+async function listedTool(server: BotToolServer, folder: string) {
+  const [tool] = await listedBotOwnTools([server], folder)
+  if (!tool) {
+    throw new Error('INVESTMENT_STALE')
+  }
+  return tool
+}
+
 export async function addInvestmentApp(
   home: BotToolsHome,
   input: ManagedBotToolInput,
@@ -205,7 +214,7 @@ export async function addInvestmentApp(
         new Map([[credential, { url: c.url, source: 'investment', headers: {} }]]),
         { signal }
       ).catch(credentialFailure)
-      return (await listedBotOwnTools([server], home.folder))[0]!
+      return listedTool(server, home.folder)
     }
     const taken = await botToolNameTaken(home, name, input.replace ? name : undefined)
     if (taken) {
@@ -234,7 +243,7 @@ export async function addInvestmentApp(
     (review && (review.credential !== profile.credential || !review.current() || orders)) ||
     !source ||
     source.app.id !== name ||
-    (source.environment !== environment && name !== 'alpaca') ||
+    (source.environment !== environment && source.app.trading !== 'paper') ||
     (saved ?? reader.oauth(profile.credential))?.url !== source.url ||
     (orders && (!source.app.orders || !saved))
   ) {
@@ -242,9 +251,7 @@ export async function addInvestmentApp(
   }
   if (orders && saved && !hasBrokerAccount(source.app, saved.headers)) {
     throw new Error(
-      source.app.fields.some((field) => field.key.endsWith('_ACCOUNT'))
-        ? 'INVESTMENT_ACCOUNT'
-        : 'INVESTMENT_VERIFY'
+      source.app.fields.some((field) => field.account) ? 'INVESTMENT_ACCOUNT' : 'INVESTMENT_VERIFY'
     )
   }
   if (!(await eligibleInvestmentBot(home.botId))) {
@@ -267,5 +274,5 @@ export async function addInvestmentApp(
       : undefined,
     signal
   }).catch(credentialFailure)
-  return (await listedBotOwnTools([server], home.folder))[0]!
+  return listedTool(server, home.folder)
 }

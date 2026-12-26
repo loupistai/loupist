@@ -8,7 +8,7 @@ export function revisionContent({ title, body, aliases, tags, entities, peers }:
   return { title, aliases, tags, entities, peers, body }
 }
 
-export function formatEntityIdentifiers(ids: EntityIdentifiers): string {
+function formatEntityIdentifiers(ids: EntityIdentifiers): string {
   const parts: string[] = []
   if (ids.listing) {
     const { mic, exchange, ticker, currency, shareClass } = ids.listing
@@ -38,7 +38,7 @@ export function formatEntityIdentifiers(ids: EntityIdentifiers): string {
   return parts.join(', ')
 }
 
-export function formatEntity(entity: EntityItem): string {
+function formatEntity(entity: EntityItem): string {
   if (!entity.identifiers) {
     return entity.name
   }

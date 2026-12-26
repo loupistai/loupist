@@ -3,7 +3,7 @@ import { label } from './world-fields'
 import { ChartBarSchema } from '../rpc-contract/chart-params'
 import { lazyZodSchema } from '../schema/lazy-zod-schema'
 
-export type ConnectorRank = 15 | 30 | 40
+type ConnectorRank = 15 | 30 | 40
 export type StructuredInput = {
   raw: string
   connector?: string

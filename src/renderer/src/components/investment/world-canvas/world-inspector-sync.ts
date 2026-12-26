@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { AuthorityRank } from './world-authority'
 
-export type WorldInspectorSnapshot = {
+type WorldInspectorSnapshot = {
   title: string
   kind: 'entity' | 'supernode' | 'relation' | 'meta'
   highestRank: AuthorityRank

@@ -1,3 +1,4 @@
+import { readJson } from '../persisted-json'
 import { z } from 'zod'
 import formats from '../../../shared/loupist/upgrade/formats.json'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
@@ -93,7 +94,7 @@ export function readSettings(db: Database, owner: string): Settings {
       row.route === null
         ? null
         : {
-            route: JSON.parse(String(row.route)),
+            route: readJson(route, row.route, 'unsupported'),
             stamp: row.stamp,
             configuration: row.configuration
           },

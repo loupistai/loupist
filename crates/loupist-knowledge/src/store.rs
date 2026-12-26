@@ -50,18 +50,25 @@ fn header(db: &Connection) -> Result<(i64, i64)> {
     ))
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layout {
+    version: i64,
+    count: usize,
+    digest: String,
+}
+
+fn layouts() -> Result<&'static [Layout]> {
+    static LAYOUTS: std::sync::OnceLock<serde_json::Result<Vec<Layout>>> =
+        std::sync::OnceLock::new();
+    LAYOUTS
+        .get_or_init(|| serde_json::from_str(include_str!("../schema-manifest.json")))
+        .as_deref()
+        .map_err(|_| Error::Unavailable)
+}
+
 fn require_compatible(db: &Connection, header: (i64, i64)) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    struct Layout {
-        version: i64,
-        count: usize,
-        digest: String,
-    }
-    static LAYOUTS: std::sync::OnceLock<Vec<Layout>> = std::sync::OnceLock::new();
-    let layout = LAYOUTS
-        .get_or_init(|| {
-            serde_json::from_str(include_str!("../schema-manifest.json")).expect("schema manifest")
-        })
+    let layout = layouts()?
         .iter()
         .find(|layout| header == (APPLICATION_ID, layout.version))
         .ok_or(Error::Unsupported)?;
@@ -99,10 +106,8 @@ impl Store {
         Self::connect(path.as_ref(), true)
     }
 
-    pub fn capabilities() -> serde_json::Value {
-        let layouts: serde_json::Value =
-            serde_json::from_str(include_str!("../schema-manifest.json")).expect("schema manifest");
-        serde_json::json!({"protocol":2,"knowledge":VERSION,"layouts":layouts})
+    pub fn capabilities() -> Result<serde_json::Value> {
+        Ok(serde_json::json!({"protocol":2,"knowledge":VERSION,"layouts":layouts()?}))
     }
 
     fn connect(path: &Path, upgrading: bool) -> Result<Self> {

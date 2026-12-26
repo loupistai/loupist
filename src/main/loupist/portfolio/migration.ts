@@ -1,10 +1,13 @@
+import { position } from '../../../shared/rpc-contract/loupist-params'
+import { portfolioSchemas } from './codec'
+import { readJson } from '../persisted-json'
 import type Database from '../../sqlite/sync-database'
-import type { Proposal, Book, BookInfo, PortfolioCommit } from '../../../shared/loupist/portfolio'
+import type { Book, PortfolioCommit } from '../../../shared/loupist/portfolio'
 import { requireThat } from '../contract'
 import { digest } from './transaction'
 
 import { portfolioScope } from './ledger'
-import { previousBook, type Before } from './history'
+import { previousBook } from './history'
 
 export function migrateBooks(db: Database, approvedBookScopes: ReadonlySet<string>) {
   const marker = db
@@ -79,7 +82,8 @@ export function migrateBooks(db: Database, approvedBookScopes: ReadonlySet<strin
 }
 
 function normalizeHistory(db: Database, name: string, raw: string) {
-  const head: BookInfo = JSON.parse(raw)
+  const { beforeBook, legacyHead, legacyBefore } = portfolioSchemas()
+  const head = readJson(legacyHead, raw)
   requireThat(head.book === name, 'corrupt')
   head.name ??= name
   head.mode ??= 'live'
@@ -93,18 +97,22 @@ function normalizeHistory(db: Database, name: string, raw: string) {
   const positions = db
     .prepare('SELECT body FROM positions WHERE scope=? AND book=? ORDER BY ordinal')
     .all(portfolioScope, name)
-    .map((row) => JSON.parse(String(row.body)))
-  let current: Book = { ...head, positions }
+    .map((row) => readJson(position, row.body))
+  let current: Book = { ...head, name: head.name, mode: head.mode, positions }
   const rows = db.prepare(
     'SELECT revision,request,before FROM commits WHERE scope=? AND book=? ORDER BY revision DESC'
   )
   for (const row of rows.iterate(portfolioScope, name)) {
     requireThat(current.revision === row.revision && typeof row.request === 'string', 'corrupt')
-    const before: Before = JSON.parse(String(row.before))
+    const before = readJson(legacyBefore, row.before)
     before.name ??= before.book
     before.mode ??= 'live'
     before.book = name
-    const previous = previousBook(name, before, current)
+    if (before.change) {
+      before.change.name ??= current.name
+      before.change.mode ??= current.mode
+    }
+    const previous = previousBook(name, beforeBook.parse(before), current)
     requireThat(previous.revision === current.revision - 1, 'corrupt')
     before.change ??= historicalChange(previous, current, row.request)
     requireThat(
@@ -112,8 +120,6 @@ function normalizeHistory(db: Database, name: string, raw: string) {
       'corrupt'
     )
     before.change.book = name
-    before.change.name ??= current.name
-    before.change.mode ??= current.mode
     const encoded = JSON.stringify(before)
     if (encoded !== row.before) {
       db.prepare('UPDATE commits SET before=? WHERE scope=? AND book=? AND revision=?').run(
@@ -153,7 +159,7 @@ function renameReferences(db: Database, scope: string, book: string, id: string)
   for (const row of db
     .prepare('SELECT workspace,id,body FROM proposals WHERE scope=? AND book=?')
     .all(scope, book)) {
-    const proposal: Proposal = JSON.parse(String(row.body))
+    const proposal = readJson(portfolioSchemas().proposal, row.body)
     requireThat(
       proposal.digest === digest(proposal.frame) && proposal.frame.book === book,
       'corrupt'

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import type { WorkspaceObjectKind } from './workspace-object-ref'
 
-export const WORKSPACE_OBJECT_ICONS: Record<WorkspaceObjectKind, LucideIcon> = {
+const WORKSPACE_OBJECT_ICONS: Record<WorkspaceObjectKind, LucideIcon> = {
   chart: LineChart,
   world: Network,
   knowledge: BookOpen,

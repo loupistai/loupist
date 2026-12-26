@@ -13,12 +13,12 @@ export function investmentFieldValue(
     return undefined
   }
   value = value.trim()
-  if (key === 'FRED_API_KEY') {
+  if (field.lowercase) {
     value = value.toLowerCase()
   }
-  if (key === 'KIS_ACCOUNT' || key === 'KIWOOM_ACCOUNT') {
+  if (field.account === 'default-suffix' || field.account === 'ten-digits') {
     value = value.replace(/\s/g, '')
-    if (key === 'KIS_ACCOUNT') {
+    if (field.account === 'default-suffix') {
       value = /^\d{8}$/.test(value) ? `${value}01` : value.replace(/^(\d{8})-(\d{2})$/, '$1$2')
     } else if (/^\d+(?:-\d+)+$/.test(value)) {
       value = value.replaceAll('-', '')
@@ -26,8 +26,7 @@ export function investmentFieldValue(
   }
   if (!value) {
     const required =
-      app.orders &&
-      (orders || (!key.endsWith('_ACCOUNT') && Object.values(fields).some((v) => v.trim())))
+      app.orders && (orders || (!field.account && Object.values(fields).some((v) => v.trim())))
     return field.optional && !required ? '' : undefined
   }
   return /^[!-~]+$/.test(value) && (!field.pattern || field.pattern.test(value)) ? value : undefined

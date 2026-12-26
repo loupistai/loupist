@@ -2,101 +2,29 @@ import { createHash } from 'node:crypto'
 import type { CatalogAsset } from '../../../shared/asset-catalog'
 import type { AssetCache, AssetGrant, AssetLookup, NormalizedQuery } from './index'
 import issuers from '../../../../crates/loupist-knowledge/data/global_issuers.v1.json'
-import venues from '../../../../crates/loupist-knowledge/data/venues.json'
 import { parseRetryAfterHeaderMs } from '../../../shared/network/retry-after-header'
 import { readFetchResponseTextWithinLimit } from '../../../shared/network/fetch-response-body'
 import { validIsin } from '../../../shared/loupist/security-identifiers'
-import { marketMic } from './entity-ref'
+import {
+  knownMic,
+  marketMic,
+  openFigiTicker,
+  segmentMics,
+  verifiedMic
+} from '../../../shared/loupist/venues'
 import { normalizeAssetQuery, validFigi, type AssetQuery, type OpenFigiTransport } from './openfigi'
 
-// Only exchange-specific equity codes from https://www.openfigi.com/about/exchange-codes
-const locations: Record<string, string> = {
-  KP: 'XKRX',
-  KQ: 'XKOS',
-  UW: 'XNAS',
-  UQ: 'XNAS',
-  UR: 'XNAS',
-  UN: 'XNYS',
-  JT: 'XTKS',
-  HK: 'XHKG',
-  GF: 'XFRA',
-  GY: 'XETR',
-  FP: 'XPAR',
-  CG: 'XSHG',
-  CS: 'XSHE',
-  LN: 'XLON',
-  TT: 'XTAI',
-  'TT (Taiwan Stock Exchange)': 'XTAI',
-  CT: 'XTSE',
-  AT: 'XASX',
-  SE: 'XSWX',
-  IB: 'XBOM',
-  IS: 'XNSE',
-  IM: 'XMIL',
-  NA: 'XAMS',
-  SP: 'XSES',
-  SJ: 'XJSE',
-  SS: 'XSTO',
-  TB: 'XBKK',
-  BB: 'XBRU',
-  MF: 'XMEX'
-}
-export const nasdaqSegmentMics = ['XNGS', 'XNMS', 'XNCM'] as const
-const nasdaqSegments: Record<string, string> = { UW: 'XNGS', UQ: 'XNMS', UR: 'XNCM' }
-const segmentToOperating: Record<string, string> = { XNGS: 'XNAS', XNMS: 'XNAS', XNCM: 'XNAS' }
-
-export function operatingMic(mic?: string) {
-  return mic ? (segmentToOperating[mic] ?? mic) : undefined
-}
-
-export type NormalizedMappingQuery = NormalizedQuery & {
+type NormalizedMappingQuery = NormalizedQuery & {
   kind: Exclude<NormalizedQuery['kind'], 'english-name'>
 }
 
 export function expandPublicQueries(query: NormalizedMappingQuery): NormalizedMappingQuery[]
 export function expandPublicQueries(query: NormalizedQuery): NormalizedQuery[]
 export function expandPublicQueries(query: NormalizedQuery): NormalizedQuery[] {
-  if (query.micCode !== 'XNAS' || query.kind === 'english-name') {
-    return [query]
-  }
-  return nasdaqSegmentMics.map((micCode) => ({ ...query, micCode }))
+  const segments = query.kind === 'english-name' ? undefined : segmentMics(query.micCode)
+  return segments?.map((micCode) => ({ ...query, micCode })) ?? [query]
 }
 
-const mics = new Set<string>([
-  ...Object.values(venues.venues),
-  ...Object.values(locations),
-  ...nasdaqSegmentMics
-])
-export function verifiedMic(
-  candidate: { micCode?: string; exchCode?: string | null },
-  requested?: string
-) {
-  // A country composite alone is insufficient. These legacy replies require a scoped MIC request.
-  if (
-    !candidate.micCode &&
-    ((requested === 'XKRX' && candidate.exchCode === 'KS') ||
-      (requested === 'XSWX' && candidate.exchCode === 'SW'))
-  ) {
-    return requested
-  }
-  const code = candidate.exchCode
-  if (code && Object.hasOwn(nasdaqSegments, code)) {
-    const segment = nasdaqSegments[code]
-    if (candidate.micCode && candidate.micCode !== segment && candidate.micCode !== 'XNAS') {
-      return
-    }
-    if (requested && Object.hasOwn(segmentToOperating, requested)) {
-      return segment === requested ? requested : 'XNAS'
-    }
-    return 'XNAS'
-  }
-  const mic =
-    code && (Object.hasOwn(locations, code) ? locations[code] : mics.has(code) ? code : undefined)
-  if (candidate.micCode && mic && candidate.micCode !== mic) {
-    return
-  }
-  return candidate.micCode || mic || undefined
-}
 const names = new Map(
   issuers.flatMap((issuer) =>
     issuer.aliases
@@ -116,7 +44,7 @@ export function listingQuery(input: {
   const micCode = input.market ? marketMic(input.market.trim()) : undefined
   const currency = input.currency?.trim().toUpperCase() || undefined
   if (
-    (input.market && (!micCode || !mics.has(micCode))) ||
+    (input.market && (!micCode || !knownMic(micCode))) ||
     (currency && !Intl.supportedValuesOf('currency').includes(currency))
   ) {
     return
@@ -127,10 +55,7 @@ export function listingQuery(input: {
   ) {
     return
   }
-  const normalizedValue =
-    kind === 'ticker' && micCode === 'XHKG' && /^0+[1-9]\d*$/.test(value)
-      ? value.replace(/^0+/, '')
-      : value
+  const normalizedValue = kind === 'ticker' ? openFigiTicker(value, micCode) : value
   const identifier = kind === 'english-name' ? names.get(value) : normalizedValue
   if (!identifier) {
     return
@@ -225,7 +150,7 @@ export function listingEvidence(result: AssetLookup, query: NormalizedQuery) {
   }
 }
 
-export function mergeListingEvidence(
+function mergeListingEvidence(
   results: readonly AssetLookup[],
   queries: readonly NormalizedQuery[]
 ) {
@@ -259,7 +184,7 @@ export async function lookupListingEvidence(
 ) {
   const mode = online ? 'public' : 'local'
   const { kind } = query
-  if (query.micCode === 'XNAS' && kind !== 'english-name') {
+  if (segmentMics(query.micCode) && kind !== 'english-name') {
     const expanded = expandPublicQueries({ ...query, kind })
     const results = await cache.map(grant, expanded, mode)
     if (!current()) {

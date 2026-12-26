@@ -61,7 +61,7 @@ export async function profileEdit(input: ManagedBotToolInput) {
   }
   const fields = { ...input.fields }
   for (const field of source.app.fields) {
-    if (field.visible ? !field.key.endsWith('_ACCOUNT') || !keepAccount : !keepKeys) {
+    if (field.visible ? !field.account || !keepAccount : !keepKeys) {
       continue
     }
     if (field.key in fields || !saved.headers[field.key]) {

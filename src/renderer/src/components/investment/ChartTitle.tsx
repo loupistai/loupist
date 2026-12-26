@@ -4,6 +4,7 @@ import { useAppStore } from '@/store'
 import { appStoreActions } from '@/store/actions'
 import { cn } from '@/lib/class-names'
 import { toast } from 'sonner'
+import { decimalFormats } from '../../../../shared/loupist/decimal'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { normalizeSessionTimezone, type BoundChart, type ChartView } from '../../../../shared/chart'
 import { watchChartId } from '../../../../shared/watch-listing'
@@ -43,22 +44,13 @@ function HeadlineQuoteReadout({ data }: { data: ChartView }) {
     minimumFractionDigits: 2,
     maximumFractionDigits: boundedFractionDigits(headline.price)
   })
-  const hasChange = headline.changePercent !== undefined && Number.isFinite(headline.changePercent)
-  const direction =
-    !hasChange || headline.changePercent === 0
-      ? 'flat'
-      : headline.changePercent! > 0
-        ? 'up'
-        : 'down'
+  const change = Number.isFinite(headline.changePercent) ? headline.changePercent : undefined
+  const direction = !change ? 'flat' : change > 0 ? 'up' : 'down'
   const deltaText =
     headline.delta !== undefined
-      ? formatSignedDelta(headline.delta, headline.changePercent, locale)
-      : hasChange
-        ? `${headline.changePercent!.toLocaleString(locale, {
-            signDisplay: 'exceptZero',
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-          })}%`
+      ? formatSignedDelta(headline.delta, change, locale)
+      : change !== undefined
+        ? decimalFormats(locale).percent.format(change / 100)
         : undefined
   const basisTag = formatHeadlineBasisTag(t, headline.basis, headline.session, headline.period)
   const tooltip = formatHeadlineTooltip(t, locale, headline, data.sessionTimezone)
@@ -246,7 +238,7 @@ export function ChartHeader({
           className="hidden font-mono text-2xs text-muted-foreground tabular-nums @lg:inline"
         >
           {formatFreshnessStamp(locale, freshnessMs, data.sessionTimezone)}
-          {tz ? ` ${shortTimezoneLabel(freshnessMs, tz)}` : ''}
+          {tz ? ` ${shortTimezoneLabel(locale, freshnessMs, tz)}` : ''}
         </span>
       )}
       {!pinned && !state.sample && <ChartActivity state={state} />}

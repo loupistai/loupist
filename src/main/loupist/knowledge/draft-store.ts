@@ -1,9 +1,30 @@
+import { z } from 'zod'
+import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+import { KnowledgeParams } from '../../../shared/rpc-contract/loupist-params'
+import { proposalTrace } from '../world/proposal'
+import { readJson } from '../persisted-json'
 import { key, requireThat } from '../contract'
 import { ProjectQueue } from '../project-queue'
 import type { StorageClient } from '../storage/client'
 import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { admitOperation } from '../write-barrier'
 import type { Draft } from './builtin-processing'
+
+const draftsSchema = lazyZodSchema(() =>
+  z
+    .strictObject({
+      id: z.string().min(1),
+      origin: z.string().optional(),
+      desktop: z.boolean().optional(),
+      request: KnowledgeParams.options[1],
+      head: z.string().min(1),
+      expires: z.int().nonnegative(),
+      trace: proposalTrace.optional()
+    })
+    .array()
+    .max(256)
+    .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length)
+)
 
 const mutations = new ProjectQueue(512)
 const approving = new Set<string>()
@@ -25,10 +46,10 @@ export function draftStore(
   async function load() {
     const { body, version } = await storage.read(record, current)
     requireThat(current() && !signal.aborted, 'denied')
-    const drafts: Draft[] = body ? JSON.parse(body.toString()) : []
+    const drafts: Draft[] = body ? readJson(draftsSchema, body) : []
     return {
       version,
-      drafts: drafts.filter((d) => d.request.action === 'world' && d.expires > Date.now())
+      drafts: drafts.filter((d) => d.expires > Date.now())
     }
   }
 

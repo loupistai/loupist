@@ -20,15 +20,15 @@ const layouts = new Map(manifest.map((row) => [row.version, row]))
 
 export function requireLayout(db: Database) {
   const version = db.pragma('main.user_version', { simple: true })
+  const layout = typeof version === 'number' ? layouts.get(version) : undefined
   if (
     !db.isTransaction ||
     db.pragma('main.application_id', { simple: true }) !== 0x41494531 ||
     typeof version !== 'number' ||
-    !layouts.has(version)
+    !layout
   ) {
     throw new KnowledgeFailure('unsupported')
   }
-  const layout = layouts.get(version)!
   const rows = db
     .prepare(`SELECT type,name,tbl_name,sql FROM main.sqlite_schema
       WHERE NOT (type='table' AND name=tbl_name AND (

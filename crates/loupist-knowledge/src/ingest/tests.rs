@@ -502,6 +502,10 @@ fn custom_metrics_work_without_instrument_and_cross_script_listings_merge() {
         custom.figures[0].subject.asset_id,
         custom.figures[1].subject.asset_id
     );
+    let localized = batch(
+        "entity,period,metric,value,unit,scope,basis\nAcme,2025,throughput,1,台/日,group,reported",
+    );
+    assert_eq!(localized.figures[0].observation.measurement.unit, "台/日");
     let placeholder = batch(
         "entity,period,metric,value,unit,scope,basis\nAcme,2025,unknown,1,percent,group,reported",
     );

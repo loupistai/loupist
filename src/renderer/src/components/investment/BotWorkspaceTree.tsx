@@ -44,11 +44,12 @@ function LinkedWorkspace({ bot, workspace, onOpen }: Props & { workspace: string
   const workspaceCount = useProjectWorkspaceCount(projectId)
   const [canSwitch, setCanSwitch] = useState(false)
   useEffect(() => {
-    if (!projectId) {
+    const post = window.api.loupist?.botRules
+    if (!projectId || !post) {
       return
     }
     let live = true
-    void window.api.loupist!.botRules!({ action: 'source-list', botId, createdAt, selectedAt })
+    void post({ action: 'source-list', botId, createdAt, selectedAt })
       .catch(() => undefined)
       .then((view) => {
         if (live) {

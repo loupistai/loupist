@@ -96,7 +96,7 @@ export function excerptBody(text: string, limit = 4096) {
   return `${head.trimEnd()}${marker}${tail.trimStart()}`.toWellFormed()
 }
 
-export function mergeSourceMeta(existing: Source, incoming: Omit<Source, 'quotes'>): void {
+function mergeSourceMeta(existing: Source, incoming: Omit<Source, 'quotes'>): void {
   mergeCompatibleSourceMeta(existing, incoming)
 }
 
@@ -137,9 +137,12 @@ export function groupLensCitations(
   } of citations.toReversed()) {
     const source = { title, url, publisher, publishedAt, sourceType }
     const canonical = url ? canonicalSourceUrl(url) : undefined
-    const urlGroupKey = canonical ? resolvedById.get(citationId)! : undefined
-    const noUrlKey = canonical ? undefined : JSON.stringify(source)
-    let group = urlGroupKey ? byUrlGroup.get(urlGroupKey) : byNoUrl.get(noUrlKey!)
+    const groups = canonical ? byUrlGroup : byNoUrl
+    const key = canonical ? resolvedById.get(citationId) : JSON.stringify(source)
+    if (!key) {
+      throw new Error('Unassigned citation')
+    }
+    let group = groups.get(key)
     const prevBytes = group ? Buffer.byteLength(JSON.stringify(group)) : 0
     const nextMeta = group ? { ...group } : undefined
     if (nextMeta) {
@@ -155,11 +158,7 @@ export function groupLensCitations(
     if (!group) {
       group = { ...source, quotes: [] }
       sources.push(group)
-      if (urlGroupKey) {
-        byUrlGroup.set(urlGroupKey, group)
-      } else {
-        byNoUrl.set(noUrlKey!, group)
-      }
+      groups.set(key, group)
     } else {
       mergeSourceMeta(group, source)
     }

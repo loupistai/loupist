@@ -1,3 +1,4 @@
+import { requireThat } from '../contract'
 import { reviewMetadata } from '../curation/provenance'
 import { lensHistoryLimit, type LensRequest } from '../../../shared/loupist/lens-request'
 import type { LensPage } from '../../../shared/loupist/lens-page'
@@ -58,7 +59,7 @@ export function suggestionPreviews(
   desktop: boolean,
   id?: string
 ) {
-  const visible = new Set(pages.map((p) => p.id))
+  const visible = new Map(pages.map((p) => [p.id, p]))
   const items = lib.suggestions.filter((s) => visible.has(s.pageId) && (!id || s.pageId === id))
   const start = request.offset ?? 0
   if (desktop) {
@@ -80,7 +81,8 @@ export function suggestionPreviews(
     }))
   }
   return items.slice(start, start + (request.limit ?? 10)).map((s) => {
-    const current = pages.find((p) => p.id === s.pageId)!
+    const current = visible.get(s.pageId)
+    requireThat(current, 'stale')
     return {
       id: s.id,
       pageId: s.pageId,

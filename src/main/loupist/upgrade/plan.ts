@@ -1,9 +1,18 @@
+import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+import { z } from 'zod'
+import { readJson } from '../persisted-json'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import knowledgeManifest from '../../../../crates/loupist-knowledge/schema-manifest.json'
 import formats from '../../../shared/loupist/upgrade/formats.json'
-import { indexFile, verify } from '../../../shared/loupist/upgrade/compatibility'
+import {
+  indexFile,
+  profileKey,
+  sessionKey,
+  scopeKey,
+  verify
+} from '../../../shared/loupist/upgrade/compatibility'
 import {
   databases,
   entry,
@@ -34,11 +43,68 @@ export function digest(value: string) {
   return createHash('sha256').update(value).digest('hex')
 }
 
-export function readVerified<T>(path: string, expected: string): T {
+const hash = lazyZodSchema(() => z.string().regex(/^[a-f0-9]{64}$/))
+const count = lazyZodSchema(() => z.int().nonnegative())
+export const fenceSchema = lazyZodSchema(() =>
+  z
+    .object({
+      id: z.string().regex(sessionKey),
+      planDigest: hash,
+      protocol: count,
+      seal: hash.optional(),
+      publication: hash.optional(),
+      restoring: z.boolean().optional(),
+      touched: count.optional()
+    })
+    .refine((fence) => fence.touched === undefined || !!fence.publication)
+)
+export type Fence = z.infer<typeof fenceSchema>
+const key = lazyZodSchema(() => z.string().min(1))
+const image = lazyZodSchema(() =>
+  z.object({
+    key,
+    before: hash.nullable(),
+    wal: hash.nullable(),
+    journal: hash.optional(),
+    saved: hash.nullable()
+  })
+)
+export const manifestSchema = lazyZodSchema(() => image.array())
+export const publicationSchema = lazyZodSchema(() =>
+  z.object({
+    changes: image.extend({ after: hash.nullable() }).array(),
+    rebuilt: count
+  })
+)
+export const planSchema = lazyZodSchema(() =>
+  z.object({
+    id: z.string().regex(sessionKey),
+    now: count,
+    recipe: hash,
+    keys: key.array(),
+    flat: z.literal(true).optional(),
+    changed: z.boolean(),
+    knowledge: z.boolean(),
+    keybindings: z.boolean(),
+    profiles: z.array(
+      z.object({
+        id: z.string().regex(profileKey),
+        createdAt: z.number(),
+        moving: z.boolean().optional(),
+        json: key.optional(),
+        stores: z.partialRecord(z.enum(stores), z.union([count, z.literal('recover')])),
+        lens: z.string().regex(scopeKey).array(),
+        legacy: key.array()
+      })
+    )
+  })
+)
+
+export function readVerified<T>(schema: z.ZodType<T>, path: string, expected: string): T {
   verify(entry(path))
-  const raw = readFileSync(path, 'utf8')
-  verify(digest(raw) === expected)
-  return JSON.parse(raw)
+  const raw = readFileSync(path)
+  verify(createHash('sha256').update(raw).digest('hex') === expected)
+  return readJson(schema, raw)
 }
 
 export const recipe = digest(

@@ -162,6 +162,7 @@ it('retires the worker grant, then authenticates only a new host-typed turn in t
   const id = 'script'
   const item = {
     id,
+    revision: 'first',
     name: 'feed',
     status: 'stopped',
     command: 'python',

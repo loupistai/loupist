@@ -4,7 +4,7 @@ import { resolveInvestmentContextSnapshot } from './investment-context'
 import { openWorkspaceObject } from './workspace-object-opener'
 import { defaultChartRef, type WorkspaceObjectRef } from './workspace-object-ref'
 
-export type SplitPaneResearchAction = {
+type SplitPaneResearchAction = {
   id: string
   icon: LucideIcon
   label: string

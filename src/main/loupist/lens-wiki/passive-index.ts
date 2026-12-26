@@ -44,9 +44,12 @@ export function readIndex(
     }
   }
   if (indexes.size >= 16) {
-    const oldest = indexes.keys().next().value!
-    indexes.get(oldest)?.db.close()
-    indexes.delete(oldest)
+    const oldest = indexes.entries().next()
+    if (!oldest.done) {
+      const [key, index] = oldest.value
+      index.db.close()
+      indexes.delete(key)
+    }
   }
   indexes.set(root, { db, stamp, issuerVersion })
   return db

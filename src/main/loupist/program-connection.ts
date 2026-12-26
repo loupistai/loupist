@@ -1,3 +1,5 @@
+import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
+import { z } from 'zod'
 import type { Definition, Program } from '../../shared/rpc-contract/program-params'
 import type { ProgramData } from './program-data'
 
@@ -8,6 +10,15 @@ export type ProgramSession = {
   action: 'connect' | 'start' | 'attach' | 'stop'
   report: (state: ConnectionState) => void
 }
+
+const statusReport = lazyZodSchema(() =>
+  z.object({
+    id: z.string(),
+    status: z.enum(['connected', 'disconnected', 'stopped', 'unknown']),
+    observed: z.number().optional(),
+    applied: z.number().optional()
+  })
+)
 
 export function managedServer(p: Definition) {
   return p.connection?.location === 'server' && p.connection.management === 'managed'
@@ -37,16 +48,13 @@ export function connectionReporter(session: ProgramSession) {
         continue
       }
       try {
-        const event = JSON.parse(record.slice('LOUPIST_STATUS '.length))
-        if (
-          event.id !== session.id ||
-          !['connected', 'disconnected', 'stopped', 'unknown'].includes(event.status)
-        ) {
+        const event = statusReport.parse(JSON.parse(record.slice('LOUPIST_STATUS '.length)))
+        if (event.id !== session.id) {
           continue
         }
         const received = Date.now()
-        const date = (v: number) =>
-          Number.isSafeInteger(v) && v > 0 && v <= received ? v : undefined
+        const date = (v?: number) =>
+          v !== undefined && Number.isSafeInteger(v) && v > 0 && v <= received ? v : undefined
         session.report({
           status: event.status,
           received,
