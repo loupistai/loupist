@@ -170,10 +170,19 @@ it('checks lightly edited evidence against historical public prose without block
   const root = setup()
   const prior = '部分原材料供应紧张可能导致新生产线投产时间进一步延后'
   const figure = 'Orders for the new shipyard in January grew by 16 percent despite uncertainty.'
+  const overview =
+    '## Overview\nAster Fund expects strong inflows after redemption windows open.\n\n## Company Notes\nSee other company filings.'
+  const brief = '海外原材料供应紧张或导致新生产线延期'
   const privateText = '해외 공장 신규 설비 공급 지연 여파로 올해 수출 물량이 줄어들 것으로 예상된다'
   withLens(root, (library) => {
     savePage(library, { ...draft, body: `Public\n## My Notes\n${privateText}` }, 0, [], 'user')
-    savePage(library, { ...draft, body: `${prior}\n${figure}\n` }, 1, [], 'agent')
+    savePage(
+      library,
+      { ...draft, body: `${prior}\n${figure}\n${overview}\n${brief}\nOrders grew sharply.\n` },
+      1,
+      [],
+      'agent'
+    )
     savePage(library, { ...draft, body: 'Revised\n' }, 2, [], 'agent')
   })
   withLens(root, (library) => {
@@ -201,6 +210,13 @@ it('checks lightly edited evidence against historical public prose without block
     const save = (quote: string) =>
       savePage(library, method, 0, [source('source', quote), other], 'agent')
     expect(() => save(prior.replace('可能', '或许'))).toThrow('wiki_is_not_primary_evidence')
+    for (const edited of [
+      'Company expects strong inflows after redemption windows open.',
+      brief.replace('或', '将'),
+      'Orders grow sharply.'
+    ]) {
+      expect(() => save(edited)).toThrow('wiki_is_not_primary_evidence')
+    }
     expect(save(figure.replace('16', '14')).status).toBe('saved')
   })
 })

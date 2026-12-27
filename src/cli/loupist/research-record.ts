@@ -70,7 +70,7 @@ export async function recordResearch(
   requestId: string,
   input: string
 ) {
-  const { page, proposals, ingestRequest, citationIds, sharedEvidence } = prepareResearch(
+  const { page, proposals, ingestRequest, citationIds } = prepareResearch(
     selector,
     requestId,
     input
@@ -106,20 +106,15 @@ export async function recordResearch(
     receipt && citationIds && ['saved', 'unchanged'].includes(receipt.status)
       ? { ...receipt, citationIds }
       : receipt
-  // A refused Lens passage cannot serve as primary evidence in the same World write.
-  const disputed = receipt?.error === 'wiki_is_not_primary_evidence' ? sharedEvidence : undefined
+  // A record has a single source, including figures without a quote index.
+  if (receipt?.error === 'wiki_is_not_primary_evidence') {
+    stopped = true
+  }
   const figures =
-    ingestRequest &&
-    (disputed?.figures
-      ? { status: 'skipped' }
-      : await save(() => client.call<Receipt>('investment.knowledge', ingestRequest)))
+    ingestRequest && (await save(() => client.call<Receipt>('investment.knowledge', ingestRequest)))
   const world: Receipt[] = []
-  for (const [index, proposal] of proposals.entries()) {
-    world.push(
-      disputed?.world[index]
-        ? { status: 'skipped' }
-        : await save(() => client.call<Receipt>('investment.knowledge', proposal))
-    )
+  for (const proposal of proposals) {
+    world.push(await save(() => client.call<Receipt>('investment.knowledge', proposal)))
   }
   const figuresCommitted = !!figures && figures.status === 'committed'
   const figuresSkipped = figures?.status === 'skipped'

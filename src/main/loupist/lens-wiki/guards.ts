@@ -13,53 +13,84 @@ const key = (text: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu, '')
 
+// For short claims allow one letter edit, keeping all numbers literal.
+function shortClaim(chars: string[]) {
+  const edits = chars.flatMap((char, index) => {
+    const before = chars.slice(0, index).join('')
+    const after = chars.slice(index + 1).join('')
+    const variants = [`${before}\\p{L}${char}${after}`]
+    if (/\p{L}/u.test(char)) {
+      variants.push(`${before}\\p{L}?${after}`)
+    }
+    return variants
+  })
+  return new RegExp(edits.join('|'), 'u')
+}
+
 // Sample ordered character shingles so scripts without word separators get the same check.
 function quoteMatcher(text: string) {
   const quote = key(text)
   const chars = Array.from(quote)
-  const parts = new Set<string>()
-  if (chars.length >= 20) {
-    for (let i = 0; i < 24; i++) {
-      const at = Math.floor(((chars.length - 4) * i) / 23)
-      parts.add(chars.slice(at, at + 4).join(''))
-    }
+  if (chars.length < 20) {
+    const edited = chars.length >= 15 ? shortClaim(chars) : undefined
+    return (body: string) => !!quote && (body.includes(quote) || !!edited?.test(body))
   }
+  const parts = new Set<string>()
+  for (let i = 0; i < 24; i++) {
+    const at = Math.floor(((chars.length - 4) * i) / 23)
+    parts.add(chars.slice(at, at + 4).join(''))
+  }
+  const samples = [...parts]
   const numbers = quote.match(/\p{N}+/gu)?.join('|')
   const minimum = Math.ceil(parts.size * 0.75)
   return (body: string) => {
     if (body.includes(quote)) {
-      return !!quote
+      return true
     }
     if (parts.size < 16 || body.length < quote.length * 0.75) {
       return false
     }
-    let remaining = parts.size
-    let hits = 0
-    let first = 0
-    let last = -1
-    for (const part of parts) {
-      if (hits + remaining-- < minimum) {
+    const positions: number[] = []
+    let misses = 0
+    for (const part of samples) {
+      const at = body.indexOf(part)
+      if (at === -1 && ++misses > samples.length - minimum) {
         return false
       }
-      const at = body.indexOf(part, last + 1)
-      if (at === -1) {
-        continue
-      }
-      // A repeated heading or a distant paragraph cannot supply the rest of a match.
-      if (!hits || at - first > quote.length * 1.25) {
-        first = at
-        hits = 0
-      }
-      last = at
-      hits++
+      positions.push(at === -1 ? Infinity : at)
     }
-    return (
-      hits >= minimum &&
-      body
-        .slice(first, last + 4)
-        .match(/\p{N}+/gu)
-        ?.join('|') === numbers
-    )
+    // Visit hits in body order. Keep the latest start for each ordered chain length and ending shingle.
+    const starts = samples.map(() => new Int32Array(samples.length + 1).fill(-1))
+    for (;;) {
+      const at = Math.min(...positions)
+      if (at === Infinity) {
+        return false
+      }
+      const index = positions.indexOf(at)
+      const current = starts[index]
+      current[1] = at
+      for (let i = 0; i < index; i++) {
+        const previous = starts[i]
+        for (let count = 1; count <= i + 1; count++) {
+          const first = previous[count]
+          if (first <= current[count + 1] || at - first > quote.length * 1.25) {
+            continue
+          }
+          current[count + 1] = first
+          if (
+            count + 1 >= minimum &&
+            body
+              .slice(first, at + samples[index].length)
+              .match(/\p{N}+/gu)
+              ?.join('|') === numbers
+          ) {
+            return true
+          }
+        }
+      }
+      const next = body.indexOf(samples[index], at + 1)
+      positions[index] = next === -1 ? Infinity : next
+    }
   }
 }
 

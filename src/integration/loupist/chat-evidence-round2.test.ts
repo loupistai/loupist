@@ -694,7 +694,7 @@ nativeTest(
 )
 
 nativeTest(
-  'keeps recycled Lens evidence out of shared World writes while retaining independent edges',
+  'rejects unquoted figures and sibling World passages from a disputed Lens source',
   async () => {
     const { directory, start, close } = fixture()
     try {
@@ -723,11 +723,20 @@ nativeTest(
         ctx.signal
       )
       const echoed = body.replace('advanced', 'specialized')
+      const queue = importQueue(storage, 'fixture', () => {})
       const result = await recordResearch(
         {
           async call<T>(method: string, params: unknown) {
             const run = () => {
               const request = KnowledgeParams.parse(params)
+              if (request.action === 'ingest') {
+                return queue.run(
+                  request,
+                  true,
+                  (structured) => importWorld(ctx, structured),
+                  () => true
+                )
+              }
               assert(request.action === 'world')
               return service.run((_view, fn) => fn(ctx), request, undefined, false, true)
             }
@@ -753,7 +762,19 @@ nativeTest(
         JSON.stringify({
           title: 'Report',
           url: 'https://example.org/dispatch',
-          quotes: [echoed, 'Cedar supplies Delta.'],
+          quotes: [echoed, 'Cedar supplies Delta.', echoed.replace(' supplies ', '  supplies  ')],
+          figures: [
+            {
+              entity: 'Aster',
+              period: '2025-Q1',
+              metric: 'operating_income',
+              value: '42.5',
+              unit: 'USD',
+              currency: 'USD',
+              scope: 'group',
+              basis: 'reported'
+            }
+          ],
           lens: {
             id: 'note/new',
             title: 'New',
@@ -763,17 +784,22 @@ nativeTest(
           },
           world: [
             { from: 'Aster', relation: 'supplies', to: 'Beryl', quote: 1 },
-            { from: 'Cedar', relation: 'supplies', to: 'Delta', quote: 2 }
+            { from: 'Cedar', relation: 'supplies', to: 'Delta', quote: 2 },
+            { from: 'Aster', relation: 'supplies', to: 'Beryl', quote: 3 }
           ]
         })
       )
       expect(result).toMatchObject({
-        status: 'partial',
+        status: 'failed',
         lens: { error: 'wiki_is_not_primary_evidence' },
-        world: [{ status: 'skipped' }, { status: 'committed' }]
+        figures: { status: 'skipped' },
+        summary: {
+          committed: { lens: false, world: 0, figures: 0 },
+          skipped: { world: 3, figures: 1 }
+        }
       })
       const hits = await authorizedWorldHits((_view, fn) => fn(ctx), ctx.signal, false, true)
-      expect(hits.map((hit) => hit.excerpt)).toEqual(['Cedar supplies Delta.'])
+      expect(hits).toEqual([])
     } finally {
       await close()
     }
