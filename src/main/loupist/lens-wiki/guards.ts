@@ -136,10 +136,10 @@ export function guardEvidence(
   draft: PageDraft,
   incoming: CitationSnapshot[],
   automaticMethod: boolean,
-  agent: boolean
+  publicOnly: boolean
 ) {
   const refs = citationRefs(draft.body)
-  const visible = agent
+  const visible = publicOnly
     ? citationRefs(omitUserSections(library.pages.find((page) => page.id === draft.id)?.body ?? ''))
     : undefined
   const available = new Map(

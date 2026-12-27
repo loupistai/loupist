@@ -98,7 +98,7 @@ export function savePage(
   draft: PageDraft,
   expectedRevision: number,
   citations: CitationSnapshot[],
-  actor: Actor,
+  source: Actor | 'suggestion' | 'curation',
   direct = false,
   summary = '',
   append?: SectionPatch
@@ -106,35 +106,38 @@ export function savePage(
   const history = library.revisions.filter((p) => p.id === draft.id)
   const head = library.pages.find((p) => p.id === draft.id)
   const base = history.find((p) => p.revision === expectedRevision)
-  const agent = actor === 'agent'
+  // Both suggestion paths can use only public evidence, even after desktop approval.
+  const publicOnly = source !== 'user'
   if (
     isReservedLensId(draft.id) ||
     (!head && (expectedRevision !== 0 || history.length)) ||
-    (head && (!base || head.archived || (agent && head.restricted)))
+    (head && (!base || head.archived || (publicOnly && head.restricted)))
   ) {
     throw new LoupistDomainError('lens_revision_conflict')
   }
-  if (!agent && head && head.revision !== expectedRevision) {
+  if (source !== 'agent' && head && head.revision !== expectedRevision) {
     throw new LoupistDomainError('lens_revision_conflict')
   }
-  if (agent && omitUserSections(draft.body) !== draft.body) {
+  if (publicOnly && omitUserSections(draft.body) !== draft.body) {
     throw new LoupistDomainError('user_owned_section_protected')
   }
   const merged = !!head && head.revision !== expectedRevision
   let candidate = draft
-  if (agent && head && base) {
+  if (source === 'agent' && head && base) {
     const safe = mergeDraft(history, base, head, draft, append)
     const references = safe && citationRefs(safe.body)
     if (
       !safe ||
       (!direct && citationRefs(omitUserSections(head.body)).some((id) => !references?.includes(id)))
     ) {
+      guardEvidence(library, draft, citations, draft.kind === 'method', true)
       return stage(library, draft, expectedRevision, head.revision, citations, summary)
     }
     candidate = safe
   }
-  guardEvidence(library, candidate, citations, agent && draft.kind === 'method' && !direct, agent)
-  const body = agent && head ? restoreUserSections(head.body, candidate.body) : candidate.body
+  const automaticMethod = publicOnly && draft.kind === 'method' && !(source === 'agent' && direct)
+  guardEvidence(library, candidate, citations, automaticMethod, publicOnly)
+  const body = publicOnly && head ? restoreUserSections(head.body, candidate.body) : candidate.body
   if (head && !citations.length && isDeepStrictEqual({ ...head, ...candidate, body }, head)) {
     return { status: 'unchanged', id: draft.id, revision: head.revision, merged } as const
   }
@@ -143,7 +146,7 @@ export function savePage(
     body,
     revision: (head?.revision ?? 0) + 1,
     updatedAt: new Date().toISOString(),
-    updatedBy: actor,
+    updatedBy: source === 'user' || source === 'curation' ? 'user' : 'agent',
     archived: false,
     restricted: head?.restricted ?? false
   })
@@ -231,7 +234,6 @@ export function resolveSuggestion(
       throw new LoupistDomainError('denied')
     }
     verifyChanges(head.body, suggestion.draft.body)
-    library.receipts.push(`accepted:${review.vetoKey}`)
   }
   if (!accept) {
     const evidence = suggestion.citations.map((c) => ({ ...c, capturedAt: undefined }))
@@ -255,15 +257,18 @@ export function resolveSuggestion(
   const result = accept
     ? savePage(
         library,
-        { ...suggestion.draft, body: restoreUserSections(head.body, suggestion.draft.body) },
+        suggestion.draft,
         expectedRevision,
         suggestion.citations,
-        'user',
-        true,
+        review ? 'curation' : 'suggestion',
+        false,
         suggestion.summary
       )
     : { status: 'dismissed' as const, id }
   if (review) {
+    if (accept) {
+      library.receipts.push(`accepted:${review.vetoKey}`)
+    }
     library.receipts = library.receipts.filter((r) => !r.startsWith(`curate1:${id}:`))
   }
   library.suggestions = library.suggestions.filter((s) => s.id !== id)

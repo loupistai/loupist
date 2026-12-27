@@ -17,7 +17,7 @@ import { workerDirectory } from '../worker-directory.test-fixture'
 import * as exchange from '../knowledge/world-exchange'
 import { executeLens, onWorldCommit, type LensHost } from './service'
 import { encodeWorldBundle, importWorldBundle } from '../knowledge/world-exchange'
-import { savePage } from './authoring'
+import { resolveSuggestion, savePage } from './authoring'
 import { readLensSnapshot, withLens } from './store'
 
 const first = 'a'.repeat(64)
@@ -167,6 +167,7 @@ it('uses only a live direct owner turn for Lens edits and keeps notes private th
   await expect(owner({ ...resolve, expectedRevision: 1 })).rejects.toThrow('lens_revision_conflict')
   await expect(owner(resolve)).resolves.toMatchObject({ status: 'saved' })
   const shown = await owner({ action: 'page.show', id, includeHistory: true })
+  expect(shown).toMatchObject({ page: { updatedBy: 'agent' } })
   expect(JSON.stringify(shown)).not.toContain('PRIVATE')
   await expect(owner({ ...archive, expectedRevision: 2 })).rejects.toThrow('lens_revision_conflict')
   await expect(owner(archive)).resolves.toMatchObject({ revision: 4 })
@@ -174,6 +175,65 @@ it('uses only a live direct owner turn for Lens edits and keeps notes private th
     archived: true,
     body: `Conflict\n${notes}`
   })
+})
+
+it('blocks private citation promotion before staging and on acceptance of a stored conflict', async () => {
+  const owner = chat()
+  const pageId = 'entity/aster'
+  const notes = '## My Notes\nPrivate [^secret]'
+  withLens(root(), (lib) => {
+    savePage(
+      lib,
+      {
+        id: pageId,
+        kind: 'entity',
+        title: 'Aster',
+        body: `Public [^pub]\n${notes}`,
+        aliases: [],
+        tags: [],
+        entities: [],
+        peers: []
+      },
+      0,
+      ['pub', 'secret'].map((key) => ({
+        id: key,
+        pageIds: [pageId],
+        title: key,
+        quote: key === 'secret' ? 'privatecanary' : 'Public quote',
+        origin: 'user',
+        sourceType: 'note',
+        capturedAt: '2026-01-01T00:00:00Z'
+      })),
+      'user'
+    )
+  })
+  const patch = (body: string) =>
+    owner({ action: 'page.patch', id: pageId, expectedRevision: 1, input: { body } })
+  const attack = 'Updated [^secret]'
+  await expect(patch(attack)).rejects.toThrow('missing_citation')
+  expect(readLensSnapshot(root()).suggestions).toHaveLength(0)
+  await expect(patch('Updated')).resolves.toMatchObject({ status: 'staged_conflict' })
+  const suggestionId = withLens(root(), (lib) => {
+    const [stored] = lib.suggestions
+    stored.draft.body = attack
+    return stored.id
+  })
+  await expect(
+    owner({
+      action: 'suggestion.resolve',
+      id: suggestionId,
+      expectedRevision: 1,
+      input: { accept: true }
+    })
+  ).rejects.toThrow('missing_citation')
+  expect(() => withLens(root(), (lib) => resolveSuggestion(lib, suggestionId, true, 1))).toThrow(
+    'missing_citation'
+  )
+  expect(await owner({ action: 'page.show', id: pageId })).toMatchObject({
+    page: { revision: 1, body: 'Public [^pub]\n' },
+    citations: [{ id: 'pub' }]
+  })
+  expect(await owner({ action: 'search', query: 'privatecanary' })).toEqual([])
 })
 
 it('lets another project commit while one Lens index is locked and preserves same-root write order', async () => {
