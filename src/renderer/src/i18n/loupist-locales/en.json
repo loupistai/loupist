@@ -1564,7 +1564,6 @@
   "settings": {
     "browser": {
       "examples": {
-        "copied": "Prompt copied.",
         "notifications": "Use the Loupist CLI to open https://github.com/notifications and select the first unread pull request.",
         "board": "Use the Loupist CLI to capture my open Linear board and tell me what’s blocked.",
         "checkout": "Use the Loupist CLI to open our staging app and verify the checkout flow with my existing session."
@@ -2150,7 +2149,6 @@
     "local": {
       "empty": "No crash report was captured. You can still copy your notes and app details.",
       "close": "Close",
-      "copy": "Copy report",
       "freeze": "Freeze report",
       "crash": "Crash report",
       "description": "You can copy the diagnostic details and your notes. Nothing is sent to a server."

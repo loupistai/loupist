@@ -1,3 +1,4 @@
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { useUpdateNoticeVisible } from '@/app-shell/updates/loupist-updates'
 import { UpdateIndicator } from '../sidebar/updates/UpdateIndicator'
 import { mobileCompanionEnabled } from '../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
@@ -81,9 +82,8 @@ export function AppRail({
   const { workspacesActive, activityActive, listShowsWorkspaces, activityInbox } =
     decodeRailListState(railListState)
   const settingsActive = useAppStoreKey('activeView', (activeView) => activeView === 'settings')
-  const workspaceBoardAvailable = useAppStoreKey('settings', (settings) =>
-    isWorkspaceBoardAvailable(settings)
-  )
+  const skillsPageAvailable = useAppStoreKey('settings', (s) => s?.skillsPageAvailable === true)
+  const workspaceBoardAvailable = useAppStoreKey('settings', isWorkspaceBoardAvailable)
   const autoHide = useAppStore(selectAppRailAutoHide)
   const shownDestinationsKey = useAppStore(selectShownRailDestinationsKey)
   const currentDestination = useAppStore(selectCurrentRailDestination)
@@ -145,8 +145,7 @@ export function AppRail({
   const revealCurrentShown = workspacesActive && listVisible
   // The board is a drawer off the Workspaces list, so its toggle shows under the same condition.
   const workspaceBoardShown = revealCurrentShown && workspaceBoardAvailable
-  const updateVisible = useUpdateNoticeVisible()
-  const showUpdate = !listVisible && updateVisible
+  const showUpdate = useUpdateNoticeVisible() && !listVisible
   const fixedExtraSlots = [
     showUpdate,
     activityInbox,
@@ -272,10 +271,12 @@ export function AppRail({
     return <Icon size={size} strokeWidth={strokeWidth} className={className} aria-hidden />
   }
   const shownDestinationSet = new Set<AppRailDestinationId>(shownDestinations)
-  // Every page but Workspaces, in rail order, shown or not.
   const customizeRows: AppRailCustomizeRow[] = APP_RAIL_DESTINATION_IDS.filter(
     (id) =>
-      (id !== 'mobile' || mobileCompanionEnabled) && (id !== 'plugins' || !isWebClientLocation())
+      (id !== 'mobile' || mobileCompanionEnabled) &&
+      (id !== 'artifacts' || product.hostedServicesEnabled) &&
+      (id !== 'plugins' || !isWebClientLocation()) &&
+      (id !== 'skills' || skillsPageAvailable)
   ).map((id) => ({
     id,
     label: destinationLabels[id],

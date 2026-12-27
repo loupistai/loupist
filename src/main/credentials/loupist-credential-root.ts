@@ -46,9 +46,19 @@ export async function checkLoupistCredentialPath(path: string): Promise<void> {
   }
 }
 
-export function checkCredentialDirectorySync(root: string, inspect: typeof lstatSync): void {
-  checkLoupistDirectorySync(dirname(root), inspect)
-  checkLoupistDirectorySync(root, inspect, label)
+export function checkCredentialDirectorySync(
+  directory: string,
+  inspect: typeof lstatSync,
+  level: 'root' | 'child' = 'root'
+): void {
+  const root = level === 'child' ? dirname(directory) : directory
+  const entries = [dirname(root), root]
+  if (level === 'child') {
+    entries.push(directory)
+  }
+  for (const entry of entries) {
+    checkLoupistDirectorySync(entry, inspect, entry === root ? label : undefined)
+  }
 }
 
 export function inLoupistCredentialOrder<T>(key: string, run: () => Promise<T>): Promise<T> {

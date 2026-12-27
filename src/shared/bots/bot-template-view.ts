@@ -8,6 +8,7 @@ import {
   BOT_TEMPLATE_GALLERY,
   type BotTemplate,
   type BotTemplateCategory,
+  type BotTemplateSchedule,
   type BotTemplateSkill
 } from './bot-templates'
 
@@ -68,18 +69,24 @@ export function botTemplateEventParts(name: string): { trigger: string; action: 
   return { trigger: name.slice(0, at), action: action[0]?.toUpperCase() + action.slice(1) }
 }
 
-/** Whether a template matches a search: its name, line, category, connectors and skills. */
-export function botTemplateMatches(
+export type BotTemplateMatch = {
+  showConnectors?: boolean
+  schedule?: BotTemplateSchedule
+}
+
+/** Include the matching schedule or apps so the list can explain otherwise hidden matches. */
+export function botTemplateMatch(
   template: BotTemplate,
   query: string,
   categoryLabel: (category: BotTemplateCategory) => string,
   // Why: translated pages still find a template by the words they show, and by its English.
   shownText: (english: string) => string = (english) => english
-): boolean {
+): BotTemplateMatch | null {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) {
-    return true
+    return {}
   }
+  const apps = template.connectors.map((kind) => BOT_CONNECTOR_NAMES[kind].toLowerCase())
   const text = [
     template.name,
     template.line,
@@ -95,7 +102,22 @@ export function botTemplateMatches(
   ]
     .join(' ')
     .toLowerCase()
-  return words.every((word) => text.includes(word))
+  const showConnectors = words.some(
+    (word) => word.length >= 3 && apps.some((app) => app.includes(word))
+  )
+  const remaining = words.filter((word) => !text.includes(word))
+  if (!remaining.length) {
+    return { showConnectors }
+  }
+  const schedule = template.schedules.find(({ when, what }) => {
+    const timing = [when, what, shownText(when), shownText(what)].join(' ').toLowerCase()
+    return remaining.every((word) => timing.includes(word))
+  })
+  return schedule ? { schedule, showConnectors } : null
+}
+
+export function botTemplateMatches(...args: Parameters<typeof botTemplateMatch>): boolean {
+  return botTemplateMatch(...args) !== null
 }
 
 /** The catalog in its category order, each category with the templates the search kept. */

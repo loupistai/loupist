@@ -2,6 +2,7 @@ import product from '../../../shared/app-lifecycle/identity/loupist-product.json
 import { link, readlink, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { CliInstallStatus } from '../../../shared/cli/cli-install-types'
+import { errorMessage } from '../../../shared/errors/error-message'
 import {
   ensureAppImageExtractedRoot,
   isAppImageExtractedLauncherPath,
@@ -125,7 +126,7 @@ export class CliCommandInstallation extends CliCommandInspection {
       // Why: the new command is already registered; leave legacy cleanup for a later attempt.
       console.warn(
         `[cli] Could not remove the legacy command at ${commandPath}:`,
-        error instanceof Error ? error.message : String(error)
+        errorMessage(error)
       )
     }
   }

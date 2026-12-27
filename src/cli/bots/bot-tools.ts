@@ -1,6 +1,8 @@
 // `orca bot tools`: a bot's own tools (MCP servers) beside the ones it gets from its owner's agent.
-import { investmentProblems } from '../../shared/loupist/investment-problems'
+import { botAgentName, formatBotTools } from './bot-tools-format'
 import { createInterface } from 'node:readline'
+import { quoteCliCommandArgument } from '../arguments/shell-command-quote'
+import { followUpServerFlag } from '../hosts/remote-server-selection'
 import { BOTS_TOOLS_OWNED_SIGN_IN_RUNTIME_CAPABILITY } from '../../shared/bot-runtime-capabilities'
 import type { BotOwnTool, BotToolProblem, BotTools } from '../../shared/bot-tools'
 import {
@@ -9,6 +11,7 @@ import {
   type BotToolSignInAttemptView
 } from '../../shared/bot-tool-sign-in'
 import type { HostAccountSignInPhase } from '../../shared/agent-accounts/host-account-sign-in-types'
+import { errorMessage } from '../../shared/errors/error-message'
 import type { CommandHandler, HandlerContext } from '../dispatch/dispatch'
 import {
   getPresentNonBlankStringFlag,
@@ -22,7 +25,7 @@ import { type AuthInterruptSource, processInterrupts } from '../accounts/auth-in
 import { callBots, findBot } from './bot'
 import { assertHostCapability, driveHostSignInAs } from '../accounts/host-sign-in-driver'
 
-const AGENT_NAMES: Readonly<Record<string, string>> = { claude: 'Claude Code', codex: 'Codex' }
+export { formatBotTools } from './bot-tools-format'
 
 async function target(context: Pick<HandlerContext, 'flags' | 'client'>) {
   const selector = getPresentStringFlag(context.flags, 'bot')
@@ -30,53 +33,6 @@ async function target(context: Pick<HandlerContext, 'flags' | 'client'>) {
     ...callerChat(),
     ...(selector ? { botId: (await findBot(context.client, selector)).id } : {})
   }
-}
-
-const problemText = (problem: BotToolProblem): string =>
-  problem.kind === 'sign-in'
-    ? 'needs sign-in: `loupist bot tools connect <name>`'
-    : problem.kind === 'unconfirmed'
-      ? 'native connection not confirmed'
-      : `won't start${problem.detail ? `: ${problem.detail}` : ''}`
-
-export function formatBotTools(
-  tools: BotTools,
-  problems: Readonly<Record<string, BotToolProblem>> = {}
-): string {
-  const own = tools.own.map((tool: BotOwnTool) => {
-    if (tool.managed?.provider === 'investment' && tool.keyMissing) {
-      return `${tool.name}  missing connection or bot link (Reconnect in Bot → Connectors)`
-    }
-    const problem = problems[tool.name]
-    if (tool.managed?.provider === 'investment') {
-      const detail =
-        problem?.detail && Object.values(investmentProblems).includes(problem.detail)
-          ? problem.detail
-          : problem && problemText({ kind: problem.kind })
-      return `${tool.name}  ${detail || 'Investment connector'}`
-    }
-    return `${tool.name}  ${tool.detail}${problem ? `  (${problemText(problem)})` : ''}`
-  })
-  // Only Claude Code's and Codex's own config is read for the tools a bot inherits.
-  const agent = AGENT_NAMES[tools.agent]
-  return [
-    ...(own.length > 0 ? own : ['No tools of its own yet.']),
-    ...(agent
-      ? [
-          `${tools.inherited.length} more from your ${agent}${
-            tools.inherited.length > 0
-              ? `: ${tools.inherited.map((tool) => tool.name).join(', ')}`
-              : ''
-          }`
-        ]
-      : []),
-    // Undefined is an older host that doesn't report the switch.
-    ...(tools.hostMcpServers === false
-      ? [
-          "Your MCP servers: off. Host MCP servers reach this bot only when it's on (Bot settings › Tools)."
-        ]
-      : [])
-  ].join('\n')
 }
 
 type HostSignIn = {
@@ -101,7 +57,7 @@ function hostSignIn(view: BotToolSignInAttemptView, host: string): HostSignIn {
     flowId: view.flowId,
     revision: view.revision,
     phase,
-    ...(view.state === 'failed' ? { error: botToolSignInFailureWords(view.code, host) } : {}),
+    ...(view.state === 'failed' ? { error: botToolSignInFailureWords(view, host) } : {}),
     view
   }
 }
@@ -134,7 +90,7 @@ function relayPastedAddresses(
       .call('bots.tools.signIn.finish', { flowId: waiting.flowId, query })
       .catch((error: unknown) => {
         sent = false
-        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+        process.stderr.write(`${errorMessage(error)}\n`)
       })
   })
   return () => lines.close()
@@ -254,9 +210,22 @@ export const BOT_TOOLS_HANDLERS: Record<string, CommandHandler> = {
     )
   },
   'bot tools rm': async ({ flags, client, json }) => {
+    const params = await target({ flags, client })
+    const name = getRequiredStringFlag(flags, 'name')
+    // The host's remove reports any name as removed, so a typo or inherited tool would "succeed".
+    const { result: tools } = await callBots<BotTools>(client, 'bots.tools.list', params)
+    if (!tools.own.some((tool) => tool.name === name)) {
+      const inherited = tools.inherited.some((tool) => tool.name === name)
+      throw new RuntimeClientError(
+        'not_found',
+        inherited
+          ? `${name} comes from your ${botAgentName(tools.agent)}'s own config, not this bot's tools; remove it there.`
+          : `This bot has no tool named ${name}. Run \`loupist bot tools\` to see its tools.`
+      )
+    }
     const result = await callBots<{ removed: string }>(client, 'bots.tools.remove', {
-      ...(await target({ flags, client })),
-      name: getRequiredStringFlag(flags, 'name')
+      ...params,
+      name
     })
     printResult(result, json, ({ removed }) => `Removed ${removed}.`)
   },
@@ -269,9 +238,17 @@ export const BOT_TOOLS_HANDLERS: Record<string, CommandHandler> = {
       const bot = await target({ flags, client })
       if (await signsInItself(ctx, bot, name)) {
         if (finish) {
+          const selector = getPresentStringFlag(flags, 'bot')
+          const again = [
+            `loupist bot tools connect ${quoteCliCommandArgument(name)}`,
+            followUpServerFlag(flags),
+            selector && `--bot ${quoteCliCommandArgument(selector)}`
+          ]
+            .filter(Boolean)
+            .join(' ')
           throw new RuntimeClientError(
             'invalid_argument',
-            `Run \`loupist bot tools connect ${name}\` and paste the address when it asks.`
+            `Run \`${again}\` and paste the address when it asks.`
           )
         }
         await runRemoteBotToolSignIn(ctx, bot, name)

@@ -10,6 +10,8 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
+export const DEV_CLI_NOT_BUILT_HINT = "orca-dev: CLI not built yet. Run 'pnpm run build:cli' first."
+
 const VALUE_FLAGS = new Set([
   '--environment',
   '--pairing-code',

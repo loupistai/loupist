@@ -1561,8 +1561,7 @@
       "examples": {
         "notifications": "Loupist CLI로 https://github.com/notifications 페이지를 열고 읽지 않은 첫 번째 풀 리퀘스트를 선택해 줘.",
         "board": "Loupist CLI로 열려 있는 Linear 보드를 캡처하고 진행이 막힌 작업을 알려 줘.",
-        "checkout": "Loupist CLI로 스테이징 앱을 열고 지금 로그인된 계정으로 결제 절차가 정상적으로 작동하는지 확인해 줘.",
-        "copied": "프롬프트를 복사했습니다."
+        "checkout": "Loupist CLI로 스테이징 앱을 열고 지금 로그인된 계정으로 결제 절차가 정상적으로 작동하는지 확인해 줘."
       }
     },
     "uninstall": {
@@ -2282,7 +2281,6 @@
     "local": {
       "empty": "저장된 오류 보고서가 없습니다. 메모와 앱 정보는 복사할 수 있습니다.",
       "close": "닫기",
-      "copy": "보고서 복사",
       "freeze": "응답 중단 보고서",
       "crash": "오류 보고서",
       "description": "진단 정보와 메모를 복사할 수 있습니다. 서버로 전송되는 정보는 없습니다."

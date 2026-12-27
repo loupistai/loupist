@@ -1,3 +1,4 @@
+import { isPlainRecord } from '../../../../shared/validation/plain-record'
 import { strictLocalProfile } from '../../../startup/desktop-runtime-policy'
 import { profileStateTableNames } from './profile-state-database-validation'
 import { profileStateMetaSql, assertProfileStateMetaFormat } from './profile-state-format'
@@ -11,16 +12,13 @@ import {
   PROFILE_STATE_AUTOMATION_RUNS_META_TABLE,
   PROFILE_STATE_AUTOMATION_RUNS_TABLE
 } from '../automation-runs/profile-state-automation-runs-model'
-import {
-  isRecord,
-  ProfileStateDocumentCorruptionError
-} from '../documents/profile-state-document-validation'
+import { ProfileStateDocumentCorruptionError } from '../documents/profile-state-document-validation'
 
 export function readProfileStateRevision(db: Database.Database, checkRepair = false): number {
   const tables = strictLocalProfile() || checkRepair ? profileStateTableNames(db) : undefined
   const row = db.prepare(profileStateMetaSql(tables)).get(PROFILE_STATE_META_REVISION)
   assertProfileStateMetaFormat(row)
-  if (!isRecord(row) || typeof row.value !== 'string') {
+  if (!isPlainRecord(row) || typeof row.value !== 'string') {
     return 0
   }
   const revision = Number(row.value)

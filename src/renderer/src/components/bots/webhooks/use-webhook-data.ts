@@ -1,5 +1,6 @@
 // Hook state read from the execution host while shown and Orca is visible; after an owner action, or
 // the host's botsChanged (a call's run started or ended), every reader reads again.
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { useCallback, useSyncExternalStore } from 'react'
 import { BOTS_CHANGED_EVENT } from '@/lib/bots-changed-window-event'
 import { installWindowVisibilityTimeoutPoller } from '@/lib/window-activity/window-visibility-timeout-poller'
@@ -85,6 +86,9 @@ function hostReads<T>(
   }
 
   function subscribe(key: string, load: () => Promise<T>, listener: () => void): () => void {
+    if (!product.hostedServicesEnabled) {
+      return () => undefined
+    }
     let entry = entries.get(key)
     if (!entry) {
       const created: Entry<T> = {
@@ -103,10 +107,12 @@ function hostReads<T>(
       created.poller = installWindowVisibilityTimeoutPoller({
         run: () => refresh(key, created),
         getDelayMs: () => {
-          if (pollWhile && created.read.status !== 'loading') {
-            if (created.read.status === 'failed' || !pollWhile(created.read.value)) {
-              return null
-            }
+          if (
+            pollWhile &&
+            created.read.status !== 'loading' &&
+            (created.read.status === 'failed' || !pollWhile(created.read.value))
+          ) {
+            return null
           }
           return created.unsupported ? UNSUPPORTED_REFRESH_MS : REFRESH_MS
         },

@@ -9,9 +9,10 @@ import {
 import { runtimeChatHost } from '../../../../external-conversations/external-conversation-chat'
 import type { OrcaRuntimeService } from '../../../orca-runtime'
 import { InvalidArgumentError, type RpcContext } from '../../core'
-import { isAgentRpcCaller } from '../../callers/rpc-caller-identity'
+import { isPersonRpcCaller } from '../../callers/rpc-caller-identity'
+import { hasActiveSessionCallerCredential } from '../../../agent-session/environment/session-caller-tokens'
 import { callerBotChat } from '../bots-chats'
-import { botHomeOfChat } from '../../../../bots/bot-conversation-acts-for'
+import { botHomeOfChat } from '../../../../bots/access/bot-conversation-acts-for'
 
 const GROUP_ROOM_SEAT_AUTOMATION_REFUSAL =
   "Only the human owner or that seat's own bot can schedule or edit an automation that runs in a group room seat. Do it in the Loupist app as the human owner, or from that bot's own chats."
@@ -20,18 +21,23 @@ const GROUP_ROOM_SEAT_AUTOMATION_REFUSAL =
 export function assertBotGroupRoomAutomationCaller(
   target: AutomationBotTarget | undefined,
   caller: string | undefined,
-  context: Pick<RpcContext, 'caller' | 'runtime'>
+  context: Pick<RpcContext, 'caller' | 'runtime' | 'orchestrationCaller' | 'plugin'>
 ): void {
   const seat = botGroupRoomSeatOfTarget(target)
   if (!target || !seat) {
     return
   }
-  if (context.caller !== undefined && !isAgentRpcCaller(context.caller)) {
+  if (isPersonRpcCaller(context)) {
     return
   }
+  const session = context.orchestrationCaller
   if (
+    !context.plugin &&
     context.caller?.kind === 'local-cli' &&
-    caller !== undefined &&
+    session?.kind !== 'peer' &&
+    session?.verifiedLaunch &&
+    caller === session.sessionId &&
+    hasActiveSessionCallerCredential(caller, session.verifiedLaunch.spawnToken) &&
     isSeatBotChat(context.runtime, target.botId, seat, caller)
   ) {
     return

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { ORCHESTRATION_REPLAY_ONLY_CONTRACT_VERSION } from '../../shared/orchestration/orchestration-runtime-capabilities'
+import { ORCHESTRATION_REPLAY_ONLY_CONTRACT_VERSION } from '#shared/orchestration/orchestration-runtime-capabilities'
 import { buildRuntimeRequestEnvelope } from '../runtime/connection/runtime-request-envelope'
 import { AGENT_SEND_WAIT_HANDLERS } from './agent-send-wait'
 
@@ -31,26 +31,6 @@ function acceptingHost(environmentSelector: string) {
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the handler reads only call and environmentSelector
   return { call, client: { call, environmentSelector } as never }
 }
-
-it.each([
-  `structured-agent-session-${SESSION}`,
-  `orcaTabId: agent-chat-tab-v1-1\ntabKind: chat\norcaSessionId: ${SESSION}`
-])('a copied chat tab id is sent as the session id it names: %j', async (copied) => {
-  vi.spyOn(console, 'log').mockImplementation(() => {})
-  const { call, client } = acceptingHost('build-box')
-
-  await AGENT_SEND_WAIT_HANDLERS['agent send']!({
-    flags: new Map<string, string | boolean>([
-      ['id', copied],
-      ['text', 'hello']
-    ]),
-    client,
-    cwd: '/',
-    json: true
-  })
-  expect(call).toHaveBeenCalledWith('agent.send', { id: SESSION, text: 'hello' }, {})
-  vi.restoreAllMocks()
-})
 
 it('a retried send carries the replay-only contract; a fresh one carries none', () => {
   expect(

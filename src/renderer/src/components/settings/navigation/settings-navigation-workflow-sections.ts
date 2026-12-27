@@ -2,7 +2,10 @@ import product from '../../../../../shared/app-lifecycle/identity/loupist-produc
 import { mobileCompanionEnabled } from '../../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
 import { getArtifactsSettingsSearchEntries } from '@/components/settings/artifacts/artifacts-settings-search'
 import { getAutomationsSettingsSearchEntries } from '@/components/settings/automations/automations-settings-search'
-import { getBrowserPaneCombinedSearchEntries } from '@/components/settings/browser/browser-pane-search'
+import {
+  getBrowserPaneCombinedSearchEntries,
+  getRemoteBrowserPaneSearchEntries
+} from '@/components/settings/browser/browser-pane-search'
 import { getCommitMessageAiPaneSearchEntries } from '@/components/settings/source-control/commit-message-ai-search'
 import { getFloatingWorkspaceSearchEntries } from '@/components/settings/floating-workspaces/floating-workspace-search'
 import { getGitProviderApiBudgetSearchEntries } from '@/components/settings/source-control/git-provider-api-budget-search'
@@ -31,7 +34,12 @@ import {
 import type { SettingsNavigationBuildOptions } from './settings-navigation-build-options'
 
 export function buildWorkflowSettingsSections(
-  { isWebClient, floatingWorkspaceInSettings }: SettingsNavigationBuildOptions,
+  {
+    isWebClient,
+    floatingWorkspaceInSettings,
+    skillsPageAvailable,
+    showLocalBrowserSettings
+  }: SettingsNavigationBuildOptions,
   terminalPaneSearchEntries: SettingsNavSection['searchEntries'],
   t: Translate = translate
 ): SettingsNavSection[] {
@@ -62,19 +70,26 @@ export function buildWorkflowSettingsSections(
             group: 'workflows' as const,
             badge: t('auto.hooks.useSettingsNavigationMetadata.40d80bad8a', 'Beta')
           },
-          {
-            id: 'share-skills',
-            title: t('auto.hooks.useSettingsNavigationMetadata.shareSkillsTitle', 'Share Skills'),
-            description: t(
-              'auto.hooks.useSettingsNavigationMetadata.shareSkillsDescription',
-              'Share your skills with an unlisted link. Anyone who has it can install them.'
-            ),
-            // Match the skills sidebar/page icon in its settings entry.
-            icon: BookOpen,
-            searchEntries: getShareSkillsSettingsSearchEntries(),
-            group: 'workflows' as const,
-            badge: t('auto.hooks.useSettingsNavigationMetadata.40d80bad8a', 'Beta')
-          },
+          ...(skillsPageAvailable
+            ? [
+                {
+                  id: 'share-skills',
+                  title: t(
+                    'auto.hooks.useSettingsNavigationMetadata.shareSkillsTitle',
+                    'Share Skills'
+                  ),
+                  description: t(
+                    'auto.hooks.useSettingsNavigationMetadata.shareSkillsDescription',
+                    'Share your skills with an unlisted link. Anyone who has it can install them.'
+                  ),
+                  // Match the skills sidebar/page icon in its settings entry.
+                  icon: BookOpen,
+                  searchEntries: getShareSkillsSettingsSearchEntries(),
+                  group: 'workflows' as const,
+                  badge: t('auto.hooks.useSettingsNavigationMetadata.40d80bad8a', 'Beta')
+                }
+              ]
+            : []),
           // Bots run on this computer, so their links are managed here, beside skill links.
           ...(!isWebClient
             ? [
@@ -177,7 +192,9 @@ export function buildWorkflowSettingsSections(
               'Home page, link routing, and session cookies.'
             ),
             icon: Globe,
-            searchEntries: getBrowserPaneCombinedSearchEntries(),
+            searchEntries: showLocalBrowserSettings
+              ? getBrowserPaneCombinedSearchEntries()
+              : getRemoteBrowserPaneSearchEntries(),
             group: 'workflows'
           }
         ]

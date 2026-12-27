@@ -23,7 +23,7 @@ export function isValidPersistedBrowserSessionProfile(
   )
 }
 
-function isProfileOwnedSessionPartition(
+export function isProfileOwnedSessionPartition(
   profileId: string,
   partition: string,
   activeOrcaProfileId: string

@@ -12,13 +12,13 @@ import {
   parkServeSupervisorsForInstall,
   serveInstallRefusalMessage
 } from '../lifecycle/serve-supervisor-install-park'
-import { UpdaterPackageRecovery } from '../linux-package/updater-package-recovery'
+import { UpdaterInstallSupport } from '../lifecycle/updater-install-support'
 
 export async function remainingMacInstances() {
   return recoverMacBrowserSidecars(process.execPath, await getMacUpdateRunningInstances())
 }
 
-export abstract class UpdaterMacInstallPreflight extends UpdaterPackageRecovery {
+export abstract class UpdaterMacInstallPreflight extends UpdaterInstallSupport {
   protected async preflightMacInstall(pendingVersion: string): Promise<boolean> {
     if (process.platform !== 'darwin') {
       return true

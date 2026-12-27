@@ -6,18 +6,22 @@ import {
   resolveDevCheckoutRoot
 } from '../../worker-threads/worker-thread-entry-path'
 
-export function resolveMacOSComputerUseAppPath(): string | null {
+export function macOSComputerUseAppCandidates(): string[] {
   const override = process.env.ORCA_COMPUTER_MACOS_HELPER_APP_PATH
-  if (override && existsSync(override)) {
-    return override
-  }
-
-  return appPaths().find((candidate) => candidate && existsSync(candidate)) ?? null
+  const layout = currentWorkerEntryLayout(__dirname)
+  const packaged = layout.resourcesPath
+    ? [join(layout.resourcesPath, 'Loupist Computer Use.app')]
+    : []
+  // Resolve dev builds from the bundle dir (never process.cwd()), and omit them in packaged builds.
+  const checkoutRoot = resolveDevCheckoutRoot(layout)
+  const dev = checkoutRoot
+    ? [join(checkoutRoot, 'native/computer-use-macos/.build/release/Loupist Computer Use.app')]
+    : []
+  return [...(override ? [override] : []), ...packaged, ...dev]
 }
 
 export async function resolvePermissionHelperForShutdown() {
-  const override = process.env.ORCA_COMPUTER_MACOS_HELPER_APP_PATH
-  for (const path of override ? [override, ...appPaths()] : appPaths()) {
+  for (const path of macOSComputerUseAppCandidates()) {
     if (
       await access(path).then(
         () => true,
@@ -30,17 +34,8 @@ export async function resolvePermissionHelperForShutdown() {
   return null
 }
 
-function appPaths() {
-  const layout = currentWorkerEntryLayout(__dirname)
-  const packaged = layout.resourcesPath
-    ? [join(layout.resourcesPath, 'Loupist Computer Use.app')]
-    : []
-  // Resolve dev builds from the bundle dir (never process.cwd()), and omit them in packaged builds.
-  const checkoutRoot = resolveDevCheckoutRoot(layout)
-  const dev = checkoutRoot
-    ? [join(checkoutRoot, 'native/computer-use-macos/.build/release/Loupist Computer Use.app')]
-    : []
-  return [...packaged, ...dev]
+export function resolveMacOSComputerUseAppPath(): string | null {
+  return macOSComputerUseAppCandidates().find((candidate) => existsSync(candidate)) ?? null
 }
 
 export function resolveMacOSComputerUseExecutablePath(): string | null {

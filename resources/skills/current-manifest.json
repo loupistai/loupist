@@ -116,16 +116,16 @@
     {
       "name": "loupist-emulator",
       "sourcePath": "skills/loupist-emulator",
-      "packageDigest": "c0ea7007be549031bda249e2937d42797e7f60314d0d2dab399f481c79a36f46",
+      "packageDigest": "4b3210da86b20cfeae0b1bb4b864702e1ced95b67ba692051983392c39cfe231",
       "files": [
         {
           "path": "SKILL.md",
-          "size": 1062,
+          "size": 1064,
           "executable": false,
           "classification": "text",
-          "exactSha256": "d0e675de7037284ef99c86fce3753cebddbfe7abd615040ebe54e0d27ebf6d7f",
-          "textNormalizedSha256": "d0e675de7037284ef99c86fce3753cebddbfe7abd615040ebe54e0d27ebf6d7f",
-          "identitySha256": "d0e675de7037284ef99c86fce3753cebddbfe7abd615040ebe54e0d27ebf6d7f"
+          "exactSha256": "ec3070fe31ace9a266a07eeed771d34fed946a3221499de5a6aced40e8ac339d",
+          "textNormalizedSha256": "ec3070fe31ace9a266a07eeed771d34fed946a3221499de5a6aced40e8ac339d",
+          "identitySha256": "ec3070fe31ace9a266a07eeed771d34fed946a3221499de5a6aced40e8ac339d"
         }
       ]
     },

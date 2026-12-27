@@ -6,6 +6,7 @@ import {
 } from '../../../sqlite/row-cache/keyed-json-row-cache'
 import type { KeyedJsonRowCacheOptions } from '../../../sqlite/row-cache/keyed-json-row-plan'
 import { getGithubCacheFile } from '../user-data-path'
+import { isPlainRecord } from '../../../../shared/validation/plain-record'
 
 type GitHubCache = PersistedState['githubCache']
 type GitHubCacheKind = keyof GitHubCache
@@ -57,6 +58,18 @@ export type StoredGitHubCache = {
  * imported exactly its bytes. While either cannot be read, nothing is hydrated and the caller
  * saves nothing this session, so neither the rows nor an unread sidecar are lost.
  */
+export function readStoredGitHubCache(
+  dataFile: string
+): ReturnType<typeof readGitHubCacheDatabase> | null {
+  try {
+    return readGitHubCacheDatabase(dataFile)
+  } catch (error) {
+    // A disposable cache must never block startup; the first poll refills it.
+    console.warn('[persistence] Failed to read github cache:', error)
+    return null
+  }
+}
+
 export function readGitHubCacheDatabase(dataFile: string): StoredGitHubCache {
   const cache: GitHubCache = { pr: {}, issue: {} }
   const loaded = openGitHubCacheRows(dataFile).loadStreamed(parseGitHubCacheSidecar, (row) => {
@@ -113,13 +126,9 @@ export function githubCacheRowsOf(cache: GitHubCache): KeyedJsonRow[] {
 /** The shape check the sidecar reader always applied; unusable sidecars are rejected. */
 function parseGitHubCacheSidecar(text: string): GitHubCache | null {
   const parsed: unknown = JSON.parse(text)
-  if (!isRecord(parsed) || !isRecord(parsed.pr) || !isRecord(parsed.issue)) {
+  if (!isPlainRecord(parsed) || !isPlainRecord(parsed.pr) || !isPlainRecord(parsed.issue)) {
     return null
   }
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: same shape check the sidecar reader always applied; entries stay opaque cache payloads.
   return parsed as GitHubCache
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

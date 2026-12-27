@@ -7,6 +7,19 @@ import {
 } from '../arguments/flags'
 import { RuntimeClientError } from '../runtime/connection/types'
 
+function serverSuffix(serverFlag: string | undefined): string {
+  return serverFlag ? ` ${serverFlag}` : ''
+}
+
+export function positionedMouseButtonIncompatibleMessage(serverFlag?: string): string {
+  return `This Loupist runtime is too old for positioned mouse down/up. Update Loupist on it or run \`loupist browser mouse move${serverSuffix(serverFlag)}\` first.`
+}
+
+export function atomicMouseClickIncompatibleMessage(serverFlag?: string): string {
+  const suffix = serverSuffix(serverFlag)
+  return `This Loupist runtime is too old for atomic \`loupist browser mouse click\`. Update Loupist on it or use \`loupist browser mouse move${suffix}\`, \`loupist browser mouse down${suffix}\`, and \`loupist browser mouse up${suffix}\`.`
+}
+
 export async function dispatchPositionedMouseButton(options: {
   client: RuntimeClient
   method: 'browser.mouseDown' | 'browser.mouseUp'
@@ -14,8 +27,9 @@ export async function dispatchPositionedMouseButton(options: {
   position: { x?: number; y?: number }
   target: { worktree?: string; page?: string; expectUrl?: string }
   runtimeCapabilities: readonly string[] | undefined
+  serverFlag?: string
 }): Promise<Awaited<ReturnType<RuntimeClient['call']>>> {
-  const { client, method, button, position, target, runtimeCapabilities } = options
+  const { client, method, button, position, target, runtimeCapabilities, serverFlag } = options
   if (
     position.x !== undefined &&
     position.y !== undefined &&
@@ -24,7 +38,7 @@ export async function dispatchPositionedMouseButton(options: {
     // Refuse instead of splitting into separate mouseMove + mouseDown/Up RPCs that can interleave with another agent's move.
     throw new RuntimeClientError(
       'incompatible_runtime',
-      'This Loupist runtime is too old for positioned mouse down/up. Update Loupist on it or run `loupist mouse move` first.'
+      positionedMouseButtonIncompatibleMessage(serverFlag)
     )
   }
   return client.call<unknown>(method, { button, ...position, ...target })

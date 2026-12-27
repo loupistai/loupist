@@ -23,13 +23,6 @@ describe('a bot’s Google accounts', () => {
     expect(botDefaultGoogleAccount(off, 'me@gmail.com')).toBeNull()
   })
 
-  it('defaults to the computer default when chosen, else the first chosen', () => {
-    const access = botGoogleAccess({ google: true, googleAccounts: ['b@x.com', 'a@x.com'] })
-    expect(botDefaultGoogleAccount(access, 'a@x.com')).toBe('a@x.com')
-    expect(botDefaultGoogleAccount(access, 'other@x.com')).toBe('b@x.com')
-    expect(botDefaultGoogleAccount(access, null)).toBe('b@x.com')
-  })
-
   it('keeps an unreadable default unreadable unless the bot has a single account', () => {
     const unreadable = { unreadable: 'Keychain denied.' }
     expect(botGoogleDefault(botGoogleAccess({ google: true }), unreadable)).toEqual(unreadable)

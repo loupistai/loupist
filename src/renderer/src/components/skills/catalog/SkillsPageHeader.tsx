@@ -1,3 +1,4 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { Download, History, Link2, Share2, Trash2 } from 'lucide-react'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -78,21 +79,25 @@ export function SkillsPageHeader({
             busy={refreshing}
             onRefresh={onRefresh}
           />
-          <RailPageSecondaryButton
-            icon={<Share2 className="size-3.5" />}
-            label={shareLabel}
-            aria-label={shareLabel}
-            onClick={onStartShare}
-          />
+          {product.hostedServicesEnabled && (
+            <RailPageSecondaryButton
+              icon={<Share2 className="size-3.5" />}
+              label={shareLabel}
+              aria-label={shareLabel}
+              onClick={onStartShare}
+            />
+          )}
           <RailPageMoreMenu>
             <DropdownMenuItem onSelect={onManageInstalls}>
               <History />
               {t('auto.components.skills.SkillsPage.c13b82793c', 'Manage installs')}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onOpenSharedLinks}>
-              <Link2 />
-              {t('auto.components.skills.SkillsPage.sharedLinks', 'Shared links')}
-            </DropdownMenuItem>
+            {product.hostedServicesEnabled && (
+              <DropdownMenuItem onSelect={onOpenSharedLinks}>
+                <Link2 />
+                {t('auto.components.skills.SkillsPage.sharedLinks', 'Shared links')}
+              </DropdownMenuItem>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="pointer-events-auto block">
@@ -113,12 +118,14 @@ export function SkillsPageHeader({
               )}
             </Tooltip>
           </RailPageMoreMenu>
-          <RailPagePrimaryButton
-            icon={<Download className="size-3.5" />}
-            label={installLabel}
-            aria-label={installLabel}
-            onClick={onInstallFromLink}
-          />
+          {product.hostedServicesEnabled && (
+            <RailPagePrimaryButton
+              icon={<Download className="size-3.5" />}
+              label={installLabel}
+              aria-label={installLabel}
+              onClick={onInstallFromLink}
+            />
+          )}
         </>
       }
     />

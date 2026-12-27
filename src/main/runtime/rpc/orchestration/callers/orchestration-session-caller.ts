@@ -47,6 +47,7 @@ import { WORKSPACE_SESSION_METHODS } from '../../../../../shared/orchestration/o
 import { BACKGROUND_WAKE_SENDER } from '../../../../../shared/orchestration/mailbox/background-wake-sender'
 import { isOwnBackgroundWakeSend } from '../../../orchestration/mailbox/senders/own-background-wake'
 import type { OrchestrationCallerField } from '../../methods/orchestration/access/orchestration-method-access'
+import { orchestrationDbClassLoading } from '../../../orchestration/db/orchestration-db-class'
 
 export type OrchestrationRequestRoute = {
   /** Set only by the paired WebSocket route: the request came from another host's client. */
@@ -60,6 +61,10 @@ export type ResolvedOrchestrationRequest = {
 }
 
 const NO_EFFECTS = { effectsApplied: false } as const
+
+function unknownSession(reason: string): OrchestrationError {
+  return new OrchestrationError(CODES.unknown, `${reason} No effects were applied.`, NO_EFFECTS)
+}
 
 /** A released (sleeping) session is still itself, so its background commands may act, except here. */
 const NEEDS_RUNNING_AGENT: ReadonlySet<string> = new Set([
@@ -118,14 +123,15 @@ export async function resolveOrchestrationSessionCaller(
   /** The method's declared caller field (its access declaration), if it reads one. */
   callerField: OrchestrationCallerField | undefined
 ): Promise<ResolvedOrchestrationRequest> {
+  // Automation and bot writes resolve their session here, even before orchestration was ever used.
+  const loading = orchestrationDbClassLoading()
+  if (loading) {
+    await loading
+  }
   const evidence = request.orchestrationCompatibilityEvidence
   if (evidence?.agentSessionId === undefined) {
     if (evidence?.structuredSession === true || evidence?.sessionCallerToken !== undefined) {
-      throw new OrchestrationError(
-        CODES.unknown,
-        'This chat session could not be identified on this host. No effects were applied.',
-        NO_EFFECTS
-      )
+      throw unknownSession('This chat session could not be identified on this host.')
     }
     return {
       request: bindDeclaredSessionAddress(runtime.getOrchestrationDb(), request, callerField)
@@ -145,11 +151,7 @@ export async function resolveOrchestrationSessionCaller(
   const { sessionId, record } = await readActingSessionRecord(runtime, claimed, request.method)
   const verifiedLaunch = verifyLiveSessionCallerLaunch(sessionId, record, evidence)
   if (!verifiedLaunch && requiresVerifiedSessionCallerLaunch(request.method, evidence)) {
-    throw new OrchestrationError(
-      CODES.unknown,
-      'This chat session launch credential could not be verified on this host. No effects were applied.',
-      NO_EFFECTS
-    )
+    throw unknownSession('This chat session launch credential could not be verified on this host.')
   }
   const db = runtime.getOrchestrationDb()
   const caller: OrchestrationSessionCaller = Object.freeze({

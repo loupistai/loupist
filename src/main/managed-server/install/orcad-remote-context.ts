@@ -1,3 +1,4 @@
+import { ORCAD_LOGIN_DATA_DIRECTORY } from './remote-install-root'
 import type { NodeRuntimeTarget } from '../../../shared/node-runtime/node-runtime-pin'
 import type { SshTarget } from '../../../shared/remote-runtime/ssh/ssh-types'
 import type { OrcadActivationRecord } from '../activation/orcad-activation-record'
@@ -35,7 +36,30 @@ import {
 } from '../../ssh/remote-host/ssh-remote-platform'
 import { detectRemoteHostPlatform } from '../../ssh/remote-host/ssh-remote-platform-detection'
 import { OrcadHostUnsupportedError } from '../../orcad/diagnostics/orcad-host-unavailable'
-import { rememberSshHostPlatform } from '../../ssh/remote-host/ssh-host-platform-memo'
+import {
+  clearSshHostPlatformWindowsShellEvidence,
+  rememberSshHostPlatform
+} from '../../ssh/remote-host/ssh-host-platform-memo'
+
+const earlyHosts = new WeakMap<object, RemoteHostPlatform>()
+export function sshFailureChain(error: unknown) {
+  const chain = new Set<object>()
+  while (error && typeof error === 'object' && !chain.has(error)) {
+    chain.add(error)
+    if (chain.size === 5) {
+      break
+    }
+    try {
+      error = 'cause' in error ? error.cause : undefined
+    } catch {
+      break
+    }
+  }
+  return [...chain]
+}
+export function readEarlySshHostPlatform(error: unknown, chain = sshFailureChain(error)) {
+  return chain.map((node) => earlyHosts.get(node)).find(Boolean)
+}
 
 /** Default SSH generic retains compatibility with lifecycle consumers requiring SSH-only fields. */
 export type OrcadRemoteContext<Target extends OrcadHostTarget = SshTarget> = {
@@ -68,6 +92,9 @@ export async function resolveOrcadRemoteContext<Target extends OrcadHostTarget =
     ) => Promise<OrcadActivationRecord>
   } = {}
 ): Promise<OrcadRemoteContext<Target>> {
+  if (!detectedHost && !isWslOrcadHostTarget(target)) {
+    clearSshHostPlatformWindowsShellEvidence(target.id)
+  }
   const host = detectedHost ?? (await detectRemoteHostPlatform(connection, { signal }))
   if (!host) {
     throw new OrcadHostUnsupportedError(
@@ -76,12 +103,18 @@ export async function resolveOrcadRemoteContext<Target extends OrcadHostTarget =
         : 'Loupist’s server doesn’t support this SSH host’s platform.'
     )
   }
+  const tagFailure = (error: unknown): never => {
+    if (error && typeof error === 'object' && !isWslOrcadHostTarget(target)) {
+      earlyHosts.set(error, host)
+    }
+    throw error
+  }
   const remote = { conn: connection, host, signal }
   const { orcadHome: remoteHome, userDataDir } = await resolveOrcadMachineHome(
     remote,
     !isWslOrcadHostTarget(target),
     known.loginHome
-  )
+  ).catch(tagFailure)
   let firstLibcProbeOutput = known.firstLibcProbeOutput
   const serverTarget = await resolveOrcadRuntimeTarget({
     conn: connection,
@@ -100,7 +133,7 @@ export async function resolveOrcadRemoteContext<Target extends OrcadHostTarget =
             return execCommand(connection, command, { signal })
           }
         })
-  })
+  }).catch(tagFailure)
   if (!isWslOrcadHostTarget(target)) {
     rememberSshHostPlatform(target.id, host, serverTarget)
   }
@@ -148,7 +181,7 @@ export async function resolveOrcadMachineHome(
     return {
       loginHome,
       orcadHome: loginHome,
-      userDataDir: joinRemotePath(host, loginHome, '.loupist-desktop')
+      userDataDir: joinRemotePath(host, loginHome, ORCAD_LOGIN_DATA_DIRECTORY)
     }
   }
   const probe = parseOrcadMachineHomeProbe(
@@ -182,7 +215,7 @@ export async function resolveOrcadMachineHome(
     return {
       loginHome,
       orcadHome: loginHome,
-      userDataDir: joinRemotePath(host, loginHome, '.loupist-desktop')
+      userDataDir: joinRemotePath(host, loginHome, ORCAD_LOGIN_DATA_DIRECTORY)
     }
   }
   const orcadHome = orcadMachineHomeDir(host, loginHome, decision.machineKey)

@@ -5,7 +5,6 @@ import type {
   WorkerThreadRequestOwner,
   WorkerThreadRequestQueueOptions
 } from './worker-thread-transport'
-import { UTILITY_WORKER_HOST_PAUSED } from '../utility-worker-host/utility-worker-host-protocol'
 
 export type { WorkerThreadRequestOwner, WorkerThreadRequestQueueOptions }
 
@@ -25,6 +24,7 @@ export class WorkerThreadRequestQueue<
 
   constructor(private readonly options: WorkerThreadRequestQueueOptions<TRequest>) {
     this.host = new LazyWorkerThreadHost<TResponse>({
+      name: options.name,
       factory: options.factory,
       idleTeardownMs: options.idleTeardownMs,
       onMessage: (response) => this.onMessage(response),
@@ -48,29 +48,24 @@ export class WorkerThreadRequestQueue<
   ): Promise<TResponse> {
     return new Promise((resolve, reject) => {
       if (this.disposed) {
-        reject(new Error('Worker request queue disposed'))
-        return
+        return reject(new Error('Worker request queue disposed'))
       }
       if (signal?.aborted) {
-        reject(signal.reason ?? new Error('Worker request aborted'))
-        return
+        return reject(signal.reason ?? new Error('Worker request aborted'))
       }
       const targetWorker = onlyExistingWorker ? this.host.current : undefined
       if (onlyExistingWorker && (!targetWorker || this.host.isRetiring)) {
-        reject(new Error('Worker is not running'))
-        return
+        return reject(new Error('Worker is not running'))
       }
       const refused = owner && this.ownerFailures.get(owner)?.refused
       if (refused) {
-        reject(refused)
-        return
+        return reject(refused)
       }
       // Build before checking capacity so a rejection can identify the dropped work.
       const request = buildRequest(this.nextId++)
       const cap = this.options.queueCap
       if (cap && this.queue.length >= cap.maxQueuedCalls) {
-        reject(new Error(cap.describeFull(request)))
-        return
+        return reject(new Error(cap.describeFull(request)))
       }
       // A new unowned burst must not inherit the previous burst's crash count.
       if (!owner && !this.active && this.queue.length === 0) {
@@ -146,8 +141,8 @@ export class WorkerThreadRequestQueue<
     while (this.queue[0]) {
       const head = this.queue[0]
       try {
-        if (head.signal?.aborted) {
-          throw head.signal.reason ?? new Error('Worker request aborted')
+        if (head.signal?.aborted || this.options.stillWanted?.(head.request) === false) {
+          throw head.signal?.reason ?? new Error('Worker request aborted')
         }
         if (head.deadlineAt !== undefined && head.deadlineAt <= Date.now()) {
           throw new Error(this.options.describeTimeout(head.timeoutMs))
@@ -174,6 +169,13 @@ export class WorkerThreadRequestQueue<
     }
     const worker = this.queue[0]?.targetWorker ?? this.host.ensure()
     if (!worker) {
+      if (this.host.isRetiring) {
+        this.host.waitForRetirement(
+          () => this.pump(),
+          () => this.failQueuedAsUnavailable()
+        )
+        return
+      }
       this.failQueuedAsUnavailable()
       return
     }
@@ -291,14 +293,10 @@ export class WorkerThreadRequestQueue<
   private failQueuedAsUnavailable(): void {
     const pending = this.queue
     this.queue = []
-    const failure = this.host.spawnFailure
-    const paused =
-      failure instanceof Error && 'code' in failure && failure.code === UTILITY_WORKER_HOST_PAUSED
-    const reason = this.host.isRetiring
-      ? 'previous worker still exiting'
-      : paused
-        ? failure.message
-        : 'worker spawn failed'
+    if (pending.length === 0) {
+      return
+    }
+    const reason = this.host.warnUnavailable(pending.length)
     for (const call of pending) {
       this.settle(call, () => call.reject(this.options.createUnavailableError(reason)))
     }

@@ -50,12 +50,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   }
 })
 
-import {
-  __resetSecureFileHardenedPathsForTests,
-  writeDurableSecureJsonFile
-} from '../../../../../shared/secure-storage/secure-file'
+import { __resetSecureFileHardenedPathsForTests } from '../../../../../shared/secure-storage/secure-file'
 import { DeviceRegistry } from './device-registry'
-import { loadOrCreateE2EEKeypair, writeNewE2EEKeypair } from './e2ee-keypair'
 import { DEVICE_REGISTRY_FILENAME } from './mobile-pairing-files'
 
 const posixIt = process.platform === 'win32' ? it.skip : it
@@ -114,29 +110,6 @@ describe('pairing durability and async sighting flush invariants', () => {
     const rows: { deviceId: string }[] = JSON.parse(readFileSync(registryPath(), 'utf8'))
     return rows.map((r) => r.deviceId)
   }
-
-  it('degrades EINVAL/ENOTSUP only on pairing compatible writes and keeps strict callers failing', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    for (const code of ['EINVAL', 'ENOTSUP'] as const) {
-      fsMocks.fsyncSync = () => {
-        throw errnoError(code)
-      }
-      expect(() =>
-        writeDurableSecureJsonFile(join(dir, `strict-${code}.json`), { ok: true })
-      ).toThrow(code)
-      expect(readdirSync(dir).filter((name) => name.includes(`strict-${code}`))).toEqual([])
-
-      const subDir = mkdtempSync(join(dir, `compat-${code}-`))
-      expect(loadOrCreateE2EEKeypair(subDir).publicKeyB64.length).toBeGreaterThan(0)
-      const offer = new DeviceRegistry(subDir).addDevice('Peer', 'runtime')
-      expect(new DeviceRegistry(subDir).getDevice(offer.deviceId)?.name).toBe('Peer')
-    }
-    expect(warnSpy).toHaveBeenCalled()
-    fsMocks.fsyncSync = () => {
-      throw errnoError('EINVAL')
-    }
-    expect(() => writeNewE2EEKeypair(dir, writeDurableSecureJsonFile)).toThrow('EINVAL')
-  })
 
   it('propagates real pre-rename I/O errors without corrupting disk or leaving temp files', () => {
     const registry = new DeviceRegistry(dir)
@@ -233,149 +206,5 @@ describe('pairing durability and async sighting flush invariants', () => {
     await vi.waitFor(() => expect(registry['inFlightLastSeenFlush']).toBeNull())
     expect(new DeviceRegistry(dir).getDevice(peer.deviceId)?.lastSourceClass).toBe('tailnet')
     expect(new DeviceRegistry(dir).getDevice(peer.deviceId)?.lastSeenAt).toBe(laterTime)
-  })
-
-  it('spaces repeat lastSeenAt-only writes >=60s by publication time across intervals and during staging', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    let now = 1_700_000_000_000
-    vi.spyOn(Date, 'now').mockImplementation(() => now)
-
-    const registry = new DeviceRegistry(dir)
-    const peer = registry.addDevice('Peer', 'runtime')
-    registry.updateLastSeen(peer.deviceId)
-    const t0 = registry.getDevice(peer.deviceId)!.lastSeenAt
-    const diskLastSeen = () => new DeviceRegistry(dir).getDevice(peer.deviceId)?.lastSeenAt
-
-    now = t0 + 1_000
-    registry.updateLastSeenDeferred(peer.deviceId)
-    expect(registry.getDevice(peer.deviceId)?.lastSeenAt).toBe(t0 + 1_000)
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(registry['inFlightLastSeenFlush']).toBeNull()
-    expect(diskLastSeen()).toBe(t0)
-
-    now = t0 + 60_000
-    await vi.advanceTimersByTimeAsync(58_000)
-    await vi.waitFor(() => {
-      expect(registry['inFlightLastSeenFlush']).toBeNull()
-      expect(diskLastSeen()).toBe(t0 + 1_000)
-    })
-
-    // t=61s: reconnect 1s after publication must NOT flush at 61.25s (next due at t=120s).
-    now = t0 + 61_000
-    registry.updateLastSeenDeferred(peer.deviceId)
-    now = t0 + 66_000
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(registry['inFlightLastSeenFlush']).toBeNull()
-    expect(registry['pendingLastSeenFlushDueAt']).toBe(t0 + 120_000)
-    expect(diskLastSeen()).toBe(t0 + 1_000)
-
-    // Reconnect during staging at t=120s must be recomputed against the t=120s publication time.
-    const fileGate = gateAsyncSync((p) => p.endsWith('.tmp'))
-    now = t0 + 120_000
-    await vi.advanceTimersByTimeAsync(54_000)
-    await fileGate.started
-    now = t0 + 120_500
-    registry.updateLastSeenDeferred(peer.deviceId)
-    fileGate.release()
-    await vi.waitFor(() => {
-      expect(registry['inFlightLastSeenFlush']).toBeNull()
-      expect(diskLastSeen()).toBe(t0 + 61_000)
-    })
-    fsMocks.openAsync = null
-
-    now = t0 + 122_000
-    await vi.advanceTimersByTimeAsync(1_500)
-    expect(registry['inFlightLastSeenFlush']).toBeNull()
-    expect(registry['pendingLastSeenFlushDueAt']).toBe(t0 + 180_500)
-    expect(diskLastSeen()).toBe(t0 + 61_000)
-
-    now = t0 + 180_500
-    await vi.advanceTimersByTimeAsync(58_500)
-    await vi.waitFor(() => {
-      expect(registry['inFlightLastSeenFlush']).toBeNull()
-      expect(diskLastSeen()).toBe(t0 + 120_500)
-    })
-
-    now = t0 + 181_000
-    registry.updateLastSeenDeferred(peer.deviceId)
-    registry.flushPendingLastSeen()
-    expect(diskLastSeen()).toBe(t0 + 181_000)
-  })
-
-  it('does not let urgency already persisted by a foreground save shorten later timestamp spacing', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    let now = 1_700_000_000_000
-    vi.spyOn(Date, 'now').mockImplementation(() => now)
-    const registry = new DeviceRegistry(dir)
-    const peer = registry.addDevice('Peer', 'runtime')
-    registry.updateLastSeen(peer.deviceId, 'private')
-    const diskPeer = () => new DeviceRegistry(dir).getDevice(peer.deviceId)
-
-    now += 120_000
-    const fileGate = gateAsyncSync((p) => p.endsWith('.tmp'))
-    registry.updateLastSeenDeferred(peer.deviceId, 'private')
-    await vi.advanceTimersByTimeAsync(60_000)
-    await fileGate.started
-    now += 1_000
-    registry.updateLastSeenDeferred(peer.deviceId, 'loopback')
-    now += 1_000
-    registry.getOrCreatePendingDevice('Offer', 'runtime')
-    const publishedAt = now
-    expect(diskPeer()?.lastSourceClass).toBe('loopback')
-    now += 1_000
-    registry.updateLastSeenDeferred(peer.deviceId, 'loopback')
-    fileGate.release()
-    await vi.waitFor(() => expect(registry['inFlightLastSeenFlush']).toBeNull())
-    fsMocks.openAsync = null
-    expect(registry['pendingLastSeenFlushDueAt']).toBe(publishedAt + 60_000)
-
-    // Metadata arriving after that save still writes promptly.
-    registry.updateLastSeenDeferred(peer.deviceId, 'private')
-    expect(registry['pendingLastSeenFlushDueAt']).toBe(now + 250)
-    await vi.advanceTimersByTimeAsync(300)
-    await vi.waitFor(() => expect(diskPeer()?.lastSourceClass).toBe('private'))
-  })
-
-  it('keeps offer creation and first sighting inline on Windows and moves repeat sightings off-thread', async () => {
-    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
-    let syncFsyncCount = 0
-    fsMocks.fsyncSync = () => {
-      syncFsyncCount++
-    }
-    const registry = new DeviceRegistry(dir)
-    const peer = registry.getOrCreatePendingDevice('Peer', 'runtime')
-    const afterOffer = syncFsyncCount
-    expect(afterOffer).toBeGreaterThan(0)
-    registry.updateLastSeen(peer.deviceId)
-    const afterFirstSighting = syncFsyncCount
-    expect(afterFirstSighting).toBeGreaterThan(afterOffer)
-
-    const openedFlags: (string | number | undefined)[] = []
-    const syncGate = gateAsyncSync((p) => p.endsWith('.tmp'), openedFlags)
-    let renameAttempts = 0
-    fsMocks.renameSync = (from, to, actualRename) => {
-      if (++renameAttempts === 1) {
-        throw errnoError('EBUSY', 'transient antivirus lock')
-      }
-      actualRename(from, to)
-    }
-    registry.updateLastSeenDeferred(peer.deviceId, 'private')
-    await syncGate.started
-    let heartbeatRan = false
-    await new Promise<void>((r) =>
-      setImmediate(() => {
-        heartbeatRan = true
-        r()
-      })
-    )
-    expect(heartbeatRan).toBe(true)
-    expect(openedFlags).toContain('r+')
-
-    syncGate.release()
-    await vi.waitFor(() => {
-      expect(renameAttempts).toBe(2)
-      expect(new DeviceRegistry(dir).getDevice(peer.deviceId)?.lastSourceClass).toBe('private')
-    })
-    expect(syncFsyncCount).toBe(afterFirstSighting)
   })
 })

@@ -1,7 +1,7 @@
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import {
-  collectLocalizationSourceScan,
+  collectLocalizationReferences,
   main as verifyCatalog,
   reportRawElementTranslationViolations
 } from './verify-localization-catalog.mjs'
@@ -10,14 +10,13 @@ import { main as verifyProtectedCopyKeys } from './protected-copy-keys.mjs'
 
 export async function main(root = process.cwd(), args = process.argv.slice(2)) {
   // Share only this invocation's scan, never cached evidence from another checkout.
-  const scan = await collectLocalizationSourceScan(root)
-  if (reportRawElementTranslationViolations(scan)) {
+  const references = await collectLocalizationReferences(root)
+  if (reportRawElementTranslationViolations(references)) {
     return 1
   }
-  const { references, translatorAliases } = scan
   if (args.includes('--fix')) {
     // The generated files must see any new English keys from this scan.
-    const status = await verifyCatalog(root, { translatorAliases, fix: true }, references)
+    const status = await verifyCatalog(root, { fix: true }, references)
     if (status !== 0) {
       return status
     }
@@ -25,7 +24,7 @@ export async function main(root = process.cwd(), args = process.argv.slice(2)) {
     return runtime || verifyProtectedCopyKeys(root, ['--fix'])
   }
   const results = await Promise.allSettled([
-    verifyCatalog(root, { translatorAliases }, references),
+    verifyCatalog(root, {}, references),
     verifyRuntimeCatalog(root, [], references),
     verifyProtectedCopyKeys(root, [])
   ])

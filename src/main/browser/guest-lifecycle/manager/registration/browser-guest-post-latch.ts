@@ -4,7 +4,10 @@ import {
   hasRecentBrowserGuestAudio,
   readBrowserGuestHiddenEpisode
 } from './browser-guest-idle-protection'
-import { readBrowserGuestCurrentFormDataCount } from './browser-page-state-form-data'
+export {
+  createGuestFormDataTracker,
+  type GuestFormDataTracker
+} from './browser-page-state-form-data'
 import {
   readSubframesDiscardProtection,
   type SubframeProtection
@@ -26,37 +29,6 @@ export type ProtectionOwner = {
   resetProvenZeroPost: () => void
   refresher: ReturnType<typeof createGuestProtectionRefresher>
   changed: () => void
-}
-
-export type GuestFormDataTracker = {
-  readCount: () => number | 'unknown'
-  reset: () => void
-  didDropPostBody: (beforeCount: number | 'unknown') => boolean
-}
-
-/** Caches proven-zero POST presence until a navigation or frame creation can introduce a form body. */
-export function createGuestFormDataTracker(guest: Electron.WebContents): GuestFormDataTracker {
-  let provenZeroPost = false
-  const readCount = (): number | 'unknown' => {
-    if (provenZeroPost) {
-      return 0
-    }
-    const count = readBrowserGuestCurrentFormDataCount(guest)
-    if (count === 0) {
-      provenZeroPost = true
-    }
-    return count
-  }
-  return {
-    readCount,
-    reset: () => {
-      provenZeroPost = false
-    },
-    didDropPostBody: (beforeCount) => {
-      const afterCount = readCount()
-      return beforeCount === 'unknown' || afterCount === 'unknown' || afterCount < beforeCount
-    }
-  }
 }
 
 export function evaluateGuestDiscardProtection(
@@ -118,6 +90,7 @@ type FrameReport = Pick<ProtectionOwner, 'generation' | 'dirty' | 'pictureInPict
 /** Validate each reply in constant time. Only the last clean reply needs the current live tree. */
 export function createGuestProtectionRefresher(args: {
   guest: Electron.WebContents
+  documentPreview?: boolean
   readProtection: () => BrowserGuestDiscardProtection
   challengeAllFrames: () => boolean
   changed: (rearmIdle: boolean) => void
@@ -138,18 +111,21 @@ export function createGuestProtectionRefresher(args: {
     clearTimeout(retry)
     retry = undefined
   }
+  // A preview reopens from its file. Ordinary browser history cannot restore that URL.
+  const canRelease = (state: BrowserGuestDiscardProtection): boolean =>
+    state.protection === 'discardable' || (args.documentPreview === true && state.reason === 'url')
   const readyToRearm = (state: BrowserGuestDiscardProtection): boolean =>
     !waitingForLoad &&
     // A recent-audio veto at admission needs its own wakeup, even if playback already stopped.
     !hasRecentBrowserGuestAudio(args.guest, publish) &&
-    state.protection === 'discardable' &&
+    (canRelease(state) || (args.documentPreview === true && state.protection === 'unknown')) &&
     !args.guest.isLoading() &&
     !args.guest.isDevToolsOpened()
   const publish = (invalidateDocument = false): BrowserGuestDiscardProtection => {
     const next = args.readProtection()
     const episode = retryEpisode
     const clean = (hadPictureInPicture || episode !== undefined) && readyToRearm(next)
-    const cleared = hadPictureInPicture && clean
+    const cleared = hadPictureInPicture && clean && canRelease(next)
     if (cleared) {
       hadPictureInPicture = false
       cancelRetry()
@@ -183,6 +159,7 @@ export function createGuestProtectionRefresher(args: {
   }
   const outstanding = new Set<string>()
   let challenging = false
+  let checkingEditsOnly = false
   let finish: ((outcome: 'admit' | 'reject' | 'interrupted') => void) | undefined
   const clear = (): void => {
     cancelRetry()
@@ -208,22 +185,33 @@ export function createGuestProtectionRefresher(args: {
   }
   const checkComplete = (): void => {
     if (finish && !challenging && outstanding.size === 0) {
-      const { protection, reason } = publish()
-      const veto = isTransient(reason) ? 'interrupted' : 'reject'
-      finish(protection === 'discardable' ? 'admit' : veto)
+      const state = publish()
+      const veto = isTransient(state.reason) ? 'interrupted' : 'reject'
+      finish(checkingEditsOnly || canRelease(state) ? 'admit' : veto)
     }
   }
-  const refresh = (signal?: AbortSignal, timeoutMs = REFRESH_CHALLENGE_TIMEOUT_MS) => {
+  const refresh = (
+    signal?: AbortSignal,
+    timeoutMs = REFRESH_CHALLENGE_TIMEOUT_MS,
+    purpose: 'discard' | 'relocation' = 'discard'
+  ) => {
     if (signal?.aborted || finish) {
       return Promise.resolve(false)
     }
     const current = args.readProtection()
-    if (current.protection !== 'discardable' && current.reason !== 'picture-in-picture') {
+    const retryPreview = args.documentPreview && current.protection === 'unknown'
+    if (
+      purpose === 'discard' &&
+      !retryPreview &&
+      !canRelease(current) &&
+      current.reason !== 'picture-in-picture'
+    ) {
       noteIdleDiscard(current)
       return Promise.resolve(false)
     }
     cancelRetry()
-    const episode = readBrowserGuestHiddenEpisode(args.guest)
+    checkingEditsOnly = purpose === 'relocation'
+    const episode = checkingEditsOnly ? undefined : readBrowserGuestHiddenEpisode(args.guest)
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => {
         finish?.('interrupted')
@@ -235,6 +223,7 @@ export function createGuestProtectionRefresher(args: {
       timer.unref?.()
       finish = (outcome) => {
         finish = undefined
+        checkingEditsOnly = false
         outstanding.clear()
         clearTimeout(timer)
         signal?.removeEventListener('abort', clear)
@@ -304,7 +293,10 @@ export function createGuestProtectionRefresher(args: {
       if (!finish || !frame.generation) {
         return false
       }
-      if (frame.dirty !== false || frame.pictureInPicture !== false || frame.pdf !== false) {
+      if (
+        frame.dirty !== false ||
+        (!checkingEditsOnly && (frame.pictureInPicture !== false || frame.pdf !== false))
+      ) {
         clear()
         return false
       }

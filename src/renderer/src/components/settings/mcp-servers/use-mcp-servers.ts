@@ -11,7 +11,7 @@ import {
   readMcpServerProblems,
   type McpServerList
 } from '@/runtime/mcp-servers/mcp-servers-client'
-import { botToolErrorMessage } from '@/components/bots/bot-tools-client'
+import { botToolErrorMessage } from '@/components/bots/tools/bot-tools-client'
 
 export type McpServersState = {
   list: McpServerList | null

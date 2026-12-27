@@ -18,9 +18,6 @@ import {
   type AutomationRunFailure
 } from '../../../shared/automations/history/automation-run-failure-copy'
 
-export const NO_DISPATCH_HOST = AUTOMATION_RUN_FAILURE_COPY.noDispatchHost
-export const WSL_MOVE_IN_PROGRESS = AUTOMATION_RUN_FAILURE_COPY.wslMoveInProgress
-export const WSL_MOVE_OWNED_BY_HOST = AUTOMATION_RUN_FAILURE_COPY.wslMoveOwnedByHost
 export const MISSED_RUN = AUTOMATION_RUN_FAILURE_COPY.missedGraceWindow
 
 function targetFailure({
@@ -54,7 +51,7 @@ export function describeScheduledRefusal(input: {
 }
 
 /**
- * E9: a scheduled run never starts a stopped (or unverifiable) WSL distro; Run now is the user's
+ * A scheduled run never starts a stopped (or unverifiable) WSL distro; Run now is the user's
  * act. A host-path project whose Git runs in WSL names its distro through the project runtime.
  */
 export async function describeStoppedWslDistroRefusal(
@@ -71,8 +68,10 @@ export async function describeStoppedWslDistroRefusal(
   }
   const blocked = await blockedWslDistroForPath(target.cwd, wslDistro)
   if (blocked?.state === 'offline') {
-    // An offline bridge project (slice 10): no start lifts it, so the copy names Move or Remove.
-    return automationRunFailure('wslBridgeOffline', { distro: blocked.distro })
+    // An offline bridge project: no start lifts it, so the copy names Move or Remove.
+    return automationRunFailure(blocked.drive ? 'wslBridgeOfflineDrive' : 'wslBridgeOffline', {
+      distro: blocked.distro
+    })
   }
   return blocked ? automationRunFailure('wslDistroStopped', { distro: blocked.distro }) : null
 }
@@ -92,21 +91,22 @@ export async function describeScheduledTickRefusal(
 export async function recordRefusedAutomationRun(input: {
   store: Store
   runs: AutomationRunWriter
-  automation: Automation
+  automationId: string
   allowRemoteHostScheduling: boolean
 }): Promise<void> {
-  if (isOrcadFencedAutomation(input.store, input.automation)) {
+  const automation = input.store.listAutomations().find((entry) => entry.id === input.automationId)
+  if (!automation || isOrcadFencedAutomation(input.store, automation)) {
     return
   }
-  const target = resolveAutomationRunTarget(input.store, input.automation, {
+  const target = resolveAutomationRunTarget(input.store, automation, {
     allowRemoteHostScheduling: input.allowRemoteHostScheduling
   })
-  const run = await input.runs.createRun(input.automation, Date.now(), 'manual')
+  const run = await input.runs.createRun(automation, Date.now(), 'manual')
   const failure = target.ok ? automationRunFailure('noRunnableHost') : targetFailure(target)
   await input.runs.updateRun({
     runId: run.id,
     status: 'skipped_unavailable',
-    workspaceId: input.automation.workspaceId,
+    workspaceId: automation.workspaceId,
     ...failure
   })
 }

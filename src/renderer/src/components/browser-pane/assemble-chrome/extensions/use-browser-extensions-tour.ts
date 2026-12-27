@@ -1,6 +1,7 @@
+import product from '../../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { useEffect, useState } from 'react'
 import { useAppStore } from '@/store/index'
-import { isContextualTourSessionConsumed } from '@/store/slices/ui/ui-slice-tour-actions'
+import { isContextualTourSessionConsumed } from '@/store/slices/ui/contextual-tour-start-gates'
 import type { ContextualTourId } from '../../../../../../shared/feature-education/contextual-tours/contextual-tours'
 import type { FeatureInteractionState } from '../../../../../../shared/feature-education/interactions/feature-interactions'
 import {
@@ -96,6 +97,9 @@ export function useBrowserExtensionsTour(enabled: boolean, toolbarReady: boolean
       })
     if (!eligible) {
       return null
+    }
+    if (!product.upstreamTelemetryEnabled) {
+      return 'show'
     }
     const banner = activeBrowserExtensionsBanner(s.settings?.telemetry?.browserExtensionsBanner)
     return banner === undefined ? 'assign' : banner === 'none' ? null : 'show'

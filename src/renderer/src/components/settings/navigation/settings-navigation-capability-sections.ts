@@ -154,6 +154,7 @@ export function buildSetupSettingsSections(
     workspaceCleanupAvailable,
     defaultWorktreeHostAvailable = false,
     showUpdateDelay = true,
+    showSettingsFile = false,
     showRemoteServerUpdates = false
   }: SettingsNavigationBuildOptions,
   t: Translate = translate
@@ -198,6 +199,7 @@ export function buildSetupSettingsSections(
           includeProjectRuntime: isLocalWindowsHost,
           includeDefaultWorktreeHost: defaultWorktreeHostAvailable,
           includeAutomaticUpdates: showDesktopOnlySettings,
+          includeSettingsFile: showSettingsFile,
           includeUpdateDelay: showUpdateDelay,
           includeRemoteServerUpdates: showRemoteServerUpdates
         })

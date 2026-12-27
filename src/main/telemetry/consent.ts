@@ -62,6 +62,7 @@ export function resolveTelemetryDisableEnv(): ConsentState | null {
 
 function resolveEnvOverride(): ConsentState | null {
   if (
+    !product.upstreamTelemetryEnabled ||
     !product.hostedServicesEnabled ||
     getActiveManagedPolicy()?.disableTelemetry === true ||
     getActiveTeamCapabilities()?.teamPolicy?.disableTelemetry === true

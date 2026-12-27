@@ -2,7 +2,6 @@
   "settings": {
     "browser": {
       "examples": {
-        "copied": "Consigne copiée.",
         "notifications": "Utilise la CLI de Loupist pour ouvrir https://github.com/notifications et sélectionner la première pull request non lue.",
         "board": "Utilise la CLI de Loupist pour capturer mon tableau Linear ouvert et m’indiquer les blocages.",
         "checkout": "Utilise la CLI de Loupist pour ouvrir notre application de préproduction et vérifier le parcours de paiement avec ma session actuelle."
@@ -783,7 +782,6 @@
     "local": {
       "empty": "Aucun rapport de plantage n’a été créé. Vous pouvez tout de même copier vos notes et les détails de l’application.",
       "close": "Fermer",
-      "copy": "Copier le rapport",
       "freeze": "Rapport de blocage",
       "crash": "Rapport de plantage",
       "description": "Vous pouvez copier les informations de diagnostic et vos notes. Rien n’est envoyé à un serveur."

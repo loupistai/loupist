@@ -98,11 +98,8 @@ export const MCP_SERVER_METHODS = [
                 'Enable orders in Loupist Settings on the computer running this connection.'
               )
             }
-            const server = await addManagedProfile(
-              params.managedApp,
-              params.workspaces,
-              context.signal
-            )
+            const { managedApp, workspaces } = params
+            const server = await addManagedProfile(managedApp, workspaces, context.signal)
             return { server, servers: [server] }
           }
           const given =
@@ -308,6 +305,7 @@ export const MCP_SERVER_METHODS = [
     requires: ['unshownPlacement'],
     ...notShared('workspace'),
     params: McpServerSessions,
-    handler: (_params, context) => onHost(context, () => context.runtime.restartMcpStaleTerminals())
+    handler: (_params, context) =>
+      onHost(context, () => context.runtime.mcpStaleTerminals.restartIdle())
   })
 ]

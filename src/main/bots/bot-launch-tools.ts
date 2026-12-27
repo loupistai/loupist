@@ -1,6 +1,6 @@
 // A bot's tools as its agent CLI gets them for Orca's own checks and sign-ins, and the words a bot
 // session hears when its tools are off. The launch shape itself is `SessionMcpTools`.
-import { UNSAFE_SHIM, windowsShim } from './bot-tools-claude'
+import { UNSAFE_SHIM, windowsShim } from '../windows/windows-cmd-shim-command'
 import { managedTool } from './bot-tool-extensions'
 import type { BotToolProblem, BotToolServer } from '../../shared/bot-tools'
 import type { BotToolsCli, BotToolsHome } from './bot-tools-host'

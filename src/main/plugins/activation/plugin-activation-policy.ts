@@ -10,6 +10,7 @@ import {
   teamDevelopmentPluginError
 } from '../installation/plugin-team-install-policy'
 import { requiredPluginInstallError } from '../installation/required-plugin-release-policy'
+import type { PluginRunState } from '../workers/worker-supervision/plugin-supervisor'
 
 export function installedPluginReleasePolicyError(plugin: ValidDiscoveredPlugin): string | null {
   return plugin.isDev
@@ -93,4 +94,17 @@ export function pluginPolicyBlockError(
   return blocked.team
     ? blocked.reason
     : `Blocked by Loupist's plugin safety list: ${blocked.reason}`
+}
+
+export type PluginHealth = {
+  workerState: (pluginKey: string) => { state: PluginRunState }
+  activationError: (pluginKey: string) => string | null
+}
+
+/** Errored: the worker crashed out or activation failed. */
+export function isPluginErrored(plugins: PluginHealth, pluginKey: string): boolean {
+  return (
+    plugins.workerState(pluginKey).state === 'errored' ||
+    Boolean(plugins.activationError(pluginKey))
+  )
 }

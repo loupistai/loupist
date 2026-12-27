@@ -1,3 +1,4 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { toast } from 'sonner'
 import type { UpdateStatus } from '../../../../../shared/updater/update-status-types'
 import { translate } from '@/i18n/i18n'
@@ -36,6 +37,9 @@ function applyUpdaterStatus(status: UpdateStatus): void {
 
 /** Installs updater listeners in their historical snapshot-before-push order. */
 export function registerUpdaterStatusIpcBridge(unsubs: (() => void)[]): void {
+  if (!product.orcaReleaseServicesEnabled) {
+    return
+  }
   // Current behavior intentionally permits the initial snapshot to overwrite an earlier push.
   window.api.updater.getStatus().then(applyUpdaterStatus)
 

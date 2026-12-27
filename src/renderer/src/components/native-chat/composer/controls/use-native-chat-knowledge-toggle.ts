@@ -88,7 +88,7 @@ export function useNativeChatKnowledgeToggle(
       }
     })
     return () => {
-      latest.current = latest.current + 1
+      latest.current += 1
       unsubscribe()
     }
   }, [eligible, sessionId, worktreeId])

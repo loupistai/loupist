@@ -13,7 +13,7 @@ import { initOrcaProfilePaths } from '../orca-profiles/profile-storage-paths'
 import { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
 import { mainProcessState } from '../startup/main-process-state'
-import type { BotActingTurn } from '../bots/bot-request-asker'
+import type { BotActingTurn } from '../bots/access/bot-request-asker'
 import type { RpcContext } from '../runtime/rpc/core'
 import {
   issueSessionCallerToken,
@@ -363,7 +363,8 @@ it('requires every active room seat to be a private local bot', () => {
   expect(privateRoster(room, bots)).toBe(true)
   expect(privateRoster(room, [bots[0]])).toBe(false)
   expect(privateRoster(room, [bots[0], { ...bots[1], slackMirror: true }])).toBe(false)
-  expect(privateRoster(room, [bots[0], { ...bots[1], telegramMirror: true }])).toBe(false)
+  const legacyMirror = { ...bots[1], telegramMirror: true }
+  expect(privateRoster(room, [bots[0], legacyMirror])).toBe(false)
   expect(privateRoster(room, [bots[0], { ...bots[1], paused: true }])).toBe(false)
   expect(
     privateRoster(

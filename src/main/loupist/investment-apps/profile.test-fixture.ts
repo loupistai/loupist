@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, afterEach } from 'vitest'
@@ -14,13 +14,17 @@ import { initOrcaProfilePaths } from '../../orca-profiles/profile-storage-paths'
 import { bindInvestmentAudience } from './index'
 
 let root: string
-const home = (botId: string) => ({
-  botId,
-  agent: 'pi' as const,
-  folder: join(root, botId),
-  signInFolder: join(root, botId, 'signin'),
-  otherBotFolders: []
-})
+function home(botId: string) {
+  const folder = join(root, botId)
+  mkdirSync(folder, { recursive: true })
+  return {
+    botId,
+    agent: 'pi' as const,
+    folder,
+    signInFolder: join(folder, 'signin'),
+    otherBotFolders: []
+  }
+}
 const key = 'K'.repeat(40)
 const options = { environment: 'live', orders: false }
 const dart = { provider: 'investment', id: 'dart', fields: { DART_API_KEY: key }, options }

@@ -1,3 +1,4 @@
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import type { CommandSpec } from '../discovery/command-spec'
 import { CLI_GLOBAL_FLAGS as GLOBAL_FLAGS } from '../../shared/cli/cli-argument-boundary'
 import { LOUPIST_COMMAND_SPECS } from './loupist-investment'
@@ -78,6 +79,9 @@ export function applyLoupistCommandSpecOverlay(specs: CommandSpec[]): CommandSpe
   const result: CommandSpec[] = []
   let insertedPreview = false
   for (const spec of specs) {
+    if (!product.hostedServicesEnabled && spec.path[0] === 'bot' && spec.path[1] === 'post') {
+      continue
+    }
     if (!insertedPreview && spec.path[0] === 'automations' && spec.path[1] === 'list') {
       result.push(AUTOMATIONS_PREVIEW_SPEC)
       insertedPreview = true

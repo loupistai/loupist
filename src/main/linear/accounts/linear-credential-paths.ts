@@ -5,6 +5,7 @@ import {
   loupistCredentialRoot
 } from '../../credentials/loupist-credential-root'
 import { join } from 'node:path'
+import { orcaUserDir } from '../../credentials/orca-user-directory'
 
 export const LEGACY_WORKSPACE_ID = 'legacy'
 
@@ -13,15 +14,15 @@ function getOrcaDir(): string {
 }
 
 function getLegacyTokenPath(): string {
-  return join(getOrcaDir(), 'linear-token.enc')
+  return join(orcaUserDir(), 'linear-token.enc')
 }
 
 export function getLegacyViewerPath(): string {
-  return join(getOrcaDir(), 'linear-viewer.json')
+  return join(orcaUserDir(), 'linear-viewer.json')
 }
 
 export function getWorkspaceFilePath(): string {
-  return join(getOrcaDir(), 'linear-workspaces.json')
+  return join(orcaUserDir(), 'linear-workspaces.json')
 }
 
 export async function getWorkspaceTokenDir(): Promise<string> {

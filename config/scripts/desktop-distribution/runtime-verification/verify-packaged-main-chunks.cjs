@@ -11,7 +11,9 @@ const { dirname, join, relative, resolve, sep } = require('node:path')
 
 // Must stay aligned with config/build-plugins/main-chunk-groups.ts.
 const UNPACKED_CHUNK_PREFIX = 'node-'
-const MAX_UNPACKED_MAIN_CHUNKS = 28
+const {
+  maxUnpackedMainChunks: MAX_UNPACKED_MAIN_CHUNKS
+} = require('../../../build-plugins/main-chunk-budget.json')
 
 const RELATIVE_LOAD_RE = /\b(?:require|import)\(\s*([`'"])(\.[^`'"]+)\1\s*\)/g
 
@@ -86,10 +88,14 @@ function verifyPackagedMainChunks(resourcesDir) {
     )
   }
 
-  if (chunkFiles.length > MAX_UNPACKED_MAIN_CHUNKS) {
+  const storageChunk =
+    existsSync(join(unpackedMainDir, 'loupist-worker-entry.js')) &&
+    chunkFiles.some((name) => /^node-loupist-storage-[\w-]+\.js$/.test(name))
+  const unpackedBudget = MAX_UNPACKED_MAIN_CHUNKS + Number(storageChunk)
+  if (chunkFiles.length > unpackedBudget) {
     throw new Error(
       `[verify-packaged-main-chunks] unpacked main chunk count ${chunkFiles.length} exceeds ` +
-        `budget ${MAX_UNPACKED_MAIN_CHUNKS}: ${chunkFiles.join(', ')}`
+        `budget ${unpackedBudget}: ${chunkFiles.join(', ')}`
     )
   }
 

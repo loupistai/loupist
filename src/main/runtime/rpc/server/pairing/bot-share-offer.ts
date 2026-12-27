@@ -2,16 +2,20 @@
 // and account (and, for a phone, the computer that asked for it), with a fresh Relay invite on it. An
 // invite lives ten minutes, so a repeat ask after it lapsed mints another on the same row, never a
 // second row.
+import { requirePairingScope } from '../../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
 import type { BotTeamShareOffer } from '../../../../../shared/bots/bot-team-share-seal'
 import { isDevicePublicKeyB64 } from '../../../../../shared/remote-runtime/pairing/device-key-proof'
 import type { RelayDeviceBinding } from '../../../mobile-cloud-relay/pairing/relay-revoke-outbox'
 import type { MobileRelayPairingProvider } from '../runtime-rpc-pairing-types'
+import type { AccountPhone } from './device-entry'
 import type { BotShareDevice, BotShareDeviceStore, BotShareGrant } from './bot-share-device-store'
 
 /** `devicePublicKey`: the device's Ed25519 key, which it signs in to Relay and this host with.
+ *  `accountPhone`: a phone's own sign-in accepted, as its pass proves it, with no computer behind it.
  *  `phone`: the teammate's computer that asked for a phone's key, and the share it is under. */
 export type BotShareOfferAsk = BotShareGrant & {
   devicePublicKey: string
+  accountPhone?: AccountPhone
   phone?: { parentDeviceId: string; shareId: string }
 }
 
@@ -39,18 +43,32 @@ export async function bindBotShareDevice(
   if (!isDevicePublicKeyB64(ask.devicePublicKey)) {
     throw new Error('invalid_device_key')
   }
+  const scope = ask.phone || ask.accountPhone ? 'mobile' : 'runtime'
   return await store.findOrAdd(
-    (row) =>
-      row.parentDeviceId === ask.phone?.parentDeviceId &&
-      row.devicePublicKeyB64 === ask.devicePublicKey &&
-      row.botId === ask.botId &&
-      row.accountId === ask.accountId,
+    (row) => {
+      if (row.devicePublicKeyB64 !== ask.devicePublicKey) {
+        return false
+      }
+      // One key never has two kinds of rights.
+      if (
+        row.scope !== scope ||
+        (row.accountPhone === undefined) !== (ask.accountPhone === undefined)
+      ) {
+        throw new Error('device_key_in_use')
+      }
+      return (
+        row.parentDeviceId === ask.phone?.parentDeviceId &&
+        row.botId === ask.botId &&
+        row.accountId === ask.accountId
+      )
+    },
     {
       botId: ask.botId,
       accountId: ask.accountId,
-      scope: ask.phone ? 'mobile' : 'runtime',
+      scope,
+      ...(ask.accountPhone ? { accountPhone: ask.accountPhone } : {}),
       devicePublicKeyB64: ask.devicePublicKey,
-      ...ask.phone
+      ...(ask.phone ? { parentDeviceId: ask.phone.parentDeviceId, shareId: ask.phone.shareId } : {})
     }
   )
 }
@@ -60,6 +78,11 @@ export async function inviteBotShareDevice(
   deps: BotShareOfferDeps,
   device: BotShareDevice
 ): Promise<BotTeamShareOffer> {
+  const stored = deps.store.get(device.deviceId)
+  if (!stored || stored.devicePublicKeyB64 !== device.devicePublicKeyB64) {
+    throw new Error('share_device_revoked')
+  }
+  requirePairingScope(stored.scope)
   const { relay, binding } = await deps.relay.createPairingRelay(device.deviceId)
   const current = deps.store.get(device.deviceId)
   if (!current) {

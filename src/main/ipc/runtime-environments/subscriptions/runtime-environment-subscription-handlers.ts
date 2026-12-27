@@ -1,3 +1,4 @@
+import { checkLoupistRuntimeRequest } from '../../../../shared/app-lifecycle/identity/loupist-runtime-request'
 import { ipcMain } from 'electron'
 import { registerRuntimeEnvironmentSubscriptionControls } from './runtime-environment-binary-payload'
 import {
@@ -16,8 +17,9 @@ export function registerRuntimeEnvironmentSubscriptionHandlers(
 ): void {
   ipcMain.handle(
     'runtimeEnvironments:subscribe',
-    (event, subscribe: RuntimeEnvironmentSubscribeArgs) =>
-      isTeammateViewSelector(subscribe.selector)
+    (event, subscribe: RuntimeEnvironmentSubscribeArgs) => {
+      checkLoupistRuntimeRequest(subscribe.method, subscribe.params)
+      return isTeammateViewSelector(subscribe.selector)
         ? openTeammateViewSubscription(
             electronDocumentEndpoint(event),
             { ...subscribe, subscriptionId: runtimeEnvironmentSubscriptionId(subscribe) },
@@ -25,6 +27,7 @@ export function registerRuntimeEnvironmentSubscriptionHandlers(
             args.remoteRuntimeSubscriptions
           )
         : subscribeRuntimeEnvironmentForDocument(args, electronDocumentEndpoint(event), subscribe)
+    }
   )
   registerRuntimeEnvironmentSubscriptionControls(
     args.pendingSubscriptions,

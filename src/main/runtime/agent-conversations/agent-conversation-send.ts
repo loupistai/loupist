@@ -181,7 +181,7 @@ async function admitTarget(
     // As the chat's own send refuses: a group member speaks through its room, for its audience.
     throw new AgentConversationRefusal(
       CODES.unavailable,
-      `Agent ${orcaSessionId} belongs to a bot group. Send through the group's conversation instead. Nothing was sent.`
+      `Agent ${orcaSessionId} belongs to a bot group. The CLI can't send to bot group conversations. Open the group's conversation in Loupist to send a message instead. Nothing was sent.`
     )
   }
   const host = await requireInstalledStructuredHost(ctx, sessionId)

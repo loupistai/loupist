@@ -1,14 +1,10 @@
 import type { AutomationPageBack } from '../AutomationsPageFrame'
-import React, { useEffect, useMemo, useRef, type CSSProperties } from 'react'
+import React, { useEffect, useRef } from 'react'
 import { ArrowUpRight, ChevronLeft, ChevronRight, KeyRound, Monitor } from 'lucide-react'
-import { useShallow } from '@/store/shallow'
-import { useAppStoreFields } from '@/store/use-app-store-keys'
-import { resolveNativeChatFontSizes } from '../../../../../shared/native-chat/settings/native-chat-appearance-settings'
-import { withWindowNativeChatFontSize } from '../../native-chat/appearance/native-chat-appearance-style'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import CommentMarkdown from '@/components/comment-markdown/CommentMarkdown'
 import { cn } from '@/lib/class-names'
+import { unpricedCostLabel } from '@/components/stats/unpriced-cost-label'
 import { hasVisibleOverlay } from '@/lib/overlay-interaction/visible-overlay'
 import { isRowActivationKey } from '@/lib/list-interaction/list-row-interaction'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
@@ -20,18 +16,21 @@ import { automationAgentLabel } from '../authoring/automation-bot-runs-in-chat'
 import { getAutomationRunContent } from './automation-run-content'
 import { automationRunErrorText } from './automation-run-error-copy'
 import { useFullAutomationRun } from './use-full-automation-run'
-import { pendingAutomationSetupReview } from '../authoring/automation-setup-review'
+import { automationRunSetupReview } from '../authoring/automation-setup-review'
 import type { SetupTrustMismatch } from '../../../../../shared/worktree/create-types'
 import type { SelectedAutomationRunHistoryOutcome } from './use-selected-automation-run-history'
 import {
   AUTOMATION_EDITOR_SECTION_LABEL_CLASS,
   AutomationRunErrorNotice,
+  AutomationRunProviderDetails,
   AutomationRunSetupSkippedNotice,
   formatAutomationDateTime,
   formatAutomationDateTimeWithRelative
 } from '../automation-page-parts'
 import { AutomationRunStatusLabel } from './AutomationRunStatusDot'
 import { AutomationRunRerunButton } from './AutomationRunRerunButton'
+import { AutomationRunOutputMarkdown } from './AutomationRunOutputMarkdown'
+import type { AutomationRunLinkTarget } from './automation-run-link-context'
 import { formatAutomationCost, formatAutomationTokens } from './automation-usage-model'
 import {
   RUN_START_DRIFT_LABEL_MS,
@@ -54,6 +53,7 @@ export function AutomationRunDetailsPage({
   hostLabel,
   workspaceName,
   workspaceActionLabel,
+  linkTarget,
   canRerun,
   isRerunPending,
   onRerun,
@@ -74,6 +74,7 @@ export function AutomationRunDetailsPage({
   hostLabel: string
   workspaceName: string | null
   workspaceActionLabel: string | null
+  linkTarget: AutomationRunLinkTarget | null
   canRerun: boolean
   isRerunPending: boolean
   onRerun: () => void
@@ -85,37 +86,14 @@ export function AutomationRunDetailsPage({
 }): React.JSX.Element {
   const t = useTranslate()
   const intlLocale = useIntlLocale()
-  const { nativeChatAppearance, windowNativeChatFontSize, terminalFontSize } = useAppStoreFields(
-    ['settings', 'nativeChatFontSize'],
-    useShallow((state) => ({
-      nativeChatAppearance: state.settings?.nativeChatAppearance,
-      windowNativeChatFontSize: state.nativeChatFontSize,
-      terminalFontSize: state.settings?.nativeChatAppearance?.matchTerminalInterface
-        ? state.settings.terminalFontSize
-        : undefined
-    }))
-  )
-  const outputTextStyle = useMemo<CSSProperties & Record<`--${string}`, string>>(() => {
-    const { fontSize, codeFontSize } = resolveNativeChatFontSizes({
-      nativeChatAppearance: withWindowNativeChatFontSize(
-        nativeChatAppearance,
-        windowNativeChatFontSize
-      ),
-      terminalFontSize
-    })
-    return {
-      '--text-sm': `${fontSize}px`,
-      '--text-chat-code': `${codeFontSize}px`,
-      '--chat-inline-code-ratio': `${codeFontSize / fontSize}em`
-    }
-  }, [nativeChatAppearance, windowNativeChatFontSize, terminalFontSize])
   const full = useFullAutomationRun(listedRun, history)
   const run = full.run
   const failed = run.status === 'dispatch_failed'
   // Why: the detail's Last run shows when a run started; when that differs from its slot, say both.
+  const scheduledFor = run.originalScheduledFor ?? run.scheduledFor
   const startedAt = getAutomationRunLaunchedAt(run)
   const startedLate =
-    startedAt !== null && Math.abs(startedAt - run.scheduledFor) >= RUN_START_DRIFT_LABEL_MS
+    startedAt !== null && Math.abs(startedAt - scheduledFor) >= RUN_START_DRIFT_LABEL_MS
   const agentLabel = automation ? automationAgentLabel(automation) : undefined
   const savedError = automationRunErrorText(run, agentLabel)
   const errorText =
@@ -129,14 +107,13 @@ export function AutomationRunDetailsPage({
       : savedError
   // Why: a failed run's reason has its own banner; Output shows only what the agent printed.
   const content = getAutomationRunContent(failed ? { ...run, error: null } : run, t)
-  // Without the automation, the run can't be checked against its approval.
   const setupReview = automation
-    ? pendingAutomationSetupReview(automation, {
+    ? automationRunSetupReview(automation, {
         skipped: run.setupSkippedReason === 'setup-changed',
         content: run.setupSkippedContent
       })
-    : { content: null }
-  const reviewContent = setupReview?.content
+    : null
+  const reviewContent = setupReview === 'approved' ? null : setupReview?.content
   const { newer, older } = getAutomationRunNeighbors(runs, listedRun.id)
   const needsCredentials = run.status === 'skipped_needs_interactive_auth'
 
@@ -161,9 +138,9 @@ export function AutomationRunDetailsPage({
   }, [])
 
   const usage = run.usage?.status === 'known' ? run.usage : null
-  const cost = usage?.estimatedCostUsd
   const tokens = usage?.totalTokens
-
+  const hasCost = usage?.estimatedCostUsd != null
+  const hasTokens = tokens != null
   const triggerLabel = run.retryOfRunId
     ? t('automations.retryNumber', 'Retry · attempt {{attempt}}', { attempt: run.attempt ?? 2 })
     : run.signalId
@@ -226,7 +203,7 @@ export function AutomationRunDetailsPage({
               <>
                 <span>
                   {t('auto.components.automations.runIdentity.scheduledAt', 'Scheduled {{time}}', {
-                    time: formatAutomationDateTime(run.scheduledFor, t, intlLocale)
+                    time: formatAutomationDateTime(scheduledFor, t, intlLocale)
                   })}
                   {dot}
                 </span>
@@ -244,7 +221,7 @@ export function AutomationRunDetailsPage({
               </>
             ) : (
               <span>
-                {formatAutomationDateTimeWithRelative(run.scheduledFor, relativeNow, t, intlLocale)}
+                {formatAutomationDateTimeWithRelative(scheduledFor, relativeNow, t, intlLocale)}
                 {dot}
               </span>
             )}
@@ -305,23 +282,27 @@ export function AutomationRunDetailsPage({
               <Monitor aria-hidden="true" className="mr-1 inline size-3.5 align-[-0.15em]" />
               {'\u2060'}
               {hostLabel}
-              {cost != null || tokens != null ? (
+              {hasCost || hasTokens ? (
                 <span aria-hidden="true" className="whitespace-pre">
                   {'\u00a0· '}
                 </span>
               ) : null}
             </span>
-            {cost != null ? (
+            {hasCost ? (
               <>
-                <span className="whitespace-nowrap">
-                  {t('auto.components.automations.usage.spent', '{{spend}} spent', {
-                    spend: formatAutomationCost(cost, t)
-                  })}
+                <span className={cn(!usage?.hasUnpricedModels && 'whitespace-nowrap')}>
+                  {unpricedCostLabel(
+                    t('auto.components.automations.usage.spent', '{{spend}} spent', {
+                      spend: formatAutomationCost(usage, t)
+                    }),
+                    usage,
+                    t
+                  )}
                 </span>
-                {tokens != null ? dot : null}
+                {hasTokens ? dot : null}
               </>
             ) : null}
-            {tokens != null ? (
+            {hasTokens ? (
               <span className="whitespace-nowrap">
                 {t('auto.components.automations.usage.tokens', '{{tokens}} tokens', {
                   count: tokens,
@@ -371,6 +352,7 @@ export function AutomationRunDetailsPage({
                 'This run did not start, and no reason was recorded.'
               )
             }
+            details={<AutomationRunProviderDetails key={run.id} run={run} shown={errorText} />}
           />
         ) : null}
 
@@ -398,13 +380,7 @@ export function AutomationRunDetailsPage({
                 </Button>
               </div>
             ) : null}
-            <CommentMarkdown
-              variant="document"
-              content={content}
-              singleTildeStrikethrough={false}
-              style={outputTextStyle}
-              className="text-sm leading-relaxed text-foreground [&_h1]:text-[1.2857em] [&_h2]:text-[1.1429em] [&_h3]:text-[1.0714em] [&_table]:text-[0.9286em] [&_:not(pre)>code]:text-[length:var(--chat-inline-code-ratio)] [&_pre]:text-[length:var(--text-chat-code)] [&_pre_code]:text-[length:inherit]"
-            />
+            <AutomationRunOutputMarkdown runId={run.id} content={content} linkTarget={linkTarget} />
           </div>
         </section>
       </div>

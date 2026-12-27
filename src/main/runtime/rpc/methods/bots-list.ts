@@ -5,8 +5,9 @@ import { botShareScopedView } from '../../../bots/team-share/bot-share-scoped-vi
 import { defineMethod } from '../core'
 import { itemsSeenForViewer, itemsViewerOf } from './bots-items-owner-person'
 import { listedBotsFacts, listedNeedsYouFacts, needsLegacyBotCounts } from './bots-list-facts'
+import { normalizeBotFolderMirror } from '../../../../shared/bots/bot-folder-mirror'
 import { normalizeBotSidebarView } from '../../../../shared/bots/bot-sidebar-view'
-import { orcaSignInServer } from '../../../bots/orca-sign-in-server'
+import { orcaSignInServer } from '../../../bots/hosts/orca-sign-in-server'
 
 export const BOT_LIST_METHOD = defineMethod({
   name: 'bots.list',
@@ -38,8 +39,9 @@ export const BOT_LIST_METHOD = defineMethod({
         ...(await listedNeedsYouFacts(runtime, { legacy, teammate: scope }))
       }
     }
+    const ui = runtime.getUIState()
     const viewer = itemsViewerOf(context)
-    const webhooks = runtime.getWebhooks()
+    const webhooks = product.hostedServicesEnabled ? runtime.getWebhooks() : null
     const signInServer = orcaSignInServer(runtime)
     return {
       ...listing,
@@ -50,11 +52,12 @@ export const BOT_LIST_METHOD = defineMethod({
         itemActivityMarks: bot.itemActivityMarks ?? {}
       })),
       // The host's Bot options, so a phone lists its bots as this sidebar does.
-      botSidebarView: normalizeBotSidebarView(runtime.getUIState().botSidebarView),
       ...(!product.hostedServicesEnabled && { localEventsOnly: true }),
+      botSidebarView: normalizeBotSidebarView(ui.botSidebarView),
+      botSidebarFolders: normalizeBotFolderMirror(ui.botSidebarFolders),
       ...(listing.bots.length > 0 ? await listedBotsFacts(runtime, legacy) : {}),
       ...(webhooks ? { webhooks: webhooks.advertised() } : {}),
-      ...(runtime.getConnectorCloud()?.botListFacts() ?? {
+      ...((product.hostedServicesEnabled ? runtime.getConnectorCloud()?.botListFacts() : null) ?? {
         threadReplies: false,
         githubEvents2: false,
         githubWorkflows: false,

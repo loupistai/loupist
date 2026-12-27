@@ -153,14 +153,14 @@ export class SessionMcpTools {
     const host: BotToolServer[] = []
     for (const server of candidates) {
       const provider = relayed(server) && managedToolProvider(server.credential)
-      if (provider && (chat || launch.bot)) {
-        if (
-          !chat ||
+      if (
+        provider &&
+        (chat || launch.bot) &&
+        (!chat ||
           launch.workspaceKey === undefined ||
-          !(await provider.canInherit(chat, launch.workspaceKey))
-        ) {
-          continue
-        }
+          !(await provider.canInherit(chat, launch.workspaceKey)))
+      ) {
+        continue
       }
       host.push(server)
     }

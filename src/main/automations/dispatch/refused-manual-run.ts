@@ -30,6 +30,7 @@ export async function runAutomationNowFenced(input: {
     input.fence()
   } catch (error) {
     if (
+      !input.origin?.retryOfRunId &&
       error instanceof AutomationOwnerConflictError &&
       error.code === AUTOMATION_OWNER_CONFLICT_CODES.targetRemoved
     ) {

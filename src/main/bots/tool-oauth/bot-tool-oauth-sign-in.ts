@@ -25,6 +25,7 @@ import {
   fetchFor,
   inTransaction,
   now,
+  sameClient,
   sameIssuer,
   type BotToolOAuthKey
 } from './bot-tool-oauth'
@@ -94,7 +95,7 @@ export async function beginBotToolSignIn(
   }
   const need = await discoverBotToolAuth(entry.url, discoveryOptions(signal))
   if (need.kind === 'unavailable') {
-    throw new BotToolSignInError('unavailable')
+    throw new BotToolSignInError('unavailable', need.privateOrigin)
   }
   if (
     need.kind !== 'oauth' ||
@@ -235,9 +236,9 @@ function makeAttempt(
         }
         throw new BotToolSignInError(controller.signal.aborted ? 'cancelled' : 'superseded')
       }
-      // The sign-in it replaced ends too, unless it was the same client (see above).
+      // The sign-in it replaced ends too, unless it holds the same client (see above).
       const old = seen.replaced
-      if (old?.tokens && old.client?.client_id !== started.client.client_id) {
+      if (old?.tokens && !sameClient(old, { client: started.client, issuer: server.issuer })) {
         void revokeTokens(entry.url, old)
       }
     },

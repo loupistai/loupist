@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { WEB_CLIENT_INDEX_FILENAME } from '../../../shared/web-client/bundled-web-client-root'
 
-export const ORCAD_USAGE = `orcad — the Orca runtime served without Electron.
+export const ORCAD_USAGE = `orcad — the Loupist runtime served without Electron.
 
 Usage: orcad [options]
 
@@ -35,10 +35,11 @@ Options:
   --reclaim-stale-lock [--yes]
                            Without starting the server, check whether this data root's
                            instance lock belongs to an orcad that stopped (same host,
-                           an earlier boot, nothing answering) and, with --yes, clear it.
+                           an earlier boot, nothing answering; or a replaced container
+                           whose socket is dead) and, with --yes, clear it.
 
 Environment:
-  ORCA_USER_DATA           Data directory for this instance's profile and state.
+  LOUPIST_SERVER_DATA_PATH Server profile within the Loupist data directory.
   NODE_USE_SYSTEM_CA       Set to 0 to stop orcad from adding host OS
                            certificates to its own HTTPS calls (does not
                            remove the runtime's own trust).

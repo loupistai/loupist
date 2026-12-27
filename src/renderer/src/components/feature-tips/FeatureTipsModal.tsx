@@ -10,7 +10,7 @@ import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { ChatUiHereTipDialog } from './ChatUiHereTipDialog'
 import { BotsTeammateTipDialog } from './BotsTeammateTipDialog'
 import { LoupistWhatsNewDialog } from './LoupistWhatsNewDialog'
-import { NewBotDialog } from '../bots/NewBotDialog'
+import { NewBotDialog } from '../bots/create/NewBotDialog'
 import { useBotsEnabled, useHasBot } from '@/lib/bot-catalog'
 import {
   setAgentDefaultSurfaceFromFeatureTip,

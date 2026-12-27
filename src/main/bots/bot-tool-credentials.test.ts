@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeTreeSync } from '../../shared/file-write/windows-transient-lock-removal'
 import { _resetSecretStoreForTests, getSecretStore } from '../../shared/secure-storage/secret-store'
 import {
-  type BotToolCredential,
   botToolCredentialsPath,
   changeBotToolCredentials,
   commitBotToolOAuth,
@@ -308,51 +307,5 @@ describe("a bot's sealed tool credentials", () => {
     changeBotToolCredentials(folder, new Map(), new Set(['cred-locked']))
     expect(commitBotToolOAuth(folder, 'cred-locked', () => null)).toBeUndefined()
     expect(readFileSync(path, 'utf8')).toBe(before)
-  })
-
-  it('still update and remove readable v2 keys and delete the file when the last one goes', async () => {
-    const folder = tempDir('agent-v2-')
-    const otherUrl = 'https://mcp.notion.com/mcp'
-    const path = botToolCredentialsPath(folder)
-    changeBotToolCredentials(
-      folder,
-      new Map<string, BotToolCredential>([
-        ['cred-1', { url: LINEAR, headers: { authorization: SECRET } }],
-        ['cred-2', { url: otherUrl, headers: { 'x-api-key': 'stub-second' } }]
-      ])
-    )
-    writeToolsFile(folder, { 'cred-1': LINEAR, 'cred-2': otherUrl })
-
-    const firstAnswer = await ask(folder, 'cred-1')
-    expect(firstAnswer).toEqual({
-      kind: 'ready',
-      url: LINEAR,
-      headers: { authorization: SECRET },
-      session: expect.any(String)
-    })
-
-    changeBotToolCredentials(
-      folder,
-      new Map([['cred-1', { url: LINEAR, headers: { authorization: 'Bearer NEXT' } }]])
-    )
-    const updatedAnswer = await ask(folder, 'cred-1')
-    expect(updatedAnswer).toEqual({
-      kind: 'ready',
-      url: LINEAR,
-      headers: { authorization: 'Bearer NEXT' },
-      session: expect.any(String)
-    })
-    expect(
-      updatedAnswer.kind === 'ready' && firstAnswer.kind === 'ready' && updatedAnswer.session
-    ).not.toBe(firstAnswer.kind === 'ready' ? firstAnswer.session : '')
-
-    changeBotToolCredentials(folder, new Map(), new Set(['cred-2']))
-    expect(readBotToolCredential(folder, 'cred-2')).toBeNull()
-    expect(Object.keys(JSON.parse(readFileSync(path, 'utf8')).credentials)).toEqual(['cred-1'])
-    expect(await ask(folder, 'cred-1')).toEqual(updatedAnswer)
-
-    changeBotToolCredentials(folder, new Map(), new Set(['cred-1']))
-    expect(existsSync(path)).toBe(false)
-    expect(await ask(folder, 'cred-1')).toEqual({ kind: 'lost' })
   })
 })

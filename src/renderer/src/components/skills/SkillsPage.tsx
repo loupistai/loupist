@@ -1,3 +1,4 @@
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { formatShareLink } from '../../../../shared/skills/sharing/skill-share-link'
 import { Share2, Trash2 } from 'lucide-react'
@@ -159,7 +160,7 @@ export default function SkillsPage(): React.JSX.Element {
   }, [loadSkills])
 
   useEffect(() => {
-    if (pendingSkillsSharedView) {
+    if (product.hostedServicesEnabled && pendingSkillsSharedView) {
       setView('shared')
       setFilters(NO_FILTERS)
       clearPendingSkillsSharedView()
@@ -167,7 +168,7 @@ export default function SkillsPage(): React.JSX.Element {
   }, [clearPendingSkillsSharedView, pendingSkillsSharedView])
 
   useEffect(() => {
-    if (!pendingSkillShareId) {
+    if (!product.hostedServicesEnabled || !pendingSkillShareId) {
       return
     }
     setInstallLink(formatShareLink('skills', pendingSkillShareId))
@@ -353,7 +354,7 @@ export default function SkillsPage(): React.JSX.Element {
         <SkillDeleteResultBand result={deleteFlow.result} onDismiss={deleteFlow.dismissResult} />
       ) : null}
 
-      {view === 'skills' && hostLabel && !local ? (
+      {product.hostedServicesEnabled && view === 'skills' && hostLabel && !local ? (
         <SkillsRemoteShareNotice hostLabel={hostLabel} />
       ) : null}
 

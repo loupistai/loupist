@@ -1,5 +1,5 @@
 import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Info, Loader2, RotateCw } from 'lucide-react'
 import { isOrcaAccountSelfDeleteAvailable } from '../../../../../shared/orca-profiles/account-deletion'
 import type { GlobalSettings } from '../../../../../shared/settings/global-settings-types'
@@ -24,6 +24,9 @@ type AdvancedPaneProps = {
   updateSettings: (updates: Partial<GlobalSettings>) => void
 }
 
+// Leaving the page unmounts it; the restart notice must survive that.
+let http1CompatibilityAtFirstOpen: boolean | undefined
+
 export function AdvancedPane({ settings, updateSettings }: AdvancedPaneProps): React.JSX.Element {
   const t = useTranslate()
   const searchQuery = useAppStoreKey('settingsSearchQuery')
@@ -33,11 +36,13 @@ export function AdvancedPane({ settings, updateSettings }: AdvancedPaneProps): R
     !isWebClientLocation() &&
     isOrcaAccountSelfDeleteAvailable(authStatus)
   const mountedRef = useMountedRef()
-  const http1CompatibilityInitialRef = useRef(Boolean(settings.electronHttp1CompatibilityMode))
   const [http1CompatibilityRelaunching, setHttp1CompatibilityRelaunching] = useState(false)
   const http1CompatibilityEnabled = Boolean(settings.electronHttp1CompatibilityMode)
-  const http1CompatibilityRestartRequired =
-    http1CompatibilityEnabled !== http1CompatibilityInitialRef.current
+  const [http1CompatibilityInitial] = useState(() => {
+    http1CompatibilityAtFirstOpen ??= http1CompatibilityEnabled
+    return http1CompatibilityAtFirstOpen
+  })
+  const http1CompatibilityRestartRequired = http1CompatibilityEnabled !== http1CompatibilityInitial
 
   const toggleHttp1CompatibilityMode = (): void => {
     updateSettings({ electronHttp1CompatibilityMode: !http1CompatibilityEnabled })

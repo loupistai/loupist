@@ -1,3 +1,4 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { botEventRelayUnavailable } from '../../../../../shared/bots/bot-event-relay'
 // Settings › Bots below the switches: each Orca account's Slack, Linear and GitHub once, then each
 // computer's own group (its Enable switch, connectors, Google and Composio key).
@@ -6,13 +7,15 @@ import { ChevronRight, Laptop, Server, UserRound } from 'lucide-react'
 import {
   ACCOUNT_CONNECTORS,
   botRelaySetupReason,
-  botsLinkSummary,
   useBotConnectorAvailability
-} from '@/components/bots/bot-connectors'
-import { BotHostSignInNotice } from '@/components/bots/BotConnectorsHostNotice'
+} from '@/components/bots/connectors/bot-connectors'
+import { BotHostSignInNotice } from '@/components/bots/connectors/BotConnectorsHostNotice'
 import { ComposioKeyControl } from '@/components/bots/composio/ComposioKeyControl'
 import { useComposioEventsHolder } from '@/components/bots/composio/composio-key-client'
 import { selectExecutionHostDisplayLabel } from '@/runtime/hosts/display/execution-host-display-label'
+import { connectorSummary, discordConnectorSummary } from './bot-settings-connector-summary'
+import { useOrcaCloudSignedOut } from '@/components/bots/connectors/orca-cloud-signed-out'
+import { useBotDiscordRead } from '@/lib/bot-discord-state'
 import { DiscordAccountSettings } from '@/components/bots/discord/DiscordAccountSettings'
 import { GitHubAccountSettings } from '@/components/bots/github/GitHubAccountSettings'
 import { GoogleAccountSettings } from '@/components/bots/google/GoogleAccountSettings'
@@ -25,7 +28,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import { useHostBots } from '@/lib/bot-catalog'
 import { useBotHostOrcaAccount } from '@/lib/bot-host-orca-account'
 import { useBotHostNeedsBot } from '@/lib/bot-host-page'
-import { botHostNeedsBotMessage } from '@/components/bots/bot-host-copy'
+import { botHostNeedsBotMessage } from '@/lib/host-copy/bot-host-copy'
 import { botHostTarget } from '@/lib/bot-hosts'
 import { useAppStore } from '@/store'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
@@ -46,7 +49,7 @@ import { useBotSettingsServerDetail } from './bot-settings-server-detail'
 import { PairedServerAgentAccessSection } from './PairedServerAgentAccessSwitch'
 import { PairedHostServerAccessSwitches } from './PairedHostServerAccessSwitches'
 import { usePairedServerAgentAccess } from './use-paired-server-agent-access'
-import { BotAvatar } from '@/components/bots/BotAvatar'
+import { BotAvatar } from '@/components/bots/avatars/BotAvatar'
 import { botAgentLabel } from '@/components/bots/bot-presentation'
 import { openBotSettingsPage } from '@/components/bots/bot-settings-open'
 import { SettingsInsetRow } from '@/components/bots/settings-view/BotSettingsRows'
@@ -107,7 +110,7 @@ export function BotAccountGroup({ account }: { account: BotSettingsAccount }): R
   return (
     <BotHostGroup
       icon={UserRound}
-      title={account.email ?? t('settings.bots.group.noAccount', 'Orca account')}
+      title={account.email ?? t('settings.bots.group.noAccount', 'Loupist account')}
       detail={
         !account.email
           ? t('settings.bots.group.notSignedIn', 'Not signed in · {{computers}}', { computers })
@@ -116,11 +119,7 @@ export function BotAccountGroup({ account }: { account: BotSettingsAccount }): R
             : computers
       }
     >
-      <SlackWorkspacesSettings
-        hostId={account.hostId}
-        botHostIds={account.hostIds}
-        account={account.email}
-      />
+      <SlackWorkspacesSettings hostIds={account.hostIds} account={account.email} />
       <LinearAccountSettings hostId={account.hostId} hostName={account.hostName} />
       <DiscordAccountSettings
         hostId={account.hostId}
@@ -137,6 +136,8 @@ function ComputerConnectors({ computer }: { computer: BotSettingsComputer }): Re
   const t = useTranslate()
   const bots = useHostBots(computer.hostId)
   const { available, relayConfigured } = useBotConnectorAvailability(computer.hostId)
+  const discord = useBotDiscordRead(computer.hostId)
+  const signedOut = useOrcaCloudSignedOut(computer.hostId)
   const google = useGoogleHost(botHostTarget(computer.hostId))
   const googleConnected = google.status === 'ready' && google.google.accounts.length > 0
   return (
@@ -160,17 +161,24 @@ function ComputerConnectors({ computer }: { computer: BotSettingsComputer }): Re
         ).map((connector) => (
           <li
             key={connector.id}
-            aria-disabled={!available(connector)}
+            aria-disabled={!available(connector) || (connector.id === 'discord' && signedOut)}
             className="flex items-center gap-3 px-3 py-2.5 text-sm aria-disabled:text-muted-foreground"
           >
             <connector.Icon className="size-4 shrink-0" />
             <span className="min-w-0 grow shrink-0 basis-20 wrap-anywhere">{connector.label}</span>
             <span className="min-w-0 text-right text-settings-detail wrap-anywhere text-muted-foreground">
-              {available(connector)
-                ? botsLinkSummary(bots, connector.id, googleConnected)
-                : botEventRelayUnavailable(connector.id, relayConfigured)
-                  ? botRelaySetupReason(computer.hostId, t)
-                  : t('settings.bots.comingSoon', 'Coming soon')}
+              {botEventRelayUnavailable(connector.id, relayConfigured)
+                ? botRelaySetupReason(computer.hostId, t)
+                : connector.id === 'discord'
+                  ? discordConnectorSummary(
+                      discord,
+                      signedOut,
+                      computer.local ? null : computer.name,
+                      bots
+                    )
+                  : available(connector)
+                    ? connectorSummary(connector.id, bots, googleConnected)
+                    : t('settings.bots.comingSoon', 'Coming soon')}
             </span>
           </li>
         ))}
@@ -242,7 +250,7 @@ function ServerEnableRow({
 /** The account a live server runs as, or why it has none. */
 function useServerAccountLine(computer: BotSettingsComputer): string | null {
   const t = useTranslate()
-  const account = useBotHostOrcaAccount(computer.hostId)
+  const account = useBotHostOrcaAccount(computer.hostId, product.hostedServicesEnabled)
   if (!account || account.state === 'unconfigured') {
     return null
   }
@@ -293,7 +301,7 @@ function LiveServerGroup({ computer }: { computer: BotSettingsComputer }): React
       <PairedHostServerAccessSwitches hostId={computer.hostId} />
       <ComputerConnectors computer={computer} />
       <GoogleAccountSettings target={botHostTarget(computer.hostId)} />
-      <ComposioKeySection computer={computer} />
+      {product.hostedServicesEnabled && <ComposioKeySection computer={computer} />}
     </BotHostGroup>
   )
 }
@@ -375,7 +383,7 @@ function LocalGroup({ computer }: { computer: BotSettingsComputer }): React.JSX.
       <LocalPairedServers />
       <ComputerConnectors computer={computer} />
       <GoogleAccountSettings target={botHostTarget(computer.hostId)} />
-      <ComposioKeySection computer={computer} />
+      {product.hostedServicesEnabled && <ComposioKeySection computer={computer} />}
     </BotHostGroup>
   )
 }

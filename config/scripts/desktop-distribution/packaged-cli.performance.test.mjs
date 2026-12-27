@@ -43,6 +43,7 @@ describe.skipIf(process.platform === 'win32').each(['darwin', 'linux'])(
       for (const profile of [custom, join(config, 'Orca'), join(config, 'orca')]) {
         const runtime = join(profile, 'runtime/bun-aot/1.2.3')
         mkdirSync(runtime, { recursive: true })
+        writeFileSync(join(runtime, 'orca-runtime.libsqlite3.dylib'), '')
         writeFileSync(join(runtime, '.cli-enabled'), '1\n')
         writeFileSync(join(runtime, 'orca-runtime'), '#!/bin/sh\necho foreign\n', { mode: 0o755 })
       }
@@ -50,7 +51,7 @@ describe.skipIf(process.platform === 'win32').each(['darwin', 'linux'])(
       expect(status).toBe(0)
       expect(stdout.trim()).toBe('electron')
       expect(stderr).not.toContain(metadata)
-      expect(stderr).not.toContain('/runtime/bun-aot')
+      expect(stderr).not.toContain('.cli-enabled')
     })
   }
 )

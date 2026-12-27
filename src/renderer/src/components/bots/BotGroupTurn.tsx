@@ -1,7 +1,7 @@
 import { useUiLanguageRevision } from '@/i18n/use-ui-language-revision'
 import type { ExecutionHostId } from '../../../../shared/execution-host/execution-host'
 import { useTranslate } from '@/i18n/use-translate'
-import { memo, useCallback, useMemo } from 'react'
+import { memo, useCallback, useMemo, type ComponentProps } from 'react'
 import { useBotGroupTurnRows } from './use-bot-group-turn-rows'
 import { createNativeChatMessageListProjection } from '../native-chat/conversation/projection/native-chat-message-list-projection'
 import { Reply, Square } from 'lucide-react'
@@ -20,7 +20,7 @@ import {
   useNativeChatOpenSubagent,
   type NativeChatSubagentView
 } from '../native-chat/subagents/native-chat-open-subagent'
-import { useBotAvatarLook } from './bot-avatar-image'
+import { useBotAvatarLook } from './avatars/bot-avatar-image'
 import { botFallback } from '../../../../shared/bots/bot-avatar-fallback'
 import {
   botGroupSavedTurnNoReplyKind,
@@ -34,7 +34,7 @@ import {
 import type { BotGroupSession } from './BotGroupSessionReader'
 import type { NativeChatTurnStatus } from '../../../../shared/native-chat/transcript/turns/native-chat-turn-status'
 
-import { BotGroupTranscriptOwner, type useBotGroupFileContexts } from './BotGroupTranscriptOwner'
+import { BotGroupTranscriptOwner } from './BotGroupTranscriptOwner'
 import {
   useNativeChatExplicitFileOpener,
   useNativeChatFileLinkClick
@@ -49,6 +49,7 @@ import type { BotGroupRoomLinks } from './use-bot-group-room-links'
 import { type BotGroupTranscriptRows, useBotGroupTranscriptRows } from './bot-group-transcript-rows'
 import { botCodedText } from '../../../../shared/bots/bot-failure-copy'
 import { isQuietBotGroupWake } from '../../../../shared/bots/bot-group-quiet-wake'
+import { BotGroupLimitLine } from './BotGroupLimitLine'
 import { BotGroupPeerRequestLine } from './BotGroupPeerRequestLine'
 const noItems: never[] = []
 
@@ -60,9 +61,7 @@ type BotGroupTurnProps = {
   turn: Turn
   line?: BotGroupMessage
   detached?: true
-  files: ReturnType<typeof useBotGroupFileContexts> extends Map<string, infer Context>
-    ? Context | null
-    : never
+  files: ComponentProps<typeof BotGroupTranscriptOwner>['context']
   roomLinks: BotGroupRoomLinks
   roomRows: BotGroupTranscriptRows
   tabId: string
@@ -100,6 +99,8 @@ const BotGroupTurnContent = memo(function BotGroupTurnContent({
   line,
   detached,
   journalItems,
+  openerKeepsTurn,
+  workingElsewhere,
   submissions,
   queued,
   roster,
@@ -112,13 +113,13 @@ const BotGroupTurnContent = memo(function BotGroupTurnContent({
   roomRows,
   tabId,
   isVisible
-}: BotGroupTurnProps & {
-  journalItems: ReturnType<typeof readBotGroupDisplayTurn>['journalItems']
-  submissions: BotGroupSession['submissions']
-  queued?: boolean
-  roster?: BotGroupSession['subagentRoster']
-  actionablePromptIds: NativeChatTranscriptRowContext['actionablePromptIds']
-}): React.JSX.Element | null {
+}: BotGroupTurnProps &
+  ReturnType<typeof readBotGroupDisplayTurn> & {
+    submissions: BotGroupSession['submissions']
+    queued?: boolean
+    roster?: BotGroupSession['subagentRoster']
+    actionablePromptIds: NativeChatTranscriptRowContext['actionablePromptIds']
+  }): React.JSX.Element | null {
   const t = useTranslate()
   useUiLanguageRevision()
   const bot = useMemo(
@@ -228,8 +229,7 @@ const BotGroupTurnContent = memo(function BotGroupTurnContent({
   })
   useBotGroupTranscriptRows(roomRows, turn.operationId, quiet ? noItems : scope.messages, replyBot)
   const subagentOpen = scope.agentId !== null
-  const scopeMessages = scope.messages
-  const subagentHeads = scope.heads
+  const { messages: scopeMessages, heads: subagentHeads } = scope
   const expandedKeys = useMemo(
     () => (expanded ? new Set([turn.operationId]) : new Set<string>()),
     [expanded, turn.operationId]
@@ -327,6 +327,9 @@ const BotGroupTurnContent = memo(function BotGroupTurnContent({
   if (quiet) {
     return null
   }
+  if (openerKeepsTurn && (!working || workingElsewhere)) {
+    return line ? <BotGroupPeerRequestLine message={line} /> : null
+  }
   return (
     <BotGroupTranscriptOwner
       context={files}
@@ -335,7 +338,6 @@ const BotGroupTurnContent = memo(function BotGroupTurnContent({
       isVisible={isVisible}
     >
       {line ? <BotGroupPeerRequestLine message={line} /> : null}
-      {/* File links open on the member's host; room links go to the room. */}
       <NativeChatLinkProviders links={{ onLinkClick, openFile }}>
         <section
           data-group-turn={turn.operationId}
@@ -397,6 +399,7 @@ const BotGroupTurnContent = memo(function BotGroupTurnContent({
               <NativeChatTranscriptRowStack slots={rows} context={context} />
             </NativeChatReplyBotContext>
           </NativeChatBotAnswerContext>
+          <BotGroupLimitLine hostId={hostId} sessionId={turn.sessionId} items={items} />
         </section>
       </NativeChatLinkProviders>
     </BotGroupTranscriptOwner>

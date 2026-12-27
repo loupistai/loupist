@@ -2,6 +2,11 @@ import { hasIsolatedMacHome } from '../../startup/mac-local-build'
 // Keep Electron imports out: both desktop and orcad bundle these account services.
 import { setAntigravityAccountSwitchingEnabled } from '../../antigravity/native-account-host'
 import { getClaudeAgentViewService } from '../../claude/agent-view/agent-view-service'
+import {
+  ensureAgentHookBirthProof,
+  pendingAgentHookBirthProof
+} from '../../agent-hooks/installation/agent-hook-birth-proof'
+import { createAgentViewReconciler } from './provider-agent-view-reconcile'
 import type { Store } from '../../persistence/loading-store/store'
 import { RateLimitService } from '../../rate-limits/service/rate-limit-service'
 import { UsageReadingsStore } from '../../rate-limits/readings/usage-readings-store'
@@ -50,9 +55,8 @@ export function createProviderAccountServices(
   }
 ): ProviderAccountServices {
   const agentView = getClaudeAgentViewService()
-  if (!hasIsolatedMacHome()) {
-    void agentView.reconcile(store.getSettings())
-  }
+  const reconcileAgentView = createAgentViewReconciler(store, agentView)
+  reconcileAgentView(ensureAgentHookBirthProof(store))
   const rateLimits = new RateLimitService()
   if (options.readingsFilePath) {
     rateLimits.setReadingsStore(new UsageReadingsStore(options.readingsFilePath))
@@ -69,12 +73,38 @@ export function createProviderAccountServices(
   }, onAntigravityChatAuthChanged)
   setAntigravityAccountSwitchingEnabled(accountSwitchingEnabled)
   const codexRuntimeHome = new CodexRuntimeHomeService(store)
-  const codexAccounts = new CodexAccountService(
-    store,
-    rateLimits,
-    codexRuntimeHome,
-    options.codexAccountLifecycle
-  )
+  const codexAccounts = new CodexAccountService(store, rateLimits, codexRuntimeHome, {
+    ...options.codexAccountLifecycle,
+    // Reauthenticating a managed Codex account rewrites auth.json in place; recycle stale app-servers.
+    onAccountReauthenticated: async (account) => {
+      try {
+        await options.codexAccountLifecycle?.onAccountReauthenticated?.(account)
+      } catch (error: unknown) {
+        console.warn('[accounts] Codex reauthentication lifecycle hook failed:', error)
+      }
+      try {
+        const [
+          { retireCodexAuthForHome },
+          { releaseIdleChatsOnOtherAccount },
+          { normalizeRuntimePathForComparison }
+        ] = await Promise.all([
+          import('../../codex/structured/launch/codex-auth-retirement'),
+          import('../../native-chat/agent-session-wire/host/structured-agent-session-account-switch'),
+          import('../../../shared/file-access/cross-platform-path')
+        ])
+        retireCodexAuthForHome(account.codexHome, account.accountId)
+        const targetHome = normalizeRuntimePathForComparison(account.codexHome)
+        await releaseIdleChatsOnOtherAccount(
+          getStructuredAgentSessionHost(),
+          'codex',
+          () => true,
+          (homePath) => normalizeRuntimePathForComparison(homePath) === targetHome
+        )
+      } catch (error: unknown) {
+        console.warn('[accounts] Failed to recycle Codex chats after reauthentication:', error)
+      }
+    }
+  })
   const claudeRuntimeAuth = new ClaudeRuntimeAuthService(store)
   const claudeAccounts = new ClaudeAccountService(store, rateLimits, claudeRuntimeAuth)
   if (hasIsolatedMacHome()) {
@@ -112,7 +142,7 @@ export function createProviderAccountServices(
       .then(({ noteChatNotMovedToAccount }) =>
         noteChatNotMovedToAccount(getStructuredAgentSessionHost(), {
           ...chat,
-          to: AGY_HOST_SELECTION.label(chat.to) ?? 'the selected account'
+          to: AGY_HOST_SELECTION.label(chat.to)
         })
       )
       .catch((error: unknown) => {
@@ -135,8 +165,23 @@ export function createProviderAccountServices(
     rateLimits,
     store.getSettings()
   )
+  const refreshUsage = (provider: string): void => {
+    void rateLimits.refresh().catch((error: unknown) => {
+      console.warn(
+        `[rate-limits] Failed to refresh ${provider} usage after a settings change:`,
+        error
+      )
+    })
+  }
   store.onSettingsChanged((updates, settings) => {
-    void agentView.reconcile(settings)
+    reconcileAgentView(pendingAgentHookBirthProof(), settings)
+    if (
+      'agentHookAdmission' in updates ||
+      'agentStatusHooksEnabled' in updates ||
+      'disabledTuiAgents' in updates
+    ) {
+      claudeRuntimeAuth.router.resumeDeferredHooks()
+    }
     if (
       'disabledTuiAgents' in updates ||
       'claudeManagedAccounts' in updates ||
@@ -169,12 +214,7 @@ export function createProviderAccountServices(
     )
     if ('opencodeSessionCookie' in updates || 'opencodeWorkspaceId' in updates) {
       rateLimits.invalidateOpenCodeGoCredentialState()
-      void rateLimits.refresh().catch((error: unknown) => {
-        console.warn(
-          '[rate-limits] Failed to refresh OpenCode Go usage after a settings change:',
-          error
-        )
-      })
+      refreshUsage('OpenCode Go')
     }
     // Clear quota data from the old MiniMax endpoint/group before the next poll.
     if (
@@ -183,22 +223,12 @@ export function createProviderAccountServices(
       'minimaxUsageModels' in updates
     ) {
       rateLimits.invalidateMiniMaxCredentialState()
-      void rateLimits.refresh().catch((error: unknown) => {
-        console.warn(
-          '[rate-limits] Failed to refresh MiniMax usage after a settings change:',
-          error
-        )
-      })
+      refreshUsage('MiniMax')
     }
     // Clear quota data from the old GLM Coding Plan site before the next poll.
     if ('zcodePlanSite' in updates) {
       rateLimits.invalidateZcodeCredentialState()
-      void rateLimits.refresh().catch((error: unknown) => {
-        console.warn(
-          '[rate-limits] Failed to refresh GLM Coding Plan usage after a settings change:',
-          error
-        )
-      })
+      refreshUsage('GLM Coding Plan')
     }
   })
   rateLimits.setClaudeAuthPreparationResolver((target) =>

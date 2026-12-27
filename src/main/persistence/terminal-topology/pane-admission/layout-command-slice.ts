@@ -65,6 +65,12 @@ export function layoutCommandSliceIds(command: LayoutCommand): PaneCommandIds | 
     }
     case 'movePane':
       return { workspace, tabIds: [command.tabId], leafIds: [command.leafId, command.targetLeafId] }
+    case 'movePaneToTab':
+      return {
+        workspace,
+        tabIds: [command.tabId, command.targetTabId],
+        leafIds: [command.leafId, command.targetLeafId]
+      }
     case 'splitPane':
       return { workspace, tabIds: [command.tabId], leafIds: [command.leafId, command.newLeafId] }
     case 'closeTabs':
@@ -192,6 +198,12 @@ type SlicedLoadFallback =
   | LayoutFallbackCounterName
   | { unsliced: LayoutFallbackCounterName; sliceFallback: LayoutFallbackCounterName }
 
+type CommandLoad = {
+  loaded: LoadedWorkspaceLayout
+  sliced: boolean
+  stored: WorkspaceSessionState
+}
+
 const isOracleFullReplay = (): boolean =>
   (import.meta.env.MODE === 'e2e' || import.meta.env.MODE === 'test') &&
   isReplayingFullSlicedOracle()
@@ -203,7 +215,7 @@ export function loadSlicedLayout(
   items: readonly PaneCommandIds[] | null,
   context: WorkspaceLayoutLoadContext,
   fallback?: SlicedLoadFallback
-): { loaded: LoadedWorkspaceLayout; sliced: boolean } {
+): CommandLoad {
   const forceFull = isOracleFullReplay()
   // A lone chooser's workspace has no saved record for a slice to name; others' slices never load one.
   const emptyKeys = context.emptyGroupKeys?.() ?? []
@@ -225,7 +237,7 @@ export function loadSlicedLayout(
     noteSliceUsedForOracle()
   }
   if (slice) {
-    return { loaded: slice.loaded, sliced: true }
+    return { loaded: slice.loaded, sliced: true, stored: slice.slice }
   }
   if (!forceFull && fallback) {
     recordLayoutFallback(
@@ -236,7 +248,11 @@ export function loadSlicedLayout(
           : fallback.unsliced
     )
   }
-  return { loaded: loadWorkspaceLayoutWithoutReport(hostId, session, context), sliced: false }
+  return {
+    loaded: loadWorkspaceLayoutWithoutReport(hostId, session, context),
+    sliced: false,
+    stored: session
+  }
 }
 
 /** Main-owned layouts load only the workspaces the command can read, so its cost does not grow with the partition. */
@@ -245,7 +261,7 @@ export function loadLayoutCommand(
   session: WorkspaceSessionState,
   command: LayoutCommand,
   context: WorkspaceLayoutLoadContext
-): { loaded: LoadedWorkspaceLayout; sliced: boolean } {
+): CommandLoad {
   const ids = layoutCommandSliceIds(command)
   return loadSlicedLayout(hostId, session, ids ? [ids] : null, context, {
     unsliced: 'command_load.unsliced_command',

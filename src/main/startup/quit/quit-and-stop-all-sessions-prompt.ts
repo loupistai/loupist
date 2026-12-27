@@ -82,13 +82,8 @@ export async function requestCompleteQuit(
     }
     return false
   }
-  const [daemon, hold] = await Promise.all([
-    import('../../daemon/providers/lifecycle/daemon-provider-state'),
-    import('../../daemon/providers/routing/daemon-newer-protocol-hold')
-  ])
-  if (!daemon.getDaemonProvider() || hold.isHoldingForNewerProtocolDaemon()) {
-    await explainStopAllSessionsUnavailable(show)
-    return false
-  }
-  return confirmQuitAndStopAllSessions(show)
+  const { canStopAllSessions } = await import('../../ipc/pty/ipc/pty-management')
+  return (await canStopAllSessions())
+    ? confirmQuitAndStopAllSessions(show)
+    : explainStopAllSessionsUnavailable(show)
 }

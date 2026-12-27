@@ -1,4 +1,5 @@
-import { canShowRightSidebarForView } from '@/components/right-sidebar/visibility/right-sidebar-visibility'
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
+import { canShowRightSidebarForView } from '@/store/slices/right-sidebar/right-sidebar-visibility'
 import { tryFocusActiveBrowserAddressBar } from '@/components/browser-pane/assemble-chrome/address-bar/focus-active-browser-address-bar'
 import { runBuiltInOrReplacement } from '@/lib/plugins/commands/plugin-command-replacements'
 import {
@@ -9,21 +10,23 @@ import {
 } from './loupist-settings-ipc-extension'
 import { getShortcutPlatform } from '@/lib/keyboard/shortcut-platform'
 import { showTerminalShortcutCaptureNotification } from '@/lib/notifications/terminal-shortcut-capture-notification'
-import { TOGGLE_FLOATING_TERMINAL_EVENT } from '@/components/floating-terminal/workspace/floating-workspace-open-intent'
+import { TOGGLE_FLOATING_TERMINAL_EVENT } from '@/store/workspaces/floating/floating-workspace-open-intent'
 import { isFloatingWorkspacePanelFocused } from '@/components/floating-terminal/workspace/floating-workspace-terminal-actions'
 import { subscribeToUnpairedDeviceAuthNotification } from '../../components/mobile/pairing/unpaired-device-auth-notification'
 import { subscribeToDesktopPairingNotifications } from '../../components/mobile/pairing/desktop-pairing-notification-subscription'
-import { showDesktopPairingNotificationToast } from '../../components/mobile/pairing/DesktopPairingNotificationToast'
 import { translate } from '@/i18n/i18n'
 import { toast } from 'sonner'
 import { isMainWindow } from '@/lib/workspace/ownership/window-ownership-client'
 import { reconcileAppRailPreview } from '@/store/slices/ui/app-rail-preview-preferences'
+import { openSkillsAfterSettings } from '@/runtime/window-ownership/open-skills-after-settings'
+import { appStoreActions } from '@/store/actions'
 import { useAppStore } from '../../store/index'
 import { showWorkspaceListThen } from '../../components/app-rail/app-rail-navigation'
 import { openPluginInstallLink } from '../../store/plugins/navigation/plugin-preview-request'
 import { emitProviderAccountOrderChanged } from '@/lib/provider-account-order-window-event'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
 import { registerMobilePairingIpcBridge } from '@/components/settings/mobile/pairing/mobile-qr-auto-generate'
+import { createLazyEventBridge } from '@/hooks/ipc-events/lazy-event-bridge'
 
 export function openSettingsFromShortcut(): void {
   useAppStore.getState().openSettingsPage()
@@ -76,9 +79,10 @@ export function registerSettingsAndSidebarIpcBridge(unsubs: (() => void)[]): voi
     registerMobilePairingIpcBridge(unsubs)
   }
 
-  const unsubscribeOpenSkillShare = window.api.ui.onOpenSkillShare?.((shareId) => {
-    useAppStore.getState().openSkillShare(shareId)
-  })
+  const openSkillShare = (shareId: string): void =>
+    openSkillsAfterSettings(unsubs, () => appStoreActions.openSkillShare(shareId))
+  const unsubscribeOpenSkillShare =
+    product.hostedServicesEnabled && window.api.ui.onOpenSkillShare?.(openSkillShare)
   if (unsubscribeOpenSkillShare) {
     unsubs.push(unsubscribeOpenSkillShare)
   }
@@ -93,12 +97,13 @@ export function registerSettingsAndSidebarIpcBridge(unsubs: (() => void)[]): voi
     })
     .catch(() => {})
 
-  const pendingSkillShare = window.api.ui.consumePendingSkillShare?.()
+  const pendingSkillShare =
+    product.hostedServicesEnabled && window.api.ui.consumePendingSkillShare?.()
   if (pendingSkillShare && typeof pendingSkillShare.then === 'function') {
     void pendingSkillShare
       .then((shareId) => {
         if (shareId) {
-          useAppStore.getState().openSkillShare(shareId)
+          openSkillShare(shareId)
         }
       })
       .catch(() => {})
@@ -135,17 +140,23 @@ export function registerSettingsAndSidebarIpcBridge(unsubs: (() => void)[]): voi
     })
   )
 
+  // The toast card loads with the first notice; main already handed each over, so none is dropped.
+  const pairingToast = createLazyEventBridge(
+    () => import('../../components/mobile/pairing/DesktopPairingNotificationToast'),
+    'desktop-pairing-notification-toast'
+  )
   unsubs.push(
     subscribeToDesktopPairingNotifications(window.api.mobile, (notification) => {
       if (shouldSkipLoupistPairingNotification(notification)) {
         return
       }
-      const store = useAppStore.getState()
-      showDesktopPairingNotificationToast(notification, {
-        openSettingsPage: store.openSettingsPage,
-        openSettingsTarget: store.openSettingsTarget,
-        revokeDevice: window.api.mobile.revokeDevice,
-        revokeRuntimeAccess: window.api.mobile.revokeRuntimeAccess
+      pairingToast.runConsumed(({ showDesktopPairingNotificationToast }) => {
+        const store = useAppStore.getState()
+        showDesktopPairingNotificationToast(notification, {
+          openSettingsPage: store.openSettingsPage,
+          openSettingsTarget: store.openSettingsTarget,
+          revokeDevice: window.api.mobile.revokeDevice
+        })
       })
     })
   )

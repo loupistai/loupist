@@ -2,7 +2,6 @@
   "settings": {
     "browser": {
       "examples": {
-        "copied": "已复制提示词。",
         "notifications": "使用 Loupist CLI 打开 https://github.com/notifications 并选择第一个未读的拉取请求。",
         "board": "使用 Loupist CLI 截取我当前打开的 Linear 看板，告诉我哪些工作受阻。",
         "checkout": "使用 Loupist CLI 打开我们的预发布应用，沿用我当前的会话验证结账流程。"
@@ -731,7 +730,6 @@
     "local": {
       "empty": "未捕获崩溃报告。你仍可复制笔记和应用详情。",
       "close": "关闭",
-      "copy": "复制报告",
       "freeze": "无响应报告",
       "crash": "崩溃报告",
       "description": "你可以复制诊断详情和笔记。不会向服务器发送任何内容。"

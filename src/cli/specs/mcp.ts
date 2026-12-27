@@ -6,6 +6,7 @@ export const MCP_COMMAND_SPECS: CommandSpec[] = [
   {
     path: ['mcp', 'list'],
     summary: 'List the MCP servers configured in Loupist on the selected host',
+    rootHelp: { section: 'MCP servers' },
     usage: 'loupist mcp list [--json]',
     allowedFlags: [...CLI_GLOBAL_FLAGS],
     notes: [

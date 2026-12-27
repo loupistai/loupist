@@ -7,6 +7,34 @@ import type { OrcaProfileIndex } from '../../shared/orca-profiles/orca-profiles'
 import { strictLocalProfile } from '../startup/desktop-runtime-policy'
 import { normalizeProfileIndex } from './profile-index-schema'
 
+import { getOrcaProfileIndexPath } from './profile-storage-paths'
+
+type OwnedProfileIndexState = {
+  indexPath: string
+  index: OrcaProfileIndex | null
+  ensuredProfileId: string | null
+}
+
+let owned: OwnedProfileIndexState | null = null
+
+export function ownProfileIndexInThisProcess(userDataPath: string): void {
+  observeProfileIndex(getOrcaProfileIndexPath(userDataPath))
+  owned = {
+    indexPath: getOrcaProfileIndexPath(userDataPath),
+    index: null,
+    ensuredProfileId: null
+  }
+}
+
+export function releaseProfileIndexInThisProcess(): void {
+  observeProfileIndex()
+  owned = null
+}
+
+export function getOwnedState(indexPath: string): OwnedProfileIndexState | null {
+  return owned?.indexPath === indexPath ? owned : null
+}
+
 export type IndexSnapshot = { primary: OrcaProfileIndex | null; index: OrcaProfileIndex | null }
 
 let observed: { path: string; copies?: string } | undefined

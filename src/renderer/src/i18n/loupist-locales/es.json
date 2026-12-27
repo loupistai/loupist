@@ -2,7 +2,6 @@
   "settings": {
     "browser": {
       "examples": {
-        "copied": "Instrucción copiada.",
         "notifications": "Usa la CLI de Loupist para abrir https://github.com/notifications y seleccionar la primera solicitud de cambios sin leer.",
         "board": "Usa la CLI de Loupist para capturar mi tablero abierto de Linear y decirme qué está bloqueado.",
         "checkout": "Usa la CLI de Loupist para abrir nuestra aplicación de pruebas y verificar el proceso de compra con mi sesión actual."
@@ -732,7 +731,6 @@
     "local": {
       "empty": "No se generó un informe del cierre inesperado. Aún puedes copiar tus notas y los detalles de la aplicación.",
       "close": "Cerrar",
-      "copy": "Copiar informe",
       "freeze": "Informe de bloqueo",
       "crash": "Informe de cierre inesperado",
       "description": "Puedes copiar los datos de diagnóstico y tus notas. No se enviará nada a un servidor."

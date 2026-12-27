@@ -1,25 +1,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import type * as NodeFs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { syncSystemConfigIntoManagedCodexHome } from './codex-config-mirror'
-import { snapshotCodexRuntimeSettingsBaseline } from './config-settings-promotion'
+import {
+  promoteCodexRuntimeSettingsToSystem,
+  snapshotCodexRuntimeSettingsBaseline
+} from './config-settings-promotion'
 
-const beforeMkdir = vi.hoisted(() => vi.fn<(path: unknown) => void>())
-
-vi.mock('node:fs', async (importOriginal) => {
-  const fs = await importOriginal<typeof NodeFs>()
-  return {
-    ...fs,
-    mkdirSync(...args: Parameters<typeof fs.mkdirSync>) {
-      beforeMkdir(args[0])
-      return fs.mkdirSync(...args)
-    }
-  }
-})
-
-it('keeps a system setting saved after promotion planned a different value', () => {
+it('keeps a system save made after planning a divergent profile edit', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'orca-codex-promotion-')))
   try {
     const runtimeHomePath = join(root, 'managed')
@@ -33,18 +22,16 @@ it('keeps a system setting saved after promotion planned a different value', () 
     expect(snapshotCodexRuntimeSettingsBaseline(runtimeHomePath)).toBe(true)
     writeFileSync(runtimeConfig, 'model = "tab"\n')
 
-    beforeMkdir.mockImplementation((path) => {
-      if (path === systemHomePath) {
-        beforeMkdir.mockReset()
-        writeFileSync(systemConfig, 'model = "newer"\n')
-      }
-    })
+    const homes = { runtimeHomePath, systemHomePath }
+    const plan = promoteCodexRuntimeSettingsToSystem(homes)
+    expect(plan?.runtimeValuesToPreserve.get('model')).toBe('"tab"')
+    expect(readFileSync(systemConfig, 'utf8')).toBe('model = "original"\n')
+    writeFileSync(systemConfig, 'model = "newer"\n')
 
-    expect(syncSystemConfigIntoManagedCodexHome({ runtimeHomePath, systemHomePath })).toBe(true)
+    expect(syncSystemConfigIntoManagedCodexHome(homes)).toBe(true)
     expect(readFileSync(systemConfig, 'utf8')).toBe('model = "newer"\n')
     expect(readFileSync(runtimeConfig, 'utf8')).toContain('model = "newer"')
   } finally {
-    beforeMkdir.mockReset()
     rmSync(root, { recursive: true, force: true })
   }
 })

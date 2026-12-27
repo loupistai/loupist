@@ -51,17 +51,16 @@ export function BotProjectBindingGroup({
       }
     >
       <SettingsInsetRow
-        icon={boundProject ? <BotProjectMark project={boundProject} /> : <FolderKanban />}
-        title={t('bots.settingsView.boundProject', 'Bound project')}
-        detail={t(
-          'bots.settingsView.boundProjectDetail',
-          'Optional. Leave unset to keep this bot as a standalone folder bot.'
-        )}
-        wrapDetail
+        icon={<FolderKanban />}
+        title={t('bots.settingsView.project', 'Project')}
         wrapEnd="select"
         end={
           <Select value={bot.projectId ?? STANDALONE_VALUE} onValueChange={handleProjectChange}>
-            <SelectTrigger size="xs" className="max-w-40">
+            <SelectTrigger
+              aria-label={t('bots.settingsView.project', 'Project')}
+              size="xs"
+              className="max-w-40"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

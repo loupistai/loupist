@@ -74,6 +74,7 @@ describe('bots.tools.setHostMcpServers', () => {
     await expect(
       setHostMcpServers!.handler({ botId: BOT.id, enabled: true }, context)
     ).resolves.toEqual({ hostMcpServers: true })
+    expect(context.runtime.bots.list()[0]!.hostMcpServers).toBe(true)
   })
 
   it('never restores a revoked host MCP relay grant from a stale bot snapshot or pre-revocation home', async () => {

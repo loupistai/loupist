@@ -17,6 +17,7 @@ import {
   structuredAgentSessionMessageSendMutation,
   structuredAgentSessionSendBody
 } from '../../../shared/agent-session/requests/structured-agent-session-send-mutation'
+import { definitionHash } from '../run-history/run-identity'
 import { AutomationLaunchWithdrawnError } from './automation-launch-gate'
 import { automationRunAcceptedTarget } from './automation-agent-run-result'
 import { publishChatTabInBackground } from '../../runtime/session-tabs/chat/background-chat-tab-publication'
@@ -160,6 +161,19 @@ export async function observeRuntimeAutomationChatRun(
   automation: Automation | undefined,
   signal: AbortSignal
 ): Promise<AutomationRunCompletionObservation> {
+  // A later edit must never redirect a retained bot prompt or its private answer to a new target.
+  if (
+    automation?.bot &&
+    (run.automationId !== automation.id || run.definitionHash !== definitionHash(automation))
+  ) {
+    signal.throwIfAborted()
+    return {
+      status: 'dispatch_failed',
+      unconfirmed: true,
+      error:
+        'Loupist could not verify the original bot settings. Check the run before trying again.'
+    }
+  }
   const sentByRun = Boolean(automation?.bot)
   let observation: AutomationRunCompletionObservation
   try {

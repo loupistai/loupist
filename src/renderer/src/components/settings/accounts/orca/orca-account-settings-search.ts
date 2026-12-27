@@ -1,18 +1,18 @@
 import { createLocalizedCatalog } from '@/i18n/localized-catalog'
 import { translate } from '@/i18n/i18n'
-import { translateSearchKeyword } from '../../search/settings-search-keywords'
+import { searchKeywords } from '../../search/settings-search-keywords'
 
 export const getOrcaAccountSettingsSearchEntries = createLocalizedCatalog(() => [
   {
     title: translate('auto.components.settings.orcaAccount.account', 'Loupist account'),
     description: translate('loupist.account.searchDescription', 'Sign in or out of your account.'),
-    keywords: [
-      ...translateSearchKeyword('auto.components.settings.orcaAccount.keywordAccount', 'account'),
-      ...translateSearchKeyword('auto.components.settings.orcaAccount.keywordLogin', 'login'),
-      ...translateSearchKeyword('auto.components.settings.orcaAccount.keywordLogout', 'logout'),
-      ...translateSearchKeyword('auto.components.settings.orcaAccount.keywordSignIn', 'sign in'),
-      ...translateSearchKeyword('auto.components.settings.orcaAccount.keywordSignOut', 'sign out'),
-      ...translateSearchKeyword('auto.components.settings.orcaAccount.keywordCloud', 'cloud')
-    ]
+    keywords: searchKeywords([
+      ['auto.components.settings.orcaAccount.keywordAccount', 'account'],
+      ['auto.components.settings.orcaAccount.keywordLogin', 'login'],
+      ['auto.components.settings.orcaAccount.keywordLogout', 'logout'],
+      ['auto.components.settings.orcaAccount.keywordSignIn', 'sign in'],
+      ['auto.components.settings.orcaAccount.keywordSignOut', 'sign out'],
+      ['auto.components.settings.orcaAccount.keywordCloud', 'cloud']
+    ])
   }
 ])

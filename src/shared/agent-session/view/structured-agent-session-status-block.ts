@@ -17,7 +17,7 @@ import { botContextNoteOf } from '../../bots/bot-context-note'
 import { tidyUpNoteOf } from '../../bots/bot-tidy-up'
 import { lookAroundOffNoteOf, tidyUpOffNoteOf } from '../../bots/bot-look-around-off-note'
 import { connectorOfferOf } from '../../bots/bot-connector-offer'
-import { botCreateOfferOf } from '../../bots/bot-proposal'
+import { botCreateOfferOf } from '../../bots/bot-proposal-contract'
 import { botImportDoneOf, botImportPlanOf } from '../../bots/bot-import-cards'
 import { botRequestCardOf } from '../../bots/bot-request-card'
 import { googleSetupCardOf } from '../../google/google-setup-card'
@@ -114,7 +114,15 @@ export function structuredAgentSessionStatusBlock(
           harnessSwitch: {
             fromAgent: body.harnessSwitch.fromAgent,
             toAgent: body.harnessSwitch.toAgent,
-            ...(body.harnessSwitch.toModel ? { toModel: body.harnessSwitch.toModel } : {})
+            ...(body.harnessSwitch.fromModel ? { fromModel: body.harnessSwitch.fromModel } : {}),
+            ...(body.harnessSwitch.toModel ? { toModel: body.harnessSwitch.toModel } : {}),
+            ...(body.harnessSwitch.fromModelLabel
+              ? { fromModelLabel: body.harnessSwitch.fromModelLabel }
+              : {}),
+            ...(body.harnessSwitch.toModelLabel
+              ? { toModelLabel: body.harnessSwitch.toModelLabel }
+              : {}),
+            ...(body.harnessSwitch.changedBy ? { changedBy: body.harnessSwitch.changedBy } : {})
           }
         }
       : {}),

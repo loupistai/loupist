@@ -1,3 +1,4 @@
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import type { OrcaProfileSummary } from '../../../shared/orca-profiles/orca-profiles'
 import { readStoredTeamPolicySession } from '../cloud-session/profile-cloud-session-store'
 import { initializeManagedPolicy } from '../managed-policy/managed-policy-state'
@@ -9,7 +10,7 @@ export async function initializeTeamCapabilities(
 ): Promise<void> {
   await initializeManagedPolicy()
   const finish = initializeActiveTeamProfile(userDataPath, profile)
-  if (profile.cloud) {
+  if (product.hostedServicesEnabled && profile.cloud) {
     finish(await readStoredTeamPolicySession(profile.id, userDataPath))
   }
 }

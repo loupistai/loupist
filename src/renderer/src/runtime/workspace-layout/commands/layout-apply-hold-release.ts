@@ -73,6 +73,7 @@ export function drawnTabHolds(worktreeId: string, command: WindowLayoutCommand):
     case 'renamePane':
     case 'equalizePanes':
     case 'movePane':
+    case 'movePaneToTab':
     case 'setPaneRatios':
     case 'setChatPane':
     case 'movePaneToNewTab':

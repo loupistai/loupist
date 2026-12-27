@@ -1,5 +1,7 @@
 # CRLF shebangs break Vite's SSR transform.
 /config/scripts/**/*.mjs text eol=lf
+# Git Bash reads this script on Windows packaging and WSL runners.
+/.github/actions/install-node-dependencies/complete-checkout.sh text eol=lf
 /src/cli/skills/guides/**/*.md text eol=lf
 /src/cli/skills/stubs/**/*.md text eol=lf
 /skills/*/SKILL.md text eol=lf
@@ -19,18 +21,17 @@
 /resources/plugins/** text eol=lf
 # Keep patch diffs stable; pnpm hashes them with LF normalization.
 # CRLF upstream sources still need git -c core.autocrlf=input apply (windows-process-tree-gyp-rebuild.mjs).
-/config/patches/*.patch -text
-# CRLF patches fail pnpm parsing on Windows.
-/mobile/patches/*.patch -text
+# Unified diffs prefix context with a space, including tabbed lines and empty lines.
+/config/patches/*.patch -text whitespace=-space-before-tab,-blank-at-eol
 # Review xterm-src/ instead of generated bundle hunks.
 /config/patches/@xterm__xterm@*.patch -diff
-/config/patches/xterm-src/*.patch text eol=lf
+/config/patches/xterm-src/*.patch text eol=lf whitespace=-blank-at-eol
 # pnpm parses these unified diffs during Windows installs; keep checkout bytes stable.
-/mobile/patches/*.patch -text
+/mobile/patches/*.patch -text whitespace=-blank-at-eol
 # Collapse generated wrappers but keep diffs available; tests compare LF bytes.
 /src/main/__fixtures__/shell-wrapper-snapshots/*.txt linguist-generated=true text eol=lf
 # PTY transcripts must retain captured CR and CRLF bytes.
-/src/main/runtime/__fixtures__/*.txt -text
+/src/main/runtime/__fixtures__/*.txt -text whitespace=cr-at-eol
 /src/main/daemon/__fixtures__/pty-transcripts/*.txt -text
 /src/main/daemon/__fixtures__/git-bash-installed-dll-format-capacity.bin -text
 /src/renderer/src/components/terminal-pane/terminal-link-transcripts/*.txt -text whitespace=cr-at-eol

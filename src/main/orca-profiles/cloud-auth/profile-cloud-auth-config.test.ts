@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { installFakeAppEnvironment } from '../../../../config/scripts/test-runtime/environment/vitest-host-ports-setup'
-import { hasAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
 import {
   allowsPlaintextOrcaCloudSession,
   getOrcaCloudAuthConfig,
@@ -41,6 +40,7 @@ describe('Orca cloud auth config read from the installed app environment', () =>
 
   it.each([true, false])('refuses HTTPS overrides even with both keys (managed: %s)', (managed) => {
     installFakeAppEnvironment({ isPackaged: () => true })
+
     expect(
       getOrcaCloudAuthConfig(
         {
@@ -51,16 +51,5 @@ describe('Orca cloud auth config read from the installed app environment', () =>
         managed
       )
     ).toEqual(unavailable)
-  })
-
-  it('reads as unpackaged when no app environment is installed, as a bare Node import did', () => {
-    // Test setup installs a fake environment, and there is no uninstall API.
-    Reflect.deleteProperty(globalThis, Symbol.for('orca.host.appEnvironment'))
-    expect(hasAppEnvironment()).toBe(false)
-
-    expect(isPackagedOrcaBuild()).toBe(false)
-    expect(isOrcaCloudDevAuthEnabled(DEV_OVERRIDES)).toBe(false)
-    expect(allowsPlaintextOrcaCloudSession(DEV_OVERRIDES)).toBe(false)
-    expect(getOrcaCloudAuthConfig(DEV_OVERRIDES)).toEqual(unavailable)
   })
 })

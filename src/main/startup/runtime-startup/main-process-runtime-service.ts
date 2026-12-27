@@ -1,8 +1,7 @@
 import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import {
   desktopWorkspaceSleepPlatform,
-  installDesktopWorkspaceVmWaker,
-  configureDesktopCloudServices
+  installDesktopWorkspaceVmWaker
 } from '../../runtime/construction/desktop-workspace-services'
 import {
   setAfterRuntimeEnvironmentRemoval,
@@ -28,27 +27,29 @@ import type { StatsCollector } from '../../stats/collector'
 import type { DesktopCore } from '../../core-desktop/desktop-core'
 import {
   daemonOwnsFreshPersistentPtys,
-  getDaemonProvider
+  canRecoverPersistentLocalPtys
 } from '../../daemon/providers/lifecycle/daemon-provider-state'
 import { resolveTuiAgentLaunchEnv } from '../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import { createOrchestrationEnvironmentTransport } from '../../ipc/runtime-environments/requests/orchestration-environment-transport'
 import { createRemoteServerLayoutTransport } from '../../ipc/runtime-environments/workspace-layout/remote-server-layout-transport'
 import { trackRuntimeEnvironmentVerifiedTransitions } from '../../ipc/runtime-environments/status/runtime-environment-verified-transitions'
 import { onRuntimeEnvironmentStatusPublished } from '../../ipc/runtime-environments/status/runtime-environment-status-owner'
+import { readKeptWslMoveUnsavedEdits } from '../../persistence/moving-wsl-projects/desktop-state/wsl-move-unsaved-edits'
+import { isWslMoveWindowWriteHeld } from '../../persistence/moving-wsl-projects/quiescence/wsl-move-window-write-hold'
 import { installWslOrcadAccountShim } from '../wsl-startup/wsl-orcad-account-env-wiring'
 import { codexStructuredLaunchHomeResolvers } from '../agent-accounts/codex-launch-preparation'
 import { recordObservedAgentStatusPaneIdentity } from '../../runtime/terminal/identity/agent-status-observed-pane-identity'
 import { bindTerminalPaneStatusLifecycle } from '../../ipc/pty/pane/terminal-pane-status-lifecycle'
 import { startAgentStateRulesLiveUpdates } from '../../runtime/agent-state-rules/agent-state-rules-live-update'
 import { recordDurableCrashBreadcrumb } from '../../crash-reporting/breadcrumbs/durable-crash-breadcrumb'
-import { installLegacyJournalRetirementReporting } from '../../native-chat/agent-session-journal/journal-legacy-retirement-reporting'
+import { installLegacyJournalRetirementReporting } from '../../native-chat/agent-session-journal/legacy-retirement/journal-legacy-retirement-reporting'
 import { providePairedDesktopComputerName } from '../../ipc/runtime-environments/connections/paired-desktop-account-declaration'
 import type { RuntimeDesktopHostPorts } from '../../backend/runtime-desktop-host-ports'
 import { fullAppWindows, onAppWindowsChanged } from '../../window/app-window-registry'
 import {
   attachSharedRuntimeHostPorts,
   bindSharedRuntimeAgentHooks,
-  configureSharedBotShareClient,
+  configureSharedCloudServices,
   createSharedOrcaRuntime
 } from '../../backend/shared-runtime-construction'
 
@@ -88,7 +89,7 @@ export function initializeMainProcessRuntime(
     desktopHost: deps.desktopHost,
     ptyHost: {
       onPtyStopped: clearProviderPtyState,
-      canRecoverPersistentLocalPtys: () => getDaemonProvider() !== null,
+      canRecoverPersistentLocalPtys,
       areFreshLocalPtysPersistent: () => daemonOwnsFreshPersistentPtys(),
       ...(deps.awaitLocalPtyProviderStartup
         ? { awaitLocalPtyProviderStartup: deps.awaitLocalPtyProviderStartup }
@@ -155,7 +156,7 @@ export function initializeMainProcessRuntime(
   deps.registerCleanup(disposeIssueLinkTitleFill)
   bindTerminalPaneStatusLifecycle(runtime, store)
   core.runtime = runtime
-  // Wire the single ownership reader at runtime creation so desktop, serve, and no-profile paths never run unwired (N1).
+  // Wire the single ownership reader at runtime creation so desktop, serve, and no-profile paths never run unwired.
   setWindowOwnershipReader(runtime.windowOwnership)
   deps.registerCleanup(() => setWindowOwnershipReader(null))
   providePairedDesktopComputerName(() => runtime.readMachineName())
@@ -174,6 +175,8 @@ export function initializeMainProcessRuntime(
     onHandBackToStore: (hostId, session) => {
       store.handBackDowngradedRuntimeSession(hostId, session)
     },
+    readMovedDrafts: (migrationId) => readKeptWslMoveUnsavedEdits(store, userDataPath, migrationId),
+    isMoveReloadPending: isWslMoveWindowWriteHeld,
     onFreezeChanged: (environmentId, frozen) => {
       for (const entry of fullAppWindows()) {
         if (!entry.window.isDestroyed() && !entry.window.webContents.isDestroyed()) {
@@ -232,8 +235,11 @@ export function configureRuntimeServices(
     throw new Error('Account services must be initialized before runtime wiring')
   }
   if (product.hostedServicesEnabled) {
-    configureDesktopCloudServices(runtime, () => store.getSettings(), userDataPath)
-    configureSharedBotShareClient(runtime, { userDataPath, isPackaged })
+    configureSharedCloudServices(runtime, {
+      userDataPath,
+      isPackaged,
+      getSettings: () => store.getSettings()
+    })
   }
   runtime.setAccountServices({ claudeAccounts, codexAccounts, rateLimits })
   installWslOrcadAccountShim(store)

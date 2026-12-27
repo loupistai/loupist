@@ -4,24 +4,26 @@ import {
   createBotProviderSwitchWiring,
   type BotProviderSwitchSyncOptions
 } from './bot-provider-switch-sync'
-import type { KnownPairedBotRoster } from './paired-bot-rosters'
+import type { KnownPairedBotRoster } from './hosts/paired-bot-rosters'
 import type { StructuredAgentSessionRuntimeDeps } from '../runtime/agent-session/installation/structured-agent-session-runtime-contract'
 import { botHomeFolder, localBotHomeFilesystem } from './bot-home'
+import { createBotContextClearedHook } from './bot-home-clear'
 import type { botEffectiveLaunchOptions } from './bot-start-options'
+import type { NewChatPermissionSettings } from '../../shared/agent-launch/permissions/agent-chat-permission-mode'
 import type { BotChatRow } from '../../shared/bots/bot-chat-row'
 import { createBotLookupIndex } from '../../shared/bots/bot-lookup-index'
 import type { BotLookAroundStore } from './bot-look-around-store'
-import type { BotTurnNoteRead } from './bot-active-work'
+import type { BotTurnNoteRead } from './bot-idle-items-note'
 import { createBotSessionToolWiring } from './bot-session-tool-wiring'
 import { createBotTurnContext } from './bot-turn-context'
 import type { TurnEndedVerdict } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
 import type { BotChatJournal } from './bot-turn-rows'
-import type { BotRecentChatsSection } from './bot-recent-chats'
-import { botSessionAgent } from './bot-preamble'
+import { createBotOwnSkillsTurnSync } from './bot-own-skills-turn-sync'
+import type { BotTurnNotes } from './bot-turn-notes'
 import type { AgentJournalMessageItem } from '../../shared/agent-session/journal/agent-session-journal-types'
 import { botFirstRun } from './bot-first-run'
-import { botOwnSkillFolders, linkBotOwnSkills } from './bot-own-skills'
-import { botSessionInstructions } from './bot-session-instructions'
+import { botOwnSkillFolders } from './bot-own-skills'
+import { botTurnChatApps, createBotSessionInstructionsResolver } from './bot-session-instructions'
 import { createBotSessionMentions } from './bot-session-mentions'
 import type { BotController } from './bot-controller'
 import type { BotWorkRecord } from './bot-work-record'
@@ -53,10 +55,11 @@ export function botStructuredSessionWiring(
     store: () => {
       getBots?: () => readonly Bot[]
       getRepos: () => readonly Repo[]
-      getSettings?: () => Parameters<typeof botEffectiveLaunchOptions>[0] & { uiLanguage?: string }
+      getSettings?: () => Parameters<typeof botEffectiveLaunchOptions>[0] &
+        NewChatPermissionSettings & { uiLanguage?: string }
     } & BotProjectStore
-    /** First-run setup's end, each bot's MEMORY.md, and owner Home Chat composer-switch default sync. */
-    bots: Pick<BotController, 'endFirstRun' | 'memory' | 'setHome'>
+    /** First-run setup's end, each bot's MEMORY.md, and what a Home Chat's switch or clear saves. */
+    bots: Pick<BotController, 'endFirstRun' | 'memory' | 'setHome' | 'homeCleared'>
     /** The bot's chats as a turn end reads them. */
     chats: BotChatJournal
     /** Which worker a turn's conversation handed its code work to. */
@@ -65,11 +68,11 @@ export function botStructuredSessionWiring(
     /** A turn ended: one that worked on another bot's request and left it unanswered tells that bot. */
     requestTurnEnded?: (sessionId: string, turnId: string, ended?: TurnEndedVerdict) => void
     /** A turn's reply is final, before work it started finishes: a group member's goes to its room. */
-    turnReplied: (sessionId: string, turnId: string) => void
+    turnReplied: (sessionId: string, turnId: string, placed?: Promise<void>) => void
     /** The bots the host holds when this is installed; none when it has no store yet. */
     botsAtInstall?: readonly Bot[]
     /** What the bot's other chats did lately, as a turn of this chat may hear of it. */
-    recentChats?: (botId: string, sessionId: string) => Promise<BotRecentChatsSection | null>
+    recentChats?: BotTurnNotes['recentChats']
     /** The every-fifth-turn note on questions an owner chat left unanswered; null on other turns. */
     unansweredQuestionNote?: BotTurnNoteRead
     turnNoteContributor?: (
@@ -87,6 +90,8 @@ export function botStructuredSessionWiring(
     clientName?: (installationId: string) => string | null
     /** Moves saved values an older Orca left behind out of reach; a launch waits for it. */
     scrubToolSecrets?: (bot: Bot, agent?: BotAgent) => Promise<void>
+    /** Connected iMessage bot id on this host, if paired. */
+    imessageBotId?: () => string | null
   }
 ): Required<
   Pick<
@@ -101,7 +106,9 @@ export function botStructuredSessionWiring(
     | 'reportSessionLinkedSkills'
     | 'prepareSessionLaunch'
     | 'onProviderSwitched'
+    | 'onContextCleared'
     | 'resolveDefaultTargetSelection'
+    | 'configuredPermissionMode'
     | 'turnContext'
     | 'readOnlySession'
     | 'quietTurnEnd'
@@ -109,8 +116,22 @@ export function botStructuredSessionWiring(
   >
 > {
   const lookup = createBotLookupIndex(() => deps.store().getBots?.() ?? [])
-  const botById = (botId: string): Bot | undefined => lookup.byId(botId)
-  /** The projects & disabled skills each session's launch scanned, so a later change is detected. */
+  const botById = (botId: string) => lookup.byId(botId)
+  const botOfRecord = (r: Pick<AgentSessionRecord, 'location'>) =>
+    lookup.byHome(r.location.workspaceId)
+  const readOnlySession = (id: string): 'look-around' | 'reply-only' | null =>
+    deps.lookAround.botOfLook(id) !== null
+      ? 'look-around'
+      : deps.lookAround.botOfTidyUp(id) !== null
+        ? 'reply-only'
+        : null
+  const ownSkills = createBotOwnSkillsTurnSync({
+    botById,
+    botOfRecord,
+    isReadOnlySession: (id) => readOnlySession(id) !== null,
+    scrubToolSecrets: deps.scrubToolSecrets,
+    platform: deps.platform ?? process.platform
+  })
   const launchScans = new Map<
     string,
     { ids: readonly string[] | null; disabled?: ReadonlySet<string> }
@@ -153,8 +174,9 @@ export function botStructuredSessionWiring(
     },
     deps.recentChats,
     deps.unansweredQuestionNote,
-    (botId) => botById(botId)?.name ?? null,
+    (botId) => botById(botId) ?? null,
     undefined,
+    botTurnChatApps(botById, deps.imessageBotId),
     async (botId, sessionId, message, clientMessageId) =>
       deps.turnNoteContributor?.(
         botById(botId),
@@ -166,17 +188,10 @@ export function botStructuredSessionWiring(
   )
   // The host's bots at install move their saved values out now, not when each next launches.
   deps.botsAtInstall?.forEach((bot) => {
-    void deps
-      .scrubToolSecrets?.(bot)
-      .catch((error: unknown) =>
-        console.warn(
-          "[bots] moving a bot's saved tool values failed; its next launch retries",
-          error
-        )
-      )
+    void deps.scrubToolSecrets?.(bot).catch((error: unknown) => {
+      console.warn("[bots] moving a bot's saved tool values failed; its next launch retries", error)
+    })
   })
-  const botOfRecord = (record: AgentSessionRecord): Bot | null =>
-    lookup.byHome(record.location.workspaceId)
   /** The bot's linked-skills folder brought up to date; rejects when it can't be. */
   const syncLinkedSkills = async (bot: Bot) => {
     const store = deps.store()
@@ -194,19 +209,15 @@ export function botStructuredSessionWiring(
     }
   }
   const mentions = createBotSessionMentions({ botById, ...deps })
+  const baseInstructions = createBotSessionInstructionsResolver(turnContext, deps.imessageBotId)
   return {
     resolveSessionInstructions: async (record, launchDirectory, linkedSkills, eachStart) => {
-      const bot = botOfRecord(record)
-      const base = await botSessionInstructions(
-        turnContext,
-        bot ? [bot] : [],
-        { ...record, instructionsEachStart: eachStart },
-        launchDirectory,
-        linkedSkills
-      )
+      const bot = ownSkills.noteSession(record)
+      const base = await baseInstructions(bot, record, launchDirectory, linkedSkills, eachStart)
       return appendBotBoundProjectInstructions(base, bot, deps.store())
     },
-    resolveSessionEnv: (record) => resolveBotSessionEnv(botOfRecord(record), deps.store()),
+    resolveSessionEnv: (record, launch) =>
+      resolveBotSessionEnv(botOfRecord(record), deps.store(), record.provider, launch),
     // The agent turned its roots down after launch: its next turn gets the list.
     reportSessionLinkedSkills: (sessionId, linkedSkills) => {
       // Later links reach it as a list with paths; an empty folder left it nothing to resend.
@@ -216,21 +227,14 @@ export function botStructuredSessionWiring(
       }
     },
     // Every launch of a bot's chat, Look around too: a copy left in its config would be readable by it.
-    prepareSessionLaunch: async (record) => {
-      const bot = botOfRecord(record)
-      if (bot) {
-        const agent = botSessionAgent(bot.agent, record.provider)
-        await deps.scrubToolSecrets?.(bot, agent)
-        await linkBotOwnSkills(botHomeFolder(bot), { agent }).catch((error: unknown) => {
-          console.warn("[bots] the bot's own skills could not be linked", bot.id, error)
-        })
-      }
-    },
+    prepareSessionLaunch: ownSkills.prepareSessionLaunch,
     ...createBotProviderSwitchWiring({
       ...deps,
       botOfRecord,
+      onSessionObserved: ownSkills.noteSession,
       getSettings: () => deps.store().getSettings?.() ?? {}
     }),
+    onContextCleared: createBotContextClearedHook({ ...deps, botOfRecord }),
     ...createBotSessionToolWiring(botOfRecord, botById, () => deps.store()),
     resolveSessionOwnSkills: async (record) => {
       const bot = botOfRecord(record)
@@ -274,25 +278,21 @@ export function botStructuredSessionWiring(
         deps.work.handedOver(sessionId, message)
         turnContext.handedOver?.(sessionId, message)
       },
-      turnEnded: (sessionId, turnId, readItems, writeNote, ended) => {
+      turnEnded: (sessionId, turnId, readItems, writeNote, ended, recordKeys) => {
         deps.work.turnEnded(sessionId)
         deps.requestTurnEnded?.(sessionId, turnId, ended)
-        turnContext.turnEnded?.(sessionId, turnId, readItems, writeNote)
+        turnContext.turnEnded?.(sessionId, turnId, readItems, writeNote, ended, recordKeys)
       },
-      turnReplied: (sessionId, turnId, readItems) => {
+      turnReplied: (sessionId, turnId, readItems, placed) => {
+        ownSkills.turnReplied(sessionId)
         turnContext.turnReplied?.(sessionId, turnId, readItems)
-        deps.turnReplied(sessionId, turnId)
-      }
+        deps.turnReplied(sessionId, turnId, placed)
+      },
+      dispose: ownSkills.dispose
     },
-    // A look reads through its allow-list; a tidy-up only replies, its new memory in its reply.
-    readOnlySession: (sessionId) =>
-      deps.lookAround.botOfLook(sessionId) !== null
-        ? 'look-around'
-        : deps.lookAround.botOfTidyUp(sessionId) !== null
-          ? 'reply-only'
-          : null,
-    quietTurnEnd: (sessionId, outcome, usageLimited) =>
-      deps.lookAround.lookTurnIsQuiet(sessionId, outcome, usageLimited === true),
+    readOnlySession,
+    quietTurnEnd: (id, outcome, usageLimited) =>
+      deps.lookAround.lookTurnIsQuiet(id, outcome, usageLimited === true),
     isBotHome: (workspaceId) => lookup.byHome(workspaceId) !== null
   }
 }

@@ -1,4 +1,7 @@
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { writeRollingFileBackup } from '../filesystem/rolling-file-backup'
 import {
@@ -29,13 +32,13 @@ import { profileStateDatabaseBackups } from '../persistence/profile-state/backup
 import { strictLocalProfile } from '../startup/desktop-runtime-policy'
 import {
   checkProfileIndexCopies,
-  observeProfileIndex,
+  getOwnedState,
   recordIndexWrite,
   parseIndexCopy,
   readIndexSnapshot,
   type IndexSnapshot
 } from './profile-index-reader'
-import { supportsProfileIndexVersion } from './profile-index-schema'
+import { normalizeProfileIndex, supportsProfileIndexVersion } from './profile-index-schema'
 
 import {
   type ActiveOrcaProfileState,
@@ -46,31 +49,10 @@ import {
 } from './profile-index-state'
 export type { ActiveOrcaProfileState } from './profile-index-state'
 
-type OwnedProfileIndexState = {
-  indexPath: string
-  index: OrcaProfileIndex | null
-  ensuredProfileId: string | null
-}
-
-let owned: OwnedProfileIndexState | null = null
-
-export function ownProfileIndexInThisProcess(userDataPath: string): void {
-  observeProfileIndex(getOrcaProfileIndexPath(userDataPath))
-  owned = {
-    indexPath: getOrcaProfileIndexPath(userDataPath),
-    index: null,
-    ensuredProfileId: null
-  }
-}
-
-export function releaseProfileIndexInThisProcess(): void {
-  observeProfileIndex()
-  owned = null
-}
-
-function getOwnedState(indexPath: string): OwnedProfileIndexState | null {
-  return owned?.indexPath === indexPath ? owned : null
-}
+export {
+  ownProfileIndexInThisProcess,
+  releaseProfileIndexInThisProcess
+} from './profile-index-reader'
 
 function readIndexSnapshotSync(
   indexPath: string,
@@ -89,6 +71,24 @@ function readIndexSnapshotSync(
     }
   }
   return checkProfileIndexCopies(indexPath, copies, expected, allowDamaged)
+}
+
+/** Read-only connector previews must not initialize or repair a server profile. */
+export async function readActiveProfileCloud(userDataPath: string) {
+  if (!product.hostedServicesEnabled) {
+    return undefined
+  }
+  const path = getOrcaProfileIndexPath(userDataPath)
+  const ownedIndex = getOwnedState(path)?.index
+  if (ownedIndex) {
+    return getActiveProfile(ownedIndex).cloud
+  }
+  const read = (file: string) =>
+    readFile(file, 'utf8')
+      .then((json) => normalizeProfileIndex(JSON.parse(json)))
+      .catch(() => null)
+  const index = (await read(path)) ?? (await read(`${path}.bak`))
+  return index ? getActiveProfile(index).cloud : undefined
 }
 
 export function readProfileIndex(indexPath: string): OrcaProfileIndex | null {
@@ -248,10 +248,6 @@ export function ensureActiveOrcaProfile(
   return buildActiveOrcaProfileState(index, activeProfile, userDataPath)
 }
 
-export function isDefaultLocalOrcaProfileId(profileId: string): boolean {
-  return profileId === DEFAULT_LOCAL_ORCA_PROFILE_ID
-}
-
 export function getOrcaProfileListState(
   userDataPath = getProfileUserDataPath()
 ): OrcaProfileListState {
@@ -262,10 +258,14 @@ export function getOrcaProfileListState(
   }
 }
 
-export function createLocalOrcaProfile(
+export async function createLocalOrcaProfile(
   args: CreateLocalOrcaProfileArgs = {},
-  userDataPath = getProfileUserDataPath()
-): CreateLocalOrcaProfileResult {
+  userDataPath = getProfileUserDataPath(),
+  initialize?: (profileId: string) => void | Promise<void>
+): Promise<CreateLocalOrcaProfileResult> {
+  const id = `local-${randomUUID()}`
+  // Publish only initialized profiles, and read the latest index after the await.
+  await initialize?.(id)
   const index = loadOrCreateProfileIndex(userDataPath)
   const profile = createLocalProfile(args)
   const nextIndex: OrcaProfileIndex = {

@@ -1,3 +1,4 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { BookOpen, Download, RefreshCw } from 'lucide-react'
 import { RailPageNotice } from '@/components/rail-page/RailPage'
 import { Button } from '@/components/ui/button'
@@ -73,18 +74,22 @@ export function SkillsEmptyState({
         <h2 className="text-sm font-semibold">
           {t('auto.components.skills.SkillsPage.4acd6d68ec', 'No skills found')}
         </h2>
-        <p className="max-w-sm text-xs leading-5 text-muted-foreground">
-          {t(
-            'auto.components.skills.SkillsPage.emptyCopy',
-            'The scanned skill folders are empty. Install a shared bundle, or refresh after adding a skill.'
-          )}
-        </p>
+        {product.hostedServicesEnabled && (
+          <p className="max-w-sm text-xs leading-5 text-muted-foreground">
+            {t(
+              'auto.components.skills.SkillsPage.emptyCopy',
+              'The scanned skill folders are empty. Install a shared bundle, or refresh after adding a skill.'
+            )}
+          </p>
+        )}
       </div>
       <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" onClick={onInstallFromLink}>
-          <Download className="size-4" />
-          {t('auto.components.skills.SkillsPage.aee7b99cc6', 'Install from link')}
-        </Button>
+        {product.hostedServicesEnabled && (
+          <Button variant="outline" size="sm" onClick={onInstallFromLink}>
+            <Download className="size-4" />
+            {t('auto.components.skills.SkillsPage.aee7b99cc6', 'Install from link')}
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={onRefresh}>
           <RefreshCw className="size-4" />
           {t('auto.components.skills.SkillsPage.cb142070b4', 'Refresh')}

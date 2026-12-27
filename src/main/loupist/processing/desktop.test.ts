@@ -1,13 +1,14 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, assert, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { WorldProcessingRoute } from '../../../shared/world-processing'
+import { createAgentModelCatalogService } from '../../native-chat/agent-model-catalog/agent-model-catalog-service'
 import {
-  harness,
-  listing
-} from '../../native-chat/agent-model-catalog/agent-model-catalog-account-list-test-support'
-import { AgentModelCatalogStore } from '../../native-chat/agent-model-catalog/agent-model-catalog-store'
+  AgentModelCatalogStore,
+  type AgentModelCatalogSuccess,
+  type AgentModelCatalogProbe
+} from '../../native-chat/agent-model-catalog/agent-model-catalog-store'
 import type { AgentModelCatalogService } from '../../native-chat/agent-model-catalog/agent-model-catalog-service-contract'
 import { setStructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { resolveProcessingChoice } from '../knowledge/builtin-processing'
@@ -94,12 +95,28 @@ it('pins the exact connected model across menu changes and retires it on an acco
   const resolveAccountHome = async () => ({ variable: 'CODEX_HOME', path: account })
   let now = 1000
   const store = new AgentModelCatalogStore({ now: () => now })
-  const { service, byFolder, resolve, resolveScope } = harness('codex', {
-    store,
-    resolveAccountHome
-  })
   let inputStamp = 'verified-account'
-  resolve.mockImplementation(async (...args) => ({ ...(await resolveScope(...args)), inputStamp }))
+  let models: AgentModelCatalogSuccess['models'] = []
+  const probe: AgentModelCatalogProbe = async () => ({
+    origin: 'probe',
+    complete: true,
+    models,
+    configured: {}
+  })
+  probe.resolve = async (accountHome, cwd) => ({
+    identity: { command: 'codex', cwd },
+    inputStamp,
+    run: () => probe(accountHome)
+  })
+  const service = createAgentModelCatalogService({
+    store,
+    getConversation: () => undefined,
+    getRecord: () => undefined,
+    drivesRecord: () => true,
+    resolveAccountHome,
+    probes: { codex: probe }
+  })
+  onTestFinished(() => service.stop())
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: Only the host's catalog is used.
   setStructuredAgentSessionHost({ deps: { modelCatalog: service } } as never)
   mockedCatalogSources = {
@@ -117,9 +134,7 @@ it('pins the exact connected model across menu changes and retires it on an acco
   const read = (refresh: boolean, preference?: WorldProcessingRoute) =>
     processingCapabilities({ check() {} }, refresh, preference)
   const list = (ids: string[]) => {
-    for (const key of Object.keys(byFolder)) {
-      byFolder[key] = listing(ids)
-    }
+    models = ids.map((id) => ({ id, label: id, isDefault: id === ids[0], efforts: [] }))
   }
   list(['default', 'auto', 'gpt-5.5', 'gpt-5.4-mini'])
   expect((await read(false)).choices).toEqual([])

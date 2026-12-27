@@ -7,6 +7,7 @@ import { runWithLaunchPath } from '../../startup/shell-environment/hydrate-shell
 import {
   markMacQuitAndInstallInFlight,
   isMacInstallerReady,
+  prepareRestart,
   setMacInstallPreflightInProgress
 } from '../mac-install/updater-mac-install'
 import { getMacUpdateRunningInstances } from '../mac-install/macos-update-running-instances'
@@ -15,8 +16,8 @@ import { getLinuxPackageType } from '../linux-package/linux-update-package-type'
 import { updaterCodedMessage } from '../../../shared/updater/updater-failure-copy'
 import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
 import { requestServeUpdateHandoff, failServeUpdateHandoff } from '../serve-update-handoff'
-import { prepareThisProcessShipItStaging } from '../mac-install/shipit-leftover-recovery'
 import { MAC_DEFERRED_STAGING_TIMEOUT_MS, type UpdateInstallTrigger } from './updater-state'
+import { getPreCommitInstallFailure, withInstallFailureCause } from './install-failure-message'
 import { requiresTeamRelease } from '../releases/updater-release-policy'
 
 export abstract class UpdaterInstallExecution extends SourceInstallExecution {
@@ -90,7 +91,7 @@ export abstract class UpdaterInstallExecution extends SourceInstallExecution {
     if (!canProceed()) {
       return
     }
-    this.finishActiveUpdateCheckAttempt()
+    this.checkAttempts.finish()
     this.clearBackgroundCheckLaunchPending()
     this.quitAndInstallInProgress = true
 
@@ -130,7 +131,7 @@ export abstract class UpdaterInstallExecution extends SourceInstallExecution {
         }
         await commitServeSupervisorPark(() => getMacUpdateRunningInstances())
         // Deferred staging begins inside the native install call below.
-        await (this.isMacStagingDeferredToInstall() ? prepareThisProcessShipItStaging() : null)
+        await (this.isMacStagingDeferredToInstall() ? prepareRestart() : null)
         recordUpdaterLifecycle('quit_and_install_invoking_native', {
           version: pendingVersion || null
         })
@@ -239,7 +240,7 @@ export abstract class UpdaterInstallExecution extends SourceInstallExecution {
           version: pendingVersion,
           ...(this.canInstallOnNormalQuit(pendingVersion) ? { installOnQuit: true } : {}),
           retryAction: 'install',
-          message: this.withInstallFailureCause('Could not prepare the session for restart.', error)
+          message: withInstallFailureCause('Could not prepare the session for restart.', error)
         })
         return
       }
@@ -247,7 +248,7 @@ export abstract class UpdaterInstallExecution extends SourceInstallExecution {
         state: 'error',
         // A synchronous throw carries the same installer text the 'error' event would have.
         ...(quitAndInstallNativeInvokedBeforeReset
-          ? this.getPreCommitInstallFailure(error)
+          ? getPreCommitInstallFailure(error)
           : updaterCodedMessage('restartToInstallFailedMac'))
       })
     }
@@ -314,7 +315,7 @@ export abstract class UpdaterInstallExecution extends SourceInstallExecution {
         message: 'Update install could not start; recovered app state'
       }
     )
-    this.sendInstallFailureStatus({ state: 'error', ...this.getPreCommitInstallFailure(error) })
+    this.sendInstallFailureStatus({ state: 'error', ...getPreCommitInstallFailure(error) })
     return true
   }
 }

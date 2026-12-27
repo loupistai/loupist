@@ -83,10 +83,11 @@ function mergeDraft(
   for (const field of ['title', 'aliases', 'tags', 'entities', 'peers'] as const) {
     if (isDeepStrictEqual(draft[field], base[field])) {
       Object.assign(updated, { [field]: head[field] })
-    } else if (!isDeepStrictEqual(draft[field], head[field])) {
-      if (!isDeepStrictEqual(base[field], head[field])) {
-        return
-      }
+    } else if (
+      !isDeepStrictEqual(draft[field], head[field]) &&
+      !isDeepStrictEqual(base[field], head[field])
+    ) {
+      return
     }
   }
   return updated

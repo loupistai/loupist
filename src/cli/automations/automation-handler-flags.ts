@@ -16,6 +16,7 @@ import {
   getRequiredStringFlag
 } from '../arguments/flags'
 import { RuntimeClientError } from '../runtime/connection/types'
+import { followUpServerFlag } from '../hosts/remote-server-selection'
 
 const PRESET_TRIGGERS = new Set<AutomationSchedulePreset>(['hourly', 'daily', 'weekdays', 'weekly'])
 const SCHEDULE_MODIFIER_FLAGS = ['day', 'time'] as const
@@ -151,9 +152,10 @@ export function getScheduleFlag(
     return { ...EVENT_ONLY_SCHEDULE }
   }
   if (raw === 'manual') {
+    const serverFlag = followUpServerFlag(flags)
     throw new RuntimeClientError(
       'invalid_argument',
-      'Manual-only automations are not supported yet. Create a scheduled automation with --disabled and run it with `loupist automations run <id>` when needed.'
+      `Manual-only automations are not supported yet. Create a scheduled automation with --disabled and run it with \`loupist automations run <id>${serverFlag ? ` ${serverFlag}` : ''}\` when needed.`
     )
   }
   validateScheduleModifierApplicability(flags, raw)

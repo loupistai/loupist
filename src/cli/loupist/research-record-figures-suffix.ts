@@ -29,10 +29,12 @@ export function matchCurrencyAtEnd(
       if (!AT_LEFT_BOUNDARY.test(trimmedEnd.slice(0, startIdx))) {
         continue
       }
-      if (/^[A-Z]{3,}$/.test(marker) && trailingSpaces === 0) {
-        if (trimmedEnd.slice(startIdx) !== marker) {
-          continue
-        }
+      if (
+        /^[A-Z]{3,}$/.test(marker) &&
+        trailingSpaces === 0 &&
+        trimmedEnd.slice(startIdx) !== marker
+      ) {
+        continue
       }
     }
     return { codes, length: marker.length + trailingSpaces }
@@ -55,10 +57,8 @@ function matchCurrencyAtStart(
       if (!AT_RIGHT_BOUNDARY.test(trimmedStart.slice(marker.length))) {
         continue
       }
-      if (/^[A-Z]{3,}$/.test(marker)) {
-        if (trimmedStart.slice(0, marker.length) !== marker) {
-          continue
-        }
+      if (/^[A-Z]{3,}$/.test(marker) && trimmedStart.slice(0, marker.length) !== marker) {
+        continue
       }
     }
     if (marker === '元' && CJK_CHAR_RE.test(trimmedStart[marker.length] ?? '')) {

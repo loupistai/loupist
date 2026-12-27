@@ -11,6 +11,7 @@ import {
 } from '../../../shared/remote-runtime/pairing/shared-host-keys'
 import { PR_REFRESH_BACKEND_INCARNATION } from '../../../shared/github/pull-requests/refresh/pull-request-refresh-types'
 import { findBundledWebClientRoot } from '../../../shared/web-client/bundled-web-client-root'
+import { errorMessage } from '../../../shared/errors/error-message'
 import {
   getCanonicalUserDataPath,
   migrateMobilePairingDataToCanonicalUserDataPath
@@ -33,9 +34,11 @@ import {
   installMainProcessConnectorCloud
 } from '../cloud-startup/main-process-connector-startup'
 import { mainProcessState as state } from '../main-process-state'
-import { abortMainProcessQuit } from '../quit/main-process-quit'
 import { appWindowList } from '../../window/window-list/app-window-list-coordinator'
-import { installDesktopWindowOwnershipAdapter } from '../../window/ownership/desktop-window-ownership-adapter'
+import {
+  installProcessWindowOwnershipAdapter,
+  installWindowOwnershipOnFirstServeWindow
+} from './serve-window-ownership'
 import { logStartupMilestone } from '../diagnostics/startup-diagnostics'
 import { scheduleAgentLaunchRecordWarmup } from '../agent-accounts/agent-launch-record-warmup'
 import { beginChatJournalStartup, chatJournalHostServing } from './chat-journal-startup'
@@ -58,7 +61,7 @@ function installRuntimeRpc(
     ipcMain.handle(PR_REFRESH_BACKEND_INCARNATION, () => null)
     ipcMain.handle('star-nag:onboardingCompleted', () => undefined)
   }
-  if (!product.mobileCompanionEnabled && !serveOptions) {
+  if (!product.mobileCompanionEnabled) {
     ipcMain.handle('mobile:consumePendingUnpairedDeviceAuthFailure', () => false)
     ipcMain.handle('mobile:consumePendingPairingNotifications', () => [])
     return new OrcaRuntimeRpcServer({
@@ -126,6 +129,7 @@ function restoreSecondaryWindows(win: BrowserWindow) {
   // Restore filters and secondary openers were registered before launch; drop claims for any window that did not open.
   void appWindowList
     .restoreSecondaryWindowsAfterPrimary(win, {
+      prepareRestore: () => state.core.runtime?.windowOwnership.claimsReady,
       onComplete: async () => {
         await state.core.runtime?.windowOwnership.finishRestore()
       }
@@ -219,20 +223,16 @@ export async function initializeMainProcessRuntimeLaunch(
       const { getServeOptions } = await import('../serve-launch/serve-options')
       serveOptions = getServeOptions(process.argv)
     } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error))
+      console.error(errorMessage(error))
       app.exit(1)
       return
     }
   }
   state.serveOptions = serveOptions
-  if (!serveOptions && state.activeOrcaProfile) {
-    installDesktopWindowOwnershipAdapter({
-      runtime,
-      nativeSettings: state.nativeSettings,
-      isQuitting: () => state.isQuitting,
-      onQuitAborted: abortMainProcessQuit,
-      getKeybindings: () => state.core.keybindings?.getOverrides()
-    })
+  if (serveOptions) {
+    installWindowOwnershipOnFirstServeWindow(runtime)
+  } else if (state.activeOrcaProfile) {
+    installProcessWindowOwnershipAdapter(runtime)
     // Subscribe synchronously and start the async read off the primary window's critical path.
     const windowListReady = appWindowList.initialize(state.activeOrcaProfile.profileDirectory)
     void runtime.windowOwnership.beginRestore(windowListReady)

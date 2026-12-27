@@ -1,42 +1,28 @@
-// A desktop with thousands of workspaces, read by the page a phone app hosts. Every hop is product
-// code: the desktop's RPC server and catalog method, the app's encrypted connection, the app-to-page
-// bridge with its fixed reply limit, and the page's own client.
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-
-const storage = new Map<string, string>()
-vi.mock('@react-native-async-storage/async-storage', () => ({
-  default: {
-    getItem: vi.fn(async (key: string) => storage.get(key) ?? null),
-    setItem: vi.fn(async (key: string, value: string) => void storage.set(key, value))
-  }
-}))
-
-import { parsePairingCode } from '@orca/test-host/shared/remote-runtime/pairing/pairing'
-import { MOBILE_BRIDGE_MAX_REPLY_BYTES } from '@orca/test-host/shared/mobile-bridge/mobile-bridge-frame-bytes'
-import { OrcaRuntimeService } from '@orca/test-host/main/runtime/orca-runtime'
-import { OrcaRuntimeRpcServer } from '@orca/test-host/main/runtime/rpc/server/runtime-rpc'
-import { STATUS_METHODS } from '@orca/test-host/main/runtime/rpc/methods/host-management/status'
-import { RUNTIME_CLIENT_CAPABILITY_METHODS } from '@orca/test-host/main/runtime/rpc/methods/client-events/runtime-client-capabilities'
-import { WORKTREE_CATALOG_METHODS } from '@orca/test-host/main/runtime/rpc/methods/workspaces/worktree-catalog-methods'
-import { createStableLogicalRpcClient } from '@orca/test-mobile/transport/connection/stable-logical-rpc-client'
-import { connect } from '@orca/test-mobile/transport/rpc/direct-rpc-connect'
-import type { RpcClient } from '@orca/test-mobile/transport/rpc/rpc-client-contract'
-import type { RpcResponse } from '@orca/test-mobile/transport/rpc/rpc-wire-types'
-import { readWorktreeCatalogSnapshot } from '@orca/test-mobile/worktree/catalog/worktree-catalog-snapshot-client'
+import { describe, expect, it } from 'vitest'
 import {
-  createBridgePortPair,
-  disposeBridgePortPair
-} from '@orca/test-mobile/mobile-web-shell/bridge/test-support/bridge-port-pair-test-harness'
+  checkCompanionRequest,
+  requirePairingScope
+} from '@orca/test-host/shared/app-lifecycle/identity/loupist-mobile-companion'
+import { isRpcResponse } from '@orca/test-host/shared/remote-runtime/rpc/rpc-response-shape'
+import { RuntimeRpcReadStagedReplyParamsSchema } from '@orca/test-host/shared/remote-runtime/rpc/runtime-rpc-staged-reply'
+import { WorktreePsParams } from '@orca/test-host/shared/rpc-contract/workspaces/worktree-query-params'
+import {
+  errorResponse,
+  successResponse
+} from '@orca/test-host/main/runtime/rpc/responses/rpc-response'
+import { limitRuntimeRpcReplySize } from '@orca/test-host/main/runtime/rpc/server/runtime-rpc-reply-size-limit'
+import { RuntimeRpcStagedReplies } from '@orca/test-host/main/runtime/rpc/server/runtime-rpc-staged-replies'
+import {
+  resolveWorktreeCatalogSnapshot,
+  WorktreeCatalogRowHashes
+} from '@orca/test-host/main/runtime/rpc/workspace-client-views/worktree-catalog-snapshot'
+import { createBridgeReplyInParts } from '@orca/test-mobile/mobile-web-shell/bridge/client-state/bridge-client-reply-in-parts'
+import {
+  admitWorktreeCatalogResponse,
+  WORKTREE_PS_FULL_LIMIT
+} from '@orca/test-mobile/worktree/catalog/worktree-catalog-snapshot-client'
 
-const cleanups: (() => Promise<void> | void)[] = []
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).toReversed()) {
-    await cleanup()
-  }
-})
+const WORKSPACES = 4_030
 
 // Invented rows at the size of a busy desktop: a third of the workspaces live on paired servers,
 // and one long-lived workspace carries hundreds of agents.
@@ -78,163 +64,139 @@ function inventedRows(count: number): Record<string, unknown>[] {
   })
 }
 
-async function startDesktop(list: { rows: Record<string, unknown>[] }) {
-  const userDataPath = mkdtempSync(join(tmpdir(), 'orca-phone-page-catalog-'))
-  const runtime = new OrcaRuntimeService()
-  vi.spyOn(runtime, 'getWorktreePs').mockImplementation(async (limit = 200) => ({
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: rows are opaque to every hop under test; only their size and ids matter here.
-    worktrees: list.rows.slice(0, limit) as never,
-    totalCount: list.rows.length,
-    truncated: list.rows.length > limit
-  }))
-  const server = new OrcaRuntimeRpcServer({
-    runtime,
-    userDataPath,
-    enableWebSocket: true,
-    wsPort: 0,
-    methods: [...STATUS_METHODS, ...RUNTIME_CLIENT_CAPABILITY_METHODS, ...WORKTREE_CATALOG_METHODS]
-  })
-  await server.start()
-  cleanups.push(async () => {
-    await server.stop().catch(() => {})
-    rmSync(userDataPath, { recursive: true, force: true })
-  })
-  const offer = server.createPairingOffer({ address: '127.0.0.1', scope: 'mobile', name: 'Phone' })
-  if (!offer.available) {
-    throw new Error('pairing unavailable')
-  }
-  return parsePairingCode(offer.pairingUrl)!
-}
-
-// The app's sockets, so a test can cut the connection the way a network change does.
-const appSockets: WebSocket[] = []
-const RealWebSocket = globalThis.WebSocket
-class TrackedWebSocket extends RealWebSocket {
-  constructor(...args: ConstructorParameters<typeof WebSocket>) {
-    super(...args)
-    appSockets.push(this)
+// Staging binds caller-read replies to the lifetime of one connection, even for the same device.
+class CatalogSession extends AbortController {
+  get readyState(): number {
+    return this.signal.aborted ? 3 : 1
   }
 }
 
-/** The phone app: its real connection to the desktop, as the app's own client. */
-async function connectApp(offer: NonNullable<ReturnType<typeof parsePairingCode>>) {
-  globalThis.WebSocket = TrackedWebSocket
-  const session = connect(offer.endpoint, offer.deviceToken, offer.publicKeyB64)
-  const app: RpcClient = createStableLogicalRpcClient(session, 'lan')
-  cleanups.push(() => {
-    app.close()
-    globalThis.WebSocket = RealWebSocket
-    appSockets.length = 0
-  })
-  await vi.waitFor(() => expect(app.getState()).toBe('connected'), { timeout: 20_000 })
-  return app
-}
-
-type SendRequest = RpcClient['sendRequest']
-
-/** The app's client with one request path replaced, for a desktop or a moment a test needs. */
-function appClientWith(app: RpcClient, sendRequest: (send: SendRequest) => SendRequest): RpcClient {
-  return { ...app, sendRequest: sendRequest((...args) => app.sendRequest(...args)) }
-}
-
-/** The page the app hosts, joined to the app's client by the app's own bridge. */
-async function openPage(app: RpcClient): Promise<RpcClient> {
-  const pair = createBridgePortPair({ rpc: app })
-  cleanups.push(() => disposeBridgePortPair(pair))
-  await pair.flush()
-  return pair.client
-}
-
-const WORKSPACES = 4_030
-
-// Each test starts a real desktop server, pairs a phone over an encrypted socket and moves a 10 MB list.
-describe('a phone page listing a desktop with thousands of workspaces', { timeout: 60_000 }, () => {
-  it('lists every workspace, and keeps reading changes on top of that list', async () => {
-    const list = { rows: inventedRows(WORKSPACES) }
-    // The whole list is larger than the app can hand its page in one reply.
-    expect(Buffer.byteLength(JSON.stringify(list.rows))).toBeGreaterThan(
-      MOBILE_BRIDGE_MAX_REPLY_BYTES
-    )
-    const page = await openPage(await connectApp(await startDesktop(list)))
-
-    const catalog = await readWorktreeCatalogSnapshot(page, undefined)
-    expect(catalog.worktrees).toHaveLength(WORKSPACES)
-    // The desktop orders pinned and unread rows first, so the busiest workspace is found by id.
-    const busiest = catalog.worktrees.find((row) => row.worktreeId === list.rows[7]!.worktreeId)
-    expect(busiest?.agents).toHaveLength(940)
-
-    list.rows = [...list.rows, ...inventedRows(WORKSPACES + 1).slice(-1)]
-    const next = await readWorktreeCatalogSnapshot(page, catalog)
-    expect(next.worktrees).toHaveLength(WORKSPACES + 1)
-  })
-
-  it('reads one consistent list when the list changes during the read', async () => {
-    const list = { rows: inventedRows(WORKSPACES) }
-    const app = await connectApp(await startDesktop(list))
-    let partReads = 0
-    const page = await openPage(
-      appClientWith(app, (send) => (...args) => {
-        if (args[0] === 'rpc.readStagedReply' && (partReads += 1) === 1) {
-          list.rows = inventedRows(12)
+function catalogReader(onFirstPart: () => void) {
+  const meta = { runtimeId: 'desktop' }
+  const device = 'desktop-reader'
+  const replies = new RuntimeRpcStagedReplies(() => meta.runtimeId)
+  const hashes = new WorktreeCatalogRowHashes()
+  const catalog = { worktrees: inventedRows(WORKSPACES) }
+  let connection = new CatalogSession()
+  let requests = 0
+  let sequence = 0
+  const parts: string[] = []
+  const bridge = createBridgeReplyInParts(
+    async (method, params) => {
+      const session = connection
+      session.signal.throwIfAborted()
+      const request = { id: String(++sequence), authToken: 'offline', method, params }
+      let wire = ''
+      const reply = (text: string) => {
+        wire = text
+      }
+      const admitted = replies.admit(request, JSON.stringify(request), device, reply)
+      if (admitted) {
+        if (admitted.request.method !== 'worktree.ps') {
+          throw new Error('Unexpected catalog request')
         }
-        return send(...args)
-      })
-    )
-
-    const catalog = await readWorktreeCatalogSnapshot(page, undefined)
-    expect(partReads).toBeGreaterThan(1)
-    expect(catalog.worktrees).toHaveLength(WORKSPACES)
-
-    expect((await readWorktreeCatalogSnapshot(page, catalog)).worktrees).toHaveLength(12)
-  })
-
-  it('fails a read whose connection drops part-way, and reads the list after reconnecting', async () => {
-    const list = { rows: inventedRows(WORKSPACES) }
-    const app = await connectApp(await startDesktop(list))
-    let listRequests = 0
-    let partReads = 0
-    const page = await openPage(
-      appClientWith(app, (send) => (...args) => {
-        listRequests += args[0] === 'rpc.callInParts' ? 1 : 0
-        const sent = send(...args)
-        if (args[0] === 'rpc.readStagedReply' && (partReads += 1) === 2) {
-          // The network drops under the part requests: they fail, and the desktop frees the kept reply.
-          appSockets.at(-1)!.close()
+        requests++
+        const query = WorktreePsParams.parse(admitted.request.params)
+        const snapshot = resolveWorktreeCatalogSnapshot(catalog, query, hashes)
+        const respond = limitRuntimeRpcReplySize(
+          request.id,
+          reply,
+          (id, code, message) => errorResponse(id, meta, code, message),
+          admitted.stager(undefined, false, session.signal, session)
+        )
+        respond(JSON.stringify(successResponse(request.id, meta, snapshot)))
+      } else {
+        const { replyId } = RuntimeRpcReadStagedReplyParamsSchema.parse(params)
+        parts.push(replyId)
+        if (parts.length === 1) {
+          onFirstPart()
         }
-        return sent
-      })
-    )
+      }
+      const response: unknown = JSON.parse(wire)
+      if (!isRpcResponse(response)) {
+        throw new Error('Invalid catalog envelope')
+      }
+      return response
+    },
+    () => !connection.signal.aborted
+  )
 
-    // The page does not ask again by itself: the list screen reads again once the app reconnects.
-    await expect(readWorktreeCatalogSnapshot(page, undefined)).rejects.toThrow()
-    expect(listRequests).toBe(1)
-    await vi.waitFor(
-      () => expect([appSockets.length > 1, app.getState()]).toEqual([true, 'connected']),
-      { timeout: 20_000 }
-    )
-    expect((await readWorktreeCatalogSnapshot(page, undefined)).worktrees).toHaveLength(WORKSPACES)
+  return {
+    catalog,
+    parts,
+    requests: () => requests,
+    retained: (id: string) => replies.read(device, id, 0) !== null,
+    disconnect() {
+      connection.abort()
+      replies.dropSocket(connection)
+    },
+    reconnect() {
+      connection = new CatalogSession()
+      bridge.connectionChanged()
+    },
+    async read(afterSnapshotId: string | null = null) {
+      const response = await bridge.sendRequest('worktree.ps', {
+        limit: WORKTREE_PS_FULL_LIMIT,
+        acceptRowDelta: true,
+        afterSnapshotId
+      })
+      if (!response.ok) {
+        throw new Error(response.error.code)
+      }
+      return admitWorktreeCatalogResponse(response.result, afterSnapshotId)
+    }
+  }
+}
+
+describe('desktop catalog paging', () => {
+  it('admits desktop runtime access and refuses companion pairing', () => {
+    expect(() => requirePairingScope('runtime')).not.toThrow()
+    expect(() => requirePairingScope('mobile')).toThrow()
+    expect(() => checkCompanionRequest('pairing.createOffer', { scope: 'mobile' })).toThrow()
+    expect(() => checkCompanionRequest('desktop.openMobilePairing')).toThrow()
   })
 
-  it('falls back to the single request on a desktop that predates reading in parts', async () => {
-    const list = { rows: inventedRows(40) }
-    const app = await connectApp(await startDesktop(list))
-    const message = "Method 'rpc.callInParts' is not available to mobile clients"
-    const refusal: RpcResponse = { id: 'older', ok: false, error: { code: 'forbidden', message } }
-    const page = await openPage(
-      appClientWith(
-        app,
-        (send) =>
-          async (...args) =>
-            args[0] === 'rpc.callInParts' ? refusal : send(...args)
-      )
-    )
-
-    expect((await readWorktreeCatalogSnapshot(page, undefined)).worktrees).toHaveLength(40)
-
-    // The same desktop with the large list fails as before: the app joins the reply and cannot hand it over.
-    list.rows = inventedRows(WORKSPACES)
-    await expect(readWorktreeCatalogSnapshot(page, undefined)).rejects.toMatchObject({
-      code: 'reply-too-large'
+  it('holds one snapshot across parts and serves changes relative to that base', async () => {
+    const reader = catalogReader(() => {
+      reader.catalog.worktrees = inventedRows(12)
     })
+    const original = reader.catalog.worktrees
+    const result = await reader.read()
+    expect(reader.parts.length).toBeGreaterThan(1)
+    expect(new Set(reader.parts).size).toBe(1)
+    expect(reader.retained(reader.parts[0])).toBe(false)
+    if (result.kind !== 'full' || !result.snapshotId) {
+      throw new Error('Expected a full catalog with a snapshot id')
+    }
+    expect(result.worktrees).toHaveLength(WORKSPACES)
+    expect(result.worktrees[7]).toEqual(original[7])
+    expect(result.worktrees.at(-1)).toEqual(original.at(-1))
+    expect(await reader.read(result.snapshotId)).toMatchObject({
+      kind: 'delta',
+      baseSnapshotId: result.snapshotId,
+      rowsFromBase: Array.from({ length: 12 }, (_, index) => index)
+    })
+  })
+
+  it('releases a partial reply on disconnect and requires a fresh read after reconnect', async () => {
+    const reader = catalogReader(() => {
+      expect(reader.retained(reader.parts[0])).toBe(true)
+      reader.disconnect()
+    })
+    await expect(reader.read()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(reader.parts).toHaveLength(1)
+    const firstId = reader.parts[0]
+    expect(reader.requests()).toBe(1)
+    expect(reader.retained(firstId)).toBe(false)
+
+    reader.reconnect()
+    const result = await reader.read()
+    expect(reader.requests()).toBe(2)
+    expect(reader.parts[1]).not.toBe(firstId)
+    if (result.kind !== 'full') {
+      throw new Error('Expected a complete catalog after reconnect')
+    }
+    expect(result.worktrees).toHaveLength(WORKSPACES)
+    expect(result.worktrees.at(-1)).toEqual(reader.catalog.worktrees.at(-1))
   })
 })

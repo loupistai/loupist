@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { readdir, readFile, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { homedir } from 'node:os'
 
 const ownerToken = randomUUID()
 const OWNER_FILE_PATTERN = /^owner-([\da-f-]{36})\.json$/i

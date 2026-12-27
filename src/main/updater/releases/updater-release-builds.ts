@@ -1,3 +1,4 @@
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import {
   findInstallerAssetName,
   getReleaseRepoForChannel,
@@ -8,7 +9,6 @@ import {
   type ReleaseBuild,
   type ReleaseChannel
 } from '../../../shared/updater/release-channel'
-import { parseRetryAfterHeaderMs } from '../../../shared/network/retry-after-header'
 import { getMainHttpClient } from '../../network/http-client'
 import {
   getGhRateLimitBlockedUntilMs,
@@ -17,6 +17,7 @@ import {
 import { isValidVersion } from './updater-fallback'
 import { rejectReleaseApiToken, resolveReleaseApiToken } from './updater-release-api-token'
 import { UpdaterCodedError } from '../lifecycle/updater-coded-error'
+import { rateLimitResetAtMs } from '../../github/api/github-rate-limit-reset'
 
 const FETCH_TIMEOUT_MS = 8000
 const MAX_LISTED_BUILDS = 100
@@ -24,7 +25,6 @@ const MAX_LISTED_BUILDS = 100
 const DELAY_LOOKUP_PAGE_SIZE = 20
 // Atom, these pages and manifest probes share the 45 s update-check stall budget.
 const DELAY_LOOKUP_BUDGET_MS = 15_000
-const RETRY_AFTER_MAX_MS = 60 * 60_000
 
 type ReleasePage = { perPage: number; page: number }
 
@@ -61,20 +61,6 @@ function isRateLimited(res: Response): boolean {
 // Retry-After marks secondary limits: neither trip the primary breaker nor retry immediately.
 function isPrimaryRateLimited(res: Response): boolean {
   return res.headers.get('x-ratelimit-remaining') === '0' && !res.headers.has('retry-after')
-}
-
-// Retry-After gives the requested wait; the primary reset can overstate a secondary throttle.
-export function rateLimitResetAtMs(headers: Headers, nowMs: number): number | null {
-  const retryAfterMs = parseRetryAfterHeaderMs(
-    headers.get('retry-after'),
-    RETRY_AFTER_MAX_MS,
-    nowMs
-  )
-  if (retryAfterMs !== null) {
-    return nowMs + retryAfterMs
-  }
-  const resetEpochSeconds = Number(headers.get('x-ratelimit-reset'))
-  return resetEpochSeconds > 0 ? resetEpochSeconds * 1000 : null
 }
 
 function rateLimitError(resetAtMs: number | null, nowMs: number, signedIn: boolean): Error {
@@ -181,6 +167,9 @@ async function fetchReleaseBuildsPage(
   arch: string | undefined = platform === process.platform ? process.arch : undefined,
   requiredAsset?: string
 ): Promise<{ builds: ReleaseBuild[]; isLastPage: boolean }> {
+  if (!product.orcaReleaseServicesEnabled) {
+    return { builds: [], isLastPage: true }
+  }
   const repo = getReleaseRepoForChannel(channel)
   // Skip a known-exhausted token bucket and try the separate per-IP quota.
   const credential = await resolveReleaseApiToken()

@@ -1,3 +1,4 @@
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { useState } from 'react'
 import { CircleAlert, CircleCheck, Clock3, Download, Loader2, X } from 'lucide-react'
 import { updateAction, updateHint } from '@/app-shell/updates/release-actions'
@@ -39,18 +40,20 @@ export function LoupistSidebarUpdatePill({
   const desktop = isLoupistUpdateEngineActive(release)
   const updateStatus = releaseStatus(release)
   const updateUserInitiatedCycle = useAppStoreKey('updateUserInitiatedCycle')
+  const updateSettingsRun = useAppStoreKey('updateSettingsRun')
   const localCliBusy = useLocalCliUpdateBusy()
   const [, setOpen] = useState(false)
 
   if (!desktop) {
-    return <Fallback />
+    return product.orcaReleaseServicesEnabled ? <Fallback /> : null
   }
 
   const v = model.deriveSidebarUpdatePillView(
     {
       updateStatus,
       dismissedUpdateVersion: null,
-      updateUserInitiatedCycle
+      updateUserInitiatedCycle,
+      updateSettingsRun
     },
     { t, localCliBusy }
   )

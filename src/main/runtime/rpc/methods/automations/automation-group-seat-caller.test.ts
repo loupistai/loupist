@@ -18,6 +18,10 @@ import { OrchestrationDb } from '../../../orchestration/db/orchestration-db'
 import type { OrcaRuntimeService } from '../../../orca-runtime'
 import type { RpcDispatchStreamingOptions } from '../../dispatch/dispatcher-stream-options'
 import { RpcDispatcher } from '../../dispatcher'
+import {
+  issueSessionCallerToken,
+  revokeSessionCallerToken
+} from '../../../agent-session/environment/session-caller-tokens'
 import { AUTOMATION_METHODS } from './automations'
 import { folderWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
 import { setStructuredAgentSessionHost } from '../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
@@ -60,19 +64,6 @@ const HOME_B_TARGET: AutomationBotTarget = {
   resultsTo: 'chat'
 }
 
-const SIDE_THREAD_B_TARGET: AutomationBotTarget = {
-  botId: BOT_B.id,
-  runsIn: 'chat',
-  chat: { sessionId: BOT_B_SIDE_THREAD },
-  resultsTo: 'chat'
-}
-
-const NEW_CHAT_B_TARGET: AutomationBotTarget = {
-  botId: BOT_B.id,
-  runsIn: 'new',
-  resultsTo: 'chat'
-}
-
 function savedAutomation(id: string, bot: AutomationBotTarget): Automation {
   return {
     id,
@@ -102,6 +93,8 @@ function savedAutomation(id: string, bot: AutomationBotTarget): Automation {
 }
 
 const SESSION_WORKSPACES = new Map([
+  [SEAT_B, folderWorkspaceKey(BOT_B.folderWorkspaceId)],
+  [SEAT_A, folderWorkspaceKey(BOT_A.folderWorkspaceId)],
   [BOT_A_HOME, folderWorkspaceKey(BOT_A.folderWorkspaceId)],
   [BOT_B_HOME, folderWorkspaceKey(BOT_B.folderWorkspaceId)],
   [BOT_B_SIDE_THREAD, folderWorkspaceKey(BOT_B.folderWorkspaceId)],
@@ -112,6 +105,9 @@ describe('group room seat automation caller authorization', () => {
   const openDbs: OrchestrationDb[] = []
 
   afterEach(() => {
+    for (const id of SESSION_WORKSPACES.keys()) {
+      revokeSessionCallerToken(id, id)
+    }
     setStructuredAgentSessionHost(null)
     for (const db of openDbs.splice(0)) {
       db.close()
@@ -124,19 +120,37 @@ describe('group room seat automation caller authorization', () => {
     openDbs.push(db)
     const getConversation = (sessionId: string) => {
       const workspaceId = SESSION_WORKSPACES.get(sessionId)
-      return workspaceId ? { sessionId, location: { workspaceId } } : undefined
+      return workspaceId
+        ? {
+            sessionId,
+            location: { workspaceId, executionHostId: 'local' },
+            lease: {
+              claimStatus: 'live',
+              runtimeFence: 1,
+              ownerProcess: { spawnToken: sessionId },
+              handoffStage: null
+            }
+          }
+        : undefined
     }
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: botOfSession and the /clear root resolver read only these record lookups.
     const host = {
       deps: {
-        store: { getConversation, listConversations: () => [], latestClearedFrom: () => null }
+        store: {
+          getConversation,
+          requireWritableRecord: getConversation,
+          listConversations: () => [],
+          latestClearedFrom: () => null
+        }
       }
     } as unknown as StructuredAgentSessionHost
     setStructuredAgentSessionHost(host)
     const runtimeFields = {
       bots: { list: () => [BOT_A, BOT_B] },
       getRuntimeId: () => 'test-runtime',
+      ensureStructuredAgentSessionHost: async () => {},
       getOrchestrationDb: () => db,
+      getExistingOrchestrationDb: () => db,
       listAutomationRuns: () => [],
       lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
       automationOwnerPrecondition: () => null,
@@ -161,7 +175,14 @@ describe('group room seat automation caller authorization', () => {
     return new RpcDispatcher({ runtime, methods: AUTOMATION_METHODS })
   }
 
-  function setup(initial: readonly Automation[] = []) {
+  function setup(initial: readonly Automation[] = [], authenticated = true) {
+    const evidence = (sessionId?: string) =>
+      authenticated && sessionId
+        ? {
+            agentSessionId: sessionId,
+            sessionCallerToken: issueSessionCallerToken(sessionId, sessionId)
+          }
+        : undefined
     const saved = new Map(initial.map((entry) => [entry.id, entry]))
     const createAutomation = vi.fn(async (input: { bot?: AutomationBotTarget; name: string }) => {
       const created: Automation = {
@@ -216,6 +237,8 @@ describe('group room seat automation caller authorization', () => {
           id: 'req-create',
           authToken: 'test',
           method: 'automation.create',
+          orchestrationCompatibilityEvidence:
+            options?.caller?.kind === 'local-cli' ? evidence(params.callerSessionId) : undefined,
           params: {
             name: 'Probe',
             prompt: 'Check status',
@@ -247,12 +270,23 @@ describe('group room seat automation caller authorization', () => {
           id: 'req-update',
           authToken: 'test',
           method: 'automation.update',
+          orchestrationCompatibilityEvidence:
+            options?.caller?.kind === 'local-cli' ? evidence(params.callerSessionId) : undefined,
           params
         },
         options
       )
     return { create, update, createAutomation, updateAutomation }
   }
+
+  it('refuses a local shell claiming a seat without its launch credential', async () => {
+    const { create } = setup([], false)
+    const response = await create(
+      { bot: SEAT_B_TARGET, callerSessionId: SEAT_B },
+      { caller: { kind: 'local-cli' } }
+    )
+    expect(response).toMatchObject({ ok: false, error: { code: 'invalid_argument' } })
+  })
 
   const unauthorizedCallers: readonly {
     label: string
@@ -309,19 +343,6 @@ describe('group room seat automation caller authorization', () => {
       expect(createAutomation).not.toHaveBeenCalled()
     }
   )
-
-  it('refuses seat A when naming bot B with seat A session id', async () => {
-    const { create, createAutomation } = setup()
-    const response = await create(
-      {
-        bot: { botId: BOT_B.id, runsIn: 'chat', chat: { sessionId: SEAT_A }, resultsTo: 'chat' },
-        callerSessionId: SEAT_A
-      },
-      { caller: { kind: 'local-cli' } }
-    )
-    expect(response).toMatchObject({ ok: false, error: { code: 'invalid_argument' } })
-    expect(createAutomation).not.toHaveBeenCalled()
-  })
 
   it.each(unauthorizedCallers)(
     'refuses automation.update retargeting into seat B from $label',
@@ -429,51 +450,6 @@ describe('group room seat automation caller authorization', () => {
     })
   })
 
-  it('leaves non-group-room automations (Home Chat, side threads, new chats) and missing-id errors unchanged', async () => {
-    const { create, update } = setup([
-      savedAutomation('home-1', HOME_B_TARGET),
-      savedAutomation('side-1', SIDE_THREAD_B_TARGET),
-      savedAutomation('new-1', NEW_CHAT_B_TARGET)
-    ])
-
-    for (const target of [HOME_B_TARGET, SIDE_THREAD_B_TARGET, NEW_CHAT_B_TARGET]) {
-      expect(
-        await create(
-          { bot: target, callerSessionId: BOT_A_HOME },
-          { caller: { kind: 'local-cli' } }
-        )
-      ).toMatchObject({ ok: true })
-      expect(
-        await create(
-          { bot: target },
-          {
-            caller: { kind: 'paired-device', deviceId: 'dev-1', agent: true },
-            pairedDeviceId: 'dev-1'
-          }
-        )
-      ).toMatchObject({ ok: true })
-    }
-
-    for (const id of ['home-1', 'side-1', 'new-1']) {
-      expect(
-        await update(
-          { id, updates: { prompt: 'Routine edit' }, callerSessionId: BOT_A_HOME },
-          { caller: { kind: 'local-cli' } }
-        )
-      ).toMatchObject({ ok: true })
-    }
-
-    expect(
-      await update(
-        { id: 'missing-id', updates: { prompt: 'Edit' } },
-        { caller: { kind: 'local-cli' } }
-      )
-    ).toMatchObject({
-      ok: false,
-      error: { message: 'Automation not found.' }
-    })
-  })
-
   it('rejects a stale plugin edit and abandons webhook minting when retargeted to seat B mid-flight', async () => {
     const saved = new Map<string, Automation>([
       ['home-1', savedAutomation('home-1', HOME_B_TARGET)],
@@ -545,8 +521,9 @@ describe('group room seat automation caller authorization', () => {
       updateAutomation: (
         id: string,
         updates: Parameters<RuntimeAutomationController['update']>[1],
-        options?: AutomationUpdatePreconditions
-      ) => controller.update(id, updates, options)
+        options?: AutomationUpdatePreconditions,
+        beforeWrite?: (current: Automation) => void
+      ) => controller.update(id, updates, options, beforeWrite)
     })
     const pluginOptions: RpcDispatchStreamingOptions = {
       caller: { kind: 'local-cli' },

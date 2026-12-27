@@ -3,7 +3,10 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { prepareDevCliTerminalWrappers } from './dev-cli-terminal-wrapper.mjs'
+import {
+  DEV_CLI_NOT_BUILT_HINT,
+  prepareDevCliTerminalWrappers
+} from './dev-cli-terminal-wrapper.mjs'
 import {
   canonicalizeFilesystemPath,
   resolveDevCliUserDataPath
@@ -18,7 +21,7 @@ const cliEntry = path.join(repoRoot, 'out', 'cli', 'index.js')
 delete process.env.ORCA_CLI_HANDOFF
 
 if (!existsSync(cliEntry)) {
-  console.error("loupist-dev: CLI not built yet. Run 'pnpm run build:cli' first.")
+  console.error(DEV_CLI_NOT_BUILT_HINT)
   process.exit(1)
 }
 

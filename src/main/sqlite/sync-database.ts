@@ -1,12 +1,21 @@
 import { sqlitePath } from '../../shared/filesystem/sqlite-path'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
-import type { backup, BackupOptions, DatabaseSync, SQLInputValue } from 'node:sqlite'
-import { hasNodeSqliteReaderApi } from './node-sqlite-reader-api'
+import type { BackupOptions, DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { classifySqliteReadFailure } from './sqlite-read-failure'
 import { NodeSqliteStatement } from './node-sqlite-statement'
 import type { SqliteStatement } from './sqlite-statement'
 import { enterSyncCall, exitSyncCall } from '../diagnostics/main-sync-calls'
+import {
+  hasBackup,
+  isSqliteAvailable,
+  isStatementCacheable,
+  loadDatabaseSync,
+  loadNodeSqlite,
+  runBunSyncGc
+} from './sync-database-runtime'
+
+export { isSqliteAvailable }
 
 type SqlitePath = ConstructorParameters<typeof DatabaseSync>[0]
 
@@ -26,58 +35,8 @@ export type { SqliteStatement } from './sqlite-statement'
 
 // Dynamic IN arity creates unique SQL strings; bound the statement cache.
 const STATEMENT_CACHE_LIMIT = 256
-const AGGREGATE_STAR = /\(\s*\*\s*\)/g
-const PRAGMA_STATEMENT = /^\s*PRAGMA\b/i
-const CACHEABLE_READ_ONLY_PRAGMA =
-  /^\s*PRAGMA\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)?(?:data_version|schema_version|user_version|freelist_count|page_count|journal_mode)\s*;?\s*$/i
+const SHRINK_MEMORY_PRAGMA = /^\s*shrink_memory\b/i
 const SCHEMA_CHANGING_SQL = /\b(?:ALTER|CREATE|DROP|REINDEX|VACUUM|ATTACH|DETACH)\b/i
-
-// Reused wildcard rows can retain stale column names after DDL; mutating PRAGMAs are one-shot.
-function isStatementCacheable(sql: string): boolean {
-  if (PRAGMA_STATEMENT.test(sql)) {
-    return CACHEABLE_READ_ONLY_PRAGMA.test(sql)
-  }
-  return !sql.replace(AGGREGATE_STAR, '').includes('*')
-}
-
-// Node 18 SSH companions import this module without opening SQLite; load the builtin lazily.
-function loadDatabaseSync(): typeof DatabaseSync {
-  if (typeof process.getBuiltinModule !== 'function') {
-    throw new Error('node:sqlite is unavailable in this Node.js runtime')
-  }
-  const sqlite: unknown = process.getBuiltinModule('node:sqlite')
-  if (!hasDatabaseSync(sqlite)) {
-    throw new Error('node:sqlite is unavailable in this Node.js runtime')
-  }
-  return sqlite.DatabaseSync
-}
-
-function hasDatabaseSync(value: unknown): value is { DatabaseSync: typeof DatabaseSync } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'DatabaseSync' in value &&
-    typeof value.DatabaseSync === 'function'
-  )
-}
-
-function hasBackup(value: unknown): value is { backup: typeof backup } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'backup' in value &&
-    typeof value.backup === 'function'
-  )
-}
-
-export function isSqliteAvailable(): boolean {
-  try {
-    const sqlite: unknown = process.getBuiltinModule?.('node:sqlite')
-    return hasNodeSqliteReaderApi(sqlite)
-  } catch {
-    return false
-  }
-}
 
 class SyncDatabase {
   private readonly db: DatabaseSync
@@ -86,8 +45,17 @@ class SyncDatabase {
   private readonly statementCache = new Map<string, SqliteStatement>()
   private lastPreparedSql: string | undefined
   private lastPreparedStmt: SqliteStatement | undefined
+  private lastQueryAt = 0
+  private activityTrackingSuppressedDepth = 0
+  private activityListener: (() => void) | null = null
   /** Names this database in main-thread stall reports. */
   private readonly label: string
+  private readonly noteQueryActivity = (): void => {
+    if (this.activityTrackingSuppressedDepth === 0) {
+      this.lastQueryAt = Date.now()
+      this.activityListener?.()
+    }
+  }
 
   constructor(path: SqlitePath, options: SyncDatabaseOptions = {}) {
     this.label = basename(String(path))
@@ -177,7 +145,26 @@ class SyncDatabase {
     this.lastPreparedStmt = undefined
   }
 
+  get lastActivityAt(): number {
+    return this.lastQueryAt
+  }
+
+  onActivity(listener: (() => void) | null): void {
+    this.activityListener = listener
+  }
+
+  /** Runs internal maintenance probes without refreshing the connection's idle-shrink activity clock. */
+  withoutActivityTracking<T>(operation: () => T): T {
+    this.activityTrackingSuppressedDepth += 1
+    try {
+      return operation()
+    } finally {
+      this.activityTrackingSuppressedDepth -= 1
+    }
+  }
+
   exec(sql: string): void {
+    this.noteQueryActivity()
     // Invalidate before DDL so partially applied batches cannot retain stale statements.
     if (SCHEMA_CHANGING_SQL.test(sql)) {
       this.clearStatementCache()
@@ -210,7 +197,8 @@ class SyncDatabase {
       () => this.db.prepare(sql),
       this.label,
       sql,
-      this.readBigInts
+      this.readBigInts,
+      this.noteQueryActivity
     )
     if (isStatementCacheable(sql)) {
       if (this.statementCache.size >= STATEMENT_CACHE_LIMIT) {
@@ -237,7 +225,9 @@ class SyncDatabase {
   }
 
   pragma(sql: string, options?: PragmaOptions): unknown {
-    return this.applyPragma(sql, options)
+    return SHRINK_MEMORY_PRAGMA.test(sql)
+      ? this.withoutActivityTracking(() => this.applyPragma(sql, options))
+      : this.applyPragma(sql, options)
   }
 
   private applyPragma(sql: string, options?: PragmaOptions): unknown {
@@ -247,10 +237,7 @@ class SyncDatabase {
     try {
       if (options?.simple) {
         const row = statement.get()
-        if (!row) {
-          return undefined
-        }
-        return Object.values(row)[0]
+        return row ? Object.values(row)[0] : undefined
       }
       return statement.all()
     } finally {
@@ -269,10 +256,7 @@ class SyncDatabase {
     if (this.db.isTransaction) {
       throw new Error('SQLite backup requires an idle database connection')
     }
-    const sqlite: unknown =
-      typeof process.getBuiltinModule === 'function'
-        ? process.getBuiltinModule('node:sqlite')
-        : undefined
+    const sqlite = loadNodeSqlite()
     if (!hasBackup(sqlite)) {
       throw new Error('Asynchronous SQLite backup is unavailable in this Node.js runtime')
     }
@@ -280,6 +264,7 @@ class SyncDatabase {
   }
 
   close(): void {
+    this.activityListener = null
     this.clearStatementCache(true)
     if ('bun' in process.versions && !this.readOnly) {
       try {
@@ -296,25 +281,6 @@ class SyncDatabase {
       runBunSyncGc()
     }
     this.db.close()
-  }
-}
-
-type BunGcHost = {
-  gc: (sync?: boolean) => void
-}
-
-function hasBunGcHost(value: unknown): value is { Bun: BunGcHost } {
-  if (typeof value !== 'object' || value === null || !('Bun' in value)) {
-    return false
-  }
-  const bun: unknown = value.Bun
-  return typeof bun === 'object' && bun !== null && 'gc' in bun && typeof bun.gc === 'function'
-}
-
-function runBunSyncGc(): void {
-  const root: unknown = globalThis
-  if (hasBunGcHost(root)) {
-    root.Bun.gc(true)
   }
 }
 

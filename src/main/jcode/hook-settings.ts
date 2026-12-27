@@ -13,8 +13,6 @@ export const JCODE_HOOK_EVENTS = [
   'turn_end',
   'session_end'
 ] as const
-export type JcodeHookEvent = (typeof JCODE_HOOK_EVENTS)[number]
-
 export function getJcodeConfigPath(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env.JCODE_HOME?.trim()
   return explicit ? join(explicit, 'config.toml') : join(homedir(), '.jcode', 'config.toml')

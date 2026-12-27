@@ -8,8 +8,8 @@ import type {
   CatalogProfilesProps,
   CatalogEditProps
 } from '@/components/bots/apps/bot-app-catalog-plugins'
-import { botToolErrorMessage } from '@/components/bots/bot-tools-client'
-import { changed } from '@/components/bots/bot-tools-revision'
+import { botToolErrorMessage } from '@/components/bots/tools/bot-tools-client'
+import { changed } from '@/components/bots/tools/bot-tools-revision'
 import { useConfirmationDialog } from '@/components/dismiss/confirmation/confirmation-dialog-context'
 import { showMcpServerChangeToast } from '@/components/settings/mcp-servers/mcp-server-change-toast'
 import { useMcpCapabilityStatus } from '@/components/settings/mcp-servers/use-mcp-capability-status'

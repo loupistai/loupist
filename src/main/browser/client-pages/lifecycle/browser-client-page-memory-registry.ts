@@ -1,5 +1,11 @@
+export type HostedClientPage = {
+  readonly page: object
+  prepareClose(): Promise<() => boolean>
+}
+
 /** One paired server's This-device pages, as Memory Saver's discard IPC and notice see them. */
 export type BrowserClientPageMemoryOwner = {
+  pagesForWindowClose(rendererId: number): HostedClientPage[]
   ownsGuest(browserPageId: string, guestId: number): boolean
   canFree(browserPageId: string, guest: Electron.WebContents): boolean
   free(
@@ -7,7 +13,12 @@ export type BrowserClientPageMemoryOwner = {
     guest: Electron.WebContents,
     admitted: () => boolean
   ): Promise<boolean>
-  wake(browserPageId: string): Promise<boolean> | null
+  cancelRelocationFromSource?(browserPageId: string, sourceId: number): void
+  wake(
+    browserPageId: string,
+    targetRendererWebContentsId?: number,
+    expectedPageHostGeneration?: number
+  ): Promise<boolean> | null
 }
 
 const owners = new Set<BrowserClientPageMemoryOwner>()
@@ -17,6 +28,10 @@ export function registerBrowserClientPageMemoryOwner(
 ): () => void {
   owners.add(owner)
   return () => owners.delete(owner)
+}
+
+export function clientPagesForWindowClose(rendererId: number): HostedClientPage[] {
+  return [...owners].flatMap((owner) => owner.pagesForWindowClose(rendererId))
 }
 
 /** A This-device guest: its paired-server executor, not page memory, frees and remakes it. */
@@ -45,10 +60,20 @@ export async function freeBrowserClientPageGuest(
   return false
 }
 
-/** Remakes a freed This-device page; false when no executor had it freed or the remake failed. */
-export async function wakeBrowserClientPage(browserPageId: string): Promise<boolean> {
+export function cancelClientPageRelocationForSource(browserPageId: string, sourceId: number): void {
   for (const owner of owners) {
-    const woken = owner.wake(browserPageId)
+    owner.cancelRelocationFromSource?.(browserPageId, sourceId)
+  }
+}
+
+/** Remakes a freed This-device page or relocates a live one into the requesting window. */
+export async function wakeBrowserClientPage(
+  browserPageId: string,
+  targetRendererWebContentsId?: number,
+  expectedPageHostGeneration?: number
+): Promise<boolean> {
+  for (const owner of owners) {
+    const woken = owner.wake(browserPageId, targetRendererWebContentsId, expectedPageHostGeneration)
     if (woken) {
       return woken
     }

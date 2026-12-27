@@ -6,15 +6,8 @@ import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
-import { build } from 'esbuild'
-import {
-  ORCAD_BUNDLE_PLUGINS,
-  ORCAD_CHILD_ENTRY_POINTS,
-  ORCAD_COMMONJS_MODULE_OPTIONS,
-  ORCAD_EXTERNAL_MODULES,
-  ORCAD_SERVER_BUILD_TARGET,
-  orcadChildOutputFilename
-} from '../orcad-distribution/server-bundle/orcad-entry-build.mjs'
+import { ORCAD_EXTERNAL_MODULES } from '../orcad-distribution/server-bundle/orcad-entry-build.mjs'
+import { BUN_AOT_TYPED_SOURCE_ARGS } from '../desktop-build/bun-aot-typed-source.mjs'
 import { verifyNativeBinaryFormat } from '../native-build/native-binary-format.mjs'
 
 const ROOT = join(import.meta.dirname, '../../..')
@@ -55,6 +48,7 @@ const bunArgs = [
   '--compile',
   '--minify',
   '--aot',
+  ...BUN_AOT_TYPED_SOURCE_ARGS,
   ...(supportsTrim ? ['--trim'] : []),
   ...(supportsNoSource ? ['--no-compile-function-source'] : []),
   ...(explainKind ? [`--explain=${explainKind}`] : []),

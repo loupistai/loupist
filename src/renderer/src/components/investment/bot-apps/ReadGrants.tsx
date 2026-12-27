@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Button } from '@/components/ui/button'
-import { changed } from '@/components/bots/bot-tools-revision'
+import { changed } from '@/components/bots/tools/bot-tools-revision'
 import type { ReadGrantPreview } from '../../../../../shared/loupist/bridge'
 import type { McpServer } from '../../../../../shared/mcp-servers/mcp-servers'
 

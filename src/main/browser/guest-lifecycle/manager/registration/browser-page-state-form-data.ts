@@ -48,9 +48,7 @@ function countContentTypeFields(bytes: Buffer): number {
   return count
 }
 
-export function readBrowserPageStateFormDataCount(
-  pageState: string | undefined
-): number | 'unknown' {
+function readBrowserPageStateFormDataCount(pageState: string | undefined): number | 'unknown' {
   if (!pageState) {
     return 'unknown'
   }
@@ -63,16 +61,6 @@ export function readBrowserPageStateFormDataCount(
     return 'unknown'
   }
   return countContentTypeFields(bytes)
-}
-
-export function readBrowserPageStateFormData(
-  pageState: string | undefined
-): BrowserPageStateFormData {
-  const count = readBrowserPageStateFormDataCount(pageState)
-  if (count === 'unknown') {
-    return 'unknown'
-  }
-  return count > 0 ? 'form-data' : 'none'
 }
 
 /** Number of frame POST bodies in the current history entry; unknown until committed or if gone. */
@@ -99,4 +87,31 @@ export function readBrowserGuestCurrentFormData(
     return 'unknown'
   }
   return count > 0 ? 'form-data' : 'none'
+}
+
+export type GuestFormDataTracker = ReturnType<typeof createGuestFormDataTracker>
+
+/** Caches proven-zero POST presence until a navigation or frame creation can introduce a form body. */
+export function createGuestFormDataTracker(guest: Electron.WebContents) {
+  let provenZeroPost = false
+  const readCount = (): number | 'unknown' => {
+    if (provenZeroPost) {
+      return 0
+    }
+    const count = readBrowserGuestCurrentFormDataCount(guest)
+    if (count === 0) {
+      provenZeroPost = true
+    }
+    return count
+  }
+  return {
+    readCount,
+    reset: () => {
+      provenZeroPost = false
+    },
+    didDropPostBody: (beforeCount: number | 'unknown') => {
+      const afterCount = readCount()
+      return beforeCount === 'unknown' || afterCount === 'unknown' || afterCount < beforeCount
+    }
+  }
 }

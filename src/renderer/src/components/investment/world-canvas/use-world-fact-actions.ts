@@ -92,7 +92,7 @@ async function withdrawFact(
       confirmLabel: t('investment.worldCanvas.deleteFact', 'Remove fact'),
       confirmVariant: 'destructive',
       ignoresOpeningGesture: 'buttons',
-      signal: signal
+      signal
     })
     if (!accepted) {
       return

@@ -79,7 +79,7 @@ export async function runRelayAttemptLoop(params: {
   sessionEndedMessage: string
   sessions: { get(k: string): string | undefined }
   problems: { set(k: string, v: string): void }
-  ask: (rejected?: string) => Promise<BotToolCredentialAnswer>
+  ask: (refusal?: { rejected?: string; refusedFresh?: string }) => Promise<BotToolCredentialAnswer>
   onUnavailable: (
     answer: Exclude<BotToolCredentialAnswer, { kind: 'ready' }>
   ) => Promise<void> | void
@@ -123,10 +123,11 @@ export async function runRelayAttemptLoop(params: {
     }
     await upstream.body?.cancel()
     if (tries === 2) {
+      await params.ask({ refusedFresh: ready.bearer })
       await params.onUnavailable({ kind: 'sign-in-needed' })
       return null
     }
-    answer = await params.ask(ready.bearer)
+    answer = await params.ask({ rejected: ready.bearer })
   }
 }
 

@@ -1,3 +1,4 @@
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import type { OrcaAccountService } from '../orca-account-service'
 import { isBackgroundRefreshSuspended } from '../../power/system-power-lifecycle'
 import {
@@ -13,6 +14,9 @@ const DISCOVERY_INTERVAL_MS = 60 * 60_000
 export function scheduleTeamPolicyRefresh(
   account: Pick<OrcaAccountService, 'refreshAuth'>
 ): () => void {
+  if (!product.hostedServicesEnabled) {
+    return () => {}
+  }
   let stopped = false
   let refreshing = false
   let hasRefreshed = false
@@ -23,7 +27,7 @@ export function scheduleTeamPolicyRefresh(
     const delay =
       !state || stopped
         ? undefined
-        : !hasRefreshed && state !== 'personal'
+        : !hasRefreshed
           ? FIRST_REFRESH_MS
           : state === 'governed'
             ? TEAM_REFRESH_INTERVAL_MS

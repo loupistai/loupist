@@ -95,5 +95,3 @@ export const BotToolSignInFinish = lazyZodSchema(() =>
 )
 
 export type BotToolsTargetParams = z.infer<typeof BotToolsList>
-export type BotToolAddParams = z.infer<typeof BotToolAdd>
-export type BotToolTargetParams = z.infer<typeof BotToolTarget>

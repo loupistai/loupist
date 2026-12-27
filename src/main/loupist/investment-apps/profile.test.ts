@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { MCP_BRIDGE_ENV } from '../../../shared/agent-session/lifecycle/launch/agent-session-caller-env'
@@ -406,9 +406,13 @@ it('limits a reviewed rotation to the selected local private reads and rejects s
   const bots = ['first', 'second'].map((id) =>
     makeTestBot({ id, folder: id, agent: 'pi', chatSessionId: `private-${id}` })
   )
+  for (const bot of bots) {
+    mkdirSync(botHomeFolder(bot), { recursive: true })
+  }
   expect(privateBot(bots[0])).toBe(true)
   expect(privateBot(asStub({ ...bots[0], hostId: 'runtime:other' }))).toBe(false)
-  expect(privateBot({ ...bots[0], telegramMirror: true })).toBe(false)
+  const legacyMirror = { ...bots[0], telegramMirror: true }
+  expect(privateBot(legacyMirror)).toBe(false)
   const kis = {
     ...dart,
     id: 'kis',
@@ -502,6 +506,7 @@ it('limits a reviewed rotation to the selected local private reads and rejects s
   const restored = await run({ ...apply, reconnect: 'second' })
   expect(restored.bots[1]).toMatchObject({ linked: true, orders: false })
   const collision = makeTestBot({ id: 'third', folder: 'third', agent: 'pi' })
+  mkdirSync(botHomeFolder(collision), { recursive: true })
   bots.push(collision)
   await writeBotToolServers(botHomeFolder(collision), [
     { name: 'dart', command: 'custom', args: [] }
@@ -519,7 +524,8 @@ it('limits managed host candidates to private bots and respects both agent spell
   const bot = makeTestBot({ agent: 'opencode2' })
   const profile = await registerProfile(dart)
   const custom = { ...profile, name: 'custom', managed: undefined }
-  expect(botHostCandidates([profile], { ...bot, telegramMirror: true })).toEqual({
+  const legacyMirror = { ...bot, telegramMirror: true }
+  expect(botHostCandidates([profile], legacyMirror)).toEqual({
     count: 0,
     allowed: []
   })

@@ -123,7 +123,7 @@ it('serves paper quotes for owner bot and project grants independently of journa
     bot.hostMcpServers = false
     expect((await inherited()).status).toBe(403)
     expect((await own()).status).toBe(200)
-    bot.telegramMirror = true
+    Object.assign(bot, { telegramMirror: true })
     expect((await own()).status).toBe(403)
   } finally {
     setStructuredAgentSessionHost(prior)

@@ -68,11 +68,11 @@ function PreflightBanner({
 
   return (
     // Keep setup nudges narrow and muted; the styleguide reserves warning/error framing for actual problems.
-    <div className="w-full max-w-sm space-y-1.5 rounded-lg border border-border bg-muted/40 p-3">
+    <div className="w-full max-w-sm space-y-1.5 rounded-lg border border-border bg-muted/40 p-3 @max-xs:p-2">
       {visibleIssues.map((issue) => (
         <div
           key={issue.id}
-          className="flex items-start gap-3 rounded-md px-1 py-1.5 first:pt-0 last:pb-0"
+          className="flex items-start gap-3 rounded-md px-1 py-1.5 first:pt-0 last:pb-0 @max-xs:grid @max-xs:grid-cols-[1fr_auto] @max-xs:gap-1"
         >
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-warning-text/80" />
           <div className="min-w-0 flex-1 space-y-0.5">
@@ -156,9 +156,9 @@ export default function Landing(): React.JSX.Element {
   }
 
   return (
-    <div className="absolute inset-0 flex items-center justify-center bg-background">
-      <div className="w-full max-w-lg px-6">
-        <div className="flex flex-col items-center gap-4 py-8">
+    <div className="absolute inset-0 @container grid grid-cols-1 grid-rows-[1fr_auto_1fr] justify-items-center scrollbar-sleek overflow-auto bg-background wrap-anywhere">
+      <div className="row-start-2 w-full min-w-0 max-w-lg px-6 @max-xs:px-2">
+        <div className="flex flex-col items-center gap-4 py-8 @max-xs:gap-3 @max-xs:py-4">
           <LandingBrand />
 
           {preflightIssues.length > 0 && <PreflightBanner issues={preflightIssues} repos={repos} />}
@@ -172,7 +172,7 @@ export default function Landing(): React.JSX.Element {
               : t('landing.welcomeSubtitle', 'Start researching with an agent or open a folder.')}
           </p>
 
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
+          <div className="flex max-w-full flex-wrap items-center justify-center gap-2.5 @max-xs:w-full @max-xs:flex-col">
             {hasProjects ? (
               <button className={LANDING_ACTION_BUTTON_CLASS} onClick={openInDefaultWorkspace}>
                 <Sparkles className="size-3.5" />

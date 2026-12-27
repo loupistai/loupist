@@ -3,7 +3,13 @@ import { BROWSER_GUEST_UNLOAD_TIMEOUT_MS } from '../../../../shared/browser/gues
 // Chromium can report proceed=true after its 500 ms beforeunload timeout.
 const NATIVE_UNLOAD_REPLY_DEADLINE_MS = 450
 
-type BrowserGuestUnloadOutcome = 'destroyed' | 'prevented' | 'timed-out' | 'aborted' | 'failed'
+type BrowserGuestUnloadOutcome =
+  | 'allowed'
+  | 'destroyed'
+  | 'prevented'
+  | 'timed-out'
+  | 'aborted'
+  | 'failed'
 
 type UnloadAttempt = {
   prevented: boolean
@@ -13,6 +19,7 @@ type UnloadAttempt = {
 type UnloadCheck = { onInterrupted?: () => void }
 const checks = new WeakMap<AbortSignal, UnloadCheck>()
 // An interrupted check still owns its native reply until Electron acknowledges the veto.
+const installed = new WeakSet<Electron.WebContents>()
 const attempts = new WeakMap<Electron.WebContents, UnloadAttempt | UnloadCheck>()
 
 /** Only the refresh admitted by this unload can retry while the main document survives. */
@@ -74,7 +81,9 @@ export function installBrowserGuestUnloadPolicy(guest: Electron.WebContents): ()
   guest.on('did-navigate', forgetStaleAttempt)
   guest.on('render-process-gone', forgetStaleAttempt)
   events.on('-before-unload-fired', beforeUnloadFired)
+  installed.add(guest)
   return () => {
+    installed.delete(guest)
     guest.off('will-prevent-unload', willPreventUnload)
     guest.off('did-navigate', forgetStaleAttempt)
     guest.off('render-process-gone', forgetStaleAttempt)
@@ -87,6 +96,7 @@ export function canAttemptBrowserGuestUnload(guest: Electron.WebContents): boole
 }
 
 type UnloadOptions = {
+  probeOnly?: boolean
   prepare?: (signal: AbortSignal) => Promise<boolean>
   canClose?: () => boolean
   onDestroyed?: () => void
@@ -99,7 +109,11 @@ export async function attemptBrowserGuestUnload(
   guest: Electron.WebContents,
   options: UnloadOptions = {}
 ): Promise<BrowserGuestUnloadOutcome> {
-  if (!canAttemptBrowserGuestUnload(guest) || options.signal?.aborted) {
+  if (
+    !canAttemptBrowserGuestUnload(guest) ||
+    options.signal?.aborted ||
+    (options.probeOnly && !installed.has(guest))
+  ) {
     return 'failed'
   }
   // A history change invalidates the snapshot even if it returns to the same URL before refresh ends.
@@ -239,7 +253,9 @@ function closeBrowserGuest(
         }
         // Let Electron finish cancelling the first close before rechecking and closing a clean page.
         queueMicrotask(() => {
-          if (!settled) {
+          if (options.probeOnly) {
+            finish(installed.has(guest) ? 'allowed' : 'aborted')
+          } else if (!settled) {
             close(false)
           }
         })

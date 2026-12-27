@@ -5,6 +5,31 @@ import {
   type TopLevelSettingValue
 } from '../toml/config-toml-promoted-setting-values'
 
+export type CodexSettingsPromotionPlan = {
+  conflicts: ReadonlyMap<string, CodexSettingsConflict>
+  runtimeValuesToPreserve: ReadonlyMap<string, string | null>
+  /** MCP names the previous mirror copied from the canonical source. */
+  mirroredMcpServers: ReadonlySet<string>
+  mirroredMcpServerRoot: boolean
+  /** Folder refusals the previous mirror copied from the canonical source. */
+  mirroredRefusals: ReadonlySet<string>
+  /** A pass found ~/.codex outside any WSL distro; the baseline records it to skip that check later. */
+  nativeSource?: boolean
+  confirmNativeSource?: string
+  /** Raw runtime config observed when this promotion plan was computed (null when absent). */
+  observedRuntimeConfig?: string | null
+}
+
+export function emptyPromotionPlan(): CodexSettingsPromotionPlan {
+  return {
+    conflicts: new Map(),
+    runtimeValuesToPreserve: new Map(),
+    mirroredMcpServers: new Set(),
+    mirroredMcpServerRoot: false,
+    mirroredRefusals: new Set()
+  }
+}
+
 export type PromotionCollectionContext = {
   baseline: CodexSettingsBaseline
   runtimeValues: ReadonlyMap<string, TopLevelSettingValue>

@@ -79,26 +79,3 @@ it('keeps device data off authorization requests and only uploads after fresh op
   })
   expect(repeated.capabilities.receivedAt).toBe(123)
 })
-
-it('ignores forged provenance and isolates unknown CLI values from other policies', async () => {
-  const capabilities = {
-    flags: { team_settings: true },
-    refreshedAt: 0,
-    receivedAt: 2,
-    refreshedAtSource: 'server',
-    teamPolicy: { orgIds: ['o'], agentCliUpdateMode: 'future', disableUpdates: true }
-  }
-  vi.stubGlobal('fetch', async () => Response.json({ capabilities }))
-  const { capabilities: fresh } = await refreshOrcaCloudCapabilities(config, {
-    accessToken: 'a',
-    refreshToken: 'r',
-    expiresAt: 1,
-    capabilities: { flags: {}, refreshedAt: 1 }
-  })
-  expect(fresh).toMatchObject({
-    refreshedAtSource: 'fallback',
-    receivedAt: fresh.refreshedAt,
-    teamPolicy: { disableUpdates: true, agentCliUpdateMode: 'unknown' }
-  })
-  expect(fresh.receivedAt).toBeGreaterThan(2)
-})

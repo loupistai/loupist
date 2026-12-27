@@ -10,7 +10,25 @@ import {
   showRemoteMarkdownFileResolutionError
 } from '../../markdown/link-routing/markdown-remote-file-link'
 import { findMarkdownPreviewOpenedEditFileId } from './markdown-preview-source-routing'
-import type { MarkdownPreviewLinkContext } from './markdown-preview-link-actions'
+import { lineRevealNeedsSourceView } from '../../view-mode/markdown-preview-controls'
+import type { MarkdownPreviewFoundation } from '../surface/use-markdown-preview-foundation'
+import type { MarkdownPreviewViewport } from '../viewport/use-markdown-preview-viewport'
+
+export type MarkdownPreviewLinkContext = Pick<
+  MarkdownPreviewFoundation,
+  | 'isMac'
+  | 'sourceOwner'
+  | 'sourceRoutingWorktreeId'
+  | 'resolvedSourceRuntimeEnvironmentId'
+  | 'worktreeRoot'
+  | 'worktreesByRepo'
+  | 'sourceWorktree'
+  | 'activateMarkdownLink'
+  | 'openFile'
+  | 'openMarkdownPreview'
+  | 'setMarkdownViewMode'
+> &
+  Pick<MarkdownPreviewViewport, 'scrollToAnchor'> & { sourceFileId?: string | null }
 
 export type PreviewResolvedFileTarget = {
   targetAbsolutePath: string
@@ -64,7 +82,7 @@ export function openResolvedMarkdownPreviewTarget(
       if (!targetFileId || (isCurrent && !isCurrent())) {
         return
       }
-      if (language === 'markdown') {
+      if (lineRevealNeedsSourceView(target.targetAbsolutePath, language)) {
         setMarkdownViewMode(targetFileId, 'source')
       }
       // Why: wait for the tab, then keep its reveal alive after Preview teardown unless a newer click took over.

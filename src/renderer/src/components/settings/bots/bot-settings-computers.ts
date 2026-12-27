@@ -54,7 +54,7 @@ export type BotSettingsAccount = {
   hostName: string | null
   /** Every computer here on this account, this one first. */
   computers: string[]
-  /** Those computers' ids, whose bots all share the account's Slack, Linear and GitHub. */
+  /** Those computers' ids, `hostId` first, whose bots all share the account's Slack, Linear and GitHub. */
   hostIds: ExecutionHostId[]
   /** This computer's own account. */
   own: boolean
@@ -120,7 +120,9 @@ export function useBotSettingsComputers(): BotSettingsComputer[] {
 export function useBotSettingsAccounts(
   computers: readonly BotSettingsComputer[]
 ): BotSettingsAccount[] {
-  const servers = computers.filter((computer) => !computer.local && computer.state === 'live')
+  const servers = computers.filter(
+    (computer) => product.hostedServicesEnabled && !computer.local && computer.state === 'live'
+  )
   const statuses = useBotHostOrcaAccounts(servers.map((computer) => computer.hostId))
   const ownEmail = useAppStoreKey(
     'orcaProfileAuthStatus',

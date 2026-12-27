@@ -1,6 +1,7 @@
 import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { CopyActionButton } from '@/components/clipboard/CopyActionButton'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -286,40 +287,37 @@ export function CrashReportDialogSurface({
           </DialogDisclosure>
         ) : null}
 
-        {product.hostedServicesEnabled ? (
-          <DialogFooter
-            start={
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => void copyCrashReportDetails()}
-                disabled={loading}
-              >
-                {t('crashReport.copyDetails', 'Copy details')}
-              </Button>
-            }
-          >
-            <DialogCancel>{t('crashReport.dontSend', 'Don’t send')}</DialogCancel>
-            <Button type="button" size="sm" onClick={handleSubmit} disabled={loading || submitting}>
-              {submitting
-                ? t('crashReport.sending', 'Sending…')
-                : t('crashReport.sendReport', 'Send report')}
-            </Button>
-          </DialogFooter>
-        ) : (
-          <DialogFooter>
-            <DialogCancel>{t('crashReport.local.close', 'Close')}</DialogCancel>
-            <Button
-              type="button"
+        <DialogFooter
+          start={
+            <CopyActionButton
+              key={report?.id}
+              variant="ghost"
               size="sm"
-              onClick={() => void copyCrashReportDetails()}
+              copy={copyCrashReportDetails}
               disabled={loading}
             >
-              {t('crashReport.local.copy', 'Copy report')}
-            </Button>
-          </DialogFooter>
-        )}
+              {t('crashReport.copyDetails', 'Copy details')}
+            </CopyActionButton>
+          }
+        >
+          {product.hostedServicesEnabled ? (
+            <>
+              <DialogCancel>{t('crashReport.dontSend', 'Don’t send')}</DialogCancel>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSubmit}
+                disabled={loading || submitting}
+              >
+                {submitting
+                  ? t('crashReport.sending', 'Sending…')
+                  : t('crashReport.sendReport', 'Send report')}
+              </Button>
+            </>
+          ) : (
+            <DialogCancel>{t('crashReport.local.close', 'Close')}</DialogCancel>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

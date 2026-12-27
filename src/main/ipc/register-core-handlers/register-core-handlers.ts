@@ -1,4 +1,7 @@
-import { app, ipcMain } from 'electron'
+import { app, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { MAIN_WINDOW_KEY } from '../../../shared/window-ownership/window-claims'
+import { hasFullTrustWindow, windowOfSender } from '../../window/app-window-registry'
+import { flushStartedBrowserSessionCookiesBeforeExit } from '../../browser/loaded-browser-singletons'
 import { registerAppHandlers } from '../app'
 import { registerBunAotRuntimeHandlers } from '../bun-aot-runtime'
 import { registerWslDistroUnregisteredHandler } from '../wsl/wsl-distro-unregistered-handler'
@@ -27,7 +30,7 @@ import { folderWorkspacePathsFromList } from '../../ai-vault/discovery/ai-vault-
 import { registerLazyNativeChatHandlers } from '../lazy-native-chat-handlers'
 import { registerLazyNativeChatFrameCaptureHandler } from '../../window/capture/lazy-native-chat-frame-capture'
 import { registerNotificationHandlers } from '../notifications/notifications'
-import { setAgentBrowserBridgeRef, registerBrowserHandlers } from '../browser/browser'
+import { registerLazyBrowserHubHandlers } from '../browser/lazy-browser-hub-ipc'
 import { registerSessionHandlers } from '../session'
 import { registerSettingsHandlers } from '../settings/settings'
 import { installFloatingWorkspaceKeybindingSync } from '../../keybindings/floating-workspace-keybinding-sync'
@@ -47,7 +50,7 @@ import { registerOrcaProfileHandlers } from '../profiles/orca-profiles'
 import { registerLazyCodexAccountHandlers } from '../accounts/lazy-codex-accounts-handlers'
 import { registerAgentHookHandlers } from '../agent-hooks/agent-hooks'
 import { tagAgentStatusSnapshotForSender } from '../runtime-client/backend-core-ipc-forwarding'
-import { getPtyIdForPaneKey } from '../pty/pane/key-state'
+import { getPtyIdForPaneKey } from '../../pty/pane/key-state'
 import { registerLazyClaudeAccountHandlers } from '../accounts/lazy-claude-accounts-handlers'
 import { registerUpdaterHandlers } from '../../updater/lifecycle/updater-ipc-handlers'
 import { registerLazyClipboardHandlers } from '../../window/clipboard/lazy-clipboard-ipc-handlers'
@@ -70,10 +73,7 @@ import { registerLazySecondaryIpcHandlers } from './lazy-secondary-ipc-handlers'
 import { registerLazySetupIpcHandlers } from './lazy-setup-ipc-handlers'
 import { registerDesktopReceipts } from '../settings/desktop-cli-receipts'
 import { registerAgentCliAutoUpdate } from '../settings/agent-cli-auto-update'
-import {
-  onBeforeRelaunchQuiesce,
-  registerLoupistCoreIpcHandlers
-} from '../../loupist/seams/desktop-lifecycle-hooks'
+import * as loupistLifecycle from '../../loupist/seams/desktop-lifecycle-hooks'
 
 let registration: Promise<void> | null = null
 
@@ -84,7 +84,7 @@ export async function registerCoreHandlers(
   codexAccounts: CodexAccountService,
   claudeAccounts: ClaudeAccountService,
   rateLimits: RateLimitService,
-  automations?: AutomationService,
+  automations?: Pick<AutomationService, 'externalProbePriority'>,
   commitMessageAgentEnv?: CommitMessageAgentEnvironmentResolvers,
   agentAwakeService?: AgentAwakeService,
   crashReports?: CrashReportStore,
@@ -93,7 +93,6 @@ export async function registerCoreHandlers(
   pluginService?: PluginService,
   marketplaceServices?: PluginMarketplaceHandlerServicesSource
 ): Promise<void> {
-  setAgentBrowserBridgeRef(runtime.getAgentBrowserBridge())
   const { rendererCheckpoint } = lifecycleOptions
   if (!rendererCheckpoint) {
     throw new Error('Renderer shutdown checkpoint must be composed before core handlers')
@@ -106,19 +105,17 @@ export async function registerCoreHandlers(
       onQuit: lifecycleOptions.onQuit,
       // Restart/profile switching closes these through will-quit; this callback covers relaunch exit.
       onBeforeRelaunchExit: async () => {
-        // Settle both first: a failed dismissal close must not cut the cookie save short.
-        const [dismissals, retirement] = await Promise.allSettled([
+        const results = await Promise.allSettled([
           closeNotificationDismissalsBeforeRelaunch(runtime),
-          onBeforeRelaunchQuiesce(),
-          import('../../browser/cookies/session-restore/browser-session-cookie-save-now').then(
-            ({ flushBrowserSessionCookiesBeforeExit }) => flushBrowserSessionCookiesBeforeExit()
-          )
+          loupistLifecycle.onBeforeRelaunchQuiesce(),
+          flushStartedBrowserSessionCookiesBeforeExit()
         ])
-        if (retirement.status === 'rejected') {
-          throw retirement.reason
+        const failures = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []))
+        if (failures.length === 1) {
+          throw failures[0]
         }
-        if (dismissals.status === 'rejected') {
-          throw dismissals.reason
+        if (failures.length > 1) {
+          throw new AggregateError(failures, 'Loupist could not finish saving before restart.')
         }
       }
     })
@@ -147,7 +144,7 @@ export async function registerCoreHandlers(
     registerStatsHandlers(stats)
     registerNotificationHandlers(store, runtime)
     registerSettingsHandlers(store, agentAwakeService)
-    registerAgentCliAutoUpdate(runtime)
+    registerAgentCliAutoUpdate(runtime, store)
     registerDesktopReceipts(runtime)
     registerLazySkillsHandlers(store, runtime)
     registerLazySkillDeleteIpcHandlers(store, runtime)
@@ -189,12 +186,43 @@ export async function registerCoreHandlers(
       onBeforeRelaunch: lifecycleOptions.onBeforeRelaunch,
       onRelaunchCommitted: lifecycleOptions.onRelaunchCommitted
     })
-    registerBrowserHandlers(store)
-    registerSessionHandlers(store, runtime)
+    registerLazyBrowserHubHandlers((hub, registrar) => {
+      hub.setAgentBrowserBridgeRef(runtime.getAgentBrowserBridge())
+      hub.registerBrowserHandlers(store, registrar)
+    })
+    registerSessionHandlers(store, runtime, ipcMain, (event: IpcMainInvokeEvent) => {
+      const sender = event?.sender ? windowOfSender(event.sender) : null
+      if (sender) {
+        return sender.trust === 'full'
+          ? {
+              windowKey: sender.windowKey,
+              windowKind: sender.kind,
+              webContentsId: sender.webContentsId
+            }
+          : null
+      }
+      return hasFullTrustWindow()
+        ? null
+        : {
+            windowKey: MAIN_WINDOW_KEY,
+            ...(typeof event?.sender?.id === 'number' ? { webContentsId: event.sender.id } : {})
+          }
+    })
     registerUIHandlers(store)
     registerLazyEmulatorHandlers(
       (id) => runtime.getEmulatorBridge()?.getIosVideoStreamUrl(id),
-      () => store.getSettings().mobileEmulatorAndroidClipboardSync !== false
+      (url) => runtime.getEmulatorBridge()?.getIosDeviceForStreamUrl(url),
+      () => store.getSettings().mobileEmulatorAndroidClipboardSync !== false,
+      () => store.getSettings().mobileEmulatorIosClipboardSync === true,
+      (stop) =>
+        store.onSettingsChanged((updates) => {
+          if (
+            'mobileEmulatorIosClipboardSync' in updates &&
+            updates.mobileEmulatorIosClipboardSync !== true
+          ) {
+            stop()
+          }
+        })
     )
     registerLazyWorkspacePortHandlers(store)
     registerFilesystemHandlers(store, commitMessageAgentEnv, (path) =>
@@ -265,7 +293,7 @@ export async function registerCoreHandlers(
       }
     })
     registerUpdaterHandlers()
-    await registerLoupistCoreIpcHandlers()
+    await loupistLifecycle.registerLoupistCoreIpcHandlers()
     registerLazySpeechHandlers(store, commitMessageAgentEnv)
     void hostsReady.catch((error: unknown) =>
       console.warn('[startup] Host initialization failed:', error)

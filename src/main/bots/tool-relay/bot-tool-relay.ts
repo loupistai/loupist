@@ -152,10 +152,8 @@ export class BotToolRelay {
   /** A removed tool, a replaced or signed-out sign-in: its calls and streams stop, its sessions go. */
   private ended({ folder, credentialId }: BotToolCredentialEnded): void {
     const key = credentialKey(folder, credentialId)
-    this.admission.abortWhere(
-      (c) => c.credentialKey === key || this.linked.get(c) === key,
-      CREDENTIAL_ENDED
-    )
+    const usesKey = (call: RelayCall) => call.credentialKey === key || this.linked.get(call) === key
+    this.admission.abortWhere(usesKey, CREDENTIAL_ENDED)
     for (const session of this.sessions.keys()) {
       if (session.startsWith(`${key}\0`)) {
         this.sessions.delete(session)
@@ -277,7 +275,9 @@ export class BotToolRelay {
     const provider = loupistTools.managedToolProvider(credentialId)
     const body = req.method === 'POST' ? await readBody(req) : undefined
     const key = credentialKey(folder, credentialId)
-    const ask = async (rejected?: string): Promise<credentials.BotToolCredentialAnswer> => {
+    const ask = async (
+      refusal: { rejected?: string; refusedFresh?: string } = {}
+    ): Promise<credentials.BotToolCredentialAnswer> => {
       const next = await this.source({
         host: 'local' as const,
         onLinked: (link) =>
@@ -285,7 +285,7 @@ export class BotToolRelay {
         folder,
         credentialId,
         signal,
-        ...(rejected === undefined ? {} : { rejected })
+        ...refusal
       }).catch(() => ({ kind: 'unavailable' as const }))
       signal.throwIfAborted()
       return next

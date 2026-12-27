@@ -12,7 +12,6 @@
     },
     "browser": {
       "examples": {
-        "copied": "İstem kopyalandı.",
         "notifications": "Loupist CLI ile https://github.com/notifications adresini aç ve okunmamış ilk çekme isteğini seç.",
         "board": "Loupist CLI ile açık Linear panomun görüntüsünü al ve hangi işlerin engellendiğini söyle.",
         "checkout": "Loupist CLI ile hazırlık ortamındaki uygulamamızı aç ve mevcut oturumumla ödeme akışını doğrula."
@@ -829,7 +828,6 @@
     "local": {
       "empty": "Çökme raporu oluşturulmadı. Yine de notlarınızı ve uygulama ayrıntılarını kopyalayabilirsiniz.",
       "close": "Kapat",
-      "copy": "Raporu kopyala",
       "freeze": "Donma raporu",
       "crash": "Çökme raporu",
       "description": "Tanılama ayrıntılarını ve notlarınızı kopyalayabilirsiniz. Sunucuya hiçbir şey gönderilmez."

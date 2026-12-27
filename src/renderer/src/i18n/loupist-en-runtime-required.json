@@ -78,9 +78,6 @@
           "61d842eca0": "Orca Mobile stays in Toolbox when hidden from the sidebar.",
           "d2b4ddbea0": "Show Orca Mobile button"
         },
-        "BrowserUseExamples": {
-          "a602d43069": "Copied {{value0}}."
-        },
         "appearance": {
           "search": {
             "1b404ee6ad": "Show Orca Mobile button",
@@ -139,8 +136,7 @@
     },
     "templates": {
       "firstChat": "What it does first",
-      "firstQuestion": "First question",
-      "needsSetup": "Needs setup"
+      "firstQuestion": "First question"
     }
   },
   "components": {

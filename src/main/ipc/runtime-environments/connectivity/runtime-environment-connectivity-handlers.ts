@@ -1,4 +1,4 @@
-import { checkCompanionRequest } from '../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
+import { checkLoupistRuntimeRequest } from '../../../../shared/app-lifecycle/identity/loupist-runtime-request'
 import { connectRelayedWslHost, relayedWslHostCall } from '../relayed-wsl/relayed-wsl-host-calls'
 import { parseRelayedWslHostEnvironmentId } from '../../../../shared/remote-runtime/relay/relayed-wsl-host-id'
 import { listRelayedWslHosts } from '../relayed-wsl/relayed-wsl-host-list'
@@ -47,7 +47,7 @@ import {
 import {
   answerSharedHostFirst,
   sharedHostEndedAnswer
-} from '../requests/runtime-environment-shared-hosts'
+} from '../../../bots/shared-with-me/runtime-environment-shared-hosts'
 import {
   prepareSharedHostOutboundParams,
   scopeSharedHostWindowResponse
@@ -268,7 +268,7 @@ function registerPassiveCallHandler(
   ipcMain.handle(
     'runtimeEnvironments:call',
     async (event, args: WindowCallArgs): Promise<RuntimeRpcResponse<unknown>> => {
-      checkCompanionRequest(args.method, args.params)
+      checkLoupistRuntimeRequest(args.method, args.params)
       if (isTeammateViewSelector(args.selector)) {
         return answerTeammateViewCall(args, isHostWindowDocument(event))
       }

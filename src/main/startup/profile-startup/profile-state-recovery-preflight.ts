@@ -14,6 +14,7 @@ import {
   type ProfileStateRecoveryRequest,
   type ProfileStateRecoveryResponse
 } from '../../../shared/orca-profiles/profile-state-recovery-command'
+import { errorMessage } from '../../../shared/errors/error-message'
 import { prepareEarlyMainUiLanguage, translateMain } from '../../i18n/main-i18n'
 import { runProfileStateRecoveryWorker } from '../../persistence/profile-state/recovery/profile-state-recovery-worker'
 import { applyBackgroundActivationPolicy } from '../../window/activation/foreground-activation-policy'
@@ -157,7 +158,7 @@ async function runRecoveryRequest(
     return {
       ok: false,
       code: isProfileStateRecoveryCommandError(error) ? error.code : 'runtime_error',
-      message: error instanceof Error ? error.message : String(error)
+      message: errorMessage(error)
     }
   }
 }

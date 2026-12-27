@@ -12,7 +12,7 @@ import { updaterCodedMessage } from '../../../shared/updater/updater-failure-cop
 import { getLoadedUpdateStatus, loadUpdaterService } from '../updater-service-slot'
 import { ensureAutoUpdaterConfigured } from './main-window-updater'
 
-const UPDATER_IPC_CHANNELS = [
+export const UPDATER_IPC_CHANNELS = [
   'updater:getStatus',
   'updater:getVersion',
   'updater:check',

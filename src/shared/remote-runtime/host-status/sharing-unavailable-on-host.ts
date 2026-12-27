@@ -1,19 +1,28 @@
-// Only the signed-in desktop app registers Orca cloud services; headless hosts refuse them by name (#33593).
+// A host without Orca cloud services predates them; refuse by name so clients can say so (#33593).
 export const SHARING_UNAVAILABLE_ON_HOST_CODE = 'sharing_unavailable_on_host' as const
 
-export const SHARING_UNAVAILABLE_ON_HOST_MESSAGE =
-  "Loupist cloud features like sharing aren't available on headless Loupist servers yet. Use the Loupist desktop app for this."
+const FEATURE_ACTION = { artifacts: 'publish artifacts', skills: 'share skills' } as const
+export type SharingFeature = keyof typeof FEATURE_ACTION
 
-export const SHARING_UNAVAILABLE_ON_HOST_NEXT_STEPS: readonly string[] = [
-  'Open the Loupist desktop app, sign in, and run the command from a Loupist terminal there.'
-]
+/** Older servers send their own text under this code, so the CLI rebuilds it with the host's name. */
+export function sharingUnavailableOnHostError(
+  feature: SharingFeature,
+  host: string
+): { message: string; nextSteps: string[] } {
+  return {
+    message: `${host} needs a newer Loupist to ${FEATURE_ACTION[feature]}.`,
+    nextSteps: [`Update Loupist on ${host}.`]
+  }
+}
 
 export class SharingUnavailableOnHostError extends Error {
   readonly code = SHARING_UNAVAILABLE_ON_HOST_CODE
-  readonly data = { nextSteps: [...SHARING_UNAVAILABLE_ON_HOST_NEXT_STEPS] }
+  readonly data: { nextSteps: string[] }
 
-  constructor() {
-    super(SHARING_UNAVAILABLE_ON_HOST_MESSAGE)
+  constructor(feature: SharingFeature) {
+    const { message, nextSteps } = sharingUnavailableOnHostError(feature, 'This host')
+    super(message)
+    this.data = { nextSteps }
     this.name = 'SharingUnavailableOnHostError'
   }
 }

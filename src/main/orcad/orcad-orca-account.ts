@@ -1,3 +1,4 @@
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { botAccountSwitchBlocker } from '../bots/bot-account-switch-blocker'
 import { OrcaAccountService } from '../orca-profiles/orca-account-service'
@@ -48,6 +49,9 @@ export function installOrcadOrcaAccount(
 ): void {
   if (profileId) {
     runtime.serveOrcaProfile(profileId)
+  }
+  if (!product.hostedServicesEnabled) {
+    return
   }
   const account = new OrcaAccountService({
     openBrowser: async () => {

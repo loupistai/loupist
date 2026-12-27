@@ -2,7 +2,7 @@ import { folderWorkspaceKey } from '../../../../shared/workspace/identity/worksp
 import { dispatchCompletionEpoch } from '../../orchestration/db/dispatch-context/dispatch-completion-epoch'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { readBotTurn } from '../methods/orchestration/messaging/bot-turn-read'
-import type { BotActingTurn } from '../../../bots/bot-request-asker'
+import type { BotActingTurn } from '../../../bots/access/bot-request-asker'
 import type { DispatchContextRow } from '../../orchestration/db/orchestration-records'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
 import { actsForOwner } from '../../../../shared/bots/bot-acts-for'

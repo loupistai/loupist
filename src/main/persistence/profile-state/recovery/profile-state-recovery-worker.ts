@@ -1,3 +1,4 @@
+import { isPlainRecord } from '../../../../shared/validation/plain-record'
 import {
   ProfileStateRecoveryCommandError,
   profileStateRecoveryResponseSchema,
@@ -10,7 +11,6 @@ import {
   currentWorkerEntryLayout,
   resolveWorkerThreadEntryPath
 } from '../../../worker-threads/worker-thread-entry-path'
-import { isRecord } from '../documents/profile-state-document-validation'
 
 /** No timeout or replay. A worker that did not reply may already have published the restore. */
 export async function runProfileStateRecoveryWorker(
@@ -44,7 +44,7 @@ export async function runProfileStateRecoveryWorker(
       worker.postMessage(false)
     }
     worker.on('message', (message: unknown) => {
-      if (phase === 'starting' && isRecord(message) && message.kind === 'locked') {
+      if (phase === 'starting' && isPlainRecord(message) && message.kind === 'locked') {
         phase = 'locked'
         void confirm()
         return

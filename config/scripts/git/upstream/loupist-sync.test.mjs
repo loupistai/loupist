@@ -136,6 +136,27 @@ describe('loupist-sync', () => {
     expect(removed.some((msg) => msg.includes('removed released digest key "skill-b"'))).toBe(true)
   })
 
+  it('keeps each historical digest with its original skill when the ledger grows', () => {
+    const dir = createTempRepo()
+    const ledger = 'resources/skills/released-digests.json'
+    const original = 'a'.repeat(64)
+    const added = 'b'.repeat(64)
+    write(dir, ledger, JSON.stringify({ schemaVersion: 1, skills: { one: [original] } }))
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-m', 'base')
+    write(dir, ledger, JSON.stringify({ schemaVersion: 1, skills: { one: [original, added] } }))
+    git(dir, 'add', '.')
+    expect(verifyAppendOnlyDigests(dir, 'HEAD', [ledger])).toEqual([])
+    write(
+      dir,
+      ledger,
+      JSON.stringify({ schemaVersion: 1, skills: { one: [added], two: [original] } })
+    )
+    expect(verifyAppendOnlyDigests(dir, 'HEAD', [ledger])).toEqual([
+      `resources/skills/released-digests.json (working): removed or altered released digest one:${original}`
+    ])
+  })
+
   it('scans Loupist source roots for forbidden upstream leaks', () => {
     const dir = createTempRepo()
     write(dir, 'src/main/loupist/clean.ts', 'export const ok = "https://loupist.com"\n')

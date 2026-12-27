@@ -53,7 +53,7 @@ export const botToolCredentialsPath = (folder: string): string =>
 export const newBotToolCredentialId = (): string => randomBytes(12).toString('base64url')
 
 function checkedCredentialFile(path: string) {
-  const check = () => checkCredentialDirectorySync(dirname(dirname(path)), lstatSync)
+  const check = () => checkCredentialDirectorySync(dirname(path), lstatSync, 'child')
   check()
   return {
     read(): string | null {

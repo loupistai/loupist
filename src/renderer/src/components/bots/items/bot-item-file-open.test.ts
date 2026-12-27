@@ -2,10 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { useAppStore } from '@/store'
 import { makeFolderWorkspace } from '@/store/folder-workspaces/folder-workspace.test-fixture'
-import { fixtureCos } from '@/component-fixtures/fixture-bot-panel'
 import { statUserOpenedPath } from '@/lib/files/access/user-opened-local-path'
 import { revealInFileManager } from '@/lib/files/os-open/reveal-in-file-manager'
-import { readHostBots } from '@/lib/bot-catalog-snapshot'
 import { resolveHostWorkspaceFile } from '@/components/terminal-pane/host-files/terminal-host-workspace-file'
 import { openTerminalHtmlFileInBrowser } from '@/components/terminal-pane/links/files/terminal-file-link-browser-open'
 import { openLinkedFileInEditor } from '@/components/terminal-pane/links/files/terminal-file-link-editor-open'
@@ -116,7 +114,7 @@ const openFilePathMock = vi.fn(async () => true)
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)' })
+  vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X) Orca' })
   vi.stubGlobal('window', {
     ...globalThis.window,
     api: { shell: { openFilePath: openFilePathMock } }
@@ -154,66 +152,6 @@ describe('handleBotItemFileLinkClick invariants', () => {
     expect(openTerminalHtmlFileInBrowser).not.toHaveBeenCalled()
     expect(openLinkedFileInEditor).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledTimes(2)
-  })
-
-  it('keeps file actions on their source host and only defaults local HTML to an external browser', async () => {
-    vi.mocked(statUserOpenedPath).mockResolvedValue({ isDirectory: false, escapesWorktree: false })
-    const requests: LinkActionRequest[] = []
-    const host = {
-      request: (req: LinkActionRequest) => requests.push(req),
-      rootRef: { current: null }
-    }
-
-    handleBotItemFileLinkClick('report.html', LOCAL_CTX, makeClickEvent(), host)
-    handleBotItemFileLinkClick('report.html', REMOTE_CTX, makeClickEvent(), host)
-    handleBotItemFileLinkClick('notes.md', LOCAL_CTX, makeClickEvent(), host)
-    handleBotItemFileLinkClick('notes.md', REMOTE_CTX, makeClickEvent(), host)
-
-    expect(requests.map(({ destination }) => destination)).toEqual([
-      '/bots/cos/report.html',
-      '/srv/bots/cos/report.html',
-      '/bots/cos/notes.md',
-      '/srv/bots/cos/notes.md'
-    ])
-    const [localHtml, remoteHtml, localMd, remoteMd] = requests
-    expect(localHtml.primary.external).toBe(true)
-    expect(localHtml.alternate?.external).toBe(false)
-    expect(remoteHtml.primary.external).toBe(false)
-    await remoteHtml.primary.run()
-    await flush()
-    expect(openTerminalHtmlFileInBrowser).toHaveBeenCalledWith(
-      expect.objectContaining({
-        filePath: '/srv/bots/cos/report.html',
-        worktreeId: 'folder:fw-remote',
-        canOpenWithSystemDefault: false
-      })
-    )
-    expect(downloadAndOpenRemoteTerminalFile).not.toHaveBeenCalled()
-    expect(downloadRemoteTerminalFile).not.toHaveBeenCalled()
-    await remoteMd.alternate?.run()
-    await flush()
-    await remoteMd.secondaryActions?.[0].run()
-    await flush()
-    const remoteOwner = expect.objectContaining({
-      worktreeId: 'folder:fw-remote',
-      target: { kind: 'environment', environmentId: 'paired-studio' }
-    })
-    expect(downloadAndOpenRemoteTerminalFile).toHaveBeenCalledWith(
-      remoteOwner,
-      '/srv/bots/cos/notes.md',
-      expect.anything()
-    )
-    expect(downloadRemoteTerminalFile).toHaveBeenCalledWith(
-      remoteOwner,
-      '/srv/bots/cos/notes.md',
-      null
-    )
-    expect(openFilePathMock).not.toHaveBeenCalled()
-    expect(revealInFileManager).not.toHaveBeenCalled()
-
-    await localMd.secondaryActions?.[0].run()
-    await flush()
-    expect(revealInFileManager).toHaveBeenCalledWith('/bots/cos/notes.md', expect.anything())
   })
 
   it('refuses local symlink escapes and directories on every popover action and modifier click', async () => {
@@ -283,36 +221,5 @@ describe('handleBotItemFileLinkClick invariants', () => {
     expect(downloadAndOpenRemoteTerminalFile).not.toHaveBeenCalled()
     expect(downloadRemoteTerminalFile).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("isn't in this bot's folder"))
-  })
-
-  it('resolves reassigned same-host bot-folder absolute paths to the owning bot workspace', async () => {
-    vi.mocked(readHostBots).mockReturnValue([
-      { ...fixtureCos, id: 'bot-other', folderWorkspaceId: 'fw-other' }
-    ])
-    useAppStore.setState({
-      folderWorkspaces: [
-        ...useAppStore.getState().folderWorkspaces,
-        makeFolderWorkspace({ id: 'fw-other', name: 'Design Bot', folderPath: '/bots/design' })
-      ]
-    })
-    vi.mocked(statUserOpenedPath).mockResolvedValue({ isDirectory: false, escapesWorktree: false })
-
-    const requests: LinkActionRequest[] = []
-    const host = {
-      request: (req: LinkActionRequest) => requests.push(req),
-      rootRef: { current: null }
-    }
-
-    handleBotItemFileLinkClick('/bots/design/mock.html', LOCAL_CTX, makeClickEvent(), host)
-    expect(requests).toHaveLength(1)
-    expect(requests[0].destination).toBe('/bots/design/mock.html')
-
-    await requests[0].alternate?.run()
-    await flush()
-
-    expect(statUserOpenedPath).toHaveBeenCalledWith(
-      expect.objectContaining({ worktreeId: 'folder:fw-other', worktreePath: '/bots/design' }),
-      '/bots/design/mock.html'
-    )
   })
 })

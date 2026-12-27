@@ -1,5 +1,6 @@
 // Async reads and OAuth commits for a bot's sealed tool credentials, off the main event loop.
 import { dirname } from 'node:path'
+import { checkLoupistDirectory } from '../../shared/app-lifecycle/identity/loupist-profile'
 import { checkCredentialDirectory } from '../credentials/loupist-credential-root'
 import { readFile, rm } from 'node:fs/promises'
 import { BotFailureError } from '../../shared/bots/bot-failure-copy'
@@ -27,8 +28,9 @@ import {
 import { announceIfShownChanged } from './bot-tool-sign-in-changed'
 import { BotToolOAuthRecordSchema } from './tool-oauth/bot-tool-oauth-record'
 
-function checkBotCredentials(path: string): Promise<void> {
-  return checkCredentialDirectory(dirname(dirname(path)))
+async function checkBotCredentials(path: string): Promise<void> {
+  await checkCredentialDirectory(dirname(dirname(path)))
+  await checkLoupistDirectory(dirname(path))
 }
 
 async function readFileTextAsync(path: string): Promise<string | null> {

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { findDroppedReleasedDigests } from '../../skills/bundle-generation/generate-skill-bundle-manifest.mjs'
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, '../../../..')
 const DEFAULT_MANIFEST_PATH = 'config/loupist-upstream-manifest.json'
@@ -245,6 +246,32 @@ export function verifyAppendOnlyDigests(root, base, appendOnlyFiles = []) {
         for (const [key, value] of Object.entries(baseData)) {
           if (!Object.hasOwn(nextData, key)) {
             violations.push(`${relPath} (${label}): removed released digest key "${key}"`)
+          } else if (
+            relPath === 'resources/skills/released-digests.json' &&
+            baseData.schemaVersion === 1 &&
+            key === 'skills'
+          ) {
+            const skills = nextData.skills
+            if (
+              !skills ||
+              typeof skills !== 'object' ||
+              Array.isArray(skills) ||
+              !Object.values(skills).every(
+                (digests) =>
+                  Array.isArray(digests) &&
+                  digests.every(
+                    (digest) => typeof digest === 'string' && /^[a-f0-9]{64}$/u.test(digest)
+                  )
+              )
+            ) {
+              violations.push(`${relPath} (${label}): invalid skill digest ledger`)
+              continue
+            }
+            for (const dropped of findDroppedReleasedDigests(baseData, nextData)) {
+              violations.push(
+                `${relPath} (${label}): removed or altered released digest ${dropped}`
+              )
+            }
           } else if (JSON.stringify(nextData[key]) !== JSON.stringify(value)) {
             violations.push(`${relPath} (${label}): modified released digest key "${key}"`)
           }

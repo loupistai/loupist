@@ -1,3 +1,4 @@
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 // What an app's MCP address needs before a bot can use it: nothing, Orca's own sign-in, a sign-in
 // Orca can't make yet, or no answer worth deciding on. MCP authorization (2025-06-18) over RFC 9728
 // protected-resource metadata and RFC 8414 / OIDC authorization-server metadata.
@@ -5,10 +6,14 @@ import type {
   AuthorizationServerMetadata,
   OAuthProtectedResourceMetadata
 } from '@modelcontextprotocol/sdk/shared/auth.js'
-import { z } from 'zod'
-import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+import { answersInitialize } from './bot-tool-initialize-response'
 import { getMainHttpClient } from '../../network/http-client'
-import { isSecureOAuthEndpoint, secureOAuthFetch, type OAuthFetch } from './secure-oauth-fetch'
+import {
+  OAuthFetchRefused,
+  isSecureOAuthEndpoint,
+  secureOAuthFetch,
+  type OAuthFetch
+} from './secure-oauth-fetch'
 import { botToolOAuthPolicies } from '../bot-tool-extensions'
 import { publicClientPolicy } from './bot-tool-oauth-client'
 import type { AddressLookup } from './oauth-endpoint-address'
@@ -31,7 +36,11 @@ export type BotToolAuthNeed =
   /** The server offers no supported sign-in. */
   | { kind: 'unsupported' }
   /** No answer to decide on: unreachable, a server error, or not an MCP server. Try again later. */
-  | { kind: 'unavailable' }
+  | {
+      kind: 'unavailable'
+      /** The sign-in server refused for its private address while the app is public. */
+      privateOrigin?: string
+    }
 
 export type BotToolDiscoveryOptions = {
   signal?: AbortSignal
@@ -99,80 +108,6 @@ async function probe(url: string, options: BotToolDiscoveryOptions) {
   return { status: response.status, mcp, challenge }
 }
 
-// The initialize answer is small; a body past this, or no answer, isn't one.
-const INITIALIZE_BYTES = 64 * 1024
-const InitializeResponse = lazyZodSchema(() =>
-  z.object({
-    jsonrpc: z.literal('2.0'),
-    id: z.literal(1),
-    result: z.unknown()
-  })
-)
-
-/** The JSON-RPC answer to our `initialize`, carrying a complete MCP initialize result. */
-const isInitializeResult = async (text: string): Promise<boolean> => {
-  try {
-    const response = InitializeResponse.safeParse(JSON.parse(text))
-    if (!response.success) {
-      return false
-    }
-    const { InitializeResultSchema } = await import('@modelcontextprotocol/sdk/types.js')
-    return InitializeResultSchema.safeParse(response.data.result).success
-  } catch {
-    return false
-  }
-}
-
-/**
- * Whether the body is an MCP `initialize` result, as JSON or as the first matching SSE event;
- * reading stops there, since an event stream may stay open.
- */
-async function answersInitialize(response: Response): Promise<boolean> {
-  const type = response.headers.get('content-type') ?? ''
-  const sse = /^text\/event-stream/i.test(type)
-  if (!sse && !/^application\/json/i.test(type)) {
-    return false
-  }
-  const reader = response.body?.getReader()
-  if (!reader) {
-    return false
-  }
-  const decoder = new TextDecoder()
-  let text = ''
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (value) {
-        text += decoder.decode(value, { stream: true })
-      }
-      if (text.length > INITIALIZE_BYTES) {
-        return false
-      }
-      if (sse) {
-        // Each event's data lines joined (the SSE spec); a later event may be the answer.
-        const events = text.replace(/\r\n?/g, '\n').split('\n\n')
-        const complete = done ? events : events.slice(0, -1)
-        for (const event of complete) {
-          const data = event
-            .split('\n')
-            .filter((line) => line.startsWith('data:'))
-            .map((line) => line.slice(5).replace(/^ /, ''))
-            .join('\n')
-          if (data && (await isInitializeResult(data))) {
-            return true
-          }
-        }
-      }
-      if (done) {
-        return !sse && (await isInitializeResult(text))
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined)
-    reader.releaseLock()
-  }
-}
-
 /**
  * The authorization server's metadata, only when the document names the issuer it was fetched for
  * (RFC 8414 §3.3): one naming another server must not lend it its endpoints. Undefined when the
@@ -195,6 +130,24 @@ export async function issuerMetadata(
     ? metadata
     : undefined
 }
+
+/**
+ * Whether the server takes a client ID metadata document (MCP 2025-11-25) from a public client:
+ * Orca's names no secret, so the token endpoint must accept `none` (RFC 8414's default is a secret).
+ */
+export const takesClientMetadataDocument = (metadata: AuthorizationServerMetadata): boolean =>
+  metadata.client_id_metadata_document_supported === true &&
+  metadata.token_endpoint_auth_methods_supported?.includes('none') === true
+
+/**
+ * Whether Orca signs in with its client ID metadata document: only where the server can't register
+ * Orca. MCP (2025-11-25) prefers the document, but a server that registers Orca today keeps doing so
+ * until the document is known to be served.
+ */
+export const usesClientMetadataDocument = (metadata: AuthorizationServerMetadata): boolean =>
+  product.hostedServicesEnabled &&
+  !metadata.registration_endpoint &&
+  takesClientMetadataDocument(metadata)
 
 /** Sorts an app's address into what it needs. Never registers, and never sends a credential. */
 export async function discoverBotToolAuth(
@@ -237,7 +190,10 @@ export async function discoverBotToolAuth(
       return open ? { kind: 'none' } : { kind: 'unsupported' }
     }
     return server === 'unsupported' ? { kind: 'unsupported' } : { kind: 'oauth', ...server }
-  } catch {
+  } catch (error) {
+    if (error instanceof OAuthFetchRefused && error.code === 'private-endpoint') {
+      return { kind: 'unavailable', privateOrigin: error.origin }
+    }
     // Unreachable, timed out, or a document that isn't metadata: nothing to decide on yet.
     return { kind: 'unavailable' }
   }
@@ -287,10 +243,10 @@ export async function findAuthServer(
       },
       watched
     )
-  } catch {
+  } catch (error) {
     // Only a clear answer (a 404 or another refusal below 500) means "no metadata".
     if (status === null || transient(status)) {
-      throw new Unavailable()
+      throw error
     }
     resourceMetadata = undefined
   }
@@ -313,12 +269,7 @@ export async function findAuthServer(
   if (!isSecureOAuthEndpoint(new URL(issuer))) {
     return 'unsupported'
   }
-  let metadata: AuthorizationServerMetadata | undefined
-  try {
-    metadata = await issuerMetadata(issuer, fetchFn)
-  } catch {
-    throw new Unavailable()
-  }
+  const metadata = await issuerMetadata(issuer, fetchFn)
   if (!metadata) {
     return 'unsupported'
   }

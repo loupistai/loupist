@@ -1,3 +1,4 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { mobileCompanionEnabled } from '../../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
 import { useAppStore } from '@/store'
 import { SharedLinksSettingsPane } from '../bots/SharedLinksSettingsPane'
@@ -16,7 +17,12 @@ import { ShareSkillsSettingsPane } from '../skills/sharing/ShareSkillsSettingsPa
 import { SettingsSection } from '../section-layout/SettingsSection'
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
-import { getSettingsHostServerName, type SettingsRenderContext } from './settings-render-context'
+import {
+  getAdvancedSettingsDescription,
+  getSettingsHostServerName,
+  type SettingsRenderContext
+} from './settings-render-context'
+import { isNestedSettingsSection } from '../navigation/settings-pages'
 import { SettingsGroup } from '../section-layout/SettingsGroup'
 import { workspaceCleanupSettingsAvailable } from '../host-scope/settings-host-scope'
 import { WorkspaceCleanupSettingsPane } from '../workspace-cleanup/WorkspaceCleanupSettingsPane'
@@ -28,7 +34,7 @@ export function renderOrcaAccountSettingsSection(
 ): React.JSX.Element | null {
   const { model, navigation, view } = context
   const serverName = getSettingsHostServerName(model, t)
-  return model.showDesktopOnlySettings ? (
+  return product.hostedServicesEnabled && model.showDesktopOnlySettings ? (
     <SettingsSection
       id="orca-account"
       title={t('auto.components.settings.orcaAccount.title', 'Loupist Account')}
@@ -108,6 +114,15 @@ export function renderGeneralSettingsSection(
       {view.isSectionMounted('general') ? (
         <GeneralPane
           subPage={model.generalSubPage}
+          nestedSections={navigation.navSections
+            .filter((section) => isNestedSettingsSection(section.id))
+            .map(({ id, title, description }) => ({
+              id,
+              title,
+              description:
+                id === 'advanced' ? getAdvancedSettingsDescription(model, t) : description
+            }))}
+          onOpenSection={(id) => void actions.scrollToSection(id)}
           onSelectSubPage={(page, sectionId) => {
             if (sectionId) {
               useAppStore
@@ -216,8 +231,11 @@ export function renderAutomationsSettingsSection(
 export function renderArtifactsSettingsSection(
   context: SettingsRenderContext,
   t: Translate = translate
-): React.JSX.Element {
+): React.JSX.Element | null {
   const { model, navigation, view } = context
+  if (!product.hostedServicesEnabled) {
+    return null
+  }
   return (
     <SettingsSection
       id="artifacts"
@@ -243,8 +261,11 @@ export function renderArtifactsSettingsSection(
 export function renderShareSkillsSettingsSection(
   context: SettingsRenderContext,
   t: Translate = translate
-): React.JSX.Element {
+): React.JSX.Element | null {
   const { navigation, view } = context
+  if (!navigation.navSections.some((section) => section.id === 'share-skills')) {
+    return null
+  }
   return (
     <SettingsSection
       id="share-skills"

@@ -51,8 +51,11 @@ function stepText(step: LookStep): string {
     case 'tool': {
       // The words the chat's own row shows for this call.
       const label = nativeChatToolLineLabel(step.call, step.result)
-      const target = orcaCliDisplayToolInput(step.call.name, label.target)
-      if (!label.verb) {
+      const target =
+        label.command && !label.described
+          ? orcaCliDisplayToolInput('Bash', label.target, true)
+          : label.target
+      if (!label.verb || label.described) {
         return target || step.call.name
       }
       const verb = nativeChatToolRowVerb(label.verb)

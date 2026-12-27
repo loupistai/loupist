@@ -58,19 +58,18 @@ export function createLoginEnrollment() {
       if (!saved && !other && request.registered()) {
         throw new Error('Loupist is already configured to open at login.')
       }
-      if (!saved) {
-        // Persist ownership first. A crash during OS registration must leave a removable entry.
-        if (
-          !(await writeFileDurableIfCurrent(
-            durableWriteTempPath(marker),
-            marker,
-            owner,
-            current,
-            0o600
-          ))
-        ) {
-          throw new Error('Profile changed.')
-        }
+      // Persist ownership first. A crash during OS registration must leave a removable entry.
+      if (
+        !saved &&
+        !(await writeFileDurableIfCurrent(
+          durableWriteTempPath(marker),
+          marker,
+          owner,
+          current,
+          0o600
+        ))
+      ) {
+        throw new Error('Profile changed.')
       }
       check()
       if (enabled || !other) {

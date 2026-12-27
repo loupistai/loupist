@@ -4,7 +4,7 @@ import { sliceTailAtCodeUnitLimit } from '../../../../../shared/text/surrogate-s
 import { replaceWrappedDispatchCapabilities } from '../../terminal-authority/views/worker-terminal-redaction'
 import { ORCA_SESSION_ADDRESS_PREFIX } from '../../../../../shared/agent-session/identity/orca-session-address-prefix'
 import { modelUnavailableCliWarningLines, stopWarningLines } from './chat-worker-error-words'
-import { describeCoordinatorAnswer, describeHelperHold } from './worker-approval-text'
+import { describeApprovalNextStep } from './worker-approval-text'
 import type { WorkerTurnStop, WorkerTurnStopReason } from './worker-turn-stop-report'
 import {
   AUTO_CONTINUED_NOTE,
@@ -29,26 +29,21 @@ export const WORKER_STOP_SUBJECTS: Record<WorkerTurnStopReason, string> = {
 }
 
 export function describeStopSubject(stop: WorkerTurnStop): string {
-  const err = stop.requestError
-  if (stop.approval) {
-    return 'Worker is waiting for permission'
-  }
-  if (err?.usageLimit?.stalledSince !== undefined) {
-    return 'Worker is still on its usage limit'
-  }
-  if (err?.kind === 'usageLimitReached') {
-    return 'Worker hit its usage limit'
-  }
-  if (err?.autoContinued) {
-    return productCopy('Worker hit an error and Orca continued it once')
-  }
-  if (stop.startEvidence?.mailNotice) {
-    return "Worker's mailbox notice may not have been submitted"
-  }
-  if (stop.startEvidence?.continuePrompt) {
-    return "Worker's continue prompt may not have been submitted"
-  }
-  return WORKER_STOP_SUBJECTS[stop.reason]
+  return stop.approval
+    ? 'Worker is waiting for permission'
+    : stop.requestError?.usageLimit?.stalledSince !== undefined
+      ? 'Worker is still on its usage limit'
+      : stop.requestError?.kind === 'usageLimitReached'
+        ? 'Worker hit its usage limit'
+        : stop.requestError?.autoContinued
+          ? 'Worker hit an error and Loupist continued it once'
+          : stop.startEvidence?.mailNotice
+            ? "Worker's mailbox notice may not have been submitted"
+            : stop.startEvidence?.continuePrompt
+              ? "Worker's continue prompt may not have been submitted"
+              : stop.closedBy
+                ? 'Worker closed by the user'
+                : WORKER_STOP_SUBJECTS[stop.reason]
 }
 
 const GONE_REASONS = new Set(['exited', 'lost', 'never-ready', 'start-failed'])
@@ -137,7 +132,9 @@ export function describeStop(stop: WorkerTurnStop, context: StopContext): string
             : stop.startEvidence?.mailNotice
               ? `Your worker's mailbox notice may not have been submitted; check it. Orca typed a notice of new mail into worker ${stop.from} on task ${task} and pressed Enter, but never saw its turn start: the notice may still be waiting in its prompt.`
               : stop.startEvidence?.continuePrompt
-                ? `Your worker's continue prompt may not have been submitted; check it. Orca resumed worker ${stop.from} on task ${task} after a restart and typed its continue prompt, but did not press Enter: the prompt may still be waiting.`
+                ? stop.startEvidence.withheld
+                  ? `Your worker's continue prompt may not have been submitted; check it. Loupist resumed worker ${stop.from} on task ${task} after a restart and typed its continue prompt, but did not press Enter: the prompt may still be waiting.`
+                  : `Loupist resumed worker ${stop.from} on task ${task} after an account change but could not confirm that work continued.`
                 : `Your worker's brief may not have been submitted; check it. Orca typed task ${task} into worker ${stop.from}, but never saw its turn start: the brief may still be waiting in its prompt.`
           : stop.reason === 'needs-input'
             ? stop.approval
@@ -211,6 +208,9 @@ function describeNextStep(
       'Its Dispatch is closed as failed, and its task has failed too many times to be retried automatically. Tell the user.'
     ]
   }
+  if (stop.closedBy) {
+    return ['Do not start it again unless the user asks.']
+  }
   if (stop.settled === 'failed') {
     // A Task Orca put back to ready starts afresh; --retry-of also takes a local attempt's, keeping its retry chain.
     const start = `orchestration worker-start --task ${taskId}${taskReady ? '' : ` --retry-of ${dispatchId}`}`
@@ -237,6 +237,11 @@ function describeNextStep(
     ]
   }
   if (stop.reason === 'start-unconfirmed') {
+    if (stop.startEvidence?.continuePrompt && !stop.startEvidence.withheld) {
+      return [
+        'Check the terminal before continuing. Leave any draft or open question for the user.'
+      ]
+    }
     const check =
       stop.startSurface === 'chat'
         ? `See where it is with your Orca CLI's \`orchestration worker-show --dispatch ${dispatchId}\`.`
@@ -255,35 +260,12 @@ function describeNextStep(
     return ['Stop the worker, then retry it or tell the user.']
   }
   if (stop.approval) {
-    const { summary, approvalId, allowedActions } = stop.approval
-    const where = stop.from.startsWith(ORCA_SESSION_ADDRESS_PREFIX) ? 'chat' : 'terminal'
-    const shown = allowedActions.map((a) => (a === 'allow' ? 'Allow' : 'Deny')).join('/')
-    const detail = summary.detail ? [replaceWrappedDispatchCapabilities(summary.detail).value] : []
-    const reason = summary.reason
-      ? [`Reason given: ${replaceWrappedDispatchCapabilities(summary.reason).value}`]
-      : []
-    const given = [...detail, ...reason]
-    if (coordinatorApprovals) {
-      return [
-        ...given,
-        ...describeCoordinatorAnswer(stop.approval, { dispatchId, chatCoordinator })
-      ]
-    }
-    return [
-      ...given,
-      `${
-        stop.approval.fromHelper
-          ? describeHelperHold(chatCoordinator)
-          : chatCoordinator
-            ? `The user has been shown ${shown} in your chat in Orca.`
-            : where === 'chat'
-              ? `Your chat has no approval card for it; only the worker's own chat in Orca shows it. Tell the user that worker ${stop.from} is waiting for permission in its chat.`
-              : `No one has been shown this prompt in Orca. Tell the user that worker ${stop.from} is waiting for permission in its terminal.`
-      } Don't block on it: carry on with other work. You'll get a message when it's answered. Don't message this worker until then.`,
-      allowedActions.includes('deny')
-        ? `If this is holding up the task, deny it with a reason so the worker continues another way: \`orchestration deny --dispatch ${dispatchId} --prompt ${approvalId} --reason '<what to do instead>'\`.`
-        : 'If this is holding up the task, stop the worker or tell the user.'
-    ]
+    return describeApprovalNextStep(stop.approval, {
+      dispatchId,
+      from: stop.from,
+      coordinatorApprovals,
+      chatCoordinator
+    })
   }
   if (stop.reason === 'needs-input' && !stop.awaitsReply) {
     return [

@@ -1,5 +1,5 @@
 import { signalClaimed } from '../../shared/automation-signals'
-import { areHostBotsEnabled } from '../bots/bot-team-policy'
+import { areHostBotsEnabled } from '../bots/access/bot-team-policy'
 import { canWakeFromSignal } from '../../shared/automations/workspace-signal'
 import { randomUUID } from 'node:crypto'
 import type { AutomationRunEvent } from '../../shared/automation-event-triggers'

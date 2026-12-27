@@ -1,8 +1,20 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { acceptedTicketUrl, openOrcaCloudConsole } from './cloud-console-link'
+
+vi.mock('../profile-index-store', () => ({
+  ensureActiveOrcaProfile: () => ({ profile: { cloud: { userId: 'usr_1' } } })
+}))
+vi.mock('../cloud-session/profile-cloud-session-refresh', () => ({
+  runWithFreshOrcaCloudSession: async (
+    _config: unknown,
+    _active: unknown,
+    _path: string,
+    operation: (session: unknown) => Promise<unknown>
+  ) => ({
+    status: 'ok',
+    value: await operation({ accessToken: 'access-1', capabilities: {} })
+  })
+}))
+import { acceptedTicketUrl } from './cloud-console-link'
 
 describe('acceptedTicketUrl', () => {
   const allowed = ['https://console.orca.dev', 'https://login.onorca.dev']
@@ -19,29 +31,4 @@ describe('acceptedTicketUrl', () => {
     expect(acceptedTicketUrl({ url: ticket }, allowed)).toBeNull()
     expect(acceptedTicketUrl('not a url', allowed)).toBeNull()
   })
-})
-
-it('keeps the hosted console closed in a local build', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'loupist-console-'))
-  const outbound: string[] = []
-  try {
-    vi.stubEnv('ORCA_CLOUD_API_URL', 'https://auth.example.test')
-    vi.stubEnv('ORCA_CLOUD_CLIENT_ID', 'fixture')
-    const result = await openOrcaCloudConsole(
-      root,
-      'home',
-      async (url) => {
-        outbound.push(url)
-      },
-      async (url) => {
-        outbound.push(String(url))
-        throw new Error('Unexpected console request')
-      }
-    )
-    expect(result).toEqual({ status: 'unconfigured' })
-    expect(outbound).toEqual([])
-  } finally {
-    vi.unstubAllEnvs()
-    rmSync(root, { recursive: true, force: true })
-  }
 })

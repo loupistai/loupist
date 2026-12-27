@@ -1,9 +1,24 @@
+import type { OrcaRuntimeService } from '../../orca-runtime'
 import type { Bot } from '../../../../shared/bot-types'
 import { botOfHomeWorkspace } from '../../../../shared/bots/bot-homes'
-import { botOfCaller } from '../../../bots/bot-of-caller'
+import { botOfCaller } from '../../../bots/access/bot-of-caller'
 import { botOfSession } from '../../../bots/bot-session-tabs'
 import { sessionCallerOf } from '../../orchestration/addressing/orchestration-caller-identity'
 import { InvalidArgumentError, type RpcContext } from '../core'
+
+/** A bot by id or name (any case), read from the roster alone: no bot's waits or items are built. */
+export function botNamed(runtime: OrcaRuntimeService, selector: string): Bot {
+  runtime.bots.assertEnabled()
+  const bots = runtime.bots.list()
+  const key = selector.toLowerCase()
+  const bot =
+    bots.find((entry) => entry.id === selector) ??
+    bots.find((entry) => entry.name.toLowerCase() === key)
+  if (!bot) {
+    throw new InvalidArgumentError(`No bot named ${selector}`)
+  }
+  return bot
+}
 
 /** Chats may name another bot. Memory and tools stay with the bot whose chat made the request. */
 export function namedOrCallerBot(

@@ -7,12 +7,12 @@ import {
   PROFILE_STATE_META_PROFILE_ID,
   PROFILE_STATE_DATABASE_SCHEMA_VERSION
 } from './profile-state-database-schema'
-import '../automation-runs/profile-state-automation-runs'
 import {
   PROFILE_STATE_AUTOMATION_RUNS_META_TABLE,
   PROFILE_STATE_AUTOMATION_RUNS_TABLE
 } from '../automation-runs/profile-state-automation-runs-model'
 import { ProfileStateDatabaseOpenError } from './profile-state-database-errors'
+import { isPlainRecord } from '../../../../shared/validation/plain-record'
 
 export function verifyProfileStateSchema(
   db: Database.Database,
@@ -84,7 +84,7 @@ function verifyProfileStateColumns(
   const columns = new Map<string, { type: string; notNull: boolean; primaryKey: boolean }>()
   for (const row of rows) {
     if (
-      !isRecord(row) ||
+      !isPlainRecord(row) ||
       typeof row.name !== 'string' ||
       typeof row.type !== 'string' ||
       typeof row.notnull !== 'number' ||
@@ -117,7 +117,7 @@ export function profileStateTableNames(db: Database.Database): Set<string> {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
       .all()
       .map((row) =>
-        isRecord(row) && typeof row.name === 'string'
+        isPlainRecord(row) && typeof row.name === 'string'
           ? strictLocalProfile()
             ? row.name.toLowerCase()
             : row.name
@@ -138,7 +138,7 @@ function verifyProfileStateIdentity(
       FROM (${profileStateMetaSql(tables)}) AS identity`)
     .get(PROFILE_STATE_META_PROFILE_ID)
   assertProfileStateMetaFormat(row)
-  if (!isRecord(row) || typeof row.value !== 'string') {
+  if (!isPlainRecord(row) || typeof row.value !== 'string') {
     throw new Error('Profile state database is missing its profile identity')
   }
   if (row.value !== profileId) {
@@ -153,8 +153,4 @@ function verifyProfileStateIdentity(
       'Missing or incompatible Loupist data generation'
     )
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

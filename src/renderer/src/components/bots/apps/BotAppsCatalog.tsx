@@ -1,4 +1,5 @@
 // Add apps' body: the header, the search, the chips and the list they filter, or the step an Add opened.
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import React, { useCallback, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
@@ -10,10 +11,10 @@ import { useBotTelegram } from '@/lib/bot-telegram-state'
 import type { Bot } from '../../../../../shared/bot-types'
 import { COMPOSIO_PAGES } from '../../../../../shared/composio/composio-apps'
 import { composioAppName } from '../../../../../shared/composio/composio-curated-apps'
-import { localConnectorStartupError } from '../bot-connector-status'
-import { type BotConnector, useBotConnectorState } from '../bot-connectors'
-import { botToolErrorMessage } from '../bot-tools-client'
-import { useBotTools } from '../bot-tool-checks'
+import { localConnectorStartupError } from '../connectors/bot-connector-status'
+import { type BotConnector, useBotConnectorState } from '../connectors/bot-connectors'
+import { botToolErrorMessage } from '../tools/bot-tools-client'
+import { useBotTools } from '../tools/bot-tool-checks'
 import {
   addComposioTool,
   connectComposioApp,
@@ -87,7 +88,7 @@ export function BotAppsCatalog({
   const telegram = useBotTelegram(bot.hostId)
   const startupErrorOf = (id: BotConnector['id']) =>
     localConnectorStartupError(id === 'lark' ? lark : id === 'telegram' ? telegram : null)
-  const composio = useComposioBot(bot)
+  const composio = useComposioBot(product.hostedServicesEnabled ? bot : null)
   const [view, setView] = useState<BotAppsView | 'plugin'>('all')
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
@@ -204,7 +205,7 @@ export function BotAppsCatalog({
       />
     )
   }
-  if (step?.kind === 'webhooks') {
+  if (product.hostedServicesEnabled && step?.kind === 'webhooks') {
     return (
       <WebhooksStep
         bot={bot}
@@ -239,7 +240,7 @@ export function BotAppsCatalog({
   if (step?.kind === 'custom') {
     return <CustomAppStep bot={bot} onBack={back} onClose={close} onManage={manage} />
   }
-  if (step?.kind === 'composio-account') {
+  if (product.hostedServicesEnabled && step?.kind === 'composio-account') {
     const { app } = step
     return (
       <ComposioAccountStep
@@ -259,7 +260,7 @@ export function BotAppsCatalog({
       />
     )
   }
-  if (step?.kind === 'composio-wait') {
+  if (product.hostedServicesEnabled && step?.kind === 'composio-wait') {
     const { app, attempt, keyScope } = step
     return (
       <>
@@ -361,6 +362,7 @@ export function BotAppsCatalog({
         <BotAppsChips<BotAppCategory | 'plugin'>
           view={view}
           onView={pickView}
+          composio={product.hostedServicesEnabled}
           categories={plugin ? ['plugin', ...categories] : categories}
           categoryName={(category) =>
             category === 'plugin' ? botAppCatalogPlugin.title(t) : botAppCategoryName(category)
@@ -369,7 +371,9 @@ export function BotAppsCatalog({
       }
       listRef={listRef}
     >
-      {!state.relayConfigured && bot.hostId !== LOCAL_EXECUTION_HOST_ID ? (
+      {product.hostedServicesEnabled &&
+      !state.relayConfigured &&
+      bot.hostId !== LOCAL_EXECUTION_HOST_ID ? (
         <p className="px-2 py-2 text-xs text-muted-foreground">
           {t(
             'bots.apps.unknownEventRelay',

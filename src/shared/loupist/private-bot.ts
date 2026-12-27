@@ -10,7 +10,8 @@ export function hasPrivateBotAudience(bot: Bot) {
     !bot.sharedFrom &&
     !bot.shares?.length &&
     !bot.members.length &&
-    !bot.telegramMirror &&
+    // Older hosts can still present a bot whose replies were mirrored to Telegram.
+    !('telegramMirror' in bot && bot.telegramMirror === true) &&
     !bot.slackMirror
   )
 }

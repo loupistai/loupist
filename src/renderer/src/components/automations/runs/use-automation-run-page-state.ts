@@ -10,6 +10,7 @@ import {
   getAutomationListedTargetFromHostId
 } from '../hosts/automation-host-client'
 import { ALL_AUTOMATION_HOSTS_FILTER } from '../../../../../shared/automations/ownership/automation-host-filter'
+import { useAutomationRunLinkTarget } from './automation-run-link-context'
 import { canRerunAutomationRun } from './automation-run-view-state'
 import { getAutomationRunDetailsWorkspaceName } from './automation-run-workspace-display'
 import type { AutomationsPageListState } from '../listing/use-automations-page-list-state'
@@ -192,21 +193,13 @@ export function useAutomationRunPageState({
       setIsDetailOpen(true)
       return
     }
-    if (!pending.runId) {
-      setIsDetailOpen(true)
-      setActivePaneTab(pending.paneTab ?? 'overview')
-      setSelectedAutomationRunPageId(null)
-      setPendingAutomationRunNavigation(null)
-      setPageView('automations')
+    if (pending.runId && !selectedRunsReady) {
       return
     }
-    if (!selectedRunsReady) {
-      return
-    }
-    if (selectedRunsNotice) {
-      // The recent-runs rail shows why the history could not be read.
+    if (!pending.runId || selectedRunsNotice) {
+      // The overview explains why the requested run's history could not be read.
       setIsDetailOpen(true)
-      setActivePaneTab('overview')
+      setActivePaneTab(pending.runId ? 'overview' : (pending.paneTab ?? 'overview'))
       setSelectedAutomationRunPageId(null)
       setPendingAutomationRunNavigation(null)
       setPageView('automations')
@@ -296,12 +289,16 @@ export function useAutomationRunPageState({
   const isSelectedAutomationRunPageRerunPending =
     selectedAutomationRunPage !== null && rerunRunIdsInFlight.has(selectedAutomationRunPage.id)
 
+  const selectedAutomationRunPageLinkTarget = useAutomationRunLinkTarget(
+    selectedRunTarget,
+    workspaceRemoved
+  )
+
   return {
     selectedAutomationRunPageWorkspaceName,
     selectedAutomationRunPageWorkspaceActionLabel,
+    selectedAutomationRunPageLinkTarget,
     canRerunSelectedAutomationRunPage,
     isSelectedAutomationRunPageRerunPending
   }
 }
-
-export type AutomationRunPageState = ReturnType<typeof useAutomationRunPageState>

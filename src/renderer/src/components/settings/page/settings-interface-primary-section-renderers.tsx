@@ -1,3 +1,4 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { BrowserPane } from '../browser/BrowserPane'
 import { FloatingWorkspacePane } from '../floating-workspaces/FloatingWorkspacePane'
 import { isFloatingWorkspaceInSettings } from '../../../../../shared/settings/floating-workspace-cohort'
@@ -100,7 +101,7 @@ export function renderMobileEmulatorSettingsSection(
   t: Translate = translate
 ): React.JSX.Element | null {
   const { model, navigation, view } = context
-  return model.showDesktopOnlySettings ? (
+  return product.mobileCompanionEnabled && model.showDesktopOnlySettings ? (
     <SettingsSection
       id="mobile-emulator"
       title={t('auto.components.settings.Settings.129ae9859c', 'Mobile emulator')}

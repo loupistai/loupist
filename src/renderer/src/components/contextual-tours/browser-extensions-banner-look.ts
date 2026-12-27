@@ -1,3 +1,4 @@
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { translate } from '@/i18n/i18n'
 import { useAppStoreFields } from '@/store/use-app-store-keys'
 import {
@@ -46,7 +47,7 @@ export function useBrowserExtensionsBanner(
   trackStep: (kind: ContextualTourStepActionKind | 'close') => void
 } {
   const banner = useAppStoreFields(['activeContextualTourId', 'settings'], (s) =>
-    s.activeContextualTourId === 'browser-extensions'
+    product.upstreamTelemetryEnabled && s.activeContextualTourId === 'browser-extensions'
       ? activeBrowserExtensionsBanner(s.settings?.telemetry?.browserExtensionsBanner)
       : undefined
   )

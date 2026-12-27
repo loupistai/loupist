@@ -50,10 +50,7 @@ export function LoupistUpdateSettings({ query }: { query: string }): React.JSX.E
     void runLoupistUpdate(enabled ? 'enable' : 'disable').finally(() => setSaving(false))
   }
   return (
-    <SettingsGroup
-      id="loupist-updates"
-      title={t('settings.general.about.title', 'Loupist Updates')}
-    >
+    <SettingsGroup id="loupist-updates" title={t('settings.general.about.title', 'Updates')}>
       {!store && channel !== 'disabled' && (
         <SettingsSwitchRow
           label={title}

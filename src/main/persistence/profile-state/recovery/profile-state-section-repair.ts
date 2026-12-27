@@ -8,7 +8,6 @@ import {
 } from '../../../../shared/orca-profiles/profile-state-recovery-command'
 import type { ProfileStateMaintenance } from '../access/profile-state-access'
 import { profileHasPendingProjectMove } from '../../../orca-profiles/project-transfer/profile-project-move-record'
-import '../automation-runs/profile-state-automation-runs'
 import { readProfileStateAutomationRunsDocument } from '../automation-runs/profile-state-automation-runs-reader'
 import { profileStateDatabaseBackups } from '../backup/profile-state-backup-path'
 import {
@@ -19,7 +18,6 @@ import { quarantineProfileStateDatabase } from './profile-state-database-quarant
 import { importProfileStateJson } from '../documents/profile-state-documents'
 import {
   ProfileStateDocumentCorruptionError,
-  isRecord,
   validateProfileStateDocumentRow,
   type ProfileStateParsedDocument
 } from '../documents/profile-state-document-validation'
@@ -27,6 +25,8 @@ import { readProfileStateDomainsWithRevisionFromDatabase } from '../documents/pr
 import { withProfileStateReadSnapshot } from '../database/profile-state-read-snapshot'
 import { ProfileStateSqliteAuthority } from '../profile-state-sqlite-authority'
 import { readProfileStateRevision } from '../database/profile-state-revision'
+import { isPlainRecord } from '../../../../shared/validation/plain-record'
+import { errorMessage } from '../../../../shared/errors/error-message'
 
 export type ProfileStateRepairSection = ProfileStateRecoveryRepairSection & {
   backupCreatedAtMs?: number
@@ -62,7 +62,7 @@ export function repairProfileStateSections(options: {
   try {
     plan = planProfileStateSectionRepair(location)
   } catch (error) {
-    reason = error instanceof Error ? error.message : String(error)
+    reason = errorMessage(error)
   }
   if (plan === undefined) {
     throw new ProfileStateRecoveryCommandError(
@@ -113,7 +113,7 @@ function assertProfileOpens(
   } catch (error) {
     throw new ProfileStateRecoveryCommandError(
       'runtime_error',
-      `Loupist replaced the damaged sections, but the profile still can't be opened (${error instanceof Error ? error.message : String(error)}). The profile as it was before the repair is kept in ${quarantineDirectory}.`
+      `Loupist replaced the damaged sections, but the profile still can't be opened (${errorMessage(error)}). The profile as it was before the repair is kept in ${quarantineDirectory}.`
     )
   } finally {
     authority.close()
@@ -232,7 +232,7 @@ function scanProfileStateSections(db: Database.Database): SectionScan | undefine
     )
     .iterate()
   for (const row of rows) {
-    const domain = isRecord(row) && typeof row.domain === 'string' ? row.domain : undefined
+    const domain = isPlainRecord(row) && typeof row.domain === 'string' ? row.domain : undefined
     let document: ReturnType<typeof validateProfileStateDocumentRow>
     try {
       document =

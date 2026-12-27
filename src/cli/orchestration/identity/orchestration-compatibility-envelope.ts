@@ -14,7 +14,7 @@ import {
   BOT_ITEM_READ_METHOD_NAMES,
   BOT_ITEM_WRITE_METHOD_NAMES
 } from '../../../shared/bots/bot-items'
-import { CONNECTOR_POST_METHOD_NAMES } from '../../../shared/connector-action-contract'
+import { CONNECTOR_POST_METHOD_NAMES } from '../../../shared/connectors/connector-action-metadata'
 import type { RuntimeOrchestrationEnvelope } from '../../../shared/remote-runtime/rpc/runtime-rpc-envelope'
 
 export function createOrchestrationCompatibilityEnvelope(
@@ -51,6 +51,7 @@ const SESSION_EVIDENCE_METHODS: ReadonlySet<string> = new Set([
   'automation.create',
   'automation.update',
   ...WORKSPACE_SESSION_METHODS,
+  'bots.update',
   ...BOT_ITEM_WRITE_METHOD_NAMES,
   ...CONNECTOR_POST_METHOD_NAMES
 ])
@@ -96,6 +97,15 @@ export function hasCompleteSameHostChatCallerEnv(
   return Boolean(evidence?.agentSessionId && evidence.sessionCallerToken)
 }
 
+function namesDesktopBridgeCaller(method: string): boolean {
+  return (
+    method.startsWith('browser.') ||
+    method === 'agent.launch' ||
+    method === 'agent.launchReplay' ||
+    method === 'bots.googleSetup.write'
+  )
+}
+
 /** The caller evidence one request carries, read from this process's environment once. */
 export class OrchestrationRequestEvidence {
   private readonly orchestration: RuntimeOrchestrationEnvelope
@@ -103,6 +113,7 @@ export class OrchestrationRequestEvidence {
   private readonly remoteRead: RuntimeOrchestrationEnvelope
   private readonly chatCaller: RuntimeOrchestrationEnvelope['orchestrationCompatibilityEvidence']
   private readonly workspaceSessionEvidence: RuntimeOrchestrationEnvelope['orchestrationCompatibilityEvidence']
+  private readonly bridgeCaller: RuntimeOrchestrationEnvelope['orchestrationCompatibilityEvidence']
 
   constructor(env: NodeJS.ProcessEnv) {
     this.orchestration = createOrchestrationCompatibilityEnvelope(env)
@@ -125,6 +136,12 @@ export class OrchestrationRequestEvidence {
             ...(structuredSession ? { structuredSession: true as const } : {}),
             ...(host ? { host } : {})
           }
+        : undefined
+    // Only same-host terminals carry routing identity; host-stamped (WSL) shells belong to another host.
+    const terminalHandle = shell.host ? undefined : shell.terminalHandle
+    this.bridgeCaller =
+      this.chatCaller || terminalHandle
+        ? { ...this.chatCaller, ...(terminalHandle ? { terminalHandle } : {}) }
         : undefined
   }
 
@@ -167,6 +184,15 @@ export class OrchestrationRequestEvidence {
       return Object.keys(evidence).length > 0
         ? { orchestrationCompatibilityEvidence: evidence }
         : {}
+    }
+    // Closing a bot's chats is the owner's; a terminal names itself so the host can tell whose it is.
+    if (method === 'bots.chats.close' && !request.remote) {
+      return {
+        orchestrationCompatibilityEvidence: this.remoteRead.orchestrationCompatibilityEvidence
+      }
+    }
+    if (namesDesktopBridgeCaller(method) && !request.remote && this.bridgeCaller) {
+      return { orchestrationCompatibilityEvidence: this.bridgeCaller }
     }
     return namesChatCaller(method) && !request.remote && this.chatCaller
       ? { orchestrationCompatibilityEvidence: this.chatCaller }

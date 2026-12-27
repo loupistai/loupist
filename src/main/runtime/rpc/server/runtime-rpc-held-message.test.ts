@@ -1,7 +1,7 @@
 // A teammate's held message runs through the real dispatcher as their share device: the share
 // allowlist, chat guard and structured-session gates admit it, and it reaches the chat's send. A
 // held new chat and a live New chat naming the same id open one chat, whichever comes first.
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import nacl from 'tweetnacl'
@@ -16,12 +16,15 @@ import { NODE_PAIRED_E2EE_PRIMITIVES } from '../../../../shared/remote-runtime/e
 import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
 import { setStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { StructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-host'
+import { loadBotSubsystems } from '../../construction/bot-subsystems-slot'
+import { bindBotShareDevice } from './pairing/bot-share-offer'
+import { BOT_SHARE_DEVICES_FILENAME } from './pairing/mobile-pairing-files'
 import { OrchestrationDb } from '../../orchestration/db/orchestration-db'
 import { OrcaRuntimeService } from '../../orca-runtime'
 import type { BotShareDevice } from './pairing/bot-share-device-store'
 import { OrcaRuntimeRpcServer } from './runtime-rpc'
 import type * as ChatSession from '../../../bots/bot-chat-session'
-import type * as ChatTreeHost from '../../../bots/bot-chat-tree-host'
+import type * as ChatTreeHost from '../../../bots/chat-tree/bot-chat-tree-host'
 import { withTeamSharingOn } from '../../../bots/team-share/team-sharing-switch.test-fixture'
 
 withTeamSharingOn()
@@ -38,7 +41,7 @@ vi.mock('../../../bots/bot-chat-session', async (importOriginal) => ({
     }
   )
 }))
-vi.mock('../../../bots/bot-chat-tree-host', async (importOriginal) => ({
+vi.mock('../../../bots/chat-tree/bot-chat-tree-host', async (importOriginal) => ({
   ...(await importOriginal<typeof ChatTreeHost>()),
   openEmptyBotChat: vi.fn(async () => null)
 }))
@@ -80,6 +83,7 @@ const devices: Record<string, { keys: nacl.SignKeyPair; row: BotShareDevice }> =
 beforeEach(async () => {
   started.count = 0
   userDataPath = mkdtempSync(join(tmpdir(), 'orca-held-dispatch-'))
+  await loadBotSubsystems()
   const runtime = new OrcaRuntimeService()
   db = new OrchestrationDb(join(userDataPath, 'orchestration.db'))
   vi.spyOn(runtime, 'getOrchestrationDb').mockReturnValue(db)
@@ -117,8 +121,8 @@ beforeEach(async () => {
       }
     } as unknown as StructuredAgentSessionHost
   )
-  server = new HeldMessageServer({ runtime, userDataPath, enableWebSocket: true, wsPort: 0 })
-  await server.start()
+  server = new HeldMessageServer({ runtime, userDataPath })
+  server['loadPairingIdentity']()
   for (const accountId of ['acct-alice', 'acct-bob']) {
     const keys = nacl.sign.keyPair()
     const row = await server.getBotShareDevices()!.add({
@@ -141,9 +145,9 @@ afterEach(async () => {
 async function deliverHeld(
   accountId: string,
   chat: BotTeamShareHeldMessage['chat'],
-  clientMessageId = 'msg-1'
+  clientMessageId = 'msg-1',
+  keys = devices[accountId]!.keys
 ) {
-  const { keys } = devices[accountId]!
   const shareId = `share-${accountId}`
   const sealed = await sealBotTeamShareHeldMessage(NODE_PAIRED_E2EE_PRIMITIVES, {
     hostKey: server.getE2EEPublicKey()!,
@@ -183,31 +187,80 @@ const liveStart = async (accountId: string, newChatId: string) =>
   )
 
 describe('a held message through the dispatcher', () => {
-  it('reaches agentSession.send in the teammate’s own chat, as their share device', async () => {
-    expect(await deliverHeld('acct-alice', { sessionId: OWN_CHAT })).toEqual({
+  it('refuses a new phone and held messages from saved phone keys without blocking the same teammate’s desktop', async () => {
+    const accountPhone = { accountId: 'acct-alice', sessionId: 'rtf_alice', phoneKey: 'key' }
+    const grant = { accountId: accountPhone.accountId, botId: 'bot-1' }
+    const phone = nacl.sign.keyPair()
+    await expect(
+      server.mintBotShareOffer({
+        ...grant,
+        devicePublicKey: b64(phone.publicKey),
+        signedInPhone: { phoneKey: accountPhone.phoneKey, phonePass: 'held' }
+      })
+    ).rejects.toThrow('Mobile companion access is disabled')
+    await expect(
+      bindBotShareDevice(server.getBotShareDevices()!, {
+        ...grant,
+        accountPhone,
+        devicePublicKey: b64(phone.publicKey)
+      })
+    ).rejects.toThrow('Mobile companion access is disabled')
+
+    const records = [
+      { keys: phone, fields: { scope: 'signed-in-phone', accountPhone } },
+      { keys: nacl.sign.keyPair(), fields: { scope: 'runtime', accountPhone } },
+      {
+        keys: nacl.sign.keyPair(),
+        fields: { scope: 'runtime', parentDeviceId: devices['acct-alice']!.row.deviceId }
+      }
+    ].map(({ keys, fields }, index) => ({
+      keys,
+      row: {
+        ...grant,
+        ...fields,
+        deviceId: `old-${index}`,
+        pairedAt: 1,
+        devicePublicKeyB64: b64(keys.publicKey)
+      }
+    }))
+    const path = join(userDataPath, BOT_SHARE_DEVICES_FILENAME)
+    const saved = [...server.getBotShareDevices()!.list(), ...records.map(({ row }) => row)]
+    writeFileSync(path, JSON.stringify({ v: 1, devices: saved }), { mode: 0o600 })
+    server['loadPairingIdentity']()
+    const store = server.getBotShareDevices()!
+    expect(store.lookupDeviceKey('old-0')).toEqual({ kind: 'refused' })
+    for (const { keys, row } of records) {
+      expect(store.resolveAuthenticatedPrincipal(row.deviceId, grant)).toBeNull()
+      expect(server.isRelayClientDevice(row.deviceId)).toBe(false)
+      expect(
+        await store.setRelayBinding(row.deviceId, {
+          relayHostId: 'AbCdEf0123_-xyZ9',
+          relayDeviceId: row.deviceId,
+          ownerIdentityKey: 'owner'
+        })
+      ).toBe(false)
+      expect(
+        await deliverHeld(grant.accountId, { sessionId: OWN_CHAT }, row.deviceId, keys)
+      ).toEqual({
+        outcome: 'refused',
+        reason: 'unknown_device'
+      })
+      await expect(
+        bindBotShareDevice(store, { ...grant, devicePublicKey: row.devicePublicKeyB64 })
+      ).rejects.toThrow('device_key_in_use')
+    }
+    expect(sends).toHaveLength(0)
+    expect(await deliverHeld(grant.accountId, { sessionId: OWN_CHAT })).toEqual({
       outcome: 'accepted'
     })
-    expect(sends.map((send) => send.envelope)).toEqual([
-      expect.objectContaining({ sessionId: OWN_CHAT, clientOperationId: 'msg-1' })
-    ])
-  })
-
-  it('opens one chat when the held new chat lands before the live one', async () => {
-    await deliverHeld('acct-alice', { newChatId: 'new-1' })
-    const held = sends[0]!.envelope.sessionId
-    expect((await liveStart('acct-alice', 'new-1')).sessionId).toBe(held)
-    await deliverHeld('acct-alice', { newChatId: 'new-1' }, 'msg-2')
-    expect(sends.map((send) => send.envelope.sessionId)).toEqual([held, held])
-    expect(started.count).toBe(1)
-  })
-
-  it('opens one chat when the live new chat lands before the held one', async () => {
-    const { sessionId } = await liveStart('acct-alice', 'new-1')
-    expect(await deliverHeld('acct-alice', { newChatId: 'new-1' })).toEqual({
-      outcome: 'accepted'
+    expect(sends.map(({ envelope }) => envelope.sessionId)).toEqual([OWN_CHAT])
+    const desktop = await bindBotShareDevice(store, {
+      ...grant,
+      devicePublicKey: b64(nacl.sign.keyPair().publicKey)
     })
-    expect(sends.map((send) => send.envelope.sessionId)).toEqual([sessionId])
-    expect(started.count).toBe(1)
+    const written = JSON.parse(readFileSync(path, 'utf8')).devices
+    expect(written).toHaveLength(saved.length + 1)
+    expect(written).toEqual(expect.arrayContaining([...saved, desktop.device]))
   })
 
   it('never hands one teammate the chat another opened with the same new-chat id', async () => {

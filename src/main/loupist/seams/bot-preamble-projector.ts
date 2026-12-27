@@ -32,71 +32,24 @@ function brandAgentPreamble(text: string): string {
     .replaceAll('an Orca restart', 'a Loupist restart')
 }
 
-function isHostedToolLine(line: string): boolean {
-  return (
-    line.startsWith(`- Slack, as yourself:`) ||
-    line.startsWith(`- Where you were woken:`) ||
-    line.startsWith(`- In Slack, use a card`) ||
-    line.startsWith(`- In a Slack thread,`) ||
-    line.startsWith(`- A whole HTML page`) ||
-    line.startsWith(`- Long text belongs in your final message`) ||
-    line.startsWith(`- What's connected, who each service acts as`) ||
-    line.startsWith(`- Do something later, on a schedule, or each time something happens`) ||
-    line.startsWith(`- A webhook's URL:`) ||
-    line.startsWith(`- Google: when they ask to connect it`) ||
-    line.startsWith(`- Apps through your owner's Composio account`)
-  )
-}
-
 export function projectLoupistBotTools(tools: readonly string[]): string[] {
   const branded = tools.map(brandAgentPreamble)
   if (product.hostedServicesEnabled) {
     return branded
   }
-  const out: string[] = []
-  let insertedDesktopReply = false
-  let insertedDesktopAutomation = false
-  for (const line of branded) {
-    if (
-      line.startsWith(`- ${BOT_LOUPIST_CLI} linear `) ||
-      line.startsWith(`- Linear, as your owner:`)
-    ) {
-      out.push(line)
-      if (!insertedDesktopReply) {
-        out.push(DESKTOP_KEEP_REPLIES)
-        insertedDesktopReply = true
-      }
-      continue
-    }
-    if (line.startsWith('- Pass multiline text with the command')) {
-      out.push(line)
-      if (!insertedDesktopAutomation) {
-        out.push(DESKTOP_AUTOMATIONS_TOOL)
-        insertedDesktopAutomation = true
-      }
-      continue
-    }
-    if (isHostedToolLine(line)) {
-      continue
-    }
-    out.push(line)
-  }
-  return out
+  return [
+    DESKTOP_KEEP_REPLIES,
+    DESKTOP_AUTOMATIONS_TOOL,
+    ...branded.filter((line) => line.startsWith('- MCP servers')),
+    '- On GitHub and MCP writes for other people, include “asked by <name> via <Bot>”.'
+  ]
 }
 
-function isHostedRuleLine(line: string): boolean {
-  return (
-    line.startsWith('- Where you were woken (') ||
-    line.startsWith('- Anywhere else, do the work with the service') ||
-    line.startsWith(`- \`${BOT_LOUPIST_CLI} bot connectors\` shows, per service`) ||
-    line.startsWith('- For anything later or recurring, use an automation') ||
-    line.startsWith('- "Tell me when X" or "remind me if not by Y"') ||
-    line.startsWith('- Watch a pull request yourself only when') ||
-    line.startsWith("- That wait's prompt:") ||
-    line.startsWith('- When your owner says to stop watching a pull request') ||
-    line.startsWith('- To wait on one GitHub Actions run') ||
-    line.startsWith('- When a run or command prints')
-  )
+export function projectLoupistBotGuides(guides: readonly string[]): string[] {
+  const branded = guides.map(brandAgentPreamble)
+  return product.hostedServicesEnabled
+    ? branded
+    : branded.filter((line) => !line.startsWith('- ') || /^- `(?:items|takeover)`/.test(line))
 }
 
 export function projectLoupistBotRules(rules: readonly string[]): string[] {
@@ -106,7 +59,11 @@ export function projectLoupistBotRules(rules: readonly string[]): string[] {
   }
   return [
     ...DESKTOP_RULES_HEAD,
-    ...branded.filter((line) => !isHostedRuleLine(line) && !line.includes('watch-pr '))
+    ...branded
+      .filter((line) => !line.startsWith('- Automations & waits:') && !line.includes('watch-pr'))
+      .map((line) =>
+        line.startsWith('- Silence & outputs:') ? line.split(' Long text goes')[0] : line
+      )
   ]
 }
 
@@ -123,5 +80,5 @@ export function projectLoupistFirstRunText(baseText: string): string {
 }
 
 export function projectLoupistBotText(text: string): string {
-  return brandAgentPreamble(text)
+  return brandAgentPreamble(text).replace(', `slack`', '')
 }

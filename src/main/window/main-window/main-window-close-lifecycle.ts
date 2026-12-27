@@ -235,9 +235,18 @@ export function installMainWindowCloseLifecycle(args: {
     opts?.onQuitAborted?.()
     quitAttemptCoordinator.abortAttempt()
   }
+  const notifyUnloadPrevented = (): void => {
+    if (!mainWindow.isDestroyed() && !rendererWebContents.isDestroyed()) {
+      rendererWebContents.send('window:unload-prevented')
+    }
+  }
   const unregisterQuitParticipant = quitAttemptCoordinator.registerParticipant({
-    onQuitAttemptAborted: () => {
+    onQuitAttemptAborted: (attemptId) => {
       quitAckWatchdog.clearIfQuitAttempt()
+      // Another window kept the app open; this one may still be asking about its own files.
+      if (pendingQuitAttemptId === attemptId) {
+        notifyUnloadPrevented()
+      }
       if (pendingQuitAttemptId !== null && getWindowCloseInFlight(rendererWebContents)?.quitting) {
         setWindowCloseInFlight(rendererWebContents, null)
       }
@@ -247,14 +256,12 @@ export function installMainWindowCloseLifecycle(args: {
   })
   mainWindow.webContents.on('will-prevent-unload', () => {
     abortQuit()
-    mainWindow.webContents.send('window:unload-prevented')
+    notifyUnloadPrevented()
   })
   // Renderer prompts never reach will-prevent-unload. IPC is ordered, so a cancel before the newest ack is stale.
   const onCloseCancelled = (event: Electron.IpcMainEvent): void => {
-    if (
-      event.sender.id !== rendererWebContentsId ||
-      lastAcknowledgedRequestId !== closeRequestSequence
-    ) {
+    const current = lastAcknowledgedRequestId === closeRequestSequence
+    if (event.sender.id !== rendererWebContentsId || !current) {
       return
     }
     setWindowCloseInFlight(rendererWebContents, null)
@@ -274,15 +281,10 @@ export function installMainWindowCloseLifecycle(args: {
     cancelPendingTrayClose(mainWindow)
     setWindowCloseInFlight(rendererWebContents, null)
     quitAckWatchdog.clear()
-    const confirmQuitAttemptId = pendingQuitAttemptId
+    const attemptId = pendingQuitAttemptId
     pendingQuitAttemptId = null
-    if (
-      confirmQuitAttemptId !== null &&
-      !quitAttemptCoordinator.isAttemptActive(confirmQuitAttemptId)
-    ) {
-      if (!mainWindow.isDestroyed() && !rendererWebContents.isDestroyed()) {
-        rendererWebContents.send('window:unload-prevented')
-      }
+    if (attemptId !== null && !quitAttemptCoordinator.isAttemptActive(attemptId)) {
+      notifyUnloadPrevented()
       return
     }
     windowCloseConfirmed = true

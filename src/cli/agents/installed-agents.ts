@@ -1,14 +1,14 @@
+import type { AgentSessionAgentAvailability } from '../../shared/agent-session/agent-discovery/agent-session-agent-availability'
 import type { CommandHandler } from '../dispatch/dispatch'
 import { printResult } from '../output/command-result-output'
 import type { RuntimeClient } from '../runtime/client'
 import { RuntimeClientError, type RuntimeCallOptions } from '../runtime/connection/types'
 import { getOptionalWorktreeSelector } from '../workspace-selection/workspace-selector'
-import type { TuiAgent } from '../../shared/agent-launch/catalog/tui-agent'
-import { TUI_AGENT_DISPLAY_NAMES } from '../../shared/agent-launch/catalog/tui-agent-display-names'
-import type { AgentSessionAgentAvailability } from '../../shared/agent-session/agent-discovery/agent-session-agent-availability'
-import type { AgentLaunchSettings } from '../../shared/agent-launch/choices/agent-launch-settings'
-import type { RuntimeWorktreeRecord } from '../../shared/worktree/catalog/runtime-worktree-contracts'
-import { parseExecutionHostId } from '../../shared/execution-host/execution-host'
+import type { TuiAgent } from '#shared/agent-launch/catalog/tui-agent'
+import { TUI_AGENT_DISPLAY_NAMES } from '#shared/agent-launch/catalog/tui-agent-display-names'
+import type { AgentLaunchSettings } from '#shared/agent-launch/choices/agent-launch-settings'
+import type { RuntimeWorktreeRecord } from '#shared/worktree/catalog/runtime-worktree-contracts'
+import { parseExecutionHostId } from '#shared/execution-host/execution-host'
 
 type InstalledAgent = { id: TuiAgent; name: string; default: boolean }
 type InstalledAgentsResult = { agents: InstalledAgent[] }

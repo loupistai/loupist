@@ -1,3 +1,4 @@
+import type { DeviceSelfRpcContext } from '../../core'
 import type { OrcadPeerDesktopsResult } from '../../../../../shared/remote-runtime/orcad-lifecycle/orcad-peer-desktops-contract'
 import { sanitizeDeviceLabel } from '../../../../../shared/remote-runtime/pairing/device-key-proof'
 import type { DeviceEntry, DeviceOrcaAccount } from './device-entry'
@@ -14,7 +15,7 @@ type AccountDeclaration = {
 }
 
 /**
- * R39: which desktop installation each authenticated control socket belongs to. A desktop declares
+ * Which desktop installation each authenticated control socket belongs to. A desktop declares
  * on its control socket after auth (and after every reconnect); the tag goes with that socket.
  * Desktops sharing one token row stay distinct, and a desktop's own other sockets never count.
  */
@@ -35,6 +36,27 @@ export class DeclaredDesktopClients {
 
   declareAccount(connectionId: string, declaration: AccountDeclaration): void {
     this.accounts.set(connectionId, declaration)
+  }
+
+  accountContext(
+    device: Pick<DeviceEntry, 'deviceId' | 'scope'>,
+    connectionId: string,
+    setAccount: (account: DeviceOrcaAccount | null) => void
+  ): Pick<DeviceSelfRpcContext, 'declareOrcaAccount' | 'orcaAccount' | 'clientInstanceId'> {
+    return {
+      declareOrcaAccount: (account, clientInstanceId) => {
+        setAccount(account)
+        if (device.scope === 'runtime') {
+          this.declareAccount(connectionId, {
+            deviceId: device.deviceId,
+            account,
+            ...(clientInstanceId ? { clientInstanceId } : {})
+          })
+        }
+      },
+      orcaAccount: () => this.accountOf(connectionId),
+      clientInstanceId: () => this.instanceOf(connectionId)
+    }
   }
 
   accountOf(connectionId: string): DeviceOrcaAccount | null {

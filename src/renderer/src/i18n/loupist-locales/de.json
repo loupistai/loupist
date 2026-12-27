@@ -7,7 +7,6 @@
   "settings": {
     "browser": {
       "examples": {
-        "copied": "Prompt kopiert.",
         "notifications": "Öffne mit der Loupist-CLI https://github.com/notifications und wähle den ersten ungelesenen Pull Request aus.",
         "board": "Erfasse mit der Loupist-CLI mein geöffnetes Linear-Board und sag mir, was blockiert ist.",
         "checkout": "Öffne mit der Loupist-CLI unsere Staging-App und prüfe mit meiner bestehenden Sitzung den Bestellvorgang."
@@ -750,7 +749,6 @@
     "local": {
       "empty": "Es wurde kein Absturzbericht erfasst. Du kannst deine Notizen und die App-Details trotzdem kopieren.",
       "close": "Schließen",
-      "copy": "Bericht kopieren",
       "freeze": "Bericht zum Einfrieren der App",
       "crash": "Absturzbericht",
       "description": "Du kannst die Diagnosedetails und deine Notizen kopieren. Es wird nichts an einen Server gesendet."

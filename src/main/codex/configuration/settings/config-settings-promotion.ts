@@ -20,7 +20,12 @@ import {
   writeCodexSettingsBaseline,
   type CodexSettingsConflict
 } from './config-settings-baseline'
-import { collectPromotionChanges, preserveProfileEdits } from './config-settings-promotion-changes'
+import {
+  collectPromotionChanges,
+  preserveProfileEdits,
+  emptyPromotionPlan,
+  type CodexSettingsPromotionPlan
+} from './config-settings-promotion-changes'
 import { extractOrdinaryCodexSettings } from '../toml/config-toml-runtime-owned-sections'
 import {
   applyCodexRegistrationPromotions,
@@ -41,6 +46,7 @@ export type CodexSettingsBaselineSnapshotOptions = {
   /** Names copied from the canonical source in this mirror pass. */
   mirroredMcpServers?: ReadonlySet<string>
   mirroredMcpServerRoot?: boolean
+  mirroredRefusals?: ReadonlySet<string>
   nativeSource?: boolean
   /** Source config whose native-source mark this pass trusted without resolving it. */
   confirmNativeSource?: string
@@ -77,6 +83,7 @@ export function snapshotCodexRuntimeSettingsBaseline(
         : new Map(),
       mcpServers: options.mirroredMcpServers ?? new Set(),
       mcpServerRoot: options.mirroredMcpServerRoot ?? false,
+      mirroredRefusals: options.mirroredRefusals ?? new Set(),
       nativeSource: options.nativeSource
     })
     if (options.confirmNativeSource) {
@@ -96,19 +103,7 @@ export type CodexSettingsPromotionHomes = {
   guestHome?: boolean
 }
 
-export type CodexSettingsPromotionPlan = {
-  conflicts: ReadonlyMap<string, CodexSettingsConflict>
-  runtimeValuesToPreserve: ReadonlyMap<string, string | null>
-  /** MCP names the previous mirror copied from the canonical source. */
-  mirroredMcpServers: ReadonlySet<string>
-  mirroredMcpServerRoot: boolean
-  /** A pass found ~/.codex outside any WSL distro; the baseline records it to skip that check later. */
-  nativeSource?: boolean
-  confirmNativeSource?: string
-  /** Raw runtime config observed when this promotion plan was computed (null when absent). */
-  observedRuntimeConfig?: string | null
-}
-
+export type { CodexSettingsPromotionPlan } from './config-settings-promotion-changes'
 function getHostPromotionHomes(): CodexSettingsPromotionHomes {
   return {
     runtimeHomePath: getOrcaManagedCodexHomePath(),
@@ -239,6 +234,7 @@ function promoteCodexRuntimeSettingsToSystemUnsafe(
     runtimeValuesToPreserve,
     mirroredMcpServers,
     mirroredMcpServerRoot,
+    mirroredRefusals: baseline?.mirroredRefusals ?? new Set(),
     observedRuntimeConfig: runtimeTomlObservation.value
   }
   if (strictLocalProfile()) {
@@ -329,14 +325,5 @@ class CodexConfigLinkedIntoWslError extends Error {
     super(
       `Codex settings sync paused: ${systemTomlPath} links into a WSL distro. Tab edits stay pending; edit that file in the distro or point ~/.codex at a Windows folder.`
     )
-  }
-}
-
-function emptyPromotionPlan(): CodexSettingsPromotionPlan {
-  return {
-    conflicts: new Map(),
-    runtimeValuesToPreserve: new Map(),
-    mirroredMcpServers: new Set(),
-    mirroredMcpServerRoot: false
   }
 }

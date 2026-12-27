@@ -1,12 +1,14 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { mobileCompanionEnabled } from '../../../../../shared/app-lifecycle/identity/loupist-mobile-companion'
 import { isMainWindow } from '@/lib/workspace/ownership/window-ownership-client'
 import { routeAppViewToMainWindow } from '@/lib/workspace/ownership/route-app-view-to-main-window'
-import type { UISlice, UISliceGet, UISliceSet } from './ui-slice-contract'
+import type { UISlice } from './ui-slice-contract'
 import { rewindHistoryIndexPastView } from './workspace-navigation-history'
 import { isAutomationsHistoryEntry } from './automations-page-location'
 import { appendAutomationsPageEntry } from './automations-page-history'
+import type { AppStoreGet, AppStoreSet } from '../../types'
 
-export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<UISlice> {
+export function createUiViewActions(set: AppStoreSet, get: AppStoreGet): Partial<UISlice> {
   return {
     openActivityPage: () => {
       if (!isMainWindow()) {
@@ -103,6 +105,9 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
         activeView: state.previousViewBeforeSpace
       })),
     openSkillsPage: () => {
+      if (!get().settings?.skillsPageAvailable) {
+        return
+      }
       if (!isMainWindow()) {
         routeAppViewToMainWindow({ view: 'skills' })
         return
@@ -122,6 +127,9 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
     botTemplateSelected: null,
     selectBotTemplate: (templateId) => set({ botTemplateSelected: templateId }),
     openSkillShare: (shareId) => {
+      if (!product.hostedServicesEnabled || !get().settings?.skillsPageAvailable) {
+        return
+      }
       get().recordViewVisit('skills')
       set((state) => ({
         activeView: 'skills',
@@ -132,6 +140,9 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
     },
     clearPendingSkillShare: () => set({ pendingSkillShareId: null }),
     openSkillsSharedLinks: () => {
+      if (!product.hostedServicesEnabled || !get().settings?.skillsPageAvailable) {
+        return
+      }
       get().recordViewVisit('skills')
       set((state) => ({
         activeView: 'skills',
@@ -142,6 +153,9 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
     },
     clearPendingSkillsSharedView: () => set({ pendingSkillsSharedView: false }),
     openArtifactsPage: () => {
+      if (!product.hostedServicesEnabled) {
+        return
+      }
       if (!isMainWindow()) {
         routeAppViewToMainWindow({ view: 'artifacts' })
         return

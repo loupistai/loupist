@@ -1,12 +1,11 @@
+import { formatAutomationRuns, formatAutomationRunsPage } from './automation-runs-format'
 import { previewAutomation } from './automation-preview'
 import type {
   Automation,
-  AutomationCreateInput,
   AutomationUpdateInput
 } from '../../shared/automations/automation-definition'
 import type { AutomationRun } from '../../shared/automations/history/automation-run'
 import type { WorkspaceRunContext } from '../../shared/work-items/task-source-context'
-import type { AutomationDestination } from '../../shared/automations/ownership/automation-owner-precondition'
 import type { CommandHandler } from '../dispatch/dispatch'
 import * as output from './automation-format'
 import { printResult } from '../output/command-result-output'
@@ -19,7 +18,11 @@ import {
   getRequiredStringFlag
 } from '../arguments/flags'
 import { getOptionalPositiveIntegerValueFlag } from '../orchestration/numeric-flags'
-import { resolveAutomationDestination, routeAutomationCreate } from './automation-destination'
+import {
+  createRepoAutomation,
+  resolveAutomationDestination,
+  type AutomationCreateParams
+} from './automation-destination'
 import {
   AUTOMATION_RUNS_PAGE_SIZE,
   automationRunsRpc,
@@ -66,13 +69,6 @@ import {
 import { callerChat } from './automation-caller-chat'
 import { getOnceFlags } from './automation-once-flag'
 import { watchPrCreateFlags } from './automation-watch-pr'
-
-type AutomationCreateParams = Omit<AutomationCreateInput, 'projectId' | 'timezone'> & {
-  destination?: AutomationDestination
-  repo?: string
-  timezone?: string
-  workspace?: string
-}
 
 type AutomationUpdateParams = AutomationUpdateInput & {
   repo?: string
@@ -164,16 +160,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
       missedRunGraceMinutes: getPresentNonNegativeIntegerFlag(flags, 'missed-run-grace-minutes'),
       ...schedule
     } satisfies AutomationCreateParams
-    await assertAutomationFieldsSupported(client, create)
-    const { writer, params } = await routeAutomationCreate(client, target, create)
-    if (writer !== client) {
-      await assertAutomationFieldsSupported(writer, create)
-    }
-    // The caller's chat lives on this client's host, so only a local write names it.
-    const result = await writer.call<{ automation: Automation }>('automation.create', {
-      ...params,
-      ...(writer === client ? callerChat() : {})
-    })
+    const result = await createRepoAutomation(client, target, create)
     output.printAutomationResult(result, json, output.formatAutomationShow)
   },
   // The same create, with the rules and deadline a pull request watch stands for.
@@ -297,7 +284,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
       printResult(
         await readAllAutomationRuns(automationRunsRpc(client), automationId),
         json,
-        output.formatAutomationRuns
+        formatAutomationRuns
       )
       return
     }
@@ -309,7 +296,7 @@ export const AUTOMATION_HANDLERS: Record<string, CommandHandler> = {
     printResult(
       { ...page, result: { runs: page.result.runs, nextCursor: page.result.nextCursor ?? null } },
       json,
-      output.formatAutomationRunsPage
+      (value) => formatAutomationRunsPage(value, { automationId, limit })
     )
   }
 }

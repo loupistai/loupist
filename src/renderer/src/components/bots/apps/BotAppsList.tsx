@@ -1,4 +1,5 @@
 // Add apps' list for the view the chips (or "N added") picked, or for a search.
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import React from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import type { Bot } from '../../../../../shared/bot-types'
@@ -59,6 +60,9 @@ export function BotAppsList({
   const appsTitle = t('bots.apps.appsCaption', 'Apps')
 
   if (view === 'catalog') {
+    if (!product.hostedServicesEnabled) {
+      return null
+    }
     return (
       <ComposioCatalogList
         bot={bot}
@@ -101,7 +105,7 @@ export function BotAppsList({
     const where = view === 'all' || view === 'composio' || view === 'custom' ? 'all' : view
     const found = hits.length + customHits.length
     const composioGroup =
-      view !== 'custom' ? (
+      product.hostedServicesEnabled && view !== 'custom' ? (
         <ComposioSearchGroup
           bot={bot}
           query={query}
@@ -129,14 +133,14 @@ export function BotAppsList({
       </>
     )
   }
-  const composioSection = (
+  const composioSection = product.hostedServicesEnabled ? (
     <ComposioSection
       view={composio}
       actions={composioActions}
       onBrowseAll={onBrowseAll}
       preview={view === 'all'}
     />
-  )
+  ) : null
   const customSection = (
     <section aria-label={customTitle}>
       <BotAppCaption title={customTitle} />

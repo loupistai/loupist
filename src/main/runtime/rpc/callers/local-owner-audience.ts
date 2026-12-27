@@ -11,7 +11,7 @@ import { runtimeBotGroups } from '../../../bots/bot-group-runtime'
 import { groupOperationTurn, isGroupTurnStopped } from '../../../bots/bot-group-stopped-turn'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { OrcaRuntimeService } from '../../orca-runtime'
-import type { BotActingTurn } from '../../../bots/bot-request-asker'
+import type { BotActingTurn } from '../../../bots/access/bot-request-asker'
 import { botRequestRecord } from '../methods/orchestration/messaging/bot-request-record'
 
 export function privateRoster(

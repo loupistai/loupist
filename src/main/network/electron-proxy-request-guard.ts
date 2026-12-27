@@ -2,6 +2,9 @@ import { blockedUpstream } from './upstream-policy'
 import type { Session } from 'electron'
 import { getProxySessionApplicationReadiness } from './proxy-settings'
 
+// Only these can leave through a proxy; the app's own page and local schemes never wait on policy.
+const PROXIED_SCHEME = /^(?:https?|wss?):/i
+
 /** Hold requests until the session's newest proxy policy settles. */
 export function installElectronProxyRequestGuard(
   proxySession: Session,
@@ -10,6 +13,10 @@ export function installElectronProxyRequestGuard(
   proxySession.webRequest.onBeforeRequest((details, callback) => {
     if (blockedUpstream(details.url)) {
       callback({ cancel: true })
+      return
+    }
+    if (!PROXIED_SCHEME.test(details.url)) {
+      callback((allowRequest?.(details.url) ?? true) ? {} : { cancel: true })
       return
     }
     const checkReadiness = (): void => {

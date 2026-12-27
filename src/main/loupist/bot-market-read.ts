@@ -8,7 +8,7 @@ import type {
   InvestmentRequest,
   InvestmentSourceRequest
 } from '../../shared/rpc-contract/investment-params'
-import { turnActsForOwner, type BotActingTurn } from '../bots/bot-request-asker'
+import { turnActsForOwner, type BotActingTurn } from '../bots/access/bot-request-asker'
 import type { RpcContext } from '../runtime/rpc/core'
 import {
   automationPlace,
@@ -155,27 +155,30 @@ function automationCurrent(
 }
 
 export async function canEditBotAutomation(ctx: RpcContext, botId: string) {
+  return (await botAutomationEditGuard(ctx, botId))()
+}
+
+export async function botAutomationEditGuard(ctx: RpcContext, botId: string) {
   const reader = await marketReader(ctx, { action: 'source-list' })
   if (!reader) {
-    return true
+    return () => !ctx.signal?.aborted
   }
   if (!reader.direct || !reader.current()) {
-    return false
+    return () => false
   }
   if ('bot' in reader) {
-    return reader.bot.id === botId
+    return () => reader.bot.id === botId && reader.current()
   }
   const bot = ctx.runtime
     .requireStore()
     .getBots?.()
     .find((item) => item.id === botId)
   if (!bot || bot.investmentSource?.workspace !== reader.workspaceId) {
-    return false
+    return () => false
   }
   const binding = await savedSourceBinding(ctx.runtime, bot)
-  return (
+  return () =>
     !!binding && binding.workspace === reader.workspaceId && binding.current() && reader.current()
-  )
 }
 
 export async function marketReader(

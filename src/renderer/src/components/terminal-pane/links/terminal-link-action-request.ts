@@ -26,7 +26,10 @@ export type TerminalLinkActionContext = {
 type LinkActionDetails = Pick<
   TerminalLinkActionRequest,
   'destination' | 'copyValue' | 'kind' | 'primary' | 'alternate' | 'secondaryActions'
->
+> & {
+  /** Runs only once the actions are shown, so a click that just opens the link asks nothing. */
+  lookUpCopyValue?: () => Promise<string>
+}
 
 export function claimTerminalLinkClick(
   event: MouseEvent,
@@ -43,7 +46,7 @@ export function claimTerminalLinkClick(
 export function requestTerminalLinkAction(
   event: MouseEvent | undefined,
   context: TerminalLinkActionContext | null | undefined,
-  details: LinkActionDetails
+  { lookUpCopyValue, ...details }: LinkActionDetails
 ): boolean {
   if (!event || !context || !claimTerminalLinkClick(event, context)) {
     return false
@@ -60,6 +63,7 @@ export function requestTerminalLinkAction(
   }
   context.request({
     ...details,
+    ...(lookUpCopyValue ? { pendingCopyValue: lookUpCopyValue() } : {}),
     paneId: context.paneId,
     anchorX: event.clientX,
     anchorY: event.clientY,

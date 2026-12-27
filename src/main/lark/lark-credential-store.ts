@@ -20,6 +20,7 @@ import {
   restrictCredentialFileToOwner,
   writeEncryptedCredential
 } from '../credentials/integration-credential-file'
+import { isFileMissing } from '../../shared/errors/errno-code'
 
 const LarkAppCredentialSchema = lazyZodSchema(() =>
   z.object({
@@ -34,6 +35,7 @@ const LarkAppCredentialSchema = lazyZodSchema(() =>
     botName: z.string().optional(),
     groupMsgStatus: LarkGroupMsgStatusSchema.optional(),
     appEnabled: z.boolean().optional(),
+    canSendReplies: z.boolean().optional(),
     installationId: z.string().min(1).optional(),
     updatedAt: z.string().min(1)
   })
@@ -58,6 +60,7 @@ export type LarkAppCredential = {
   botName?: string
   groupMsgStatus?: LarkGroupMsgStatus
   appEnabled?: boolean
+  canSendReplies?: boolean
   installationId?: string
   updatedAt: string
 }
@@ -71,10 +74,6 @@ export type LarkAppCredentialPatch = Partial<Omit<LarkAppCredential, 'appId' | '
 
 export function defaultLarkCredentialStorePath(userDataPath?: string): string {
   return join(connectorStateFolder('lark', userDataPath), 'apps.enc')
-}
-
-function isEnoentError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 }
 
 export class LarkCredentialStore {
@@ -105,9 +104,21 @@ export class LarkCredentialStore {
   saveApp(input: LarkAppCredentialInput): Promise<LarkAppCredential> {
     return this.serialized(async () => {
       const map = await this.readMap()
+      const current = map[input.appId]
+      const preservedSend =
+        input.canSendReplies === undefined &&
+        current?.botId === input.botId &&
+        current.region === input.region &&
+        current.canSendReplies !== undefined
+          ? { canSendReplies: current.canSendReplies }
+          : {}
       const saved: LarkAppCredential = LarkAppCredentialSchema.parse({
+        ...preservedSend,
         ...input,
-        installationId: input.installationId ?? randomUUID(),
+        installationId:
+          input.installationId && current?.installationId === input.installationId
+            ? input.installationId
+            : randomUUID(),
         updatedAt: input.updatedAt ?? new Date().toISOString()
       })
       map[saved.appId] = saved
@@ -189,6 +200,7 @@ export class LarkCredentialStore {
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
     return inCredentialFileOrder(`${this.filePath}.mutation`, async () => {
       await checkLoupistDirectory(dirname(dirname(this.filePath)))
+      await checkLoupistDirectory(dirname(this.filePath))
       return operation()
     })
   }
@@ -220,7 +232,7 @@ export class LarkCredentialStore {
       try {
         await unlink(this.filePath)
       } catch (error) {
-        if (!isEnoentError(error)) {
+        if (!isFileMissing(error)) {
           throw error
         }
       }

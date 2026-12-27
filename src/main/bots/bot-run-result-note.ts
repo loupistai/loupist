@@ -1,5 +1,6 @@
 // An automation run's result as a note in its bot's Chat: the person sees it, the bot reads it later.
 
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import type { AgentMessageSource } from '../../shared/agent-session/journal/agent-session-message-source'
 import {
   formatOrcaSessionAddress,
@@ -24,7 +25,44 @@ import {
   cloudConversation,
   type ConnectorTurnFor
 } from '../../shared/connectors/connector-cloud-contract'
+import { ANSWERED_TOGETHER_NOTICE } from '../../shared/automations/history/automation-run-answered-together'
+import {
+  hostNotSignedIn,
+  serverSignInSteps,
+  type OrcaSignInServer
+} from '../../shared/bots/host-orca-sign-in'
+import type { BotRunUnavailable } from './bot-run-turn-watch'
 import type { ConversationKey } from '../external-conversations/external-conversation-types'
+import { localReplyAccount } from '../external-conversations/local-connector-replies'
+import { enqueueLocalConversationPost } from '../local-connectors/post-to-owner'
+
+export const BOT_RUN_RESULT_COPY = {
+  failed: (outcome: string) => `The bot's turn ended without finishing (${outcome}).`,
+  emptyResult: "The bot's turn ended with no message to deliver.",
+  chatResult: (automation: string, message: string) => `Result of "${automation}":\n\n${message}`,
+  cloudOff: "Cloud isn't connected. The result stayed in Loupist.",
+  signedOut: (place: string, server: OrcaSignInServer, botName: string) => {
+    const steps = serverSignInSteps(server, botName, 'owner')
+    return steps
+      ? `Not posted to ${place}. ${hostNotSignedIn(server)}. ${steps}`
+      : `Not posted to ${place}: this computer isn't connected.`
+  },
+  postFailed: "The result couldn't be posted.",
+  chatFailed: "The result couldn't be sent to the bot's Chat.",
+  notInThread:
+    "Loupist didn't link this event to a thread, so the result stayed in this run's conversation.",
+  backgroundTimedOut:
+    'Background work did not finish within 30 minutes, so this run finished with its latest update.',
+  unavailable: {
+    removed:
+      "This run's message was removed from the Chat before it was sent, so no result was sent.",
+    edited: "This run's message was edited in the Chat before it was sent, so no result was sent.",
+    shared: ANSWERED_TOGETHER_NOTICE,
+    unattributed:
+      "Loupist couldn't tell which reply in the Chat was this run's, so no result was sent.",
+    unread: "Loupist couldn't read how this run's turn ended, so no result was sent."
+  } satisfies Record<BotRunUnavailable, string>
+}
 
 export type BotRunNoteDependencies = {
   /** An Orca note in that person's Home Chat: the agent reads it only with their next message. */
@@ -107,18 +145,19 @@ export function runtimeReplyInThread(
   turnFor: ConnectorTurnFor
 ) => Promise<ConnectorResult<{ notices?: string[] }>> | null {
   return (conversation, replyId, text, turnFor) => {
-    if (conversation.source === 'telegram') {
-      const host = runtime.telegramHost
-      if (!host) {
-        return null
-      }
-      return host
-        .deliverScheduledReply(conversation.externalId, text)
-        .then((delivered) =>
-          delivered
-            ? { ok: true, value: {} }
-            : { ok: false, status: 503, error: 'telegram_delivery_failed', retryAfterMs: null }
-        )
+    if (localReplyAccount(conversation)) {
+      return enqueueLocalConversationPost(runtime, {
+        conversation,
+        postId: replyId,
+        text
+      }).then((saved) =>
+        saved
+          ? { ok: true, value: {} }
+          : { ok: false, status: 503, error: 'local_delivery_failed', retryAfterMs: null }
+      )
+    }
+    if (!product.hostedServicesEnabled) {
+      return null
     }
     const cloud = cloudConversation(conversation)
     return cloud

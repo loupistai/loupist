@@ -1,3 +1,5 @@
+import type { AgentJournalMessageItem } from '../../shared/agent-session/journal/agent-session-journal-types'
+import type { AgentSessionBotContextKeys } from '../../shared/agent-session/lifecycle/agent-session-record'
 import type {
   StructuredAgentSessionTurnContext,
   TurnEndedRows
@@ -15,7 +17,8 @@ export type BotTurnContext = StructuredAgentSessionTurnContext & {
     files: BotHomeFiles,
     delivered: boolean,
     rules: BotLaunchedRules,
-    resumed: boolean
+    resumed: boolean,
+    recordedKeys?: AgentSessionBotContextKeys
   ) => void
   /** The launch's linked-skills section; `delivered` when its instructions carried it. */
   linkedSkillsLaunched: (sessionId: string, section: string | null, delivered: boolean) => void
@@ -24,8 +27,8 @@ export type BotTurnContext = StructuredAgentSessionTurnContext & {
 export type BotFirstRun = {
   /** Whether this session's next turn is in its bot's first run there, so it carries the rules. */
   active: (botId: string, sessionId: string) => boolean
-  /** A turn's reply there is final, even with its workers still running; first run ends when its
-   *  owner opened it (`ownerOpened`). Null when its bot isn't in first run there. */
+  /** A turn's reply there is final, even with its workers still running; first run ends when a
+   *  real turn completes there (`realTurnCompleted`). Null when its bot isn't in first run there. */
   turnReplied: (
     botId: string,
     sessionId: string,
@@ -35,3 +38,13 @@ export type BotFirstRun = {
 }
 
 export type Held = string | null | undefined
+
+export type BotTurnInputs = {
+  workNote: (sessionId: string, message: AgentJournalMessageItem) => Promise<string | null>
+  roleNote: (
+    botId: string,
+    sessionId: string,
+    message: AgentJournalMessageItem,
+    clientMessageId?: string
+  ) => Promise<string | null>
+}

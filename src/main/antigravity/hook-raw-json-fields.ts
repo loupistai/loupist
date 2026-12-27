@@ -63,7 +63,8 @@ function resolveActiveObjectField(
 
 /** Resolves repeated mixed-case keys in raw token order, matching Go encoding/json before JSON.parse reorders them. */
 export function indexRawAntigravityBundleFields(
-  raw: string | null | undefined
+  raw: string | null | undefined,
+  bundleName: typeof ANTIGRAVITY_HOOK_BUNDLE_NAME | 'orca-status' = ANTIGRAVITY_HOOK_BUNDLE_NAME
 ): RawBundleFieldIndex | undefined {
   if (typeof raw !== 'string') {
     return undefined
@@ -74,7 +75,7 @@ export function indexRawAntigravityBundleFields(
   if (!tree || tree.type !== 'object' || errors.length > 0) {
     return undefined
   }
-  const bundle = findActiveJsonNode(tree, [ANTIGRAVITY_HOOK_BUNDLE_NAME])
+  const bundle = findActiveJsonNode(tree, [bundleName])
   if (!bundle || bundle.type !== 'object') {
     return undefined
   }

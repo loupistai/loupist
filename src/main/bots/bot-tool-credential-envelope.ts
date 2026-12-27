@@ -61,7 +61,7 @@ export class ToolCredentialSealingError extends Error {
   }
 }
 
-function canSeal(): boolean {
+export function canSeal(): boolean {
   try {
     return hasSecretStore() && getSecretStore().isEncryptionAvailable()
   } catch {

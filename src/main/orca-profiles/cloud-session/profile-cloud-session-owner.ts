@@ -272,16 +272,15 @@ function commitServerReply(
   if (linkMoved && orgChanged) {
     return null
   }
-  if (strict) {
-    if (
-      list.activeProfileId !== profileId ||
+  if (
+    strict &&
+    (list.activeProfileId !== profileId ||
       !linked ||
       !current.session.identity ||
       linked.userId !== current.session.identity.userId ||
-      linked.cloudProfileId !== current.session.identity.cloudProfileId
-    ) {
-      return null
-    }
+      linked.cloudProfileId !== current.session.identity.cloudProfileId)
+  ) {
+    return null
   }
   saveOrcaCloudSession(profileId, userDataPath, {
     ...current.session,

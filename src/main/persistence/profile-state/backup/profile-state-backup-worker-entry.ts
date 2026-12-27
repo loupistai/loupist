@@ -1,8 +1,8 @@
 import { recoverProfileInWorker } from '../recovery/profile-state-recovery-worker-job'
 import { parentPort, workerData } from 'node:worker_threads'
 import { writeProfileStateBackup } from './profile-state-backup-job'
-import { isRecord } from '../documents/profile-state-document-validation'
 import { installWorkerSendLedger } from '../../../worker-threads/worker-send-ledger'
+import { isPlainRecord } from '../../../../shared/validation/plain-record'
 
 installWorkerSendLedger('orca-profile-state-backup')
 
@@ -11,13 +11,13 @@ if (!parentPort) {
 }
 const port = parentPort
 const request: unknown = workerData
-if (isRecord(request) && request.kind === 'recovery') {
+if (isPlainRecord(request) && request.kind === 'recovery') {
   void recoverProfileInWorker(port, request.request)
     .then((response) => port.postMessage(response))
     .finally(() => port.close())
 } else {
   if (
-    !isRecord(request) ||
+    !isPlainRecord(request) ||
     typeof request.databasePath !== 'string' ||
     typeof request.profileId !== 'string' ||
     typeof request.targetPath !== 'string' ||

@@ -2,8 +2,8 @@
 // commands are answered, never by asking the model. Anything not listed is refused.
 import type { ConnectorActionArgs } from '../../shared/connector-action-contract'
 import { CLI_BOOLEAN_FLAGS, CLI_GLOBAL_VALUE_FLAGS } from '../../shared/cli/cli-argument-boundary'
+import { availableChatAppCommands } from '../../shared/connectors/chat-app-registry'
 import {
-  BOT_CLI_PREFIXES,
   chainParts,
   characterRefusal,
   type LookAroundShell,
@@ -15,6 +15,7 @@ import {
   windowsLauncherWordRefusal,
   words
 } from './bot-look-around-shell-syntax'
+import { withBareOrcaName } from './bot-orca-cli-command'
 
 export type { LookAroundShell } from './bot-look-around-shell-syntax'
 
@@ -36,9 +37,11 @@ export const REPLY_ONLY_REFUSAL = 'A tidy-up only replies: everything it needs i
 /** Read-only commands, by program then subcommand words; the subcommand must come first. */
 const READ_COMMANDS: Record<string, readonly (readonly string[])[]> = {
   loupist: [
-    ['slack', 'find'],
-    ['slack', 'read'],
-    ['slack', 'check'],
+    ...availableChatAppCommands().flatMap((app) =>
+      (['find', 'read', 'check'] as const)
+        .filter((verb) => !app.verbs || app.verbs.includes(verb))
+        .map((verb) => [app.command!, verb])
+    ),
     ['bot', 'connectors'],
     ['bot', 'list'],
     ['bot', 'chats'],
@@ -70,7 +73,7 @@ const READ_COMMANDS: Record<string, readonly (readonly string[])[]> = {
 
 /** Arguments that make an otherwise-read command write, run something, or send something. */
 const REFUSED_ARGUMENTS: Record<string, (word: string) => boolean> = {
-  // Joining a channel, saving a downloaded file, showing a Connect card, and reaching another Loupist instance.
+  // Joining a channel, saving a downloaded file, showing a Connect card, and reaching another Orca.
   loupist: (word) =>
     /^--(join|download|out|offer)/.test(word) ||
     CLI_GLOBAL_VALUE_FLAGS.some((flag) => word === `--${flag}` || word.startsWith(`--${flag}=`)),
@@ -138,15 +141,66 @@ function cliPositionalWords(args: readonly string[]): string[] {
   return positional
 }
 
+function readCommands(program: string): readonly (readonly string[])[] | undefined {
+  return Object.hasOwn(READ_COMMANDS, program) ? READ_COMMANDS[program] : undefined
+}
+
+const BARE_PROGRAM = /^[A-Za-z][A-Za-z0-9._-]*$/
+/** Stops before any attached value, which may be a path or a credential. */
+const LEADING_FLAG = /^(?:--[A-Za-z0-9-]*|-[A-Za-z0-9])/
+
+/** The words after the program that read as subcommands, at most three. */
+function subcommandWords(rest: readonly string[]): string[] {
+  const end = rest.findIndex((word) => !/^[a-z][a-z-]*$/.test(word))
+  return rest.slice(0, Math.min(3, end === -1 ? 3 : end))
+}
+
+function disallowedCommandRefusal(program: string, rest: readonly string[]): string {
+  const flag = readCommands(program) && LEADING_FLAG.exec(rest[0] ?? '')?.[0]
+  return notARead(
+    flag
+      ? `"${program}" takes its subcommand first ("${flag}" isn't allowed before it)`
+      : `"${[program, ...subcommandWords(rest)].join(' ')}" isn't a read`
+  )
+}
+
+/** Refuses a part that isn't plain words: by its command when no quoting could make that a read,
+ *  else by its shell syntax. */
+function unparsedCommandRefusal(command: string): string {
+  // The program and the three words `subcommandWords` may take.
+  const [executable, ...rest] = command.split(/[ \t]+/, 4)
+  const program = executable === 'orca' ? 'loupist' : executable
+  const sub = subcommandWords(rest)
+  const couldBeRead =
+    !LEADING_FLAG.test(rest[0] ?? '') &&
+    readCommands(program)?.some((path) =>
+      path.every((word, index) => index >= sub.length || sub[index] === word)
+    )
+  return BARE_PROGRAM.test(program) && !couldBeRead
+    ? disallowedCommandRefusal(program, rest)
+    : shellSyntaxRefusal(command)
+}
+
 /** Why one part of a chain is not a read the run may make, or null when it is. */
 function partRefusal(part: string, shell: LookAroundShell): string | null {
   const read = part.replace(TRAILING_REDIRECT[shell], '')
-  const prefix =
-    shell === 'bash' && BOT_CLI_PREFIXES.find((candidate) => read.startsWith(candidate))
-  const inner = prefix ? `loupist ${read.slice(prefix.length)}` : read
+  const inner = shell === 'bash' ? withBareOrcaName(read) : read
   const parsed = words(inner)
   if (!parsed) {
-    return shellSyntaxRefusal(inner)
+    return unparsedCommandRefusal(inner)
+  }
+  if (parsed.length === 0) {
+    return notARead('an empty command runs nothing')
+  }
+  const [executable, ...rest] = parsed.map((word) => word.text)
+  const program = executable === 'orca' ? 'loupist' : executable
+  // A bare name, so PATH picks the real program, not `./gh` or `node_modules/.bin/git`; an
+  // environment assignment (`FOO=1 gh`) is no name at all.
+  const path = readCommands(program)?.find((candidate) =>
+    candidate.every((word, index) => rest[index] === word)
+  )
+  if (!path) {
+    return disallowedCommandRefusal(program, rest)
   }
   const wordRefusal =
     (shell === 'powershell' ? powerShellWordRefusal(parsed) : null) ??
@@ -156,20 +210,6 @@ function partRefusal(part: string, shell: LookAroundShell): string | null {
   if (wordRefusal !== null) {
     return wordRefusal
   }
-  if (parsed.length === 0) {
-    return notARead('an empty command runs nothing')
-  }
-  const [executable, ...rest] = parsed.map((word) => word.text)
-  const program = executable === 'orca' ? 'loupist' : executable
-  // A bare name, so PATH picks the real program, not `./gh` or `node_modules/.bin/git`; an
-  // environment assignment (`FOO=1 gh`) is no name at all.
-  const allowed = Object.hasOwn(READ_COMMANDS, program) ? READ_COMMANDS[program] : undefined
-  const path = allowed?.find((candidate) => candidate.every((word, index) => rest[index] === word))
-  if (!path) {
-    const end = rest.findIndex((word) => !/^[a-z][a-z-]*$/.test(word))
-    const subcommand = rest.slice(0, Math.min(3, end === -1 ? 3 : end))
-    return notARead(`"${[executable, ...subcommand].join(' ')}" isn't a read`)
-  }
   const name = [program, ...path].join(' ')
   const args = rest.slice(path.length)
   const refused = args.find((word) => REFUSED_ARGUMENTS[program]?.(word) === true)
@@ -177,8 +217,9 @@ function partRefusal(part: string, shell: LookAroundShell): string | null {
     const label = refused.startsWith('--') ? refused.split('=', 1)[0] : refused
     return notARead(`"${label}" makes "${name}" more than a read`)
   }
-  if (name === 'loupist bot chats' && cliPositionalWords(args).includes('open')) {
-    return notARead('"loupist bot chats open" changes which tabs are open')
+  const changesTabs = (word: string) => word === 'open' || word === 'close'
+  if (name === 'loupist bot chats' && cliPositionalWords(args).some(changesTabs)) {
+    return notARead('"loupist bot chats open" or "close" changes which tabs are open')
   }
   if (program === 'gh' && !ghStaysOnGitHub(args)) {
     return notARead(`"${name}" may only read github.com, without --web`)

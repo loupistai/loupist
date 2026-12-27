@@ -187,10 +187,8 @@ export function lex(source: string): Token[] {
             fail(at, 'LIMIT_EXCEEDED', 'Reduce expression nesting.')
           }
           stack.push(c)
-        } else if (c === ')' || c === ']') {
-          if (stack.pop() !== (c === ')' ? '(' : '[')) {
-            fail(at, 'SYNTAX_ERROR', 'Mismatched closing bracket.')
-          }
+        } else if ((c === ')' || c === ']') && stack.pop() !== (c === ')' ? '(' : '[')) {
+          fail(at, 'SYNTAX_ERROR', 'Mismatched closing bracket.')
         }
         push(at, 'op', text)
       }

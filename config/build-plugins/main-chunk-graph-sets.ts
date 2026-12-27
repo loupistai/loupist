@@ -1,0 +1,37 @@
+export type MainChunkGraphSets = {
+  rawMainStaticIds: Set<string>
+  mainPreReadyLeafStaticIds: Set<string>
+  mainBackendReadyStaticIds: Set<string>
+  mainBootStaticIds: Set<string>
+  mainDeferredStartupStaticIds: Set<string>
+  mainPluginStartupStaticIds: Set<string>
+  mainPluginCatalogStaticIds: Set<string>
+  agentSessionStartupRpcIds: Set<string>
+  orchestrationDbIds: Set<string>
+  workspaceCleanupRunnerIds: Set<string>
+  pluginHostStaticIds: Set<string>
+  terminalEmulationIds: Set<string>
+  workerCoreIds: Set<string>
+  lightweightWorkerIds: Set<string>
+  pageMetadataParserIds: Set<string>
+  watchdogWorkerIds: Set<string>
+  sttWorkerIds: Set<string>
+  sessionScannerIds: Set<string>
+  zodFreeWorkerIds: Set<string>
+  deferredStorageIds: Set<string>
+  storageOnlyIds: Set<string>
+  zodLightWorkerIds: Set<string>
+  foreignSqliteStaticIds: Set<string>
+  zodIsolatedWorkerIds: Set<string>
+  zodIsolatedStaticIds: Set<string>
+  daemonIds: Set<string>
+  nonDaemonIds: Set<string>
+  cliIds: Set<string>
+  profileIndexIds: Set<string>
+  unpackedWorkerIds: Set<string>
+  packedWorkerIds: Set<string>
+  upgradeWorkerIds: Set<string>
+  backendIds: Set<string>
+  backendStaticIds: Set<string>
+  backendUsageIds: Set<string>
+}

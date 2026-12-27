@@ -1,3 +1,4 @@
+import product from '../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { appStoreActions } from '@/store/actions'
 import type { AppState } from '@/store/types'
 import { useAppStore } from '@/store/index'
@@ -66,6 +67,13 @@ export function isRailDestinationShown(
   s: Pick<AppState, 'settings'> & Partial<Pick<AppState, 'appRailPreview'>>,
   id: AppRailDestinationId
 ): boolean {
+  if (
+    (id === 'mobile' && !product.mobileCompanionEnabled) ||
+    (id === 'artifacts' && !product.hostedServicesEnabled) ||
+    (id === 'skills' && !s.settings?.skillsPageAvailable)
+  ) {
+    return false
+  }
   return (
     s.appRailPreview?.preferences[DESTINATION_SETTING[id]] ?? DESTINATION_VISIBLE[id](s.settings)
   )

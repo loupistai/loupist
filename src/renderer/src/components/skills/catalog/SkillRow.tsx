@@ -1,3 +1,4 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { useId, useRef } from 'react'
 import { ClipboardCopy, FolderOpen, Info, MoreHorizontal, Share2, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -110,13 +111,17 @@ export function SkillRow({
       icon: <Info />,
       onSelect: onOpenDetail
     },
-    {
-      key: 'share',
-      label: t('auto.components.skills.SkillCard.d25a1b8ae6', 'Share skill'),
-      icon: <Share2 />,
-      disabled: !shareable,
-      onSelect: onShare
-    },
+    ...(product.hostedServicesEnabled
+      ? [
+          {
+            key: 'share' as const,
+            label: t('auto.components.skills.SkillCard.d25a1b8ae6', 'Share skill'),
+            icon: <Share2 />,
+            disabled: !shareable,
+            onSelect: onShare
+          }
+        ]
+      : []),
     {
       key: 'reveal',
       label: t('auto.components.skills.SkillsPage.dc4c3328ee', 'Reveal file'),
@@ -244,6 +249,12 @@ export function SkillRow({
           <div
             className="hidden shrink-0 group-hover:block group-focus-within:block has-[[data-state=open]]:block [@media(hover:none)]:block"
             onClick={(event) => event.stopPropagation()}
+            // The row would open the details on top of the menu.
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.stopPropagation()
+              }
+            }}
           >
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

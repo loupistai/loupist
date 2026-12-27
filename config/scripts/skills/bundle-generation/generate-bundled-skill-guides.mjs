@@ -291,15 +291,16 @@ async function buildArtifacts(repoRoot = REPO_ROOT, resources = path.join(repoRo
       throw new Error(`Guide source ${name}.md declares mismatched name ${frontmatter.name}`)
     }
     const topic = publicTopic(name)
+    const copy = (text) => guideCopy(text, name)
     const aliases = GUIDE_ALIASES[topic]
     const references = await readGuideReferences(repoRoot, guideRoot, name)
     // Embedded skills get table retains full guides; only installable STUB_TOPICS projections thin.
     guides.push({
       name: topic,
-      description: guideCopy(frontmatter.description),
-      markdown: guideCopy(markdown),
+      description: copy(frontmatter.description),
+      markdown: copy(markdown),
       aliases,
-      references: references.map((ref) => ({ ...ref, markdown: guideCopy(ref.markdown) }))
+      references: references.map((ref) => ({ ...ref, markdown: copy(ref.markdown) }))
     })
     const stubPath = path.join(stubRoot, `${name}.md`)
     const content = stubTopics.has(name)
@@ -310,7 +311,7 @@ async function buildArtifacts(repoRoot = REPO_ROOT, resources = path.join(repoRo
           { sharedBlocks }
         )
       : markdown
-    projections.set(topic, guideCopy(content))
+    projections.set(topic, copy(content))
   }
   if (projections.size !== guides.length) {
     throw new Error('Multiple skill sources resolve to the same public topic.')

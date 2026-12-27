@@ -1,3 +1,4 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { SkillCloudOwnedShare } from '../../../../../shared/skills/sharing/skill-cloud-contract'
@@ -26,12 +27,15 @@ export type OwnedSkillShares = {
 
 export function useOwnedSkillShares(): OwnedSkillShares {
   const [shares, setShares] = useState<SkillCloudOwnedShare[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(product.hostedServicesEnabled)
   const [busyShareId, setBusyShareId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const generation = useRef(0)
 
   const load = useCallback(async (): Promise<void> => {
+    if (!product.hostedServicesEnabled) {
+      return
+    }
     const current = ++generation.current
     setLoading(true)
     setError(null)
@@ -64,6 +68,9 @@ export function useOwnedSkillShares(): OwnedSkillShares {
   }, [load])
 
   const revoke = useCallback(async (share: SkillCloudOwnedShare): Promise<void> => {
+    if (!product.hostedServicesEnabled) {
+      return
+    }
     setBusyShareId(share.id)
     setError(null)
     try {

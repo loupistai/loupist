@@ -1,5 +1,5 @@
 import { powerMonitor } from 'electron'
-import type { AutomationService } from '../../automations/automation-service'
+import type { AutomationServiceHandle } from '../../core-desktop/deferred-automation-service'
 import { lifecycle } from '../../core-desktop/lifecycle-coordinator'
 import { isProgramBackground } from '../program-mode'
 import { readSessionKnowledgePolicy } from '../context/chat-knowledge-settings'
@@ -10,7 +10,10 @@ import { notify } from '../desktop-controls'
 
 type Room = ReturnType<typeof createWorkspaceRoom>
 export function scheduleCuration(
-  service: AutomationService | undefined | null,
+  service:
+    | Pick<AutomationServiceHandle, 'addTickListener' | 'wakeGate' | 'externalProbePriority'>
+    | undefined
+    | null,
   rooms: Map<string, Room>,
   storage: StorageClient,
   lifetime: () => AbortSignal,

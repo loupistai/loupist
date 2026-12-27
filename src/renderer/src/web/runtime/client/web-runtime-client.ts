@@ -1,3 +1,4 @@
+import { checkLoupistRuntimeRequest } from '../../../../../shared/app-lifecycle/identity/loupist-runtime-request'
 import {
   subscribeDedicatedWebRuntime,
   enrollWebRuntimeSubscription
@@ -121,6 +122,7 @@ export class WebRuntimeClient {
   ): Promise<WebRuntimeTransportSubscriptionHandle> {
     try {
       throwIfSignalAborted(options?.signal)
+      checkLoupistRuntimeRequest(method, params)
       const sharedRequest = sharedRequestSubscriptionOptions(method, options)
       return method === 'files.watch'
         ? subscribeWebRuntimeFileWatch({

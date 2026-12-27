@@ -1,7 +1,13 @@
-// Quiesce and held-input settlement for tab/group transfers (§6.1 step 2).
+// Quiesce and held-input settlement for tab/group transfers.
 
 import { randomUUID } from 'node:crypto'
-import type { WorkspaceIdentity } from '../../../shared/window-ownership/window-claims'
+import {
+  MAIN_WINDOW_KEY,
+  isTabWindowClaims,
+  workspaceIdentityOf,
+  type WorkspaceIdentity
+} from '../../../shared/window-ownership/window-claims'
+import { prepareClosingBrowserWindows, type BrowserCloseGuard } from './window-browser-close'
 import {
   appendMainHeldPtyInput,
   settleHeldPtyInput,
@@ -22,6 +28,7 @@ export type GroupTransferContext = {
 export type HeldInput = {
   readonly byPty: Map<string, MainHeldPtyInputSegment[]>
   readonly delivered: Set<string>
+  readonly checkBrowserClose?: BrowserCloseGuard
 }
 
 export type QuiesceTabsFailure = {
@@ -29,12 +36,13 @@ export type QuiesceTabsFailure = {
   readonly reason: 'release_timeout' | 'draft_flush_incomplete'
 }
 
-/** Quiesce each live window that holds some of `tabIds` now (§6.1 step 2): only their panes hold input. */
+/** Quiesce each live window that holds some of `tabIds` now: only their panes hold input. */
 export async function quiesceTabs(
   ctx: GroupTransferContext,
   ws: WorkspaceIdentity,
   tabIds: readonly string[],
-  skipWindows: ReadonlySet<string>
+  skipWindows: ReadonlySet<string>,
+  explicitClose?: () => readonly string[]
 ): Promise<
   HeldInput & {
     readonly transfers: { windowKey: string; transferId: string }[]
@@ -70,7 +78,7 @@ export async function quiesceTabs(
         }
         for (const [ptyId, segments] of Object.entries(response.heldInput)) {
           const tabId = tabOf(ptyId)
-          // A window that holds its whole workspace may answer for unmoved panes too (R5).
+          // A window that holds its whole workspace may answer for unmoved panes too.
           if (
             segments.length > 0 &&
             state.workspaceByPty.get(ptyId) === ws &&
@@ -93,7 +101,37 @@ export async function quiesceTabs(
       }
     })
   )
-  return { byPty, delivered: new Set(), transfers, failedSources }
+  const held = { byPty, delivered: new Set<string>(), transfers, failedSources }
+  if (failedSources.length) {
+    return held
+  }
+  const closing = (): readonly string[] => {
+    const keys = new Set(explicitClose?.())
+    const layout = state.readWorkspace(ws)
+    for (const source of sources) {
+      if (source === MAIN_WINDOW_KEY || skipWindows.has(source)) {
+        continue
+      }
+      const claims = state.claimsByWindow.get(source)
+      if (
+        claims &&
+        isTabWindowClaims(claims) &&
+        claims.every(
+          (claim) =>
+            claim.kind === 'group' &&
+            workspaceIdentityOf(claim.hostId, claim.workspaceKey) === ws &&
+            !layout?.groups
+              .find((group) => group.id === claim.groupId)
+              ?.tabOrder.some((id) => !moving.has(id))
+        )
+      ) {
+        keys.add(source)
+      }
+    }
+    return [...keys]
+  }
+  const check = await prepareClosingBrowserWindows(ports.windows, closing())
+  return { ...held, checkBrowserClose: (actual?: readonly string[]) => check(actual ?? closing()) }
 }
 
 export function reportQuiesceTabsFailure(

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, win32 } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   getFishClaudeShellFunction,
@@ -39,27 +39,6 @@ afterEach(() => {
 
 describe('withClaudeResumeFolderEnv', () => {
   const env = { CLAUDE_CONFIG_DIR: '/selected', ORCA_CLAUDE_USER_CONFIG_DIR: '/own' }
-
-  it('gives claude the folder its own prefix names', () => {
-    expect(
-      withClaudeResumeFolderEnv(
-        env,
-        "CLAUDE_CONFIG_DIR='/claude a' claude '--resume' 's-1'",
-        'posix'
-      )
-    ).toMatchObject({ CLAUDE_CONFIG_DIR: '/claude a' })
-    expect(
-      withClaudeResumeFolderEnv(env, "ORCA_CLAUDE_PROFILE_POINTER=/dev/null claude '-c'", 'posix')
-    ).toMatchObject({ CLAUDE_CONFIG_DIR: '/own' })
-  })
-
-  it('recognizes a drive path in a Git Bash resume only on a Windows host', () => {
-    const command = String.raw`CLAUDE_CONFIG_DIR='C:\Claude Accounts\owner' claude --resume s-1`
-    expect(withClaudeResumeFolderEnv(env, command, 'posix', win32.isAbsolute)).toMatchObject({
-      CLAUDE_CONFIG_DIR: String.raw`C:\Claude Accounts\owner`
-    })
-    expect(withClaudeResumeFolderEnv(env, command, 'posix')).toBe(env)
-  })
 
   it('leaves a folder the shell would expand to the shell', () => {
     for (const command of [

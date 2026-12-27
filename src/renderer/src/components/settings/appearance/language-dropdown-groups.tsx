@@ -1,3 +1,4 @@
+import product from '../../../../../shared/app-lifecycle/identity/loupist-product.json'
 import { Download, ExternalLink } from 'lucide-react'
 import { openAppHttpLink } from '@/lib/browser/navigation/app-http-link-open'
 import type { PluginLanguagePackRegistration } from '../../../../../shared/plugins/artifacts/plugin-language-pack-artifact'
@@ -88,15 +89,18 @@ export function languageDropdownGroups({
             key: 'community',
             heading: t('languages.community', 'Community translations'),
             separated: true,
-            headingAction: {
-              label: t('languages.browseOnline', 'Browse'),
-              ariaLabel: t(
-                'languages.browseOnlineLabel',
-                'Browse community translations on orca.dev (opens in your browser)'
-              ),
-              icon: <ExternalLink className="size-3" />,
-              onSelect: () => openAppHttpLink(COMMUNITY_TRANSLATIONS_URL, { destination: 'system' })
-            },
+            headingAction: product.hostedServicesEnabled
+              ? {
+                  label: t('languages.browseOnline', 'Browse'),
+                  ariaLabel: t(
+                    'languages.browseOnlineLabel',
+                    'Browse community translations on orca.dev (opens in your browser)'
+                  ),
+                  icon: <ExternalLink className="size-3" />,
+                  onSelect: () =>
+                    openAppHttpLink(COMMUNITY_TRANSLATIONS_URL, { destination: 'system' })
+                }
+              : undefined,
             options: community
           }
         ]

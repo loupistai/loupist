@@ -5,8 +5,9 @@ import { parseBotToolPaste } from '../../../../shared/bot-tool-paste'
 import { appendOrcaChatCard } from '../../orca-chat-card'
 import type { Bot } from '../../../../shared/bot-types'
 import type { BotToolServer } from '../../../../shared/bot-tools'
+import type { z } from 'zod'
 import type {
-  BotToolAddParams,
+  BotToolAdd,
   ManagedBotToolInput
 } from '../../../../shared/rpc-contract/bots-tools-params'
 import { addSortedBotTool } from '../../../bots/tool-oauth/bot-tool-owned-sign-in'
@@ -41,7 +42,7 @@ export function credentialFreeFeed(app: ManagedBotToolInput) {
 }
 
 export async function addRequestedTool(
-  params: BotToolAddParams,
+  params: z.infer<typeof BotToolAdd>,
   context: RpcContext,
   bot: Bot,
   home: () => Promise<BotToolsHome>

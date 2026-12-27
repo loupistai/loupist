@@ -9,23 +9,16 @@ export function OnboardingLanguageSwitcherButton({
   offer,
   label,
   onOpen,
-  buttonRef,
-  muted
+  buttonRef
 }: {
   label?: string
   offer: OnboardingLanguageOffer | null
   onOpen: () => void
   buttonRef?: React.Ref<HTMLButtonElement>
-  muted?: boolean
 }): React.JSX.Element {
   return (
-    <Button
-      ref={buttonRef}
-      variant={muted ? 'ghost-muted' : 'ghost'}
-      size="sm"
-      onClick={onOpen}
-      className={muted ? '-mr-2.5' : undefined}
-    >
+    // Why English literal: the escape hatch for anyone who can't read the current UI.
+    <Button ref={buttonRef} variant="ghost" size="sm" onClick={onOpen}>
       <Languages />
       {/* Why a span: Button is flex with a gap, which would split the label's text runs. */}
       <span>
@@ -45,14 +38,12 @@ export function OnboardingLanguageSwitcher({
   offer,
   label,
   open,
-  onOpenChange,
-  muted
+  onOpenChange
 }: {
   label?: string
   offer: OnboardingLanguageOffer | null
   open: boolean
   onOpenChange: (open: boolean) => void
-  muted?: boolean
 }): React.JSX.Element {
   const opener = useRef<HTMLElement | null>(null)
   const languageButton = useRef<HTMLButtonElement | null>(null)
@@ -62,7 +53,6 @@ export function OnboardingLanguageSwitcher({
         label={label}
         offer={offer}
         buttonRef={languageButton}
-        muted={muted}
         onOpen={() => {
           opener.current = currentFocusTarget()
           onOpenChange(true)

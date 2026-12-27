@@ -15,7 +15,6 @@
   "settings": {
     "browser": {
       "examples": {
-        "copied": "Instrução copiada.",
         "notifications": "Use a CLI do Loupist para abrir https://github.com/notifications e selecionar a primeira pull request não lida.",
         "board": "Use a CLI do Loupist para capturar meu quadro aberto do Linear e me dizer o que está bloqueado.",
         "checkout": "Use a CLI do Loupist para abrir nosso aplicativo de homologação e verificar o fluxo de compra com minha sessão atual."
@@ -741,7 +740,6 @@
     "local": {
       "empty": "Nenhum relatório de falha foi gerado. Você ainda pode copiar suas notas e os detalhes do aplicativo.",
       "close": "Fechar",
-      "copy": "Copiar relatório",
       "freeze": "Relatório de travamento",
       "crash": "Relatório de falha",
       "description": "Você pode copiar os dados de diagnóstico e suas notas. Nada é enviado a um servidor."

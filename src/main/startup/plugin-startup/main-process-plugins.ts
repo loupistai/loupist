@@ -46,6 +46,10 @@ import {
 } from '../../plugins/installation/plugin-team-install-policy'
 import { isPluginSystemEffectivelyEnabled } from './idle-plugin-inventory'
 import {
+  pluginServiceChordSource,
+  setPluginChordSource
+} from '../../plugins/commands/plugin-chord-claims'
+import {
   createOfficialMarketplaceSeedRequester,
   createPluginAutoUpdateStartupController,
   createPluginEffectiveEnablementSync
@@ -128,13 +132,9 @@ export async function initializeMainProcessPlugins(
       getPluginBlock
     })
     core.ensurePluginMarketplaceServices = ensureMarketplaceServices
-    const requestOfficialMarketplaceSeed = !onlineCatalogs
-      ? () => {}
-      : createOfficialMarketplaceSeedRequester({
-          core,
-          store,
-          ensureMarketplaceServices
-        })
+    const requestOfficialMarketplaceSeed = onlineCatalogs
+      ? createOfficialMarketplaceSeedRequester({ core, store, ensureMarketplaceServices })
+      : () => {}
     const bundledPluginRoot = bundledPluginRootForApp(app)
     const appearance = createDesktopPluginAppearance(
       store,
@@ -166,6 +166,7 @@ export async function initializeMainProcessPlugins(
       bundledPluginRoot
     })
     const pluginService = core.pluginService
+    setPluginChordSource(pluginServiceChordSource(() => core.pluginService))
     const pluginAutoUpdater = new LazyPluginAutoUpdater({
       core,
       store,

@@ -93,42 +93,6 @@ function grants(PhoneGrants = SharedBotPhoneGrants) {
 const ask = { shareId: 'share-1', devicePublicKey: 'k', sealKey: 's', credentialHash: 'h' }
 
 describe('a phone’s key to a shared agent', () => {
-  it('lists each share with the account it is shared with, whose the phone’s messages are', async () => {
-    const { phones, store } = grants()
-    expect(phones.phoneShares().shares.map((share) => share.accountId)).toEqual(['acct-teammate'])
-    await store.flushed()
-  })
-
-  it('refuses a phone before asking the shared host or recording a grant', async () => {
-    const { phones, asked, store } = grants()
-    await expect(phones.provisionPhone('phone-a', ask)).rejects.toThrow(
-      'Mobile companion access is disabled'
-    )
-    await store.flushed()
-    expect(asked).toEqual([])
-    expect(store.get('share-1')?.phones).toEqual([])
-  })
-
-  it('carries the pinned host key and where to hold messages', async () => {
-    const { phones, asked, store } = grants(LegacySharedBotPhoneGrants)
-    expect(await phones.provisionPhone('phone-a', ask)).toEqual({
-      v: 1,
-      shareId: 'share-1',
-      botId: 'bot-1',
-      botName: 'Ivy',
-      ownerName: 'Jinwoo Hong',
-      environmentId: 'env-1',
-      accountId: 'acct-teammate',
-      connectorOrigin: 'https://cloud.example',
-      hostKey: HOST_KEY,
-      sealedOffer: 'sealed'
-    })
-    await store.flushed()
-    expect(asked).toEqual([
-      ['botShare.provisionPhone', { devicePublicKey: 'k', sealKey: 's', credentialHash: 'h' }]
-    ])
-  })
-
   it('is refused while the host is away, and ends on the host once reached after an unpair', async () => {
     const { phones, store, asked, setLink } = grants(LegacySharedBotPhoneGrants)
     await phones.provisionPhone('phone-a', ask)

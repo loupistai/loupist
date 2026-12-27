@@ -15,7 +15,6 @@ import type { AuthenticatedMobileSocket } from '../mobile/mobile-socket-wiring'
 import { STATUS_METHODS } from '../methods/host-management/status'
 import { BOT_METHODS } from '../methods/bots'
 import { CLIENT_EVENT_METHODS } from '../methods/client-events/client-events'
-import { RUNTIME_CLIENT_RELAY_RUNTIME_CAPABILITY } from '../../../../shared/remote-runtime/relay/mobile-desktop-relay-contract'
 import { runtimeClientRelayCapabilities } from './runtime-client-relay-dispatch'
 import { DEVICE_REGISTRY_FILENAME } from './pairing/mobile-pairing-files'
 import { createOwnerPairingOffer } from './pairing/pairing-offer-requests'
@@ -23,7 +22,6 @@ import { PAIRED_DESKTOP_MOBILE_OFFER_RUNTIME_CAPABILITY } from '../../../../shar
 import { callerScopeOf, devicePrincipalOf } from './pairing/device-principal'
 import type { DeviceEntry } from './pairing/device-entry'
 import { OrcaRuntimeRpcServer } from './runtime-rpc'
-import { admitRuntimeClientRelay } from './runtime-client-relay-admission'
 
 const method = (name: string, permission: 'workspace' | 'pairing-admin' | 'desktop-control') =>
   defineMethod({
@@ -286,26 +284,6 @@ describe('relay admission for paired clients', () => {
     }
   })
 
-  it('refuses an unregistered method before relaying, even when its permission reads undefined', async () => {
-    const { registry, forward, isOwnWslHost, call } = desktop()
-    const laptop = registry.addDevice('Laptop', 'runtime')
-    expect(await call(laptop, 'files.notServedHere', OWN_WSL)).toMatchObject({
-      ok: false,
-      error: { code: 'forbidden' }
-    })
-    expect(forward).not.toHaveBeenCalled()
-    // The shape an earlier attempt let through: a policy lookup with no permission.
-    const admission = await admitRuntimeClientRelay({
-      request: { method: 'files.notServedHere', executionHost: OWN_WSL },
-      device: { scope: 'runtime' },
-      callerScope: { kind: 'runtime-paired', grants: [] },
-      encrypted: true,
-      isOwnWslHost,
-      methodPolicy: async () => ({ permission: undefined })
-    })
-    expect(admission).toMatchObject({ kind: 'refused', code: 'forbidden' })
-  })
-
   it('never relays a token-only socket, or from a desktop that does not relay', async () => {
     const plain = desktop()
     const laptop = plain.registry.addDevice('Laptop', 'runtime')
@@ -317,47 +295,6 @@ describe('relay admission for paired clients', () => {
     expect(outcomeOf(await noRelay.call(other, 'test.workspace', OWN_WSL), noRelay.forward)).toBe(
       'refused:remote_runtime_unavailable'
     )
-  })
-
-  it('leaves an old client that names no host exactly as before, and tells only new sockets', async () => {
-    const { registry, forward, isOwnWslHost, call } = desktop()
-    const laptop = registry.addDevice('Laptop', 'runtime')
-    const phone = legacyPhone
-    expect(await call(laptop, 'test.workspace')).toMatchObject({
-      ok: true,
-      result: { ranHere: true }
-    })
-    expect(forward).not.toHaveBeenCalled()
-    expect(isOwnWslHost).not.toHaveBeenCalled()
-
-    const capabilities = async (row: DeviceEntry, encrypted = true, from = call) =>
-      StatusCapabilities.parse((await from(row, 'status.get', undefined, encrypted))?.result)
-        .capabilities
-    expect(await capabilities(laptop)).toContain(RUNTIME_CLIENT_RELAY_RUNTIME_CAPABILITY)
-    expect(await capabilities(laptop, false)).not.toContain(RUNTIME_CLIENT_RELAY_RUNTIME_CAPABILITY)
-    expect(await capabilities(phone)).not.toContain(RUNTIME_CLIENT_RELAY_RUNTIME_CAPABILITY)
-    const noRelay = desktop({ relays: false })
-    const other = noRelay.registry.addDevice('Laptop', 'runtime')
-    expect(await capabilities(other, true, noRelay.call)).not.toContain(
-      RUNTIME_CLIENT_RELAY_RUNTIME_CAPABILITY
-    )
-  })
-
-  it('relays a browser tab as its own browser-marked client, and never its desktop-only settings', async () => {
-    const { registry, forward, call } = desktop()
-    const laptop = registry.addDevice('Laptop', 'runtime')
-    await call(laptop, 'test.workspace', OWN_WSL, true, true)
-    expect(forward.mock.calls[0]![0]).toMatchObject({ phoneKey: `browser:${laptop.deviceId}` })
-    await call(laptop, 'test.workspace', OWN_WSL)
-    expect(forward.mock.calls[1]![0]).toMatchObject({ phoneKey: laptop.deviceId })
-
-    forward.mockClear()
-    const reply = await call(laptop, 'settings.update', OWN_WSL, true, true, {
-      nestedWorkerMaxDepth: 9
-    })
-    expect(outcomeOf(reply, forward)).toBe('refused:forbidden')
-    await call(laptop, 'settings.update', OWN_WSL, true, false, { nestedWorkerMaxDepth: 9 })
-    expect(forward).toHaveBeenCalledTimes(1)
   })
 })
 

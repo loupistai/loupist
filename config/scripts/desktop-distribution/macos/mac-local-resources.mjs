@@ -16,7 +16,12 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import { knowledgeAddonPath } from '../../../../src/shared/loupist/knowledge-addon-path.ts'
 import runtime from '../../../packaged-runtime-node-modules.cjs'
 import plugins from '../runtime-verification/verify-packaged-plugin-resources.cjs'
+import { buildWorktreeCowClone } from '../../native-build/build-worktree-cow-clone.mjs'
 import { buildDevMenuBarApp } from '../../native-build/macos/build-menu-bar-macos.mjs'
+import {
+  buildProcessQueryMacos,
+  PROCESS_QUERY_EXECUTABLE
+} from '../../native-build/macos/build-process-query-macos.mjs'
 import issuerIndex from '../../desktop-build/issuer-index.cjs'
 import { bundleId } from './mac-local-archive.mjs'
 
@@ -243,6 +248,8 @@ export function buildLocalHelpers(root, contents) {
     join(resources, 'mac-local-cli.cjs')
   )
   compile('journal-file-lock/main.c', join(resources, 'bin/journal-file-lock'))
+  buildWorktreeCowClone(join(resources, 'bin/orca-worktree-cow-clone'), process.arch)
+  copyResource(buildProcessQueryMacos({ root, target }), join(mac, PROCESS_QUERY_EXECUTABLE))
   compile('provider-exec/provider-exec.c', join(mac, 'orca-provider-exec'), ['-std=c11'])
   const headers = join(dirname(process.execPath), '../include/node')
   for (const [source, name] of [
@@ -269,8 +276,10 @@ export function localBinaries(contents) {
   const sim = join(modules, 'serve-sim/dist')
   return [
     ...[...swiftHelpers, 'provider-exec'].map((name) => join(contents, 'MacOS', `orca-${name}`)),
+    join(contents, 'MacOS', PROCESS_QUERY_EXECUTABLE),
     ...[
       'bin/journal-file-lock',
+      'bin/orca-worktree-cow-clone',
       `agent-browser-${target}`,
       `ripgrep/${target}/rg`,
       'orca_menu_dead_key.node',

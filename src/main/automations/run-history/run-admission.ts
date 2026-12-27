@@ -122,7 +122,7 @@ export function admitRunNow(
 }
 
 /** Run now on an event automation replays its latest event, so it does what the next event would. */
-function latestAutomationEvent(
+export function latestAutomationEvent(
   store: Pick<Store, 'listAutomationRuns'>,
   automation: Automation
 ): AutomationRun['event'] {

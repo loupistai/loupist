@@ -1,21 +1,15 @@
-import { Copy, Sparkles } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button } from '../../../ui/button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/tooltip'
+import { CopyTextButton } from '@/components/clipboard/CopyTextButton'
 import { translate } from '@/i18n/i18n'
 import { useTranslate } from '@/i18n/use-translate'
 
-async function handleCopyText(text: string): Promise<void> {
-  try {
-    await window.api.ui.writeClipboardText(text)
-    toast.success(translate('settings.browser.examples.copied', 'Prompt copied.'))
-  } catch (error) {
-    toast.error(
-      error instanceof Error
-        ? error.message
-        : translate('auto.components.settings.BrowserUseExamples.5ec620ccc4', 'Failed to copy.')
-    )
-  }
+function showCopyError(error: unknown): void {
+  toast.error(
+    error instanceof Error
+      ? error.message
+      : translate('auto.components.settings.BrowserUseExamples.5ec620ccc4', 'Failed to copy.')
+  )
 }
 
 export function BrowserUseExamples(): React.JSX.Element {
@@ -60,24 +54,14 @@ export function BrowserUseExamples(): React.JSX.Element {
               {t('auto.components.settings.BrowserUseExamples.b84807f228', '"')}
             </p>
 
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={() => void handleCopyText(prompt)}
-                  aria-label={t(
-                    'auto.components.settings.BrowserUseExamples.1188e56af4',
-                    'Copy example prompt'
-                  )}
-                >
-                  <Copy className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="left" sideOffset={6}>
-                {t('auto.components.settings.BrowserUseExamples.1199258ace', 'Copy')}
-              </TooltipContent>
-            </Tooltip>
+            <CopyTextButton
+              text={prompt}
+              label={t(
+                'auto.components.settings.BrowserUseExamples.1188e56af4',
+                'Copy example prompt'
+              )}
+              onCopyError={showCopyError}
+            />
           </li>
         ))}
       </ul>

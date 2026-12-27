@@ -21,4 +21,11 @@ function joinHelperPath(...parts) {
   return join(...parts, helpers.get(leaf) ?? leaf)
 }
 
-module.exports = { signing, joinHelperPath }
+function applyOverlay(config, macUsageDescriptions) {
+  // Keep the terminal host and the packaged app on the same permission descriptions and .icns.
+  config.mac.extendInfo = macUsageDescriptions
+  config.mac.extraResources = config.mac.extraResources.filter((entry) => entry.to !== 'Assets.car')
+  return require('./loupist-electron-builder.overlay.cjs')(config)
+}
+
+module.exports = { signing, joinHelperPath, applyOverlay }

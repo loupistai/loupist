@@ -2,7 +2,6 @@
   "settings": {
     "browser": {
       "examples": {
-        "copied": "プロンプトをコピーしました。",
         "notifications": "Loupist CLI で https://github.com/notifications を開き、最初の未読のプルリクエストを選択してください。",
         "board": "Loupist CLI で開いている Linear ボードをキャプチャし、進行が止まっている項目を教えてください。",
         "checkout": "Loupist CLI でステージング環境のアプリを開き、現在のセッションを使って購入手続きを確認してください。"
@@ -740,7 +739,6 @@
     "local": {
       "empty": "クラッシュレポートは記録されていません。メモとアプリの詳細はコピーできます。",
       "close": "閉じる",
-      "copy": "レポートをコピー",
       "freeze": "フリーズレポート",
       "crash": "クラッシュレポート",
       "description": "診断情報とメモをコピーできます。サーバーには何も送信されません。"

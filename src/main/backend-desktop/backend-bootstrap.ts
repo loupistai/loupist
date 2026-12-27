@@ -1,3 +1,4 @@
+import product from '../../shared/app-lifecycle/identity/loupist-product.json'
 import { randomUUID } from 'node:crypto'
 import { app, type MessagePortMain, type UtilityProcess } from 'electron'
 import {
@@ -10,7 +11,13 @@ import {
   type BackendBootstrap,
   type BackendSupervisorRole
 } from '../../shared/backend/backend-service-contract'
-import { ORCA_DESKTOP_CORE_OWNER_IS_BACKEND } from '../../shared/backend/desktop-core-owner-switch'
+import { hasAppEnvironment } from '../../shared/app-lifecycle/app-environment'
+import {
+  isDesktopCoreOwnerBackend,
+  setDesktopCoreOwnerForProcess
+} from '../../shared/backend/desktop-core-owner-switch'
+import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
+import { initializeDesktopCoreOwnerForStartup } from '../startup/desktop-core-owner-store'
 import { mainProcessState } from '../startup/main-process-state'
 import { resolvedWslHostsGate } from '../wsl/host-lifecycle/wsl-host-gate'
 
@@ -20,7 +27,18 @@ const desktopLaunchId = randomUUID()
 
 /** Capture at the same pre-name-change phase as the former usage path initializers. */
 export function captureBackendBootstrap(): void {
-  const role: BackendSupervisorRole = ORCA_DESKTOP_CORE_OWNER_IS_BACKEND ? 'runtime' : 'usage'
+  if (product.persistentTerminalDaemonEnabled) {
+    const userDataPath = hasAppEnvironment() ? getCanonicalUserDataPath() : app.getPath('userData')
+    initializeDesktopCoreOwnerForStartup({
+      userDataPath,
+      appVersion: app.getVersion(),
+      isServeMode: mainProcessState.isServeMode
+    })
+  } else {
+    // The detached runtime owns persistent PTYs and a network listener.
+    setDesktopCoreOwnerForProcess('main')
+  }
+  const role: BackendSupervisorRole = isDesktopCoreOwnerBackend() ? 'runtime' : 'usage'
   const { services, requiredCapabilities } = backendBootstrapRequirements(role)
   const ns = mainProcessState.devAgentHookEndpointNamespace
   capturedBootstrap = {

@@ -1,11 +1,10 @@
 import { lifecycle } from '../core-desktop/lifecycle-coordinator'
-import { tickListeners } from './tick-listeners'
+import { DEFAULT_TICK_MS, startAutomationTicks, tickListeners } from './tick-listeners'
 import { admitImmediate, failedLaunch, isLatestDue } from './run-history/run-admission'
 import type { Store } from '../persistence/loading-store/store'
 import {
   isFinalAutomationRunStatus,
   type AutomationDispatchResult,
-  type AutomationPrecheckResult,
   type AutomationRun,
   type AutomationRequest,
   type AutomationRunStarter
@@ -28,7 +27,7 @@ import {
   settleRestartCatchUp,
   type RestartCatchUp
 } from './dispatch/automation-restart-catch-up'
-import { createAutomationRunWriter, type AutomationRunWriter } from './run-history/run-writer'
+import { createAutomationRunWriter, type CancellableRunWriter } from './run-history/run-writer'
 import { reportAutomationScheduleDrift } from './dispatch/schedule-drift-report'
 import * as refusal from './dispatch/dispatch-refusal'
 import type { RunTerminalRetention } from './terminal-retention/run-terminal-retention'
@@ -43,8 +42,6 @@ import {
 } from './automation-trigger-runs'
 import { runDueAutomations } from './automation-due-runs'
 import type { AutomationServiceOptions } from './automation-service-options'
-
-const DEFAULT_TICK_MS = 60 * 1000
 
 export class AutomationService {
   private readonly tickMs: number
@@ -64,7 +61,7 @@ export class AutomationService {
   onTick: (() => void) | null = null
   private readonly ticks = tickListeners()
   readonly addTickListener = this.ticks.add
-  private readonly runs: AutomationRunWriter
+  private readonly runs: CancellableRunWriter
   private readonly completionWatcher: AutomationRunCompletionWatcher | null
   /** Desktop automation traffic holds this lease to defer queued external probes. */
   externalProbePriority: (<T>(run: () => T) => T) | null = null
@@ -82,7 +79,7 @@ export class AutomationService {
           observer: opts.terminalObserver,
           readRun: (automationId, runId) =>
             this.store.listAutomationRuns(automationId).find((entry) => entry.id === runId) ?? null,
-          markDispatchResult: (result) => this.markDispatchResult(result),
+          markDispatchResult: (result, onAccepted) => this.markDispatchResult(result, onAccepted),
           isHostQuitting: opts.isHostQuitting
         })
       : null
@@ -98,7 +95,7 @@ export class AutomationService {
       return
     }
     this.stopped = false
-    this.timer = setInterval(() => {
+    this.timer = startAutomationTicks(() => {
       if (!lifecycle.sealed && !this.opts.isBackgroundSuspended?.()) {
         this.ticks.notify(this.onTick)
       }
@@ -159,13 +156,11 @@ export class AutomationService {
 
   /** Only an unlaunched run of this generation fails; a flush error after launch is not a launch failure. */
   private recordFailedLaunch(run: AutomationRun, generation: number, error: unknown) {
-    if (!this.stopped && generation === this.dispatchGeneration) {
-      const failure = failedLaunch(this.store, run, error)
-      if (failure) {
-        return this.markDispatchResult(failure)
-      }
+    if (this.stopped || generation !== this.dispatchGeneration) {
+      return undefined
     }
-    return undefined
+    const failure = failedLaunch(this.store, run, error)
+    return failure && this.markDispatchResult(failure)
   }
 
   /** One run per source event; null when the automation no longer takes it (removed, paused, trigger gone). */
@@ -176,27 +171,20 @@ export class AutomationService {
     return runForEvent(this.triggerRunContext(0, gate), automationId, event, gate)
   }
 
-  async recordRefusedRun(automationId: string): Promise<void> {
-    const automation = this.store.listAutomations().find((entry) => entry.id === automationId)
-    if (automation) {
-      await refusal.recordRefusedAutomationRun({
-        store: this.store,
-        runs: this.runs,
-        automation,
-        allowRemoteHostScheduling: this.allowRemoteHostScheduling
-      })
-    }
+  recordRefusedRun(automationId: string): Promise<void> {
+    return refusal.recordRefusedAutomationRun({
+      store: this.store,
+      runs: this.runs,
+      automationId,
+      allowRemoteHostScheduling: this.allowRemoteHostScheduling
+    })
   }
 
-  async runPrecheck(automationId: string, runId: string): Promise<AutomationPrecheckResult | null> {
-    const { runAutomationRequestPrecheck } = await import('./dispatch/automation-dispatch-request')
-    return runAutomationRequestPrecheck(this.store, automationId, runId, (automation) =>
-      this.resolveTarget(automation)
-    )
-  }
-
-  async markDispatchResult(result: AutomationDispatchResult): Promise<AutomationRun> {
-    const { run, committed } = await this.runs.commitRun(result)
+  async markDispatchResult(
+    result: AutomationDispatchResult,
+    onAccepted?: (run: AutomationRun) => void
+  ): Promise<AutomationRun> {
+    const { run, committed } = await this.runs.commitRun(result, onAccepted)
     if (!committed) {
       return run
     }
@@ -223,6 +211,8 @@ export class AutomationService {
       codexUsage: this.opts.codexUsage ?? null
     })
   }
+
+  readonly moveRunChat: CancellableRunWriter['moveChat'] = (...args) => this.runs.moveChat(...args)
 
   /** A tick during a pass queues one more pass at that tick's time; later ticks replace it, so a pass spanning two or more ticks catches up only the newest one. */
   private evaluateDueRuns(): Promise<void> {
@@ -269,7 +259,7 @@ export class AutomationService {
         )
         return refusal.describeScheduledTickRefusal(this.store, { target, canDispatch })
       },
-      resolveTarget: (automation) => this.resolveTarget(automation),
+      resolveTarget: this.resolveTarget,
       dispatch: (automation, run, target) =>
         this.requestDispatch(automation, run, target, generation, signalCurrent),
       launch: (automation, run, target, afterCreate) =>
@@ -278,11 +268,10 @@ export class AutomationService {
     }
   }
 
-  private resolveTarget(automation: Automation): AutomationRunTargetResult {
-    return resolveAutomationRunTarget(this.store, automation, {
+  private readonly resolveTarget = (automation: Automation): AutomationRunTargetResult =>
+    resolveAutomationRunTarget(this.store, automation, {
       allowRemoteHostScheduling: this.allowRemoteHostScheduling
     })
-  }
 
   /** The terminal launcher, while a window graph can hold run terminals. */
   private availableLauncher(): Launch.AutomationLauncher | null {
@@ -302,7 +291,8 @@ export class AutomationService {
     signalCurrent?: () => boolean
   ): Promise<AutomationRun> {
     return this.runInAutomationLane(automation.id, async () => {
-      const { requestAutomationDispatch } = await import('./dispatch/automation-dispatch-request')
+      const { requestAutomationDispatch, runAutomationRequestPrecheck } =
+        await import('./dispatch/automation-dispatch-request')
       return requestAutomationDispatch(
         {
           store: this.store,
@@ -317,10 +307,18 @@ export class AutomationService {
             this.allowRemoteHostScheduling || this.availableLauncher()
               ? (this.opts.chatDispatcher ?? null)
               : null,
-          resolveTarget: (current) => this.resolveTarget(current),
+          resolveTarget: this.resolveTarget,
           ...(this.opts.onRunRefused ? { onRunRefused: this.opts.onRunRefused } : {}),
           onLaunchTimedOut: () => this.opts.onRunNotLaunched?.(automation),
-          runPrecheck: () => this.runPrecheck(automation.id, run.id),
+          runPrecheck: (signal) =>
+            runAutomationRequestPrecheck(
+              this.store,
+              automation.id,
+              run.id,
+              this.resolveTarget,
+              signal,
+              this.opts.botPrecheckHomeOf
+            ),
           markDispatchResult: (result) => this.markDispatchResult(result),
           watchRun: (dispatched) => this.completionWatcher?.watch(dispatched)
         },

@@ -13,6 +13,7 @@ import { botKickoffFingerprint, kickoffNeedsRetry } from '../bots/bot-kickoff-re
 import { APPEND_SOUL_RULE, WRITE_SOUL_RULE } from '../bots/bot-preamble'
 import { createBotTurnContext } from '../bots/bot-turn-context'
 import { botTurnFirstRunRules } from '../bots/bot-turn-first-run'
+import { botLaunchedTurnRules } from '../bots/bot-turn-rules-update'
 
 // Frozen pre-overhaul (9590f2f8215) kickoff openings; kept literal so retry compatibility is proved against history.
 const FROZEN_PRIOR_KICKOFFS: readonly (readonly [id: string, firstChat: string])[] = [
@@ -63,7 +64,17 @@ it('treats an unreadable or edited identity as owner content on the next turn', 
       { fileMissing: async () => missing },
       { active: () => true },
       'session',
-      { botId: 'bot', folder: 'scout' },
+      {
+        botId: 'bot',
+        folder: 'scout',
+        orcaRules: botLaunchedTurnRules({
+          block: '',
+          name: 'Scout',
+          delivered: true,
+          rebuilt: false,
+          recorded: null
+        })
+      },
       soul
     )
   const fresh = await rules(null, true)
@@ -154,6 +165,7 @@ it('switches a custom-purpose template bot to append-only once the owner edits S
       undefined,
       undefined,
       undefined,
+      undefined,
       async () => '[Loupist] Private role note.'
     )
     context.launched(
@@ -195,6 +207,7 @@ it('switches a custom-purpose template bot to append-only once the owner edits S
     const restarted = createBotTurnContext(
       localBotHomeFilesystem,
       { active: () => true, turnReplied: () => null },
+      undefined,
       undefined,
       undefined,
       undefined,

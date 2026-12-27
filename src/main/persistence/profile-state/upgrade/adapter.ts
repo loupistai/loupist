@@ -1,3 +1,4 @@
+import { isPlainRecord } from '../../../../shared/validation/plain-record'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { older, verify } from '../../../../shared/loupist/upgrade/compatibility'
@@ -15,7 +16,6 @@ import {
 import { ensureProfileStateAuthorityMarker } from '../database/profile-state-authority-marker'
 import {
   hashProfileStatePayload,
-  isRecord,
   parseProfileStateRoot
 } from '../documents/profile-state-document-validation'
 import {
@@ -28,7 +28,7 @@ import { profileStateJsonExportPath } from '../legacy-json/profile-state-export-
 import { readProfileStateJsonAcceptance } from '../legacy-json/profile-state-json-acceptance'
 
 function convert(domain: string, value: unknown) {
-  if (!isRecord(value)) {
+  if (!isPlainRecord(value)) {
     return
   }
   convertDocument(domain, value)
