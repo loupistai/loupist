@@ -3,9 +3,9 @@
 Author the synthesis directly in this chat. Lens uses no extraction model. Start from what someone returning to the subject will need to understand.
 
 - Choose the page by its central question. Use `entity` for a subject’s continuing record, `theme` for a development across subjects, `thesis` for a specific claim under examination, `comparison` for an explicit side-by-side question and `note` for an isolated observation. Mentioning several names alone does not imply a comparison. The guard for `method` is below.
-- Give independently researched subjects their own durable pages and link them from the synthesis. Reuse existing IDs. Connect the discussion in context with `[[entity/slug|Display name]]` or `[[Unique title]]`. Resolve each destination, then confirm incoming links with `loupist lens backlinks <id> --json`. Skip empty placeholders and incidental names.
+- When building a synthesis, give independently researched subjects their own durable pages and link them from the synthesis. Reuse existing IDs. Connect the discussion in context with `[[entity/slug|Display name]]` or `[[Unique title]]`. For new links, resolve each destination and confirm incoming links with `loupist lens backlinks <id> --json`. Skip empty placeholders and incidental names.
 - Follow the user’s research method and structure. Preserve disagreements, chronology, units, exceptions and missing information. Match depth to available evidence.
-- Fill `entities` with stable keys and names, `peers` with comparison counterparts, `aliases` with cross-lingual names or tickers, and `tags` with useful retrieval terms. Place `[^id]` at the claim it supports. Multiple claims citing the exact same canonical URL are grouped into a single source in the UI. When reusing a source on a different page, use a fresh page-specific citation ID. Keep quotes in citations and write the synthesis in your own words.
+- Fill `entities` with stable keys and names, `peers` with comparison counterparts, `aliases` with cross-lingual names or tickers, and `tags` with useful retrieval terms. Place `[^id]` immediately after the fact its excerpt supports. Label analysis separately without borrowing the citation. Multiple claims citing the exact same canonical URL are grouped into a single source in the UI. When reusing a source on a different page, use a fresh page-specific citation ID. Keep quotes in citations and write the synthesis in your own words.
 - In `knowledge record`, `lens` accepts either `markdown` (multi-line Markdown with inline `[^1]`..`[^N]` refs; `heading` is optional on `revision: 0` when `markdown` starts with `## `) or `claims` (each text with `quotes: [1]`). Optional `aliases`, `tags`, `entities` and `peers` append cleanly. Default `sourceType` is `report`; never invent an unknown date or URL. Full `knowledge record` example (hypothetical):
 
 ```json
@@ -16,7 +16,7 @@ Author the synthesis directly in this chat. Lens uses no extraction model. Start
   "publishedAt": "2025-03-01",
   "quotes": [
     "Aster Fund tracks Beryl Index.",
-    "Aster Fund reported net inflows of $1.2 billion in 2025-Q1."
+    "Aster Fund reported net inflows of USD 1.2 billion in 2025-Q1."
   ],
   "figures": [
     {
@@ -42,7 +42,7 @@ Author the synthesis directly in this chat. Lens uses no extraction model. Start
     "heading": "Positioning and flows",
     "entities": [{ "key": "aster-fund", "name": "Aster Fund" }],
     "tags": ["fund", "flows"],
-    "markdown": "Aster Fund pairs index tracking with positive early-year inflows, though constituent weights remain undisclosed.[^1][^2]\n\n### Risks and watchpoints\nVerify updated benchmark weights and whether Q2 inflows persist once redemption windows open.[^1]"
+    "markdown": "Aster Fund tracks Beryl Index.[^1] Its 2025-Q1 net inflows were USD 1.2 billion.[^2]"
   }
 }
 ```
@@ -61,7 +61,7 @@ Pipe a JSON object to `loupist lens page create --stdin --json`. Use a lowercase
   "title": "Aster",
   "entities": [{ "key": "aster", "name": "Aster" }],
   "tags": ["delivery", "distribution"],
-  "body": "Aster kept its shipment date but left the handover open.[^aster-call-1][^aster-report-2]\n\n## What the call confirmed\nThe original delivery schedule still stands.[^aster-call-1]\n\n## Where the handover stands\n[[entity/beryl|Beryl]] has yet to accept the goods.[^aster-report-2] That leaves the time between shipment and acceptance uncertain.\n\n## Open question\nNeither disclosure gives an acceptance date. Check for a dated confirmation in the next update.",
+  "body": "## Delivery\nAster retained its delivery schedule.[^aster-call-1]\n\n## Handover\nAcceptance by [[entity/beryl|Beryl]] remains pending.[^aster-report-2] The excerpt gives no acceptance date.",
   "citations": [
     {
       "id": "aster-call-1",
@@ -82,10 +82,11 @@ Pipe a JSON object to `loupist lens page create --stdin --json`. Use a lowercase
 }
 ```
 
-For an existing page, pipe the section update to `loupist lens page patch <id> --expected-revision <n> --stdin --json`. Use the current revision and `"op": "replace"` for each section you consolidate. If the user limits the edit to a particular section, leave the others untouched. Record how the view changed in `summary`.
+For an existing page, pipe the section update to `loupist lens page patch <id> --expected-revision <n> --stdin --json`. Use the current revision and `"op": "replace"` for each section you consolidate. For a targeted edit send only the requested headings, even when other sections are outdated. A lead-only request permits just the lead. Flag related issues in the reply. Record how the view changed in `summary`.
 
-- Read the proposed sections together. State each dated milestone once, with its exact figures, currencies, units, status and supporting citation IDs. Remove repeated archival boilerplate. If shared background matters, summarize it once in your own words. Keep source quotations in citations and omit repeated summaries from the other sections.
-- When a primary filing breaks the premise, retire the old conclusion in the first sentence. In the same opening paragraph of both the saved section and the reply, date the earlier view and the new filing and name any surviving alliance, partnership, joint venture or other agreement. Read that paragraph alone before saving. Do not infer that a surviving agreement is exclusive.
+- Read the proposed sections together. Keep publication, filing, reporting and effective dates in their original roles. Revision timestamps describe storage only. State each dated milestone once, with its exact figures, currencies, units, status and supporting citation IDs. Remove repeated archival boilerplate. If shared background matters, summarize it once in your own words. Keep source quotations in citations and omit repeated summaries from the other sections.
+- Check each retained citation against its exact excerpt, including period and scope. Preserve an existing page detail outside that excerpt as page history, without attributing it to the source. Do not add forecasts, watchpoints or new analysis during consolidation.
+- When a premise breaks, open both the saved lead and reply with one sentence retiring the earlier view, dating both sources where known and naming what changed and what survives. Keep this opening on revisits. Never infer exclusivity. Reject unsupported reinstatement explicitly, stating that no new primary evidence in the records reviewed confirms it.
 - Preserve `## My Notes` and all other user-owned sections byte for byte. Agent views omit protected writing, so never claim it is absent. Never paste bare 64-character hex revision IDs or entity IDs into page bodies. Link `[Label](loupist:world/<entity-id>)` or cite source titles, dates, and URLs instead.
 
 ```json
@@ -94,10 +95,10 @@ For an existing page, pipe the section update to `loupist lens page patch <id> -
     {
       "op": "replace",
       "heading": "Delivery",
-      "markdown": "Aster previously confirmed its shipment date, but now states the schedule is under review.[^aster-call-1][^aster-call-2] That shifts focus from handover timing to execution risk before Q3.\n\n- **Invalidation trigger**: confirmation of a slip past Q3."
+      "markdown": "Aster previously kept its delivery schedule unchanged.[^aster-call-1] The company now reports that the schedule is under review.[^aster-call-2]"
     }
   ],
-  "summary": "Revised delivery view from confirmed schedule to under review after follow-up disclosure.",
+  "summary": "Updated delivery schedule status after the follow-up disclosure.",
   "citations": [
     {
       "id": "aster-call-2",
@@ -123,7 +124,7 @@ For a multi-source `theme/` page, connect the participating `[[entity/slug|Displ
     { "key": "beryl", "name": "Beryl" }
   ],
   "tags": ["theme", "storage", "grid"],
-  "body": "Utility storage demand is broadening, though delivery certainty separates [[entity/aster|Aster]] from [[entity/beryl|Beryl]].[^theme-s1][^theme-s2]\n\n## Core driver and divergence\nBoth cite rising interconnection queues, yet Aster is reviewing shipment timing while Beryl has not confirmed acceptance terms.[^theme-s1][^theme-s2]\n\n## Risks and watchpoints\nWatch for acceptance milestones and updated backlog disclosures across both names before treating orders as revenue.",
+  "body": "[[entity/aster|Aster]] is reviewing its delivery schedule.[^theme-s1] Acceptance by [[entity/beryl|Beryl]] is pending.[^theme-s2]\n\n## Interpretation\nThe open questions differ. One concerns timing and the other concerns acceptance.",
   "citations": [
     {
       "id": "theme-s1",

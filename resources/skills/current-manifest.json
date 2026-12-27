@@ -260,16 +260,16 @@
     {
       "name": "loupist-research",
       "sourcePath": "skills/loupist-research",
-      "packageDigest": "63deefdea9ccec53437f5ab116a107fbc6e7c13f94479f3832364137c6e7ef8d",
+      "packageDigest": "b9629991cf8877910170616c4770c52b48cc46d4d50a065e03f16f72668a0803",
       "files": [
         {
           "path": "SKILL.md",
-          "size": 796,
+          "size": 899,
           "executable": false,
           "classification": "text",
-          "exactSha256": "20146c0c7183a714f7444282d9233827995e007c3488e2e44fd735ebe2443f69",
-          "textNormalizedSha256": "20146c0c7183a714f7444282d9233827995e007c3488e2e44fd735ebe2443f69",
-          "identitySha256": "20146c0c7183a714f7444282d9233827995e007c3488e2e44fd735ebe2443f69"
+          "exactSha256": "cfd8f1a329c9e1b7313096135d2645cac27205e11f0cb7bd35c3bc744918630f",
+          "textNormalizedSha256": "cfd8f1a329c9e1b7313096135d2645cac27205e11f0cb7bd35c3bc744918630f",
+          "identitySha256": "cfd8f1a329c9e1b7313096135d2645cac27205e11f0cb7bd35c3bc744918630f"
         }
       ]
     },
