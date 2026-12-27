@@ -17,3 +17,26 @@ For `model` and multi-fact public prose in an enabled owner chat, pipe a clean, 
 When a dedicated model is unavailable, direct records, original table imports and Lens still work. Outside a chat, a configured model can process a passage up to 1 KiB. For an owner-requested settings change, check `loupist world models --json` and use `loupist world configure --agent <agent> --model <option> --json`. Choose a supported `--effort` only if requested. Use `--agent chat` for direct writes or `--agent unset` to restore the default. Legacy off maps to chat and auto maps to unset. An `approval_required` change is pending owner review. Leave the chat model unchanged.
 
 To correct a text relationship, pass its current revision ID as `previousRevisionId` in a new proposal with the corrected evidence. Keep independent sources and later events separate. A text edit cannot replace a structured observation; re-ingest or withdraw the superseded revision explicitly. To retract an entry, check its exact revision in history, then use `loupist world withdraw <revision-id> --json` for World. For a wiki page, use `loupist lens page archive <id> --expected-revision <number> --json`. Cross-script entity labels sharing the exact same qualified listing (`ticker` + `venue`) canonicalize cleanly when saved. Preserve contradictory evidence and its provenance.
+
+## Direct proposals (`world propose`)
+
+Save one directed relationship per distinct claim with `loupist world propose --stdin --json`. Apply the same verbatim passage and first-person speaker checks as `knowledge record`. Keep original spelling, qualifiers and identifiers across languages, and follow supported intermediaries. A standalone measurement, date or metric warrants no edge—never use a publisher or institution as a substitute endpoint for a value. Keep speculation and denials in Lens.
+
+Keep the predicate short and preserve whether an event was agreed, scheduled or completed. Keep amounts and dates in the excerpt. This example uses a hypothetical disclosure.
+
+```json
+{
+  "title": "Index disclosure",
+  "url": "https://example.org/fund",
+  "source": "Aster Fund tracks Beryl Index.",
+  "start": 0,
+  "end": 30,
+  "from": "Aster Fund",
+  "relation": "tracks",
+  "to": "Beryl Index"
+}
+```
+
+Copy unchanged text up to 1,024 UTF-8 bytes using zero-based UTF-16 offsets (end exclusive; for a whole passage use `0` and its JavaScript length). Keep each label and title on one trimmed line within 256 UTF-8 bytes. Include a public source URL when available; omit private, local, signed or credential-bearing URLs.
+
+Restricted records can be absent from search or appear as opaque references, so an empty result alone never justifies resubmitting evidence. Supply a fresh `--request-id <id>` on the first attempt and reuse it only for an exact retry. Keep independent sources and later events separate. Link `[World](loupist:world/graph)` or a verified `[Label](loupist:world/<entity-id>)`.
