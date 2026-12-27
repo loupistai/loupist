@@ -17,6 +17,10 @@ export function requirePairingScope(scope: string | undefined): void {
 // A paired host may run a different product that still accepts companion requests.
 const phoneMethods = new Set([
   'desktop.openMobilePairing',
+  'pairing.renewPhonePass',
+  'pairing.provisionRelay',
+  'artifacts.mobileAvailability',
+  'artifacts.mobileList',
   'pairing.pairedDesktop.createMobileOffer',
   'pairing.pairedDesktop.listMobile',
   'pairing.pairedDesktop.revokeMobile',
@@ -32,7 +36,12 @@ export function checkCompanionRequest(method: string, params?: unknown): void {
   if (mobileCompanionEnabled) {
     return
   }
-  if (phoneMethods.has(method) || method.startsWith('sharedBots.phone.')) {
+  if (
+    phoneMethods.has(method) ||
+    method.startsWith('sharedBots.phone.') ||
+    method.startsWith('mobileRelay.') ||
+    method.startsWith('mobileWeb.')
+  ) {
     throw new Error(mobileUnavailable)
   }
   if (!params || typeof params !== 'object') {
