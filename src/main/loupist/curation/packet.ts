@@ -3,7 +3,28 @@ import { excerptBody } from '../../../shared/loupist/research-recall-excerpt'
 import { requireThat } from '../contract'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { patchSections } from '../lens-wiki/markdown'
-import type { Passage, Topic } from './provenance'
+import type { Passage, Topic, ProposalKind } from './provenance'
+import { mentions, normalize as normalizeName } from '../../../shared/loupist/world-fields'
+
+export function validSentence(text: string) {
+  return (
+    text.length <= 480 &&
+    !/[\p{Cc}\p{Cf}<>[\]`#]/u.test(text) &&
+    !/(?:https?:|www\.|[a-f0-9]{64})/i.test(text)
+  )
+}
+
+export function namesSubjects(
+  kind: ProposalKind,
+  source: Pick<Passage, 'from' | 'to'>,
+  text: string
+) {
+  const line = normalizeName(text)
+  return (
+    mentions(line, normalizeName(source.from)) &&
+    (kind !== 'split_proposal' || mentions(line, normalizeName(source.to)))
+  )
+}
 
 export function sourceWindows({ excerpt }: Passage) {
   const bytes = Buffer.byteLength(JSON.stringify(excerpt))

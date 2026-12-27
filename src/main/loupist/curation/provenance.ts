@@ -9,7 +9,6 @@ import {
   type LensSuggestion
 } from '../../../shared/loupist/lens-page'
 import { isPublicSourceUrl } from '../../../shared/loupist/public-source-url'
-import { mentions, normalize } from '../../../shared/loupist/world-fields'
 import type { WorldHit } from '../../../shared/loupist/world-query'
 import { omitUserSections, restoreUserSections } from '../lens-wiki/markdown'
 import { guardEvidence, citationRefs } from '../lens-wiki/guards'
@@ -17,7 +16,13 @@ import { digest } from '../lens-wiki/files'
 import { pickDraft } from '../lens-wiki/page-input'
 import type { LensLibrary } from '../lens-wiki/store'
 import { requireThat } from '../contract'
-import { integrateReview, reviewPacket, sourceWindows } from './packet'
+import {
+  integrateReview,
+  reviewPacket,
+  sourceWindows,
+  namesSubjects,
+  validSentence
+} from './packet'
 
 const proposalKinds = [
   'world_distillation',
@@ -184,17 +189,8 @@ export function verifyChanges(before: string, after: string) {
   requireThat(omitUserSections(after) === after, 'user_owned_section_protected')
   restoreUserSections(before, after)
 }
-function validSentence(text: string) {
-  requireThat(
-    text.length <= 480 &&
-      !/[\p{Cc}\p{Cf}<>[\]`#]/u.test(text) &&
-      !/(?:https?:|www\.|[a-f0-9]{64})/i.test(text),
-    'invalid'
-  )
-}
-
 function groundedSentence(kind: ProposalKind, source: Passage, quote: string, text: string) {
-  validSentence(text)
+  requireThat(validSentence(text), 'invalid')
   const exact = quote.trim()
   if (source.metric) {
     requireThat(quote === source.excerpt && text === exact, 'invalid')
@@ -203,12 +199,7 @@ function groundedSentence(kind: ProposalKind, source: Passage, quote: string, te
     requireThat(text === exact, 'invalid')
   }
   if (structural(kind)) {
-    const line = normalize(exact)
-    requireThat(
-      mentions(line, normalize(source.from)) &&
-        (kind !== 'split_proposal' || mentions(line, normalize(source.to))),
-      'invalid_citation'
-    )
+    requireThat(namesSubjects(kind, source, exact), 'invalid_citation')
   }
   // A shortened quote and paraphrase can both omit the same distinguishing suffix.
   const lines = source.excerpt.split(/\r?\n/)
@@ -218,7 +209,7 @@ function groundedSentence(kind: ProposalKind, source: Passage, quote: string, te
       lines.some((line) => line.trim() === exact),
       'invalid_citation'
     )
-    validSentence(exact)
+    requireThat(validSentence(exact), 'invalid')
     return exact
   }
   return text

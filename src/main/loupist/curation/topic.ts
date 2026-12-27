@@ -5,6 +5,7 @@ import type { WorldHit } from '../../../shared/loupist/world-query'
 import type { HealthSignal } from '../../../shared/loupist/curation-signals'
 import type { Projection } from '../knowledge/identity-policy'
 import type { Passage, Topic, ProposalKind } from './provenance'
+import { namesSubjects, sourceWindows, validSentence } from './packet'
 import type { hygiene } from './hygiene'
 
 type Scan = ReturnType<typeof hygiene>
@@ -20,7 +21,11 @@ function publicSource(h: WorldHit): h is WorldHit & { url: string } {
   )
 }
 
-export function passages(hits: WorldHit[], reviews: Reviews = []): Passage[] {
+export function passages(
+  hits: WorldHit[],
+  reviews: Reviews = [],
+  structure?: 'duplicate_merge' | 'split_proposal'
+): Passage[] {
   const visible = hits.filter(publicSource)
   const old = new Map(
     visible.filter((h) => h.historical && !h.observation).map((h) => [h.revisionId, h.excerpt])
@@ -82,6 +87,28 @@ export function passages(hits: WorldHit[], reviews: Reviews = []): Passage[] {
     if (h.contested || replacements.has(h.revisionId)) {
       add(h)
     }
+  }
+  // Structural reviews can cite only handle zero. Find a usable line before the six-source cap.
+  if (structure && !selected.length) {
+    const lead = ordered.find((hit) => {
+      if (hit.observation) {
+        return false
+      }
+      const windows = sourceWindows(hit)
+      return hit.excerpt.split(/\r?\n/).some((line) => {
+        const text = line.trim()
+        return (
+          text.length >= 8 &&
+          validSentence(text) &&
+          namesSubjects(structure, hit, text) &&
+          windows.some((window) => window.includes(text))
+        )
+      })
+    })
+    if (lead) {
+      add(lead)
+    }
+    return selected
   }
   const figure = ordered.find((h) => h.observation)
   if (figure) {
@@ -153,21 +180,20 @@ export function topicFor(
   reviews: Reviews = []
 ): Topic | undefined {
   const { pageId, revision, duplicate } = subject
-  const evidence = passages(hits, reviews)
+  const has = (kind: HealthSignal['kind']) =>
+    issues.some((i) => i.pageId === pageId && i.kind === kind)
+  const structure = duplicate ? 'duplicate_merge' : has('long_page') ? 'split_proposal' : undefined
+  const evidence = passages(hits, reviews, structure)
   if (!evidence.length) {
     return
   }
-  const has = (kind: HealthSignal['kind']) =>
-    issues.some((i) => i.pageId === pageId && i.kind === kind)
   let kind: ProposalKind
   if (evidence.some((s) => s.contested)) {
     kind = 'contradiction_review'
   } else if (evidence.some((s) => s.supersedes)) {
     kind = 'stale_refresh'
-  } else if (duplicate) {
-    kind = 'duplicate_merge'
-  } else if (has('long_page')) {
-    kind = 'split_proposal'
+  } else if (structure) {
+    kind = structure
   } else if (has('stale_claim') || has('relative_date') || has('forecast_due')) {
     kind = 'stale_refresh'
   } else if (has('distillation_lag')) {

@@ -35,15 +35,7 @@ function source(n: number, excerpt: string): WorldHit {
   }
 }
 
-it('stages a dated replacement and an exact observation in the affected public section of a large page', () => {
-  const lib = decode(new Map())
-  const notes = '## My Notes\n連絡先  \n### Private\n[[entity/secret]]\n'
-  const body = `## Lead\n${'보관 '.repeat(2200)}\n## Juniper\nOriginal plan.\n${'背景 '.repeat(2500)}\n${notes}## Closing\nLatest review.\n`
-  const id = 'entity/aster'
-  savePage(lib, pageDraft.parse({ id, kind: 'entity', title: 'Aster', body }), 0, [], 'user')
-  const { candidates, issues } = hygiene(lib, 0, [])
-  const prior = { ...source(1, 'Obsolete commitment.'), historical: true }
-  const current = source(2, 'The Juniper commitment was withdrawn.')
+function observation() {
   const figure = source(3, '9.10')
   figure.observation = {
     version: 1,
@@ -67,6 +59,19 @@ it('stages a dated replacement and an exact observation in the affected public s
     row: 1,
     pointer: '/margin'
   }
+  return figure
+}
+
+it('stages a dated replacement and an exact observation in the affected public section of a large page', () => {
+  const lib = decode(new Map())
+  const notes = '## My Notes\n連絡先  \n### Private\n[[entity/secret]]\n'
+  const body = `## Lead\n${'보관 '.repeat(2200)}\n## Juniper\nOriginal plan.\n${'背景 '.repeat(2500)}\n${notes}## Closing\nLatest review.\n`
+  const id = 'entity/aster'
+  savePage(lib, pageDraft.parse({ id, kind: 'entity', title: 'Aster', body }), 0, [], 'user')
+  const { candidates, issues } = hygiene(lib, 0, [])
+  const prior = { ...source(1, 'Obsolete commitment.'), historical: true }
+  const current = source(2, 'The Juniper commitment was withdrawn.')
+  const figure = observation()
   const noise = Array.from({ length: 100 }, (_, i) => source(10 + i, 'Background '.repeat(160)))
   const topic = topicFor(candidates[0], [...noise, prior, figure, current], issues, [
     [prior.revisionId, current.revisionId, '2025-01-01', '2026-02-01']
@@ -115,10 +120,16 @@ it('stages only the complete bound split target even when a paraphrase omits its
   const hit = { ...source(1, `${other}\n${line}`), to: 'Juniper ３' }
   const topic = topicFor(
     hygiene(lib, 0, []).candidates[0],
-    [hit],
+    [
+      observation(),
+      ...Array.from({ length: 6 }, (_, n) => source(10 + n, 'Aster expanded its business.')),
+      hit
+    ],
     [{ kind: 'long_page', pageId: id }]
   )
   assert(topic)
+  expect(topic.kind).toBe('split_proposal')
+  expect(JSON.parse(preparePacket(lib, topic)).sources[0].excerpt).toBe(hit.excerpt)
   const select = (quote: string) =>
     JSON.stringify({ sentences: [{ handle: 0, text: 'Split Juniper?', quote }] })
   expect(() => stageSuggestion(lib, topic, select(other))).toThrow()
@@ -139,8 +150,11 @@ it('binds a duplicate review to the scanned sibling revision and keeps invented 
   }
   const { candidates, issues } = hygiene(lib, 0, [])
   const quote = 'Aster operates the Juniper facility.'
-  const topic = topicFor(candidates[0], [source(1, quote)], issues)
+  expect(topicFor(candidates[0], [observation()], issues)).toBeUndefined()
+  const topic = topicFor(candidates[0], [observation(), source(1, quote)], issues)
   assert(topic)
+  expect(topic.kind).toBe('duplicate_merge')
+  expect(JSON.parse(preparePacket(lib, topic)).sources[0].excerpt).toBe(quote)
   const answer = JSON.stringify({
     sentences: [{ handle: 0, text: 'Merge the facility profile?', quote }]
   })
