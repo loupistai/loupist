@@ -225,7 +225,8 @@ function matchPrompt(db: DatabaseSync, table: string, query: string) {
   return [...scores].sort(([a, x], [b, y]) => x - y || a.localeCompare(b)).map(([id]) => id)
 }
 
-export function searchIndex(db: DatabaseSync, term: string, includePrivate: boolean): string[] {
+export function searchIndex(db: DatabaseSync, query: string, includePrivate: boolean): string[] {
+  const term = query.replaceAll('\0', '').trim()
   const table = includePrivate ? 'local_pages_v2' : 'public_pages_v2'
   if (!term) {
     return []

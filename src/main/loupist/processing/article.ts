@@ -55,7 +55,7 @@ export function prepareArticle(request: Extract<KnowledgeRequest, { action: 'wor
     ...(request.url && { url: worldSourceUrl.parse(request.url) })
   }
   const sentences = Array.from(
-    new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(source),
+    new Intl.Segmenter('und', { granularity: 'sentence' }).segment(source),
     ({ segment }) => excerpts(segment)
   ).flat()
   requireThat(sentences.length, 'invalid_request')
