@@ -57,7 +57,7 @@ export function resolveInvokedCliCommand(): 'loupist' | 'loupist-dev' {
 const CLI_COMMAND_WORD = /(^|[\s`(])(?:orca|loupist)(?=\s|$)/gm
 // Skip whole quoted flag values (e.g. `--environment 'run orca dev'`) so no alternative rewrites inside them.
 const NEXT_STEP_CLI_COMMAND_SEGMENT =
-  /((?:^|[\s(`])--?[a-zA-Z0-9][-\w]*[=\s](?:'(?:[^']|'\\'')*'|"(?:[^"\\]|\\.)*"))|(^|[`$']\s*|\b(?:Run|run)\s+)(?:orca|loupist)(?=\s|$)/gm
+  /((?:^|[\s(`])--?[a-zA-Z0-9][-\w]*[=\s](?:'(?:[^']|'\\'')*'|"(?:[^"\\]|\\.)*"))|(^|[`$']\s*|\b[Rr]un:?\s+)(?:orca|loupist)(?=\s|$)/gm
 
 export function withInvokedCliCommand(text: string): string {
   const command = resolveInvokedCliCommand()
@@ -74,16 +74,21 @@ export function withInvokedCliCommandInNextStep(text: string): string {
 }
 
 export function withInvokedCliCommandInErrorData(data: unknown): unknown {
-  if (!data || typeof data !== 'object' || !('nextSteps' in data)) {
+  if (!data || typeof data !== 'object') {
     return data
   }
-  const rawSteps = (data as { nextSteps?: unknown }).nextSteps
-  if (!Array.isArray(rawSteps)) {
-    return data
+  const result =
+    'command' in data &&
+    typeof data.command === 'string' &&
+    /^(?:orca|loupist)(?=\s|$)/.test(data.command)
+      ? { ...data, command: data.command.replace(/^\S+/, resolveInvokedCliCommand()) }
+      : data
+  if (!('nextSteps' in data) || !Array.isArray(data.nextSteps)) {
+    return result
   }
   return {
-    ...data,
-    nextSteps: rawSteps.map((step) =>
+    ...result,
+    nextSteps: data.nextSteps.map((step) =>
       typeof step === 'string' ? withInvokedCliCommandInNextStep(step) : step
     )
   }

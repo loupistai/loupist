@@ -1,4 +1,5 @@
 import type { HandlerContext } from '../dispatch/dispatch'
+import { resolveInvokedCliCommand } from '../orchestration/recovery/runtime-compatibility'
 import { quoteCliCommandArgument } from '../arguments/shell-command-quote'
 import { CLI_BOOLEAN_FLAGS, findCliCommandIndex } from '../../shared/cli/cli-argument-boundary'
 
@@ -36,7 +37,9 @@ const withoutApprovalArgs = (rawArgs: readonly string[]): string[] =>
   withoutPluginFlags(rawArgs, APPROVAL_FLAGS)
 
 function formatApprovalRerunCommand(args: readonly string[], fingerprint: string): string {
-  return ['orca', ...args, '--approve', fingerprint].map(quoteCliCommandArgument).join(' ')
+  return [resolveInvokedCliCommand(), ...args, '--approve', fingerprint]
+    .map(quoteCliCommandArgument)
+    .join(' ')
 }
 
 /** The caller's exact command with `--approve <fingerprint>`, so nothing else changes on re-run. */
@@ -112,7 +115,7 @@ export function perPluginApprovalCommands(
 export function perPluginFailureCommands(ctx: HandlerContext, failed: UpdateFailure[]): string[] {
   const args = withoutApprovalArgs(ctx.rawArgs ?? [])
   return failed.map((failure) => {
-    const command = ['orca', ...perPluginArgs(args, failure.pluginKey)]
+    const command = [resolveInvokedCliCommand(), ...perPluginArgs(args, failure.pluginKey)]
     return `To retry ${failure.pluginKey} and see how to fix it, run: ${command.map(quoteCliCommandArgument).join(' ')}`
   })
 }
