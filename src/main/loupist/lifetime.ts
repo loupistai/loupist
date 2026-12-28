@@ -1,5 +1,6 @@
 import { lifecycle } from '../core-desktop/lifecycle-coordinator'
 import { admitOperation } from './write-barrier'
+import { shutdownStorage } from './storage/client'
 import { shutdownProfileReceipts } from './receipt-client'
 
 const lifetime = new AbortController()
@@ -37,6 +38,7 @@ async function retire() {
   lifetime.abort()
   const work = Array.from(pending.values(), (turns) => Promise.allSettled(turns))
   const results = await Promise.allSettled([assets?.(), shutdownProfileReceipts(), ...work])
+  await shutdownStorage()
   const failure = results.find((r) => r.status === 'rejected')
   if (failure) {
     throw failure.reason

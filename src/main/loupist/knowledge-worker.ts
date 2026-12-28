@@ -6,8 +6,9 @@ import { isMainThread } from 'node:worker_threads'
 import { id as nativeId } from '../../shared/rpc-contract/loupist-execution-params'
 import { requireThat } from './contract'
 import { identity, KnowledgeFailure } from './knowledge-boundary'
-import { openKnowledgeNative } from './knowledge-native'
-import { explainDeniedScope, prepareScope, checkedStorePath } from './knowledge-scope-worker'
+import type { LensProof } from './lens-wiki/access'
+import { drainKnowledgeDisposals, openKnowledgeNative } from './knowledge-native'
+import { prepareScope, checkedStorePath } from './knowledge-scope-worker'
 import { runAuthor } from './world/operation'
 import type { KnowledgeResult, Begin, Provision } from './knowledge-operations'
 
@@ -43,29 +44,41 @@ export function createKnowledgeWorker(directory: string, provision: Provision) {
     return active.identity
   }
 
+  function release() {
+    owner?.close()
+    owner = undefined
+    drainKnowledgeDisposals()
+  }
+
   async function prepare(begin: Begin) {
     current()
     if (!owner) {
       await ensureProfileFolder(directory)
     }
-    await prepareScope(
+    const setup = await prepareScope(
       directory,
       provision,
       begin,
       () => !closed && active === begin && Atomics.load(begin.revoked, 0) === 0,
-      () => {
-        owner?.close()
-        owner = undefined
-      }
+      release
     )
-    current()
+    const opened = await open(current)
+    if (setup) {
+      setup()
+      opened.provision(current(), begin.revoked)
+    }
+    return opened
+  }
+
+  async function open(check: () => void) {
+    check()
     if (owner && !owner.active) {
       owner.close()
       owner = undefined
     }
     if (!owner) {
       const path = await checkedStorePath(() => knowledgePath(directory), provision)
-      current()
+      check()
       const candidate = await openKnowledgeNative({
         addonPath,
         addonSha256,
@@ -73,7 +86,7 @@ export function createKnowledgeWorker(directory: string, provision: Provision) {
         current
       })
       try {
-        current()
+        check()
         owner = candidate
       } catch (error) {
         candidate.close()
@@ -123,7 +136,7 @@ export function createKnowledgeWorker(directory: string, provision: Provision) {
         error.message === 'denied' &&
         Atomics.load(begin.revoked, 0) === 0
       ) {
-        explainDeniedScope(directory, actor)
+        opened.explain(actor, begin.revoked)
       }
       throw error
     }
@@ -139,9 +152,18 @@ export function createKnowledgeWorker(directory: string, provision: Provision) {
   }
   return {
     run,
+    async verifyLens(proof: LensProof, revoked: Int32Array) {
+      const check = () => requireThat(!closed && !active && !Atomics.load(revoked, 0), 'denied')
+      try {
+        return (await open(check)).verifyLens(proof, revoked)
+      } catch {
+        // An unavailable or revoked source must leave ordinary Lens pages usable.
+        return false
+      }
+    },
     close() {
       closed = true
-      owner?.close()
+      release()
     }
   }
 }

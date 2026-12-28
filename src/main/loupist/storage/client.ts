@@ -1,49 +1,42 @@
 import type { SignalWork } from '../curation/queue'
-import { profileWorkerData } from '../profile-path'
 import { PrioritySemaphore } from '../../../shared/concurrency/priority-semaphore'
-import { StorageWorker } from './storage-worker-client'
+import { StorageWorker, awaitRetirements, storageWorkerFactory } from './storage-worker-client'
 import { isLensLookup } from '../context/knowledge-access-policy'
 import { ProjectQueue } from '../project-queue'
 import type { Operation as AssetOperation } from '../asset-cache/store'
-import type { Begin, Provision } from '../knowledge-operations'
+import { claimKnowledgeProfile } from '../../../shared/loupist/upgrade/knowledge-owner'
+import { stat } from 'node:fs/promises'
+import { requireThat } from '../contract'
+import type { DispatchKnowledge, Provision } from '../knowledge-operations'
 import type { LensWork } from '../lens-wiki/worker'
-import {
-  currentWorkerEntryLayout,
-  resolveWorkerThreadEntryPath
-} from '../../worker-threads/worker-thread-entry-path'
-import { spawnWorkerThread } from '../../worker-threads/worker-thread-spawn'
 import type { WorkerThreadFactory } from '../../worker-threads/worker-thread-transport'
 import type { ChartRequest } from '../../../shared/rpc-contract/chart-params'
-import type { Row, BooksOperation } from './protocol'
+import type { Row, BooksOperation, Operation } from './protocol'
+
+export { awaitRetirements }
 
 const stores = new Map<string, StorageClient>()
+let stopped = false
+export async function shutdownStorage() {
+  stopped = true
+  await awaitRetirements(Array.from(stores.keys(), retireStorage))
+}
+
 export function profileStorage(directory: string, factory?: WorkerThreadFactory) {
+  requireThat(!stopped, 'unavailable')
   const existing = stores.get(directory)
   if (existing) {
     return existing
   }
-  const client = new StorageClient(
-    factory ??
-      (() =>
-        spawnWorkerThread(
-          resolveWorkerThreadEntryPath(
-            currentWorkerEntryLayout(__dirname),
-            'loupist-worker-entry.js'
-          ),
-          { name: 'loupist-storage', workerData: profileWorkerData(directory) }
-        ))
-  )
+  const client = new StorageClient(factory ?? storageWorkerFactory(directory))
   stores.set(directory, client)
   return client
 }
 export async function retireStorage(directory: string) {
   const client = stores.get(directory)
-  try {
-    await client?.close()
-  } finally {
-    if (stores.get(directory) === client) {
-      stores.delete(directory)
-    }
+  await client?.close()
+  if (stores.get(directory) === client) {
+    stores.delete(directory)
   }
 }
 export async function releaseKnowledge(directory: string) {
@@ -61,6 +54,8 @@ export class StorageClient {
   private readonly chartsWorker: StorageWorker
   private readonly pending = new Set<Promise<unknown>>()
   private readonly workers: readonly StorageWorker[]
+  private registration?: { directory: string; provision: Provision; signal: AbortSignal }
+  private unclaimProfile?: () => void
   private closing?: Promise<void>
 
   constructor(factory: WorkerThreadFactory) {
@@ -95,36 +90,65 @@ export class StorageClient {
     return assets
   }
 
-  async knowledge(
+  registerKnowledge(
+    directory: string,
     provision: Provision,
-    turn: Omit<Begin, 'revoked'>,
+    signal: AbortSignal
+  ): DispatchKnowledge {
+    requireThat(!this.registration && !this.lifetime.signal.aborted, 'unavailable')
+    this.registration = { directory, provision, signal }
+    return async (turn, live, check) => {
+      const { value } = turn.operation
+      const priority = value.purpose !== 'processing' ? 0 : value.command.op === 'finish' ? 1 : 2
+      const { knowledge } = await this.guarded(
+        { op: 'knowledge', provision, turn },
+        priority,
+        live,
+        check
+      )
+      requireThat(knowledge, 'unavailable')
+      return knowledge
+    }
+  }
+
+  private async guarded(
+    operation: Extract<Operation, { op: 'knowledge' | 'verifyLens' }>,
+    priority: number,
     signal: AbortSignal,
     check: () => boolean
   ) {
-    const { value } = turn.operation
-    const priority = value.purpose !== 'processing' ? 0 : value.command.op === 'finish' ? 1 : 2
-    const release = await this.knowledgeGate.acquire(
-      priority,
-      AbortSignal.any([signal, this.lifetime.signal])
-    )
+    const stop = AbortSignal.any([signal, this.lifetime.signal])
+    const release = await this.knowledgeGate.acquire(priority, stop)
     try {
-      const { knowledge } = await this.knowledgeWorker.call(
-        { op: 'knowledge', provision, turn },
-        check,
-        signal
-      )
-      if (!knowledge) {
-        throw new Error('unavailable')
+      const registration = this.registration
+      requireThat(registration?.provision === operation.provision, 'denied')
+      if (!this.unclaimProfile) {
+        const profile = await stat(registration.directory, { bigint: true })
+        stop.throwIfAborted()
+        this.unclaimProfile = claimKnowledgeProfile(profile)
       }
-      return knowledge
+      return await this.knowledgeWorker.call(operation, check, stop)
     } finally {
       release()
     }
   }
 
+  private unclaim() {
+    this.unclaimProfile?.()
+    this.unclaimProfile = undefined
+    this.registration = undefined
+  }
+
   async releaseKnowledge() {
-    if (!this.lifetime.signal.aborted) {
+    if (this.closing) {
+      return this.closing
+    }
+    const release = await this.knowledgeGate.acquire(0)
+    try {
       await this.knowledgeWorker.release('releaseKnowledge')
+      this.unclaim()
+    } finally {
+      release()
     }
   }
 
@@ -151,6 +175,7 @@ export class StorageClient {
     readOnly = false
   ): Promise<T> {
     const stop = AbortSignal.any([signal, this.lifetime.signal])
+    const registration = this.registration
     const result = this.projects.run(
       scopeKey,
       stop,
@@ -160,12 +185,19 @@ export class StorageClient {
         }
         return run(async (work, live = stop) => {
           const worker = this.workers.reduce((best, next) => (next.load < best.load ? next : best))
-          const reply = await worker.call(
-            { op: 'lens', work: { ...work, scopeKey } },
-            current,
-            live
-          )
-          return reply.lens
+          const active = registration ? AbortSignal.any([live, registration.signal]) : live
+          return worker.lens({ ...work, scopeKey }, current, live, active, async (proof) => {
+            if (!registration) {
+              return false
+            }
+            const { approved } = await this.guarded(
+              { op: 'verifyLens', provision: registration.provision, proof },
+              0,
+              active,
+              current
+            )
+            return approved === true
+          })
         }, stop)
       },
       undefined,
@@ -267,13 +299,6 @@ export class StorageClient {
     await awaitRetirements(
       this.workers.map((worker) => worker.release('close').finally(() => worker.dispose()))
     )
-  }
-}
-
-export async function awaitRetirements(tasks: Promise<unknown>[]) {
-  const retired = await Promise.allSettled(tasks)
-  const failed = retired.find((result) => result.status === 'rejected')
-  if (failed) {
-    throw failed.reason
+    this.unclaim()
   }
 }

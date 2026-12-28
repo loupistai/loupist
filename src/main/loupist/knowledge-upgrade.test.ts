@@ -162,6 +162,7 @@ nativeTest(
       expect(await run(search, true)).toMatchObject({
         hits: [{ revisionId: promoted.revisionId, promoted: true }]
       })
+      await closeProfileReceipts(directory)
       const changed = new Database(path)
       try {
         changed
@@ -170,6 +171,8 @@ nativeTest(
       } finally {
         changed.close()
       }
+      const resumed = start()
+      ctx = { ...resumed, scope: ctx.scope, identity: ctx.identity }
       const downgraded = await run(search, true)
       expect(downgraded).toMatchObject({ hits: [{ revisionId: promoted.revisionId }] })
       expect(downgraded).not.toHaveProperty('hits.0.promoted')

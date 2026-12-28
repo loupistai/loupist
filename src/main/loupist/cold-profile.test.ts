@@ -6,13 +6,15 @@ import {
   openStorage
 } from './cold-profile.test-fixture'
 import Database from '../sqlite/sync-database'
+import { sqlitePath } from '../../shared/filesystem/sqlite-path'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect } from 'vitest'
 import { key } from './contract'
 import { watchlistScope, worldDestination } from './investment-storage'
-import { createRequire } from 'node:module'
+import { loadKnowledgeAddon } from './knowledge-addon'
+import * as ownership from './storage/ownership.test-fixture'
 import { evidence } from './world/history'
 import { encode } from './world/upgrade-codec'
 import { upgradeKnowledgeStage } from './knowledge-upgrade'
@@ -372,16 +374,18 @@ nativeTest(
       expect(await authorized(fresh, { ...editor, ...desktopCaller, edit }, fresh.signal)).toEqual(
         first
       )
+      await closeProfileReceipts(directory)
       const db = new Database(join(directory, 'loupist', 'knowledge-v1.sqlite'))
       try {
         expect(
           db.prepare('SELECT count(*) AS n FROM world_receipt WHERE seq IS NULL').get()?.n
         ).toBe(64)
         db.exec('UPDATE route_access SET enabled=0')
-        await expect(authorized(fresh, editor, fresh.signal)).rejects.toThrow()
       } finally {
         db.close()
       }
+      const resumed = start()
+      await expect(authorized(resumed, editor, resumed.signal)).rejects.toThrow()
     } finally {
       await close()
     }
@@ -430,7 +434,7 @@ nativeTest(
   async () => {
     const { directory, start, close } = fixture()
     try {
-      const storage = await openStorage(directory)
+      const { storage, opens } = ownership.observedStorage(directory)
       const ctx = start()
       const profile = { id: 'test', createdAt: 1 }
       const project = { id: 'project', createdAt: 2 }
@@ -475,12 +479,12 @@ nativeTest(
       } as const
       const { object, selection } = evidence(destination, edit)
       const ref = object.revision
-      const addon = createRequire(import.meta.url)(addonPath)
+      const addon = await loadKnowledgeAddon(addonPath, addonSha256())
       const session = randomUUID()
       const word = new Int32Array(new SharedArrayBuffer(4))
       const invoke = (command: object) => {
         const response = JSON.parse(
-          addon.knowledgeV1(
+          addon.dispatch(
             JSON.stringify({ session, command }),
             ...('action' in command ? [word] : [])
           )
@@ -500,7 +504,7 @@ nativeTest(
           action: 'journal',
           request: { destination, view: 'lens', operation }
         })
-      invoke({ op: 'open', path })
+      invoke({ op: 'open', path: sqlitePath(path) })
       try {
         journal({ kind: 'create' })
         const { generation, stamp } = journal({ kind: 'manifest' })
@@ -539,7 +543,12 @@ nativeTest(
       } finally {
         predecessor.close()
       }
-      invoke({ op: 'upgrade', path })
+      const adopt = await ownership.stageAdoption(
+        directory,
+        path,
+        worldDestination('local', 'test', viewer, ctx.scope)
+      )
+      invoke({ op: 'upgrade', path: sqlitePath(path) })
       invoke({ op: 'close' })
       const original = readFileSync(path)
       const sources = discoverLensSources(path, profile, corePath)
@@ -558,6 +567,8 @@ nativeTest(
           () => true,
           ctx.signal
         )
+      const resumed = start()
+      resumed.identity.principal.viewerId = viewer
       const migrated = await show('user')
       expect(migrated).toMatchObject({
         readOnly: true,
@@ -574,21 +585,32 @@ nativeTest(
       expect(await show('user')).toEqual(migrated)
       await expect(show('agent')).rejects.toThrow('page_not_found')
 
+      await closeProfileReceipts(directory)
       const unchanged = readFileSync(path)
       expect(unchanged.length).toBe(original.length)
       expect(unchanged.equals(original)).toBe(true)
-      const db = new Database(path)
-      try {
-        db.exec('UPDATE route_access SET enabled=0')
-      } finally {
-        db.close()
-      }
+      const active = start()
+      active.identity.principal.viewerId = viewer
+      const editor = { scope: active.scope, purpose: 'editor' } as const
+      const save = { ...edit, requestId: randomUUID(), lens: undefined }
+      await authorized(active, { ...editor, ...desktopCaller, edit: save }, active.signal)
+      await ownership.exerciseOwnership(
+        active,
+        directory,
+        opens,
+        () => show('user'),
+        migrated,
+        () => adopt({ addonPath, addonSha256: addonSha256() })
+      )
+      start()
+      await expect(show('user')).rejects.toThrow('page_not_found')
+      ownership.omitEvidencePin(root)
       await expect(show('user')).rejects.toThrow('page_not_found')
     } finally {
-      await retireStorage(directory)
       await close()
     }
-  }
+  },
+  { timeout: 30000 }
 )
 
 nativeTest(

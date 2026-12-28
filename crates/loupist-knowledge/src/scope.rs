@@ -62,6 +62,40 @@ pub(crate) fn publisher_viewer(principal: &str) -> Result<String> {
 }
 
 impl Store {
+    pub fn explain_denial(&mut self, ctx: &Context) -> Result<Option<&'static str>> {
+        use crate::{Document, Settings};
+        if ctx.actor != Actor::User {
+            return Err(Error::Denied);
+        }
+        let scope = ctx.scope.key()?;
+        let tx = self.begin(TransactionBehavior::Deferred)?;
+        let (known, enabled): (bool, bool) = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM scope_access WHERE scope=?1),
+             EXISTS(SELECT 1 FROM scope_access WHERE scope=?1 AND viewer=?2 AND enabled=1 AND epoch>0)",
+            params![scope, ctx.viewer_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        if known && !enabled {
+            return Ok(None);
+        }
+        let document: Option<String> = tx
+            .query_row(
+                "SELECT document FROM config WHERE scope=? ORDER BY revision DESC LIMIT 1",
+                [scope],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(match document {
+            None => Some("setup-required"),
+            Some(body)
+                if enabled
+                    && matches!(serde_json::from_str::<Document>(&body),
+                Ok(Document { settings: Settings::Off, pins }) if pins.is_empty()) =>
+            {
+                Some("disabled")
+            }
+            _ => None,
+        })
+    }
+
     /// Host administration only. Revocation retains the generation across re-grants.
     pub fn set_access(&mut self, scope: &Scope, viewer: &str, enabled: bool) -> Result<()> {
         id(viewer)?;

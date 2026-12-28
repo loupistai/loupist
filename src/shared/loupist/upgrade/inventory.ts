@@ -1,6 +1,7 @@
+import { isKnowledgeProfileClaimed } from './knowledge-owner'
 import { sqlitePath } from '../../filesystem/sqlite-path'
-import { closeSync, lstatSync, openSync, readSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { closeSync, lstatSync, openSync, readSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import {
   checkLedger,
@@ -20,8 +21,16 @@ export { entry, list, metadata, profileIndex } from './paths'
 export { databases, stores } from './inventory-checks'
 type Store = keyof typeof databases
 
+export function requireOfflineKnowledge(path: string) {
+  const profile = statSync(dirname(dirname(path)), { bigint: true, throwIfNoEntry: false })
+  verify(!profile || !isKnowledgeProfileClaimed(profile))
+}
+
 // A clean header needs no SQLite handle. A committed WAL can supersede page one.
 export function databaseVersion(path: string, kind: Store) {
+  if (kind === 'knowledge') {
+    requireOfflineKnowledge(path)
+  }
   const file = entry(path)
   const wal = entry(`${path}-wal`)
   const shm = entry(`${path}-shm`)
@@ -157,6 +166,7 @@ function inspect(root: string): Inventory {
   for (const [id, createdAt] of ids) {
     const dir = join(profilesDir, id)
     entry(dir, true)
+    requireOfflineKnowledge(join(dir, databases.knowledge[0]))
     const plan: ProfilePlan = { id, createdAt, stores: {}, lens: [], legacy: [] }
     const privateDirs = ['loupist', 'loupist-asset-cache', 'loupist-watchlists']
     for (const folder of privateDirs) {

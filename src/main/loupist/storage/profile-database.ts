@@ -136,6 +136,7 @@ class ProfileDatabase {
           | 'curation'
           | 'assets'
           | 'knowledge'
+          | 'verifyLens'
           | 'releaseKnowledge'
       }
     >,

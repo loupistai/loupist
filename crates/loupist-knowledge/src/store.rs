@@ -99,20 +99,24 @@ fn require_compatible(db: &Connection, header: (i64, i64)) -> Result<()> {
 impl Store {
     /// Open only a host-owned path inside an isolated private profile.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::connect(path.as_ref(), false)
+        Self::connect(path.as_ref(), false, true)
+    }
+
+    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self> {
+        Self::connect(path.as_ref(), false, false)
     }
 
     pub fn upgrade_stage(path: impl AsRef<Path>) -> Result<Self> {
-        Self::connect(path.as_ref(), true)
+        Self::connect(path.as_ref(), true, false)
     }
 
     pub fn capabilities() -> Result<serde_json::Value> {
         Ok(serde_json::json!({"protocol":2,"knowledge":VERSION,"layouts":layouts()?}))
     }
 
-    fn connect(path: &Path, upgrading: bool) -> Result<Self> {
+    fn connect(path: &Path, upgrading: bool, create: bool) -> Result<Self> {
         let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-        if !upgrading {
+        if create {
             flags |= OpenFlags::SQLITE_OPEN_CREATE;
         }
         let mut db = Connection::open_with_flags(path, flags)?;
@@ -124,7 +128,7 @@ impl Store {
         let (app, version) = header(&tx)?;
         match (app, version) {
             (0, 0)
-                if !upgrading
+                if create
                     && !tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM sqlite_schema)",
                         [],
@@ -170,6 +174,76 @@ impl Store {
             db,
             retrieval: Default::default(),
         })
+    }
+
+    pub fn provision_project(
+        &mut self,
+        ctx: &Context,
+        request: &str,
+        live: impl Fn() -> bool,
+    ) -> Result<()> {
+        if ctx.actor != Actor::User
+            || !matches!(ctx.scope.owner, crate::Owner::Project(_))
+            || !live()
+        {
+            return Err(Error::Denied);
+        }
+        let scope = ctx.scope.key()?;
+        for part in [
+            &ctx.viewer_id,
+            &ctx.workspace_id,
+            &ctx.session_id,
+            &ctx.caller_key,
+        ] {
+            id(part)?;
+        }
+        self.db.execute_batch("PRAGMA synchronous=FULL")?;
+        let result = (|| {
+            let tx = self.begin(Immediate)?;
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM config WHERE scope=?)",
+                [&scope],
+                |r| r.get(0),
+            )? {
+                return Err(Error::HeadConflict);
+            }
+            // Only create the initial viewer. Never revive a revoked grant or add another viewer.
+            tx.execute(
+                "INSERT INTO scope_access(scope,viewer,epoch,enabled)
+                SELECT ?1,?2,1,1 WHERE NOT EXISTS(SELECT 1 FROM scope_access WHERE scope=?1)",
+                params![scope, ctx.viewer_id],
+            )?;
+            let enabled: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM scope_access WHERE scope=? AND viewer=? AND enabled=1 AND epoch>0)",
+                params![scope,ctx.viewer_id], |r| r.get(0))?;
+            if !enabled || !live() {
+                return Err(Error::Denied);
+            }
+            let document = json(&Document {
+                settings: Settings::Fields(crate::Definition {
+                    version: 1,
+                    fields: vec![crate::Field {
+                        id: "item".into(),
+                        label: "Item".into(),
+                        kind: crate::FieldKind::Text,
+                    }],
+                    view: None,
+                    operations: vec![],
+                }),
+                pins: vec![],
+            })?;
+            let audience = json(&(&ctx.viewer_id, &ctx.workspace_id, &ctx.session_id))?;
+            let principal = json(&(audience, ctx.actor, &ctx.caller_key))?;
+            let digest = crate::digest(json(&(&scope, &principal, &document))?.as_bytes());
+            tx.execute("INSERT INTO config(scope,revision,parent,document,preview_hash,approved_by,request_id)
+                VALUES (?,1,0,?,?,?,?)", params![scope,document,digest,principal,request])?;
+            if !live() {
+                return Err(Error::Denied);
+            }
+            tx.commit()?;
+            Ok(())
+        })();
+        self.db.execute_batch("PRAGMA synchronous=NORMAL")?;
+        result
     }
 
     pub(crate) fn begin(&mut self, mode: TransactionBehavior) -> Result<Transaction<'_>> {

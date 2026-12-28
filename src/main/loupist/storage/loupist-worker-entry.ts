@@ -47,13 +47,17 @@ port?.on('message', (request: Request) => {
           const { assetDatabase } = await import('../asset-cache/database')
           assets ??= assetDatabase(workerData.directory)
           reply.assets = await assets.run(request.input, request.cancelled)
-        } else if (request.op === 'knowledge') {
+        } else if (request.op === 'knowledge' || request.op === 'verifyLens') {
           if (!request.cancelled) {
             throw new KnowledgeFailure('denied')
           }
           const { createKnowledgeWorker } = await import('../knowledge-worker')
           knowledge ??= createKnowledgeWorker(workerData.directory, request.provision)
-          reply.knowledge = await knowledge.run({ ...request.turn, revoked: request.cancelled })
+          if (request.op === 'verifyLens') {
+            reply.approved = await knowledge.verifyLens(request.proof, request.cancelled)
+          } else {
+            reply.knowledge = await knowledge.run({ ...request.turn, revoked: request.cancelled })
+          }
         } else if (request.op === 'chartSignalsWarm') {
           await import('../chart-signals')
         } else if (request.op === 'chartSignals') {
@@ -71,7 +75,15 @@ port?.on('message', (request: Request) => {
             await prepareIssuers()
           }
           closeLens ??= (await import('../lens-wiki/store')).closeLens
-          reply.lens = runLens(workerData.directory, request.work, authorize)
+          try {
+            reply.lens = runLens(workerData.directory, request.work, authorize, request.approval)
+          } catch (error) {
+            const { LensChallenge } = await import('../lens-wiki/access')
+            if (!(error instanceof LensChallenge)) {
+              throw error
+            }
+            reply.challenge = { hash: error.hash, proof: error.proof }
+          }
         } else {
           const db = await profileConnection(
             workerData.directory,
@@ -103,5 +115,5 @@ port?.on('message', (request: Request) => {
   })
 })
 port?.once('close', () => {
-  void pending.then(close)
+  void pending.then(close).catch(() => console.error('[Loupist] Storage retirement failed'))
 })

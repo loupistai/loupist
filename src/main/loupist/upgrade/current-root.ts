@@ -74,10 +74,14 @@ async function currentProfile(dir: string) {
       entry(join(dir, name), true)
     )
   )
+  // A failed sibling must not leave raw header descriptors closing during SQLite fallback.
+  const checked = await Promise.allSettled(stores.map((kind) => currentDatabase(dir, kind)))
   const present = new Set(
-    await Promise.all(
-      stores.map(async (kind) => ((await currentDatabase(dir, kind)) ? kind : undefined))
-    )
+    stores.filter((_, index) => {
+      const row = checked[index]
+      verify(row.status === 'fulfilled')
+      return row.value
+    })
   )
   verify(present.has('core') || !(await entry(join(dir, 'orca-data.json'))))
   const data = join(dir, 'loupist')

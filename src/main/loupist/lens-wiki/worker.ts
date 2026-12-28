@@ -84,7 +84,12 @@ function measureFrame(value: unknown) {
   return frameBytes - remaining
 }
 
-export function runLens(directory: string, work: LensWork, live: () => void): LensResult {
+export function runLens(
+  directory: string,
+  work: LensWork,
+  live: () => void,
+  approval?: string | null
+): LensResult {
   live()
   requireThat(/^[a-f0-9]{64}$/.test(work.scopeKey), 'denied')
   const root = join(directory, 'loupist', 'lens', work.scopeKey)
@@ -112,7 +117,7 @@ export function runLens(directory: string, work: LensWork, live: () => void): Le
     const run = (lib: LensLibrary, db: DatabaseSync) => {
       const aliases =
         work.actor === 'user' && action !== 'worldCommit' && work.source?.scopeKey === work.scopeKey
-          ? authorizedPages(join(directory, 'loupist', 'knowledge-v1.sqlite'), lib, work.source)
+          ? authorizedPages(lib, work.source, approval)
           : undefined
       const redirects = aliases ?? new Map()
       const result = runRequest(lib, db, work, world, redirects)

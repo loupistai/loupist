@@ -181,14 +181,13 @@ pub(crate) struct Verified {
     review: bool,
 }
 
-pub(crate) fn verify_projection(
-    s: &Session<'_>,
+pub(crate) fn checked_projection(
     d: &str,
     seq: i64,
     body: &str,
     checksum: &str,
     row: &rusqlite::Row<'_>,
-) -> Result<Verified> {
+) -> Result<(Audience, bool, String)> {
     let audience = match row.get::<_, String>("audience")?.as_str() {
         "public" => Audience::Public,
         "desktop" => Audience::Desktop,
@@ -203,6 +202,18 @@ pub(crate) fn verify_projection(
     {
         return Err(Error::Storage);
     }
+    Ok((audience, review, payload))
+}
+
+pub(crate) fn verify_projection(
+    s: &Session<'_>,
+    d: &str,
+    seq: i64,
+    body: &str,
+    checksum: &str,
+    row: &rusqlite::Row<'_>,
+) -> Result<Verified> {
+    let (audience, review, payload) = checked_projection(d, seq, body, checksum, row)?;
     let change: Value = serde_json::from_str(&payload).map_err(|_| Error::Storage)?;
     if change["author"] != s.ctx.viewer_id {
         return Err(Error::Denied);

@@ -1,3 +1,4 @@
+import type { LensProof } from '../lens-wiki/access'
 import type { IssuerEntry } from '../asset-cache/issuer-lookup'
 import type { HealthSignal } from '../../../shared/loupist/curation-signals'
 import type { SignalWork } from '../curation/queue'
@@ -58,7 +59,8 @@ export type Operation =
   | { op: 'assets'; input: AssetOperation }
   | { op: 'knowledge'; provision: Provision; turn: Omit<Begin, 'revoked'> }
   | { op: 'releaseKnowledge' }
-  | { op: 'lens'; work: LensWork }
+  | { op: 'lens'; work: LensWork; approval?: string | null }
+  | { op: 'verifyLens'; provision: Provision; proof: LensProof }
   | { op: 'chartSignalsWarm' }
   | { op: 'chartSignals'; scope: string; snapshot: SignalSnapshot }
   | { op: 'programWorkspaces'; backgroundOnly?: boolean }
@@ -82,6 +84,8 @@ export type Request = { id: number; cancelled?: Int32Array } & Operation
 export type Reply = {
   signals?: HealthSignal[]
   lens?: unknown
+  challenge?: { hash: string; proof: LensProof }
+  approved?: boolean
   id: number
   knowledge?: KnowledgeResult
   assets?: {

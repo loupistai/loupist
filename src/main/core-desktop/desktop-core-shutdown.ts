@@ -225,6 +225,7 @@ export function beginDesktopCoreShutdown(
         await finalStore.freezeWritesAsync()
         traceLifecycle('profile-saved')
         if (removalStopped) {
+          await loupistShutdown
           profile.releaseAdmission()
         }
       } catch (error) {

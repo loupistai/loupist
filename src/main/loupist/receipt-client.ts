@@ -7,7 +7,7 @@ import type { WorkerThreadFactory } from '../worker-threads/worker-thread-transp
 import type { ReceiptReply, ReceiptRequest, OwnerRequest } from './receipt-operations'
 import { createProfileKnowledge } from './knowledge-client'
 import type { ProfileKnowledgeOptions } from './knowledge-operations'
-import { profileStorage, releaseKnowledge } from './storage/client'
+import { awaitRetirements, profileStorage, releaseKnowledge } from './storage/client'
 import { requireThat } from './contract'
 
 export class ReceiptClient {
@@ -26,6 +26,7 @@ export class ReceiptClient {
       maxConsecutiveDeaths: 2,
       queueCap: { maxQueuedCalls: 1024, describeFull: () => 'unavailable' },
       awaitRetirement: true,
+      strictRetirement: true,
       onUnavailable: () => {},
       createUnavailableError: () => new Error('unavailable'),
       describeTimeout: () => 'Receipt database timed out',
@@ -91,9 +92,12 @@ export class ReceiptClient {
     )
     const provision = { profileId, addonPath, addonSha256, desktopSetup: desktopSetup === true }
     const owner = new ReceiptClient(directory)
-    const client = createProfileKnowledge(options, owner.lifetime.signal, (turn, signal, check) =>
-      profileStorage(directory).knowledge(provision, turn, signal, check)
+    const dispatch = profileStorage(directory).registerKnowledge(
+      directory,
+      provision,
+      owner.lifetime.signal
     )
+    const client = createProfileKnowledge(options, owner.lifetime.signal, dispatch)
     profiles.set(directory, owner)
     return { bind: client.bind }
   }
@@ -134,7 +138,7 @@ function checkAdmission() {
 
 export async function shutdownProfileReceipts() {
   shuttingDown = true
-  await Promise.all(Array.from(profiles.keys(), closeProfileReceipts))
+  await awaitRetirements(Array.from(profiles.keys(), closeProfileReceipts))
 }
 
 export function profileReceipts(directory: string) {
@@ -150,7 +154,7 @@ export function profileReceipts(directory: string) {
 export async function closeProfileReceipts(directory: string) {
   const owner = profiles.get(directory)
   if (owner) {
-    await Promise.all([owner.close(), releaseKnowledge(directory)])
+    await awaitRetirements([owner.close(), releaseKnowledge(directory)])
     if (profiles.get(directory) === owner) {
       profiles.delete(directory)
     }

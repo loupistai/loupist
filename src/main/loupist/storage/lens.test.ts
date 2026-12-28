@@ -4,6 +4,7 @@ import { importWorld } from '../world/publisher'
 import { builtin } from '../knowledge/builtin'
 import { createRequire } from 'node:module'
 import Database from '../../sqlite/sync-database'
+import { sqlitePath } from '../../../shared/filesystem/sqlite-path'
 import { importQueue } from '../knowledge/ingest'
 import { WorldBindingAdapter } from '../knowledge/world-binding-adapter'
 import { encodeWorldBundle, importWorldBundle, listWorldImports } from '../knowledge/world-exchange'
@@ -216,7 +217,8 @@ nativeTest(
     }
     const owner = JSON.stringify({ hostId: 'local', owner: { project: 'fixture' } })
     try {
-      invoke({ op: 'open', path })
+      invoke({ op: 'open', path: sqlitePath(path) })
+      invoke({ op: 'close' })
       const db = new Database(path)
       try {
         db.prepare('INSERT INTO scope_access VALUES(?,?,1,1)').run(owner, 'viewer')
@@ -237,6 +239,7 @@ nativeTest(
       } finally {
         db.close()
       }
+      invoke({ op: 'open', path: sqlitePath(path) })
       const journal = (operation: object) =>
         invoke({
           op: 'author',

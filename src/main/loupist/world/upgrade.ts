@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
 import Database from '../../sqlite/sync-database'
-import { entry, list } from '../../../shared/loupist/upgrade/inventory'
+import { requireOfflineKnowledge, entry, list } from '../../../shared/loupist/upgrade/inventory'
 import { verify, scopeKey } from '../../../shared/loupist/upgrade/compatibility'
 import { id } from '../../../shared/rpc-contract/loupist-execution-params'
 import { verifyInvestmentSource } from '../upgrade/investment'
@@ -139,26 +139,36 @@ type Adoption = {
   digest: string
   view: 'world' | 'lens'
 }
-export function adoptJournals(
-  path: string,
-  directory: string,
-  profile: string,
-  adopt: (value: Adoption) => void
-) {
+function readStage<T>(path: string, read: (db: Database) => T) {
+  requireOfflineKnowledge(path)
   const db = new Database(path, { readonly: true, fileMustExist: true })
   try {
-    db.exec('PRAGMA trusted_schema=OFF')
+    db.exec('PRAGMA trusted_schema=OFF; BEGIN')
+    return read(db)
+  } finally {
+    db.close()
+  }
+}
+
+// Keep only digests between phases. No staged SQLite statement may span a native session.
+export function planAdoptions(path: string, directory: string, profile: string, version: number) {
+  const pending = new Map<
+    string,
+    { identity: Identity; view: Owner['view']; digest: string; count: number }
+  >()
+  readStage(path, (db) => {
     const scopes = owners(db, profile)
     const proof =
-      db.prepare(`SELECT scope,viewer,view,source_digest,source_body,imported_seq FROM world_head
+      version < 5
+        ? undefined
+        : db.prepare(`SELECT scope,viewer,view,source_digest,source_body FROM world_head
         JOIN journal_import USING(destination) WHERE destination=?`)
     predecessors(directory, (destination, bytes) => {
       const owner = scopes.get(destination)
       verify(owner)
       const { identity, view, scope, config } = owner
       const digest = createHash('sha256').update(bytes).digest('hex')
-      const source = bytes.toString('utf8')
-      const prior = proof.get(destination)
+      const prior = proof?.get(destination)
       if (prior) {
         verify(
           prior.scope === scope &&
@@ -171,11 +181,36 @@ export function adoptJournals(
         return
       }
       const count = verifyJournal(bytes, destination, config, view, identity.principal.viewerId)
-      adopt({ identity, destination, view, source, digest })
-      const next = proof.get(destination)
-      verify(next?.source_digest === digest && next.imported_seq === count)
+      pending.set(destination, { identity, view, digest, count })
     })
-  } finally {
-    db.close()
+  })
+  return {
+    run(adopt: (value: Adoption) => void) {
+      if (!pending.size) {
+        return
+      }
+      let imported = 0
+      predecessors(directory, (destination, bytes) => {
+        const row = pending.get(destination)
+        if (row) {
+          const { identity, view, digest } = row
+          verify(createHash('sha256').update(bytes).digest('hex') === digest)
+          adopt({ identity, destination, view, source: bytes.toString('utf8'), digest })
+          imported++
+        }
+      })
+      verify(imported === pending.size)
+    },
+    check() {
+      readStage(path, (db) => {
+        const proof = db.prepare(
+          'SELECT source_digest,imported_seq FROM journal_import WHERE destination=?'
+        )
+        for (const [destination, { digest, count }] of pending) {
+          const next = proof.get(destination)
+          verify(next?.source_digest === digest && next.imported_seq === count)
+        }
+      })
+    }
   }
 }

@@ -1,9 +1,26 @@
+import {
+  currentWorkerEntryLayout,
+  resolveWorkerThreadEntryPath
+} from '../../worker-threads/worker-thread-entry-path'
+import { spawnWorkerThread } from '../../worker-threads/worker-thread-spawn'
+import { profileWorkerData } from '../profile-path'
+import type { LensWork } from '../lens-wiki/worker'
+import type { LensProof } from '../lens-wiki/access'
+import { requireThat } from '../contract'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
 import { admitWork } from '../write-barrier'
 import { captureActiveRpcCall } from '../../runtime/rpc/callers/active-call'
 import { WorkerThreadRequestQueue } from '../../worker-threads/worker-thread-request-queue'
 import type { WorkerThreadFactory } from '../../worker-threads/worker-thread-transport'
 import type { Request, Reply, Operation } from './protocol'
+
+export function storageWorkerFactory(directory: string) {
+  return () =>
+    spawnWorkerThread(
+      resolveWorkerThreadEntryPath(currentWorkerEntryLayout(__dirname), 'loupist-worker-entry.js'),
+      { name: 'loupist-storage', workerData: profileWorkerData(directory) }
+    )
+}
 
 export class StorageWorker {
   private readonly queue: WorkerThreadRequestQueue<Request, Reply>
@@ -17,6 +34,7 @@ export class StorageWorker {
       maxConsecutiveDeaths: 2,
       queueCap: { maxQueuedCalls: 1024, describeFull: () => 'Storage busy' },
       awaitRetirement: true,
+      strictRetirement: true,
       onUnavailable: () => {},
       createUnavailableError: () => new Error('Storage unavailable'),
       describeTimeout: () => 'Storage timeout',
@@ -27,6 +45,25 @@ export class StorageWorker {
   private calls = 0
   get load() {
     return this.calls
+  }
+  async lens(
+    work: LensWork,
+    current: () => boolean,
+    signal: AbortSignal,
+    active: AbortSignal,
+    verify: (proof: LensProof) => Promise<boolean>
+  ) {
+    const request = { op: 'lens', work } as const
+    const reply = await this.call(request, current, signal)
+    if (!reply.challenge) {
+      return reply.lens
+    }
+    // The first turn stops before running the request. Never retry a submitted edit.
+    const { proof, hash } = reply.challenge
+    const approval = (await verify(proof)) ? hash : null
+    const result = await this.call({ ...request, approval }, current, active)
+    requireThat(!result.challenge && (!approval || (await verify(proof))), 'denied')
+    return result.lens
   }
   async call(operation: Operation, authorize: () => boolean, signal?: AbortSignal) {
     this.calls++
@@ -99,6 +136,16 @@ export class StorageWorker {
       if (!(error instanceof Error) || error.message !== 'Worker is not running') {
         throw error
       }
+    } finally {
+      await this.queue.retired()
     }
+  }
+}
+
+export async function awaitRetirements(tasks: Promise<unknown>[]) {
+  const retired = await Promise.allSettled(tasks)
+  const failed = retired.find((result) => result.status === 'rejected')
+  if (failed) {
+    throw failed.reason
   }
 }

@@ -1,3 +1,4 @@
+import { sourceHead, verifySource, withLensKnowledge } from '../upgrade/lens-knowledge'
 import { z } from 'zod'
 import { resolution } from '../knowledge-boundary'
 import { citationSnapshot, lensPage, evolutionEntry } from '../../../shared/loupist/lens-page'
@@ -7,15 +8,7 @@ import { reviewedQuantity } from './legacy-quantity'
 import { key, requireThat } from '../contract'
 import { legacyChange, replayLegacy, type LegacyChange } from './legacy-history'
 import { digest } from './files'
-import {
-  lensAccess,
-  protectedContentHash,
-  sourceHead,
-  sourceOwner,
-  verifySource,
-  withLensKnowledge,
-  type LensAccess
-} from './access'
+import { lensAccess, protectedContentHash, sourceOwner, type LensAccess } from './access'
 import { decode, type LensLibrary } from './store'
 import type { LensSource } from './source'
 

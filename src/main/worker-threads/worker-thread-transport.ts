@@ -32,6 +32,7 @@ export type WorkerThreadRequestQueueOptions<TRequest> = {
   deadlineIncludesQueue?: boolean
   /** Refuse new work until the terminated worker exits; native calls can delay its exit. */
   awaitRetirement?: boolean
+  strictRetirement?: boolean
 }
 
 export type WorkerThreadRequestOwner = { readonly signal: AbortSignal }

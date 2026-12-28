@@ -6,7 +6,7 @@ import { watchlist } from '../asset-watchlist'
 import { key } from '../contract'
 import { decodeRecord } from '../context/chat-knowledge-record'
 import { chartScope, watchlistScope } from '../investment-storage'
-import { withLensKnowledge } from '../lens-wiki/access'
+import { withLensKnowledge } from './lens-knowledge'
 import { lensSource, type Generation } from '../lens-wiki/source'
 import {
   locations as projectLocations,

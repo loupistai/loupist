@@ -5,6 +5,7 @@ import { binaryEnvelope, decodeKnowledgeReply, loadKnowledgeAddon } from './know
 import { extname, isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isMainThread } from 'node:worker_threads'
+import type { LensProof } from './lens-wiki/access'
 import type { AuthorNativeCommand } from './world/operation'
 
 import { KnowledgeFailure, type Identity } from './knowledge-boundary'
@@ -12,6 +13,7 @@ type Options = {
   addonPath: string
   addonSha256: string
   storePath: string
+  create?: true
   current(): Identity | undefined
 }
 
@@ -21,6 +23,12 @@ function unavailable(): never {
 
 // Keep failed cleanup reachable even if the open reply was lost and no owner escaped.
 const pendingDisposals = new Set<() => void>()
+
+export function drainKnowledgeDisposals() {
+  for (const retry of pendingDisposals) {
+    retry()
+  }
+}
 
 // The owner supplies a protected canonical path, a trusted digest and a secured store path.
 export async function openKnowledgeNative(options: Options) {
@@ -34,9 +42,7 @@ export async function openKnowledgeNative(options: Options) {
     return unavailable()
   }
   const { dispatch, binary } = await loadKnowledgeAddon(addonPath, addonSha256)
-  for (const retry of pendingDisposals) {
-    retry()
-  }
+  drainKnowledgeDisposals()
   const lease = pinKnowledgeFile(storePath)
   const session = randomUUID()
   let state: 'active' | 'disposing' | 'closed' = 'active'
@@ -70,18 +76,15 @@ export async function openKnowledgeNative(options: Options) {
     return exchange(command)
   }
 
-  function guarded(command: AuthorNativeCommand, revoked: Int32Array) {
-    const actor = command.identity
+  function checkActor(actor: Identity, revoked: Int32Array) {
     if (
       state !== 'active' ||
-      command.version !== 1 ||
       actor.actor !== 'user' ||
       !isDeepStrictEqual(options.current(), actor) ||
       Atomics.load(revoked, 0) !== 0
     ) {
       return unavailable()
     }
-    return exchange(command, revoked, command.action === 'journal')
   }
 
   function close() {
@@ -93,8 +96,8 @@ export async function openKnowledgeNative(options: Options) {
     if (exchange({ op: 'close' }) !== null) {
       return unavailable()
     }
-    pendingDisposals.delete(close)
     lease.close()
+    pendingDisposals.delete(close)
     state = 'closed'
   }
 
@@ -107,7 +110,7 @@ export async function openKnowledgeNative(options: Options) {
   }
 
   try {
-    if (send({ op: 'open', path: sqlitePath(storePath) }) !== 1) {
+    if (send({ op: options.create ? 'open' : 'existing', path: sqlitePath(storePath) }) !== 1) {
       return unavailable()
     }
   } catch (error) {
@@ -123,7 +126,30 @@ export async function openKnowledgeNative(options: Options) {
       return state === 'active'
     },
     author(command: AuthorNativeCommand, revoked: Int32Array) {
-      return command.op === 'author' ? guarded(command, revoked) : unavailable()
+      checkActor(command.identity, revoked)
+      return command.op === 'author' && command.version === 1
+        ? exchange(command, revoked, command.action === 'journal')
+        : unavailable()
+    },
+    provision(identity: Identity, revoked: Int32Array) {
+      checkActor(identity, revoked)
+      if (exchange({ op: 'provision', identity, request: randomUUID() }, revoked) !== null) {
+        return unavailable()
+      }
+    },
+    explain(identity: Identity, revoked: Int32Array) {
+      checkActor(identity, revoked)
+      const reason = exchange({ op: 'explain', identity }, revoked)
+      if (reason === 'setup-required' || reason === 'disabled') {
+        throw new KnowledgeFailure(reason)
+      }
+    },
+    verifyLens(proof: LensProof, revoked: Int32Array) {
+      return (
+        state === 'active' &&
+        !Atomics.load(revoked, 0) &&
+        exchange({ op: 'lens', proof }, revoked) === true
+      )
     },
     close
   }

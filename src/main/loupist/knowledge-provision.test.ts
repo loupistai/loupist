@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import Database from '../sqlite/sync-database'
-import { inspectKnowledgeFiles } from './knowledge-provision'
+import { inspectKnowledgeFiles } from './upgrade/knowledge-layout'
 
 test.skipIf(process.platform !== 'darwin')(
   'an orphan SQLite sidecar prevents first setup without consuming its contents',
@@ -12,11 +12,11 @@ test.skipIf(process.platform !== 'darwin')(
     const path = join(folder, 'knowledge-v1.sqlite')
     try {
       const uid = process.getuid!()
-      expect(await inspectKnowledgeFiles(path, uid)).toBeUndefined()
+      expect(inspectKnowledgeFiles(path, uid)).toBeUndefined()
       for (const suffix of ['-journal', '-wal', '-shm']) {
         const file = path + suffix
         await writeFile(file, 'unrecovered', { mode: 0o600 })
-        await expect(inspectKnowledgeFiles(path, uid)).rejects.toThrow('unavailable')
+        expect(() => inspectKnowledgeFiles(path, uid)).toThrow('unavailable')
         expect(await readFile(file, 'utf8')).toBe('unrecovered')
         await rm(file)
       }
@@ -46,16 +46,17 @@ test.skipIf(process.platform !== 'darwin')(
           )
           db.exec(await readFile(script, 'utf8'))
           db.exec('ANALYZE; PRAGMA wal_checkpoint(TRUNCATE)')
-          await expect(inspect()).resolves.toMatchObject({ version: Number(version) })
+          expect(inspect()).toMatchObject({ version: Number(version) })
         }
-        const primary = await readFile(path)
+        const primary = await stat(path, { bigint: true })
         db.exec('CREATE TRIGGER extra AFTER INSERT ON scope_access BEGIN SELECT 1; END')
-        await expect(inspect()).rejects.toThrow('unsupported')
+        expect(inspect).toThrow('unsupported')
         db.exec('DROP TRIGGER extra; DROP TABLE confirmation')
-        await expect(inspect()).rejects.toThrow('unsupported')
-        const after = await readFile(path)
-        expect(after.length).toBe(primary.length)
-        expect(after.equals(primary)).toBe(true)
+        expect(inspect).toThrow('unsupported')
+        expect(await stat(path, { bigint: true })).toMatchObject({
+          size: primary.size,
+          mtimeNs: primary.mtimeNs
+        })
       } finally {
         db.close()
       }
