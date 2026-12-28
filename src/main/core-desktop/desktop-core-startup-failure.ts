@@ -6,7 +6,7 @@ import { worktreeRemovalLifetime } from '../workspaces/removal/worktree-removal-
 /** The profile the core saves into; it stays owned by the composing process until it moves. */
 export type DesktopCoreProfile = {
   store: Store | null
-  /** Called only after the final save and freeze succeed with removals stopped. */
+  /** Called only after the final save and freeze succeed with removals and storage stopped. */
   releaseAdmission(): void
 }
 
@@ -16,7 +16,13 @@ export async function closeDesktopCoreAfterStartupFailure(
   profile: DesktopCoreProfile
 ): Promise<void> {
   try {
-    const loupistShutdown = shutdownLoupist()
+    const loupistStopped = shutdownLoupist().then(
+      () => true,
+      (closeError) => {
+        console.error('[Loupist] Failed to stop storage after startup failure:', closeError)
+        return false
+      }
+    )
     core.runtime?.flushBrowserMetadataChanges()
     const checkpoint = core.checkpointProfile(profile.store, () => core.runtime?.flushPaneGrids())
     const removalStopping = worktreeRemovalLifetime.close().then(
@@ -29,17 +35,13 @@ export async function closeDesktopCoreAfterStartupFailure(
         return false
       }
     )
-    const [removalStopped] = await Promise.all([
-      removalStopping,
-      checkpoint.catch(() => {}),
-      loupistShutdown
-    ])
+    const [removalStopped] = await Promise.all([removalStopping, checkpoint.catch(() => {})])
     try {
       await profile.store?.flushFinalOrThrowAsync()
     } finally {
       await profile.store?.freezeWritesAsync()
     }
-    if (removalStopped) {
+    if ((await loupistStopped) && removalStopped) {
       profile.releaseAdmission()
     }
   } catch (closeError) {

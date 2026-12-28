@@ -145,8 +145,16 @@ export class StorageClient {
     }
     const release = await this.knowledgeGate.acquire(0)
     try {
+      if (this.closing) {
+        return this.closing
+      }
       await this.knowledgeWorker.release('releaseKnowledge')
       this.unclaim()
+    } catch (error) {
+      if (this.closing) {
+        return this.closing
+      }
+      throw error
     } finally {
       release()
     }
