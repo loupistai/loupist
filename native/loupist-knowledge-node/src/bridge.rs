@@ -5,6 +5,9 @@ use std::sync::atomic::AtomicI32;
 
 mod author;
 mod compatibility;
+#[cfg(windows)]
+mod publish;
+
 #[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Principal {
@@ -74,6 +77,10 @@ pub struct Message {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
     Capabilities {},
+    #[cfg(windows)]
+    Publish {
+        path: String,
+    },
     Upgrade {
         path: String,
     },
@@ -132,6 +139,13 @@ pub fn dispatch(
     if let Capabilities {} = command {
         return Store::capabilities().map_err(Failure::from);
     }
+    #[cfg(windows)]
+    if let Publish { path } = command {
+        if owner.is_some() || !compatibility::session_id(&session) {
+            return Err(Failure::Denied);
+        }
+        return publish::install(&path, &session);
+    }
     let maintenance = matches!(command, Upgrade { .. });
     let existing = matches!(command, Existing { .. });
     if let Open { path } | Upgrade { path } | Existing { path } = command {
@@ -170,6 +184,8 @@ pub fn dispatch(
     }
     let Session { store, .. } = active;
     match command {
+        #[cfg(windows)]
+        Publish { .. } => Err(Failure::Denied),
         Existing { .. } | Open { .. } | Close {} | Capabilities {} | Upgrade { .. } => {
             Err(Failure::Unavailable)
         }

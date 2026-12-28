@@ -107,18 +107,22 @@ fn verify(bytes: &[u8]) -> Result<(), Failure> {
     if actual.generation < expected.generation || actual.protocol < expected.protocol {
         return Err(Failure::UpgradeRequired);
     }
-    if ledger.session.len() != 36
-        || !ledger.session.bytes().enumerate().all(|(index, c)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                c == b'-'
-            } else {
-                c.is_ascii_hexdigit()
-            }
-        })
+    if !session_id(&ledger.session)
         || ledger.plan_digest.len() != 64
         || !ledger.plan_digest.bytes().all(|c| c.is_ascii_hexdigit())
     {
         return Err(Failure::RecoveryRequired);
     }
     Ok(())
+}
+
+pub(super) fn session_id(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, c)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
 }

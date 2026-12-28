@@ -6,7 +6,12 @@ import { lstatSync } from 'node:fs'
 import { link, lstat, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isMainThread } from 'node:worker_threads'
-import { removeFileWithWindowsRetry } from '../../shared/file-write/windows-retry-file-operations'
+import { sqlitePath } from '../../shared/filesystem/sqlite-path'
+import { decodeKnowledgeReply, loadKnowledgeAddon } from './knowledge-addon'
+import {
+  removeFileWithWindowsRetry,
+  retryWindowsRenameWithBackoff
+} from '../../shared/file-write/windows-retry-file-operations'
 import type { Provision } from './knowledge-operations'
 import { requireThat } from './contract'
 import { openKnowledgeNative } from './knowledge-native'
@@ -45,6 +50,58 @@ function identity(path: string) {
   }
 }
 
+// The initializer must close its SQLite session before returning.
+export async function publishKnowledgeFile(
+  path: string,
+  provision: Provision,
+  live: () => boolean,
+  initialize: (temp: string) => Promise<void>
+) {
+  const session = randomUUID()
+  const temp = `${path}.${session}`
+  await createPrivate(temp)
+  let moved = false
+  try {
+    requireThat(live(), 'denied')
+    await initialize(temp)
+    const expected = identity(temp)
+    requireThat(expected, 'unavailable')
+    if (process.platform === 'win32') {
+      const { dispatch } = await loadKnowledgeAddon(provision.addonPath, provision.addonSha256)
+      const command = JSON.stringify({
+        session,
+        command: { op: 'publish', path: sqlitePath(path) }
+      })
+      moved = await retryWindowsRenameWithBackoff(() => {
+        const target = pinKnowledgeFile(path, false, true)
+        try {
+          const source = identity(temp)
+          requireThat(source?.dev === expected.dev && source.ino === expected.ino, 'unavailable')
+          requireThat(live(), 'denied')
+          const code = target.ino === undefined ? decodeKnowledgeReply(dispatch(command)) : 'EEXIST'
+          if (code !== null) {
+            throw Object.assign(new Error('Knowledge publication failed'), { code })
+          }
+          return true
+        } finally {
+          target.close()
+        }
+      })
+    } else {
+      if (identity(path)) {
+        throw Object.assign(new Error('Knowledge publication failed'), { code: 'EEXIST' })
+      }
+      requireThat(live(), 'denied')
+      await link(temp, path)
+    }
+    return expected
+  } finally {
+    if (!moved) {
+      removeFileWithWindowsRetry(temp)
+    }
+  }
+}
+
 // Only a new, private temporary file may be initialized. The published store opens without CREATE.
 export async function prepareKnowledgeFile(
   directory: string,
@@ -66,20 +123,9 @@ export async function prepareKnowledgeFile(
     'unavailable'
   )
   const path = join(folder, 'knowledge-v1.sqlite')
-  let expected = identity(path)
-  if (!expected) {
-    const temp = `${path}.${randomUUID()}`
-    await createPrivate(temp)
-    try {
-      requireThat(live(), 'denied')
-      await openAndClose(temp, provision)
-      expected = identity(temp)
-      requireThat(expected && !identity(path) && live(), 'unavailable')
-      await link(temp, path)
-    } finally {
-      removeFileWithWindowsRetry(temp)
-    }
-  }
+  const expected =
+    identity(path) ??
+    (await publishKnowledgeFile(path, provision, live, (temp) => openAndClose(temp, provision)))
   const addon = await lstat(provision.addonPath, { bigint: true })
   return () => {
     const loaded = lstatSync(provision.addonPath, { bigint: true })
