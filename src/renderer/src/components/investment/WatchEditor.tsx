@@ -46,19 +46,6 @@ export function WatchEditor({
   )
   const assets: WatchListItem[] = saved?.entries ?? model.assets
 
-  const destination = useMemo(
-    () =>
-      session?.sessionId
-        ? {
-            ...model,
-            sessions: model.sessions.filter((item) => item.id === session.sessionId),
-            canUseSession: (id: string) =>
-              id === session.sessionId && session.active() && model.canUseSession(id)
-          }
-        : model,
-    [model, session]
-  )
-
   const sortedAssets = useMemo(() => {
     if (prefs.sortBy === 'added') {
       return assets
@@ -240,7 +227,6 @@ export function WatchEditor({
                   fallback={fallback}
                   selected={entry.id === initialEntryId}
                   model={model}
-                  destination={destination}
                   temporary={!session}
                   prefs={prefs}
                   busy={busy}

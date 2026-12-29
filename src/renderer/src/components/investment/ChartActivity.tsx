@@ -1,7 +1,8 @@
-import { Activity } from 'lucide-react'
+import { Activity, ChevronRight } from 'lucide-react'
 import { useIntlLocale, useTranslate, type Translate } from '@/i18n/use-translate'
 import type { ChartSignalLink, ChartState } from '../../../../shared/chart'
 import { Button } from '../ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 
 function signalName(t: Translate, state: ChartState, link: ChartSignalLink) {
@@ -112,16 +113,27 @@ export function ChartActivity({ state }: { state: ChartState }) {
                 </p>
               )}
               {!!link.earlierWakes?.length && (
-                <details className="text-muted-foreground">
-                  <summary className="cursor-pointer">
-                    {t('investment.study.earlierSignals', 'Earlier signals')}
-                  </summary>
-                  {link.earlierWakes.map((request) => (
-                    <p key={request.signalId}>
-                      {outcome(t, request)} · {stamp(request.at)}
-                    </p>
-                  ))}
-                </details>
+                <Collapsible>
+                  <CollapsibleTrigger asChild>
+                    <Button
+                      variant="ghost-muted-disclosure"
+                      size="xs-tight"
+                      className="group -ml-1"
+                    >
+                      <ChevronRight className="size-3 group-data-[state=open]:rotate-90" />
+                      {t('investment.study.earlierSignals', 'Earlier signals')}
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <div className="mt-1 space-y-0.5 pl-4 text-muted-foreground">
+                      {link.earlierWakes.map((request) => (
+                        <p key={request.signalId}>
+                          {outcome(t, request)} · {stamp(request.at)}
+                        </p>
+                      ))}
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
               )}
               {link.lastMissed !== undefined && (
                 <p>

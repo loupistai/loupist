@@ -1490,15 +1490,6 @@
       "importAlertsOff": "提醒不可用"
     },
     "worldCanvas": {
-      "identitySaved": "已儲存實體比對決定。",
-      "identityFailed": "請確認名稱是否正確，並核對先前的決定。",
-      "identityTitle": "核對實體名稱",
-      "identityHelp": "輸入兩個完整名稱。合併會彙整雙方的佐證，保持分開則可避免日後自動配對。",
-      "identityFirst": "第一個名稱",
-      "identityOther": "第二個名稱",
-      "identityMerge": "合併",
-      "identitySplit": "保持分開",
-      "clearIdentity": "復原決定",
       "omitted": "已略過 {{count}} 個連結。請縮小搜尋範圍以查看更多。",
       "partial": "部分連結已隱藏。請縮小搜尋範圍以查看更多。",
       "legacyPrivate": "私人 · 對聊天隱藏",
@@ -1559,7 +1550,6 @@
       "customConnectorNotice": "受限共享",
       "externalTextNotice": "外部文字",
       "exploreClusterAction": "瀏覽聚類成員",
-      "askAgent": "詢問智慧體",
       "compareInLens": "在 Lens 中比較",
       "topMembersHeading": "聚類中的主要實體",
       "contestedHeading": "比較相互矛盾的證據",
@@ -1604,7 +1594,6 @@
       "unlabeledSecurity": "無標籤證券",
       "factsCountShort": "{{count}} 條事實",
       "authorityHeading": "最高來源可信度",
-      "askPromptFooter": "檢視引用的來源，指出尚未解決的差異。",
       "deleteFact": "移除事實",
       "factRestored": "已將事實恢復到 World。",
       "factRestoreFailed": "無法將事實恢復到 World。",
@@ -1650,10 +1639,7 @@
     "session": "選擇此工作區中的對話",
     "noSessions": "請先從標籤欄開啟此工作區中的聊天，再返回這裡。",
     "close": "關閉",
-    "showRequest": "預覽聊天草稿",
-    "unsent": "追加到現有草稿，不傳送",
     "appendFailed": "無法驗證目標位置。請檢查對話後重試。",
-    "append": "追加到聊天草稿",
     "reuseChanged": "無法驗證此選擇。請重新搜尋。",
     "watchOpening": "正在載入自選列表…",
     "watchFailed": "無法確認更新。請重新整理以同步。",
@@ -1666,20 +1652,14 @@
     "unwatch": "移除",
     "holdingDiscard": "放棄",
     "record": "在聊天中描述持倉",
-    "statement": "描述需要彙總的持倉、變動或數量。",
     "recordPrompt": "在我的 Loupist 投資組合中記錄我指定的持倉或變動。如不清楚是哪個投資組合或有哪些變動，請先詢問。未知項留空。不要交易或連線任何賬戶。",
     "connectPrompt": "幫我規劃投資組合的只讀連線。說明所需欄位和許可權，不要索取金鑰等敏感資訊，不要建立連線或下單。",
-    "changeSession": "切換聊天",
     "knowledge": "Knowledge",
     "ledger": {
       "apply": "應用",
       "priceFromChart": "圖表 · {{time}}",
       "sourceTime": "資料觀測時間 {{time}}",
-      "changedTime": "持倉更新時間 {{time}}",
-      "source": "更新時間"
-    },
-    "alertRule": {
-      "manage": "開啟自動化"
+      "changedTime": "持倉更新時間 {{time}}"
     },
     "menu": {
       "research": "研究"
@@ -1744,16 +1724,13 @@
     },
     "addCustomInline": "將“{{name}}”新增為自定義標籤",
     "addShort": "新增",
-    "citeInChat": "在聊天中引用",
     "clearSearch": "清除搜尋",
     "emptyWatchShort": "暫無關注的資產。",
-    "askToConnect": "請 AI 幫助連線",
     "kind": {
       "chart": "圖表"
     },
     "openChartForAsset": "開啟圖表",
     "searching": "正在檢查本地記錄…",
-    "watchAppendedShort": "已新增到草稿",
     "watchCustomAdd": "自定義",
     "watchCustomCurrency": "幣種（可選）",
     "watchCustomExchange": "交易所（可選）",
@@ -1777,7 +1754,6 @@
     },
     "watchSearchPlaceholder": "依代碼或 FIGI 搜尋已儲存的標的，或新增標籤…",
     "portfolioView": {
-      "connectGuide": "在聊天中貼上持倉、連線唯讀 MCP 伺服器，或透過我的程式碼同步。",
       "kpi": {
         "cash": "現金",
         "pendingChanges": "{{count}} 項待稽核",
@@ -2290,7 +2266,6 @@
       "unavailable": "無法開啟此頁面。請檢查訪問許可權或選擇其他頁面。",
       "retry": "重試",
       "loading": "正在開啟 Lens…",
-      "ask": "詢問智慧體",
       "unsaved": "未儲存的草稿",
       "discard": "放棄草稿",
       "save": "儲存",
@@ -2301,7 +2276,6 @@
       "readonly": "只讀",
       "private": "對智慧體隱藏",
       "ambiguous": "存在歧義",
-      "prompt": "閱讀已儲存的 Lens 頁面 {{link}}，檢視自上次修訂以來的變化。",
       "document": "文件",
       "compare": "比較",
       "history": "歷史記錄",

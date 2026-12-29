@@ -20,7 +20,6 @@ export type LensDraft = { body: string; revision: number }
 export type Workspace = {
   lensDrafts?: ReadonlyMap<string, ReadonlyMap<string, LensDraft>>
   asset: Asset
-  statements: ReadonlyMap<string, string>
   openChartSymbols?: readonly string[]
 }
 type State = {
@@ -42,8 +41,7 @@ export function viewEntity(scope: InvestmentScope, view: InvestmentView): string
 }
 
 export const emptyWorkspace: Workspace = {
-  asset: { name: '', market: '', currency: '' },
-  statements: new Map()
+  asset: { name: '', market: '', currency: '' }
 }
 export function createInvestmentState() {
   return createStore<State>(() => ({ assets: [], workspaces: new Map() }))
@@ -79,9 +77,6 @@ export function workspaceActions(book: Book, scope: InvestmentScope, tabId = '')
         tabs.delete(tabId)
       }
       update({ lensDrafts: tabs })
-    },
-    statement(session: string, text: string) {
-      update({ statements: new Map(read().statements).set(session, text) })
     },
     addAsset() {
       const { asset } = read()

@@ -1,4 +1,3 @@
-import { IdentityControls } from './IdentityControls'
 import { useState } from 'react'
 import {
   AlertTriangle,
@@ -6,21 +5,20 @@ import {
   Focus,
   ChevronRight,
   LineChart,
-  MessagesSquare,
   ShieldAlert,
   X
 } from 'lucide-react'
-import { useTranslate } from '@/i18n/use-translate'
+import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import type { WorldHit } from '../../../../../shared/loupist/world-query'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import type { InvestmentModel } from '../investment-context'
+import { metricName } from '../LensPeerFigures'
 import { useWorldFactActions, type LastDeletedWorldFact } from './use-world-fact-actions'
 import { authorityBadgeVariant, formatAuthorityLabel } from './world-authority'
 import { groupEvidence } from './world-inspector-evidence'
 import type { WorldInspectorModel, WorldPeerCandidate } from './world-inspector-model'
 import { WorldInspectorData, type WorldInspectorDataProps } from './WorldInspectorData'
-import { WorldAskAgentBox } from './WorldAskAgentBox'
 import {
   WorldInspectorUndoBanner,
   type WorldEvidenceDisplay,
@@ -91,7 +89,6 @@ export function WorldInspectorPanel({
         model.scope.host === 'local' ? (hit) => void factActions.deleteFact(hit) : undefined
       }
       onUndoDelete={() => void factActions.undoLastDelete()}
-      onIdentityChanged={onRefresh}
       onDismissUndo={factActions.dismissUndo}
     />
   )
@@ -114,7 +111,6 @@ function InspectorDetail({
   onPromote,
   onDeleteFact,
   onUndoDelete,
-  onIdentityChanged,
   onDismissUndo,
   onClearSelection,
   onDrillDownCommunity,
@@ -126,11 +122,10 @@ function InspectorDetail({
   onPromote?: (hit: WorldHit, details: React.ReactNode) => void
   onDeleteFact?: (hit: WorldHit) => void
   onUndoDelete: () => void
-  onIdentityChanged?: () => void
   onDismissUndo: () => void
 }): React.JSX.Element {
   const t = useTranslate()
-  const [askOpen, setAskOpen] = useState(false)
+  const locale = useIntlLocale()
   const [expanded, setExpanded] = useState(false)
   const sources = groupEvidence(viewModel.evidenceHits)
   const visibleEvidence = expanded ? sources : sources.slice(0, 20)
@@ -238,52 +233,37 @@ function InspectorDetail({
         </Button>
       ) : null}
 
-      <div className="flex flex-wrap gap-1.5">
-        <Button
-          type="button"
-          size="xs"
-          variant={askOpen ? 'secondary' : 'outline'}
-          onClick={() => setAskOpen((prev) => !prev)}
-        >
-          <MessagesSquare className="size-3.5" />
-          {t('investment.worldCanvas.askAgent', 'Ask Agent')}
-        </Button>
-        {chartSymbol ? (
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              model.openObject(
-                { kind: 'chart', objectId: chartSymbol, label: chartSymbol },
-                'open-beside',
-                { kind: 'user' }
-              )
-            }
-          >
-            <LineChart className="size-3.5" />
-            {t('investment.tree.openChart', 'Open Chart')}
-          </Button>
-        ) : null}
-        {viewModel.kind === 'entity' && (
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() => onFocusEntity(viewModel.id, viewModel.title)}
-          >
-            <Focus className="size-3.5" />
-            {t('investment.worldCanvas.focus', 'Focus')}
-          </Button>
-        )}
-      </div>
-
-      {askOpen ? (
-        <WorldAskAgentBox
-          model={model}
-          draftText={viewModel.askAgentDraft}
-          onClose={() => setAskOpen(false)}
-        />
+      {chartSymbol || viewModel.kind === 'entity' ? (
+        <div className="flex flex-wrap gap-1.5">
+          {chartSymbol ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                model.openObject(
+                  { kind: 'chart', objectId: chartSymbol, label: chartSymbol },
+                  'open-beside',
+                  { kind: 'user' }
+                )
+              }
+            >
+              <LineChart className="size-3.5" />
+              {t('investment.tree.openChart', 'Open Chart')}
+            </Button>
+          ) : null}
+          {viewModel.kind === 'entity' && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => onFocusEntity(viewModel.id, viewModel.title)}
+            >
+              <Focus className="size-3.5" />
+              {t('investment.worldCanvas.focus', 'Focus')}
+            </Button>
+          )}
+        </div>
       ) : null}
 
       {viewModel.kind === 'supernode' && viewModel.topLabels?.length ? (
@@ -302,14 +282,6 @@ function InspectorDetail({
       ) : null}
 
       <WorldInspectorData {...{ page, labels, viewModel, onSelect, onCompareInLens }} />
-      {model.scope.host === 'local' && viewModel.kind === 'entity' && (
-        <IdentityControls
-          key={viewModel.title}
-          workspace={model.scope.workspace}
-          name={viewModel.title}
-          changed={onIdentityChanged}
-        />
-      )}
       {viewModel.contestedGroups.length > 0 || viewModel.contestedStatements.length > 0 ? (
         <section
           data-world-contested-section="true"
@@ -328,7 +300,9 @@ function InspectorDetail({
           {viewModel.contestedGroups.map((group) => (
             <div key={group.key} className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-1 text-2xs">
-                <span className="font-medium text-foreground">{group.metricLabel}</span>
+                <span className="font-medium text-foreground">
+                  {metricName(group.metricLabel, locale)}
+                </span>
                 <span className="font-mono text-muted-foreground">
                   {group.periodLabel} · {group.basisLabel}
                 </span>

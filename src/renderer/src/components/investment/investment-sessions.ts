@@ -1,4 +1,5 @@
 import { isStructuredTab } from '../../../../shared/agent-session/view/structured-agent-session-tab'
+import { formatAgentTypeLabel } from '../../../../shared/agent-status/presentation/agent-type-label'
 import { isHostedBotChatTab } from '../../../../shared/bots/bot-home-tab'
 import type { Bot } from '../../../../shared/bot-types'
 import type { Tab } from '../../../../shared/workspace-layout/tab-groups/tab-types'
@@ -12,7 +13,7 @@ import {
   recordedWorkspaceOwner
 } from '@/lib/workspace/ownership/recorded-workspace-owner'
 import type { WorktreeRuntimeOwnerState } from '@/lib/workspace/ownership/worktree-runtime-owner-state'
-import type { InvestmentScope } from './investment-state'
+import type { InvestmentScope, Session } from './investment-state'
 
 type TabBuckets = Record<string, readonly Tab[]>
 type SessionState = WorktreeRuntimeOwnerState & { unifiedTabsByWorktree: TabBuckets }
@@ -89,4 +90,58 @@ export function investmentSessionTabs(state: SessionState, scope: SessionScope):
     }
   }
   return [...unique.values()].filter((tab) => tab !== null)
+}
+
+export function sortWorkspaceSessionTabs(tabs: readonly Tab[]): Tab[] {
+  return [...tabs].sort((a, b) => (b.lastFocusedAt ?? 0) - (a.lastFocusedAt ?? 0))
+}
+
+export function pickRecentWorkspaceSessionTab(
+  state: SessionState,
+  scope: SessionScope
+): Tab | undefined {
+  const ordered = sortWorkspaceSessionTabs(investmentSessionTabs(state, scope))
+  const recent = ordered[0]
+  return recent && (recent.lastFocusedAt || ordered.length === 1) ? recent : undefined
+}
+
+export function formatWorkspaceSessionLabels(
+  tabs: readonly Tab[],
+  fallbackChatLabel: string
+): Session[] {
+  const ordered = sortWorkspaceSessionTabs(tabs)
+  const baseLabels = ordered.map(
+    (tab) =>
+      (tab.customLabel ?? tab.label)?.trim() ||
+      formatAgentTypeLabel(tab.agentSessionAgent, fallbackChatLabel)
+  )
+  const baseCounts = new Map<string, number>()
+  for (const label of baseLabels) {
+    baseCounts.set(label, (baseCounts.get(label) ?? 0) + 1)
+  }
+  const refinedLabels = ordered.map((tab, index) => {
+    const base = baseLabels[index]
+    if ((baseCounts.get(base) ?? 0) === 1) {
+      return base
+    }
+    const agentName = formatAgentTypeLabel(tab.agentSessionAgent, '')
+    if (agentName && agentName.toLowerCase() !== base.toLowerCase()) {
+      return `${base} · ${agentName}`
+    }
+    return base
+  })
+  const refinedCounts = new Map<string, number>()
+  for (const label of refinedLabels) {
+    refinedCounts.set(label, (refinedCounts.get(label) ?? 0) + 1)
+  }
+  const seen = new Map<string, number>()
+  return ordered.map((tab, index) => {
+    const label = refinedLabels[index]
+    if ((refinedCounts.get(label) ?? 0) === 1) {
+      return { id: tab.entityId, label }
+    }
+    const ordinal = (seen.get(label) ?? 0) + 1
+    seen.set(label, ordinal)
+    return { id: tab.entityId, label: `${label} · ${ordinal}` }
+  })
 }

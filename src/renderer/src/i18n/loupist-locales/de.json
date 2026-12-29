@@ -1500,15 +1500,6 @@
       "importAlertsOff": "Benachrichtigungen nicht verfügbar"
     },
     "worldCanvas": {
-      "identitySaved": "Zuordnung gespeichert.",
-      "identityFailed": "Prüfe die genauen Namen und frühere Zuordnungen.",
-      "identityTitle": "Namen prüfen",
-      "identityHelp": "Gib zwei genaue Namen ein. Zusammenführen bündelt die Belege. Getrennt lassen verhindert die automatische Zuordnung.",
-      "identityFirst": "Erster Name",
-      "identityOther": "Zweiter Name",
-      "identityMerge": "Zusammenführen",
-      "identitySplit": "Getrennt lassen",
-      "clearIdentity": "Zuordnung rückgängig machen",
       "omitted": "{{count}} Verknüpfungen ausgelassen. Grenzen Sie die Suche ein, um mehr zu sehen.",
       "partial": "Einige Verknüpfungen sind ausgeblendet. Grenzen Sie die Suche ein, um mehr zu sehen.",
       "legacyPrivate": "Privat · für Chats verborgen",
@@ -1569,7 +1560,6 @@
       "customConnectorNotice": "Eingeschränkte Freigabe",
       "externalTextNotice": "Externer Text",
       "exploreClusterAction": "Gruppenmitglieder erkunden",
-      "askAgent": "Agenten fragen",
       "compareInLens": "In Lens vergleichen",
       "topMembersHeading": "Wichtigste Entitäten der Gruppe",
       "contestedHeading": "Widersprüchliche Belege im Vergleich",
@@ -1614,7 +1604,6 @@
       "unlabeledSecurity": "Wertpapier ohne Bezeichnung",
       "factsCountShort": "{{count}} Fakten",
       "authorityHeading": "Höchste Quellenverlässlichkeit",
-      "askPromptFooter": "Prüfe die zitierten Quellen und hebe ungeklärte Abweichungen hervor.",
       "deleteFact": "Fakt entfernen",
       "factRestored": "Fakt in World wiederhergestellt.",
       "factRestoreFailed": "Fakt konnte in World nicht wiederhergestellt werden.",
@@ -1660,10 +1649,7 @@
     "session": "Wähle eine Unterhaltung in diesem Arbeitsbereich",
     "noSessions": "Öffne über die Tableiste einen Chat in diesem Arbeitsbereich und kehre dann hierher zurück.",
     "close": "Schließen",
-    "showRequest": "Chatentwurf in der Vorschau anzeigen",
-    "unsent": "Ergänzt den vorhandenen Entwurf, ohne ihn zu senden",
     "appendFailed": "Das Ziel konnte nicht bestätigt werden. Prüfe die Unterhaltung und versuche es erneut.",
-    "append": "An Chatentwurf anhängen",
     "reuseChanged": "Diese Auswahl konnte nicht bestätigt werden. Suche erneut.",
     "watchOpening": "Watchlist wird geladen…",
     "watchFailed": "Aktualisierung konnte nicht bestätigt werden. Lade die Liste zum Abgleich neu.",
@@ -1676,20 +1662,14 @@
     "unwatch": "Entfernen",
     "holdingDiscard": "Verwerfen",
     "record": "Bestände im Chat beschreiben",
-    "statement": "Beschreibe die Bestände, Änderungen oder Stückzahlen für die Zusammenfassung.",
     "recordPrompt": "Erfasse die von mir genannten Bestände oder Änderungen in meinem Loupist-Portfolio. Frag nach, wenn unklar ist, welches Portfolio oder welche Änderungen gemeint sind. Lass unbekannte Felder leer. Handle nicht und stelle keine Kontoverbindung her.",
     "connectPrompt": "Hilf mir, eine Portfolioanbindung mit reinem Lesezugriff zu planen. Erläutere die erforderlichen Felder und Berechtigungen. Frage keine Zugangsdaten ab, stelle keine Verbindung her und erteile keine Aufträge.",
-    "changeSession": "Chat wechseln",
     "knowledge": "Wissen",
     "ledger": {
       "apply": "Anwenden",
       "priceFromChart": "Chart · {{time}}",
       "sourceTime": "Daten erfasst um {{time}}",
-      "changedTime": "Bestände aktualisiert um {{time}}",
-      "source": "Aktualisierungszeiten"
-    },
-    "alertRule": {
-      "manage": "Automatisierungen öffnen"
+      "changedTime": "Bestände aktualisiert um {{time}}"
     },
     "menu": {
       "research": "Recherche"
@@ -1754,16 +1734,13 @@
     },
     "addCustomInline": "„{{name}}“ als eigene Bezeichnung hinzufügen",
     "addShort": "Hinzufügen",
-    "citeInChat": "Im Chat zitieren",
     "clearSearch": "Suche löschen",
     "emptyWatchShort": "Noch keine Werte auf der Watchlist.",
-    "askToConnect": "KI um Anbindung bitten",
     "kind": {
       "chart": "Chart"
     },
     "openChartForAsset": "Chart öffnen",
     "searching": "Lokale Einträge werden geprüft…",
-    "watchAppendedShort": "Zum Entwurf hinzugefügt",
     "watchCustomAdd": "Benutzerdefiniert",
     "watchCustomCurrency": "Währung (optional)",
     "watchCustomExchange": "Börse (optional)",
@@ -1787,7 +1764,6 @@
     },
     "watchSearchPlaceholder": "Gespeicherte Titel per Kürzel oder FIGI suchen oder Label hinzufügen…",
     "portfolioView": {
-      "connectGuide": "Füge Bestände im Chat ein, verbinde einen schreibgeschützten MCP-Server oder synchronisiere mit Mein Code.",
       "kpi": {
         "cash": "Barmittel",
         "pendingChanges": "{{count}} zur Prüfung",
@@ -2300,7 +2276,6 @@
       "unavailable": "Seite konnte nicht geöffnet werden. Prüfe den Zugriff oder wähle eine andere Seite.",
       "retry": "Erneut versuchen",
       "loading": "Lens wird geöffnet…",
-      "ask": "Agenten fragen",
       "unsaved": "Ungespeicherter Entwurf",
       "discard": "Entwurf verwerfen",
       "save": "Speichern",
@@ -2311,7 +2286,6 @@
       "readonly": "Schreibgeschützt",
       "private": "Für Agenten ausgeblendet",
       "ambiguous": "Mehrdeutig",
-      "prompt": "Lies die gespeicherte Lens-Seite {{link}} und prüfe, was sich seit der letzten Version geändert hat.",
       "document": "Dokument",
       "compare": "Vergleichen",
       "history": "Verlauf",

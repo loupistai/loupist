@@ -1,7 +1,11 @@
 import { useState, useId } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { z } from 'zod'
 import { toast } from 'sonner'
 import { useTranslate } from '@/i18n/use-translate'
+import { Badge } from '../ui/badge'
+import { Button } from '../ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Switch } from '../ui/switch'
 import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
 
@@ -49,31 +53,46 @@ export function LensCuration({
       )
       .finally(() => setBusy(false))
   }
+  const statusLabel = settings.enabled
+    ? t('investment.wiki.on', 'On')
+    : t('investment.wiki.off', 'Off')
   return (
-    <details className="px-2 py-1">
-      <summary className="cursor-pointer text-xs">{label}</summary>
-      <p id={description} className="my-2 text-xs leading-relaxed text-muted-foreground">
-        {settings.available
-          ? t(
-              'investment.wiki.curationHelp',
-              'While idle, send public page text and cited World excerpts to your selected model for up to three pages daily. You review every change. My Notes stays private.'
-            )
-          : t(
-              'investment.wiki.curationSetup',
-              'Enable Knowledge and select a background model in World to receive suggestions.'
-            )}
-      </p>
-      <div className="flex items-center justify-between gap-2">
-        {settings.enabled ? t('investment.wiki.on', 'On') : t('investment.wiki.off', 'Off')}
-        <Switch
-          size="compact"
-          aria-label={label}
-          aria-describedby={description}
-          checked={settings.enabled}
-          disabled={!settings.available || busy}
-          onCheckedChange={toggle}
-        />
-      </div>
-    </details>
+    <Collapsible>
+      <CollapsibleTrigger asChild>
+        <Button variant="ghost-inset" size="xs" className="group w-full justify-start">
+          <ChevronRight className="size-3 text-muted-foreground group-data-[state=open]:rotate-90" />
+          <span className="truncate">{label}</span>
+          <Badge variant="compactSubtle" className="ml-auto">
+            {statusLabel}
+          </Badge>
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="space-y-2 px-2 py-2">
+          <p id={description} className="text-xs leading-relaxed text-muted-foreground">
+            {settings.available
+              ? t(
+                  'investment.wiki.curationHelp',
+                  'While idle, send public page text and cited World excerpts to your selected model for up to three pages daily. You review every change. My Notes stays private.'
+                )
+              : t(
+                  'investment.wiki.curationSetup',
+                  'Enable Knowledge and select a background model in World to receive suggestions.'
+                )}
+          </p>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span>{statusLabel}</span>
+            <Switch
+              size="compact"
+              aria-label={label}
+              aria-describedby={description}
+              checked={settings.enabled}
+              disabled={!settings.available || busy}
+              onCheckedChange={toggle}
+            />
+          </div>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

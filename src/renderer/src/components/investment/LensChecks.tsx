@@ -9,6 +9,7 @@ import type {
   PortableDimension
 } from '../../../../shared/loupist/lens-wiki'
 import { BotRuleButton } from './BotRuleButton'
+import { metricName } from './LensPeerFigures'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import {
@@ -146,7 +147,7 @@ function CheckRow({
         {operands.map(({ entity, dimension }, i) => (
           <div key={i === 0 ? 'left' : 'right'}>
             {i !== 0 && target.kind === 'derived' ? `${operations[target.op]} ` : null}
-            <bdi>{entity.name}</bdi> · <bdi>{dimension.metric}</bdi>
+            <bdi>{entity.name}</bdi> · <bdi>{metricName(dimension.metric, locale)}</bdi>
             <div>{describeDimension(dimension, t)}</div>
           </div>
         ))}

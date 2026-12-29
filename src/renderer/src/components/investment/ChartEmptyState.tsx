@@ -11,7 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { ChartActions } from './ChartActions'
 import { ChartModeTag, chartModeLabel } from './ChartModeTag'
 import { SessionChoices } from './SessionChoices'
-import { investmentSessionTabs } from './investment-sessions'
+import { pickRecentWorkspaceSessionTab } from './investment-sessions'
 import type { InvestmentModel } from './investment-context'
 import { useSavedCharts } from './use-saved-charts'
 import { formatHeadlineBasisTag } from './chart-headline-format'
@@ -49,9 +49,8 @@ function AskForChart({ model }: { model: InvestmentModel }) {
       open={open}
       onOpenChange={(next) => {
         if (next) {
-          const tabs = investmentSessionTabs(useAppStore.getState(), model.scope)
-          const recent = tabs.sort((a, b) => (b.lastFocusedAt ?? 0) - (a.lastFocusedAt ?? 0))[0]
-          if (recent && (recent.lastFocusedAt || tabs.length === 1)) {
+          const recent = pickRecentWorkspaceSessionTab(useAppStore.getState(), model.scope)
+          if (recent) {
             append(recent.entityId)
             return
           }
@@ -67,7 +66,12 @@ function AskForChart({ model }: { model: InvestmentModel }) {
       </PopoverTrigger>
       <PopoverContent align="start" tone="panel" wheelScroll className="w-80">
         <div className="scrollbar-sleek max-h-72 overflow-y-auto text-xs">
-          <SessionChoices sessions={model.sessions} choose={append} cancel={() => setOpen(false)} />
+          <SessionChoices
+            embedded
+            sessions={model.sessions}
+            choose={append}
+            cancel={() => setOpen(false)}
+          />
         </div>
       </PopoverContent>
     </Popover>

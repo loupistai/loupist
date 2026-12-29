@@ -75,12 +75,19 @@ async function choices(selector: string, locale: string) {
   for (const name of names.values()) {
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
+  const ordinals = new Map<string, number>()
   for (const [id, name] of names) {
     if (counts.get(name) === 1) {
       continue
     }
-    const qualifier = qualifiers.get(id) || id.slice(id.indexOf(':') + 1).slice(-6)
-    names.set(id, `${name} · ${qualifier}`)
+    const qualifier = qualifiers.get(id)
+    if (qualifier) {
+      names.set(id, `${name} · ${qualifier}`)
+    } else {
+      const index = (ordinals.get(name) ?? 0) + 1
+      ordinals.set(name, index)
+      names.set(id, `${name} · ${index}`)
+    }
   }
   return { names, options: charts && portfolio ? options : null }
 }

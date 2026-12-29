@@ -1490,15 +1490,6 @@
       "importAlertsOff": "通知を利用できません"
     },
     "worldCanvas": {
-      "identitySaved": "識別の設定を保存しました。",
-      "identityFailed": "正確な名前と以前の設定を確認してください。",
-      "identityTitle": "対象の名前を確認",
-      "identityHelp": "正確な名前を2つ入力します。統合すると根拠をまとめて表示します。分けると今後も自動で統合されません。",
-      "identityFirst": "1つ目の名前",
-      "identityOther": "2つ目の名前",
-      "identityMerge": "統合",
-      "identitySplit": "分けておく",
-      "clearIdentity": "設定を取り消す",
       "omitted": "リンクを {{count}} 件省略しました。検索範囲を絞ってください。",
       "partial": "一部のリンクが非表示です。検索範囲を絞ってください。",
       "legacyPrivate": "非公開 · チャットには表示されません",
@@ -1559,7 +1550,6 @@
       "customConnectorNotice": "共有制限あり",
       "externalTextNotice": "外部のテキスト",
       "exploreClusterAction": "クラスター内の項目を調べる",
-      "askAgent": "Agent に相談",
       "compareInLens": "Lens で比較",
       "topMembersHeading": "クラスター内の主要エンティティ",
       "contestedHeading": "食い違う証拠を比較",
@@ -1604,7 +1594,6 @@
       "unlabeledSecurity": "ラベルのない証券",
       "factsCountShort": "事実 {{count}} 件",
       "authorityHeading": "出典の最高信頼度",
-      "askPromptFooter": "引用元を確認し、未解決の食い違いを明示してください。",
       "deleteFact": "事実を削除",
       "factRestored": "事実を World に復元しました。",
       "factRestoreFailed": "事実を World に復元できませんでした。",
@@ -1650,10 +1639,7 @@
     "session": "このワークスペースの会話を選択",
     "noSessions": "タブバーからこのワークスペースのチャットを開いて、ここに戻ってください。",
     "close": "閉じる",
-    "showRequest": "チャットの下書きをプレビュー",
-    "unsent": "送信せずに既存の下書きに追加します",
     "appendFailed": "追加先を確認できませんでした。会話を確認してからもう一度お試しください。",
-    "append": "チャットの下書きに追記",
     "reuseChanged": "選択内容を確認できませんでした。もう一度検索してください。",
     "watchOpening": "ウォッチリストを読み込み中…",
     "watchFailed": "更新を確認できませんでした。再読み込みして同期してください。",
@@ -1666,20 +1652,14 @@
     "unwatch": "削除",
     "holdingDiscard": "破棄",
     "record": "保有銘柄をチャットで伝える",
-    "statement": "まとめたい保有銘柄、変更点、数量を入力してください。",
     "recordPrompt": "指定した保有銘柄や変更点を Loupist のポートフォリオに記録してください。対象のポートフォリオや変更点が不明な場合は質問してください。不明な項目は空欄のままにして、取引や口座への接続はしないでください。",
     "connectPrompt": "ポートフォリオを読み取り専用で接続する方法を一緒に検討してください。機密情報を求めたり、接続や注文を行ったりせず、必要な項目と権限を説明してください。",
-    "changeSession": "チャットを変更",
     "knowledge": "ナレッジ",
     "ledger": {
       "apply": "適用",
       "priceFromChart": "チャート · {{time}}",
       "sourceTime": "データの観測 {{time}}",
-      "changedTime": "保有銘柄の更新 {{time}}",
-      "source": "更新時刻"
-    },
-    "alertRule": {
-      "manage": "オートメーションを開く"
+      "changedTime": "保有銘柄の更新 {{time}}"
     },
     "menu": {
       "research": "リサーチ"
@@ -1744,16 +1724,13 @@
     },
     "addCustomInline": "「{{name}}」を手入力のラベルとして追加",
     "addShort": "追加",
-    "citeInChat": "チャットで引用",
     "clearSearch": "検索をクリア",
     "emptyWatchShort": "ウォッチ中の資産はまだありません。",
-    "askToConnect": "AI に接続を依頼",
     "kind": {
       "chart": "チャート"
     },
     "openChartForAsset": "チャートを開く",
     "searching": "ローカルの記録を確認中…",
-    "watchAppendedShort": "下書きに追加しました",
     "watchCustomAdd": "カスタム",
     "watchCustomCurrency": "通貨（任意）",
     "watchCustomExchange": "取引所（任意）",
@@ -1777,7 +1754,6 @@
     },
     "watchSearchPlaceholder": "ティッカーやFIGIで保存済みの銘柄を検索、またはラベルを追加…",
     "portfolioView": {
-      "connectGuide": "チャットに保有銘柄を貼り付けるか、読み取り専用の MCP サーバーまたは自分のコードで同期できます。",
       "kpi": {
         "cash": "現金",
         "pendingChanges": "確認待ち {{count}} 件",
@@ -2290,7 +2266,6 @@
       "unavailable": "ページを開けません。アクセス権を確認するか、別のページを選択してください。",
       "retry": "もう一度試す",
       "loading": "Lens を開いています…",
-      "ask": "Agent に相談",
       "unsaved": "未保存の下書き",
       "discard": "下書きを破棄",
       "save": "保存",
@@ -2301,7 +2276,6 @@
       "readonly": "読み取り専用",
       "private": "Agent には非表示",
       "ambiguous": "候補が複数",
-      "prompt": "保存済みの Lens ページ {{link}} を読み、最終更新以降の変更点を確認してください。",
       "document": "ドキュメント",
       "compare": "比較",
       "history": "履歴",

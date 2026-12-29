@@ -1551,15 +1551,6 @@
       "importAlertsOff": "Uyarılar kullanılamıyor"
     },
     "worldCanvas": {
-      "identitySaved": "Eşleştirme kararı kaydedildi.",
-      "identityFailed": "Tam adları ve önceki kararları kontrol edin.",
-      "identityTitle": "Varlık adlarını incele",
-      "identityHelp": "İki tam ad girin. Birleştir seçeneği kanıtları gruplar. Ayrı tut seçeneği ileride otomatik eşleştirmeyi önler.",
-      "identityFirst": "İlk ad",
-      "identityOther": "İkinci ad",
-      "identityMerge": "Birleştir",
-      "identitySplit": "Ayrı tut",
-      "clearIdentity": "Kararı geri al",
       "omitted": "{{count}} bağlantı atlandı. Daha fazlasını görmek için aramayı daraltın.",
       "partial": "Bazı bağlantılar gizli. Daha fazlasını görmek için aramayı daraltın.",
       "legacyPrivate": "Özel · sohbetlerde gizli",
@@ -1620,7 +1611,6 @@
       "customConnectorNotice": "Kısıtlı paylaşım",
       "externalTextNotice": "Harici metin",
       "exploreClusterAction": "Küme üyelerini keşfet",
-      "askAgent": "Ajana sor",
       "compareInLens": "Lens’te karşılaştır",
       "topMembersHeading": "Kümedeki başlıca varlıklar",
       "contestedHeading": "Çelişen kanıtları karşılaştırma",
@@ -1665,7 +1655,6 @@
       "unlabeledSecurity": "Etiketsiz menkul kıymet",
       "factsCountShort": "{{count}} olgu",
       "authorityHeading": "En yüksek kaynak güvenilirliği",
-      "askPromptFooter": "Atıf yapılan kaynakları incele ve çözümlenmemiş tutarsızlıkları vurgula.",
       "deleteFact": "Olguyu kaldır",
       "factRestored": "Olgu World’e geri yüklendi.",
       "factRestoreFailed": "Olgu World’e geri yüklenemedi.",
@@ -1711,10 +1700,7 @@
     "session": "Bu çalışma alanında bir konuşma seçin",
     "noSessions": "Sekme çubuğundan bu çalışma alanında bir sohbet açıp buraya dönün.",
     "close": "Kapat",
-    "showRequest": "Sohbet taslağını önizle",
-    "unsent": "Göndermeden mevcut taslağa ekler",
     "appendFailed": "Hedef doğrulanamadı. Konuşmayı kontrol edip tekrar deneyin.",
-    "append": "Sohbet taslağına ekle",
     "reuseChanged": "Seçim doğrulanamadı. Yeniden arayın.",
     "watchOpening": "İzleme listesi yükleniyor…",
     "watchFailed": "Güncelleme doğrulanamadı. Eşitlemek için yenileyin.",
@@ -1727,20 +1713,14 @@
     "unwatch": "Kaldır",
     "holdingDiscard": "Vazgeç",
     "record": "Varlıkları sohbette anlat",
-    "statement": "Özetlemek istediğiniz varlıkları, değişiklikleri veya miktarları belirtin.",
     "recordPrompt": "Belirttiğim varlıkları veya değişiklikleri Loupist portföyüme kaydet. Portföy veya değişiklikler net değilse sor. Bilinmeyen alanları boş bırak. İşlem yapma veya herhangi bir hesaba bağlanma.",
     "connectPrompt": "Salt okunur bir portföy bağlantısı planlamama yardımcı ol. Gizli bilgi istemeden, bağlantı kurmadan veya emir vermeden gerekli alanları ve izinleri açıkla.",
-    "changeSession": "Sohbeti değiştir",
     "knowledge": "Bilgi",
     "ledger": {
       "apply": "Uygula",
       "priceFromChart": "Grafik · {{time}}",
       "sourceTime": "Veri gözlem zamanı {{time}}",
-      "changedTime": "Varlıklar güncellendi {{time}}",
-      "source": "Güncelleme zamanları"
-    },
-    "alertRule": {
-      "manage": "Otomasyonları aç"
+      "changedTime": "Varlıklar güncellendi {{time}}"
     },
     "menu": {
       "research": "Araştırma"
@@ -1805,16 +1785,13 @@
     },
     "addCustomInline": "\"{{name}}\" adını elle etiket olarak ekle",
     "addShort": "Ekle",
-    "citeInChat": "Sohbette atıf yap",
     "clearSearch": "Aramayı temizle",
     "emptyWatchShort": "Henüz izlenen varlık yok.",
-    "askToConnect": "Bağlantı için yapay zekâdan yardım iste",
     "kind": {
       "chart": "Grafik"
     },
     "openChartForAsset": "Grafiği aç",
     "searching": "Yerel kayıtlar denetleniyor…",
-    "watchAppendedShort": "Taslağa eklendi",
     "watchCustomAdd": "Özel",
     "watchCustomCurrency": "Para birimi (isteğe bağlı)",
     "watchCustomExchange": "Borsa (isteğe bağlı)",
@@ -1838,7 +1815,6 @@
     },
     "watchSearchPlaceholder": "Kayıtlı varlıkları sembol veya FIGI ile arayın ya da etiket ekleyin…",
     "portfolioView": {
-      "connectGuide": "Varlıklarınızı sohbete yapıştırın, salt okunur bir MCP sunucusu bağlayın veya Kodum ile eşitleyin.",
       "kpi": {
         "cash": "Nakit",
         "pendingChanges": "{{count}} öğe inceleme bekliyor",
@@ -2351,7 +2327,6 @@
       "unavailable": "Sayfa açılamadı. Erişimi kontrol edin veya başka bir sayfa seçin.",
       "retry": "Tekrar dene",
       "loading": "Lens açılıyor…",
-      "ask": "Ajana sor",
       "unsaved": "Kaydedilmemiş taslak",
       "discard": "Taslaktan vazgeç",
       "save": "Kaydet",
@@ -2362,7 +2337,6 @@
       "readonly": "Salt okunur",
       "private": "Ajanlardan gizli",
       "ambiguous": "Belirsiz",
-      "prompt": "Kayıtlı {{link}} Lens sayfasını oku ve son sürümden bu yana nelerin değiştiğini incele.",
       "document": "Belge",
       "compare": "Karşılaştır",
       "history": "Geçmiş",

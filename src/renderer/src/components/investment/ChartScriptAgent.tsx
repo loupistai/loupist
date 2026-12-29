@@ -10,6 +10,7 @@ import { Button } from '../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { SessionChoices } from './SessionChoices'
 import { resolveInvestmentContextSnapshot, type InvestmentModel } from './investment-context'
+import { pickRecentWorkspaceSessionTab } from './investment-sessions'
 import type { ChartScriptTarget } from './chart-script-editor'
 
 export function ChartScriptAgent({
@@ -72,11 +73,14 @@ export function ChartScriptAgent({
     <Popover
       open={open}
       onOpenChange={(next) => {
-        if (next && model.sessions.length === 1) {
-          append(model.sessions[0].id)
-        } else {
-          setOpen(next)
+        if (next) {
+          const recent = pickRecentWorkspaceSessionTab(useAppStore.getState(), model.scope)
+          if (recent) {
+            append(recent.entityId)
+            return
+          }
         }
+        setOpen(next)
       }}
     >
       <PopoverTrigger asChild>
@@ -89,7 +93,12 @@ export function ChartScriptAgent({
       </PopoverTrigger>
       <PopoverContent side="top" align="end" tone="panel" className="w-80">
         <div className="scrollbar-sleek max-h-72 overflow-y-auto p-2 text-xs">
-          <SessionChoices sessions={model.sessions} choose={append} cancel={() => setOpen(false)} />
+          <SessionChoices
+            embedded
+            sessions={model.sessions}
+            choose={append}
+            cancel={() => setOpen(false)}
+          />
           {model.sessions.length === 0 && (
             <Button
               type="button"

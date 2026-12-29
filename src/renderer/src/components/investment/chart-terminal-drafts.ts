@@ -24,7 +24,7 @@ export function chartTerminalDrafts(scope: Context) {
   const terminals = (state.unifiedTabsByWorktree[workspace] ?? []).filter(
     (tab) => tab.contentType === 'terminal'
   )
-  return terminals.flatMap((tab) => {
+  const candidates = terminals.flatMap((tab) => {
     const tabId = tab.entityId
     const leafId = state.terminalLayoutsByTabId[tabId]?.chatLeafId
     if (
@@ -52,9 +52,22 @@ export function chartTerminalDrafts(scope: Context) {
     return [
       {
         id: JSON.stringify([tab.id, chat.scopeKey]),
-        label: [tab.customLabel ?? tab.label, tabId.slice(-8)].filter(Boolean).join(' · '),
+        baseLabel: (tab.customLabel ?? tab.label)?.trim() || tab.entityId,
         target
       }
     ]
+  })
+  const counts = new Map<string, number>()
+  for (const item of candidates) {
+    counts.set(item.baseLabel, (counts.get(item.baseLabel) ?? 0) + 1)
+  }
+  const seen = new Map<string, number>()
+  return candidates.map(({ id, baseLabel, target }) => {
+    if ((counts.get(baseLabel) ?? 0) === 1) {
+      return { id, label: baseLabel, target }
+    }
+    const index = (seen.get(baseLabel) ?? 0) + 1
+    seen.set(baseLabel, index)
+    return { id, label: `${baseLabel} · ${index}`, target }
   })
 }

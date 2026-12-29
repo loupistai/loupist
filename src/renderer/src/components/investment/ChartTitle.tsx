@@ -1,14 +1,11 @@
-import { Copy } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { useAppStore } from '@/store'
 import { appStoreActions } from '@/store/actions'
 import { cn } from '@/lib/class-names'
-import { toast } from 'sonner'
 import { decimalFormats } from '../../../../shared/loupist/decimal'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { normalizeSessionTimezone, type BoundChart, type ChartView } from '../../../../shared/chart'
 import { watchChartId } from '../../../../shared/watch-listing'
-import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { isChartReplay } from '../../../../shared/chart-sample'
 import { LinkedPrograms } from './programs/LinkedPrograms'
@@ -136,7 +133,6 @@ function ChartTitle({ model, data }: { model: InvestmentModel; data: ChartView }
     .filter(Boolean)
     .join(' / ')
   const source = chartSource(t, data)
-  const copyLabel = t('investment.chart.copyId', 'Copy chart ID')
   const portfolioQuote = position && formatWatchQuote(position, locale)
   return (
     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
@@ -156,29 +152,6 @@ function ChartTitle({ model, data }: { model: InvestmentModel; data: ChartView }
             time: new Date(position.observedMs).toLocaleTimeString(locale)
           })}
         </span>
-      )}
-      {name !== symbol && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={copyLabel}
-              onClick={() => {
-                void navigator.clipboard.writeText(symbol).then(
-                  () => toast.success(t('investment.chart.idCopied', 'Chart ID copied')),
-                  () =>
-                    toast.error(t('investment.chart.copyFailed', 'Could not copy the chart ID.'))
-                )
-              }}
-            >
-              <Copy />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={4}>
-            {copyLabel} · {symbol}
-          </TooltipContent>
-        </Tooltip>
       )}
       {source && source !== name && (
         <span

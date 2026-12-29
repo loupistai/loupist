@@ -1,7 +1,12 @@
 import { expect, it } from 'vitest'
 import type { Tab } from '../../../../shared/workspace-layout/tab-groups/tab-types'
 import { makeFolderWorkspace } from '@/store/folder-workspaces/folder-workspace.test-fixture'
-import { investmentSessionTabs, type SessionScope } from './investment-sessions'
+import {
+  formatWorkspaceSessionLabels,
+  investmentSessionTabs,
+  pickRecentWorkspaceSessionTab,
+  type SessionScope
+} from './investment-sessions'
 
 const workspace = 'folder:home'
 const paired = 'runtime:env-1' as const
@@ -90,4 +95,73 @@ it('refuses only the colliding draft key even when a matching explicit chat is p
       'folder:second': [{ ...tab, worktreeId: 'folder:second', executionHostId: paired }]
     })
   ).toEqual(['other'])
+})
+
+it('formats session labels without raw provider slugs or UUID slices and picks the recent chat', () => {
+  const unique: Tab = {
+    ...tab,
+    id: 't1',
+    entityId: '5f34fddf-1234-5678-90ab-abcdef123456',
+    label: 'Samsung analysis',
+    agentSessionAgent: 'codex',
+    lastFocusedAt: 20
+  }
+  const dupCodex: Tab = {
+    ...tab,
+    id: 't2',
+    entityId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeee1111',
+    label: 'Research',
+    agentSessionAgent: 'codex',
+    lastFocusedAt: 10
+  }
+  const dupClaude: Tab = {
+    ...tab,
+    id: 't3',
+    entityId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeee2222',
+    label: 'Research',
+    agentSessionAgent: 'claude',
+    lastFocusedAt: 5
+  }
+  const dupCodexTwo: Tab = {
+    ...tab,
+    id: 't4',
+    entityId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeee3333',
+    label: 'Research',
+    agentSessionAgent: 'codex',
+    lastFocusedAt: 1
+  }
+
+  expect(formatWorkspaceSessionLabels([dupClaude, unique, dupCodex, dupCodexTwo], 'Chat')).toEqual([
+    { id: unique.entityId, label: 'Samsung analysis' },
+    { id: dupCodex.entityId, label: 'Research · Codex · 1' },
+    { id: dupClaude.entityId, label: 'Research · Claude' },
+    { id: dupCodexTwo.entityId, label: 'Research · Codex · 2' }
+  ])
+
+  expect(
+    pickRecentWorkspaceSessionTab(
+      { ...state, unifiedTabsByWorktree: { [workspace]: [dupClaude, unique] } },
+      scope
+    )?.entityId
+  ).toBe(unique.entityId)
+  expect(
+    pickRecentWorkspaceSessionTab(
+      { ...state, unifiedTabsByWorktree: { [workspace]: [tab] } },
+      scope
+    )?.entityId
+  ).toBe(tab.entityId)
+  expect(
+    pickRecentWorkspaceSessionTab(
+      {
+        ...state,
+        unifiedTabsByWorktree: {
+          [workspace]: [
+            { ...tab, id: 'a', entityId: 's1' },
+            { ...tab, id: 'b', entityId: 's2' }
+          ]
+        }
+      },
+      scope
+    )
+  ).toBeUndefined()
 })

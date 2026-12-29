@@ -251,10 +251,7 @@
     "session": "Choose a conversation in this workspace",
     "noSessions": "Open a chat in this workspace from the tab bar, then return here.",
     "close": "Close",
-    "showRequest": "Preview chat draft",
-    "unsent": "Adds to the existing draft without sending",
     "appendFailed": "The destination could not be verified. Check the conversation and try again.",
-    "append": "Append to chat draft",
     "cancel": "Cancel",
     "unavailable": "This view is unavailable in the current workspace.",
     "reuseChanged": "Could not verify this selection. Search again.",
@@ -270,10 +267,8 @@
     "holdingDiscard": "Discard",
     "record": "Describe holdings in chat",
     "connect": "Plan a read-only connection",
-    "statement": "Describe holdings, changes, or quantities to summarize.",
     "recordPrompt": "Record the holdings or changes I specify in my Loupist portfolio. Ask if the portfolio or changes are unclear. Leave unknowns blank. Do not trade or connect to any account.",
     "connectPrompt": "Help me plan a read-only portfolio connection. Explain the required fields and permissions without requesting secrets, connecting or placing orders.",
-    "changeSession": "Change chat",
     "processor": {
       "queueTitle": "World processing",
       "running": "In progress",
@@ -512,14 +507,10 @@
     },
     "knowledge": "Knowledge",
     "ledger": {
-      "source": "Update times",
       "apply": "Apply",
       "priceFromChart": "Chart · {{time}}",
       "sourceTime": "Data observed {{time}}",
       "changedTime": "Holdings updated {{time}}"
-    },
-    "alertRule": {
-      "manage": "Open Automations"
     },
     "menu": {
       "research": "Research"
@@ -584,17 +575,14 @@
     },
     "addCustomInline": "Add \"{{name}}\" as a manual label",
     "addShort": "Add",
-    "citeInChat": "Cite in chat",
     "clearSearch": "Clear search",
     "emptyWatchShort": "No watched assets yet.",
-    "askToConnect": "Ask AI to connect",
     "kind": {
       "chart": "Chart"
     },
     "openChartForAsset": "Open chart",
     "searching": "Checking local records…",
     "viewOptions": "View options",
-    "watchAppendedShort": "Added to draft",
     "watchCustomAdd": "Custom",
     "watchCustomCurrency": "Currency (optional)",
     "watchCustomExchange": "Exchange (optional)",
@@ -618,7 +606,6 @@
     },
     "watchSearchPlaceholder": "Search saved listings by ticker or FIGI, or add a label…",
     "portfolioView": {
-      "connectGuide": "Paste holdings in chat, connect a read-only MCP server, or sync with My code.",
       "kpi": {
         "cash": "Cash",
         "pendingChanges": "{{count}} pending review",
@@ -870,7 +857,6 @@
       "customConnectorNotice": "Restricted sharing",
       "externalTextNotice": "External text",
       "exploreClusterAction": "Explore cluster members",
-      "askAgent": "Ask Agent",
       "compareInLens": "Compare in Lens",
       "topMembersHeading": "Key entities in cluster",
       "contestedHeading": "Conflicting witness comparison",
@@ -929,7 +915,6 @@
       "unlabeledSecurity": "Unlabeled security",
       "factsCountShort": "{{count}} facts",
       "authorityHeading": "Highest source authority",
-      "askPromptFooter": "Review the cited sources and highlight any unresolved discrepancies.",
       "emptySummary": "Research with an agent to connect entities, sources, and figures in World.",
       "starterAgentTitle": "Start research with an agent",
       "deleteFact": "Remove fact",
@@ -956,16 +941,7 @@
       "moreObservations": "More observations ({{count}})",
       "observationHistory": "History ({{count}})",
       "chatAuthored": "Saved in chat",
-      "citedSource": "Cited source",
-      "identitySaved": "Identity decision saved.",
-      "identityFailed": "Check the exact labels and any earlier decisions.",
-      "identityTitle": "Review entity names",
-      "identityHelp": "Use two exact labels. Merge groups their evidence. Keep separate prevents future automatic matches.",
-      "identityFirst": "First label",
-      "identityOther": "Second label",
-      "identityMerge": "Merge",
-      "identitySplit": "Keep separate",
-      "clearIdentity": "Undo decision"
+      "citedSource": "Cited source"
     },
     "watchLocalLookup": "Ticker and FIGI searches use local records.",
     "watchManualPlaceholder": "Add a ticker or name as a label…",
@@ -1420,7 +1396,6 @@
       "unavailable": "Unable to open this page. Check access or select another page.",
       "retry": "Try again",
       "loading": "Opening Lens…",
-      "ask": "Ask Agent",
       "unsaved": "Unsaved draft",
       "discard": "Discard draft",
       "save": "Save",
@@ -1431,7 +1406,6 @@
       "readonly": "Read only",
       "private": "Hidden from agents",
       "ambiguous": "Ambiguous",
-      "prompt": "Read the saved Lens page {{link}} and review what has changed since its latest revision.",
       "document": "Document",
       "compare": "Compare",
       "history": "History",

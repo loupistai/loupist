@@ -158,7 +158,10 @@ export function WorldListView({
                     }
                   >
                     <span className="min-w-0 truncate text-foreground">
-                      {fromLabel} <span className="text-muted-foreground">· {edge.label} ·</span>{' '}
+                      {fromLabel}{' '}
+                      <span className="text-muted-foreground">
+                        · {edge.label.replaceAll('_', ' ')} ·
+                      </span>{' '}
                       {toLabel}
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">

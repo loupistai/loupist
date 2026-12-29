@@ -1,4 +1,5 @@
 import { useMemo, useCallback } from 'react'
+import { useTranslate } from '@/i18n/use-translate'
 import { bookFor } from './investment-books'
 import { useAppStoreFields } from '@/store/use-app-store-keys'
 import { workspaceOwnerKeys } from '@/lib/workspace/ownership/worktree-runtime-owner-state'
@@ -27,7 +28,11 @@ import {
   selectWorktreesByRepo
 } from '@/store/workspaces/catalog/workspace-record-fields'
 import { parseWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
-import { investmentSessionTabs, type SessionScope } from './investment-sessions'
+import {
+  formatWorkspaceSessionLabels,
+  investmentSessionTabs,
+  type SessionScope
+} from './investment-sessions'
 import {
   openWorkspaceObject,
   type OpenWorkspaceObjectResult,
@@ -36,7 +41,6 @@ import {
 } from './workspace-object-opener'
 import type { WorkspaceObjectRef } from './workspace-object-ref'
 import {
-  emptyWorkspace,
   workspaceKey,
   workspaceActions,
   type InvestmentView,
@@ -247,24 +251,15 @@ export function useWorkspaceObjects(scope: Context) {
 }
 
 export function useInvestment(scope: Context, tabId?: string) {
+  const t = useTranslate()
   const { book, assets, openObject } = useObjects(scope)
-  const key = workspaceKey(scope)
-  const statements = useStore(
-    book,
-    (s) => s.workspaces.get(key)?.statements ?? emptyWorkspace.statements
-  )
-  const workspace = useMemo(() => ({ ...emptyWorkspace, statements }), [statements])
   const tabs = useAppStoreFields(
     [...workspaceOwnerKeys, 'unifiedTabsByWorktree'],
     useShallow((state) => investmentSessionTabs(state, scope))
   )
+  const fallbackChatLabel = t('investment.portfolioView.source.chat', 'Chat')
   return useMemo(() => {
-    const sessions: Session[] = tabs.map((tab) => ({
-      id: tab.entityId,
-      label: [tab.customLabel ?? tab.label, tab.agentSessionAgent, tab.entityId.slice(-8)]
-        .filter(Boolean)
-        .join(' · ')
-    }))
+    const sessions: Session[] = formatWorkspaceSessionLabels(tabs, fallbackChatLabel)
     const actions = workspaceActions(book, scope, tabId)
     function open(view: InvestmentView, label: string, beside = false) {
       openObject(
@@ -293,7 +288,6 @@ export function useInvestment(scope: Context, tabId?: string) {
       scope,
       tabId,
       actions,
-      workspace,
       sessions,
       assets,
       open,
@@ -301,6 +295,6 @@ export function useInvestment(scope: Context, tabId?: string) {
       returnTo,
       canUseSession
     }
-  }, [scope, book, tabId, workspace, tabs, assets, openObject])
+  }, [scope, book, tabId, tabs, assets, openObject, fallbackChatLabel])
 }
 export type InvestmentModel = ReturnType<typeof useInvestment>

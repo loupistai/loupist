@@ -1482,15 +1482,6 @@
       "importAlertsOff": "Alertas no disponibles"
     },
     "worldCanvas": {
-      "identitySaved": "Se guardó la decisión.",
-      "identityFailed": "Comprueba los nombres exactos y las decisiones anteriores.",
-      "identityTitle": "Revisar nombres de entidades",
-      "identityHelp": "Escribe dos nombres exactos. Combinar agrupa las pruebas. Mantener separados evita que se asocien automáticamente en el futuro.",
-      "identityFirst": "Primer nombre",
-      "identityOther": "Segundo nombre",
-      "identityMerge": "Combinar",
-      "identitySplit": "Mantener separados",
-      "clearIdentity": "Deshacer decisión",
       "omitted": "Se omitieron {{count}} enlaces. Acota la búsqueda para ver más.",
       "partial": "Algunos enlaces están ocultos. Acota la búsqueda para ver más.",
       "legacyPrivate": "Privado · oculto en los chats",
@@ -1551,7 +1542,6 @@
       "customConnectorNotice": "Uso compartido restringido",
       "externalTextNotice": "Texto externo",
       "exploreClusterAction": "Explorar miembros del grupo",
-      "askAgent": "Preguntar al agente",
       "compareInLens": "Comparar en Lens",
       "topMembersHeading": "Entidades clave del grupo",
       "contestedHeading": "Comparación de testimonios contradictorios",
@@ -1596,7 +1586,6 @@
       "unlabeledSecurity": "Valor sin etiqueta",
       "factsCountShort": "{{count}} hechos",
       "authorityHeading": "Máxima autoridad de la fuente",
-      "askPromptFooter": "Revisa las fuentes citadas y destaca las discrepancias sin resolver.",
       "deleteFact": "Eliminar hecho",
       "factRestored": "Se restauró el hecho en World.",
       "factRestoreFailed": "No se pudo restaurar el hecho en World.",
@@ -1642,10 +1631,7 @@
     "session": "Elige una conversación de este espacio de trabajo",
     "noSessions": "Abre un chat en este espacio de trabajo desde la barra de pestañas y vuelve aquí.",
     "close": "Cerrar",
-    "showRequest": "Vista previa del borrador del chat",
-    "unsent": "Añade el contenido al borrador actual sin enviarlo",
     "appendFailed": "No se pudo verificar el destino. Revisa la conversación e inténtalo de nuevo.",
-    "append": "Añadir al borrador del chat",
     "reuseChanged": "No se pudo verificar esta selección. Repite la búsqueda.",
     "watchOpening": "Cargando la lista de seguimiento…",
     "watchFailed": "No se pudo confirmar la actualización. Actualiza la vista para sincronizar los datos.",
@@ -1658,20 +1644,14 @@
     "unwatch": "Eliminar",
     "holdingDiscard": "Descartar",
     "record": "Describir posiciones en el chat",
-    "statement": "Describe las posiciones, los cambios o las cantidades que quieres resumir.",
     "recordPrompt": "Registra en mi cartera de Loupist las posiciones o los cambios que te indique. Pregúntame si no está claro de qué cartera o cambios se trata. Deja en blanco lo que no sepas. No realices operaciones ni te conectes a ninguna cuenta.",
     "connectPrompt": "Ayúdame a planificar una conexión de solo lectura a la cartera. Explica los campos y permisos necesarios sin pedir secretos, conectarte ni enviar órdenes.",
-    "changeSession": "Cambiar de chat",
     "knowledge": "Knowledge",
     "ledger": {
       "apply": "Aplicar",
       "priceFromChart": "Gráfico · {{time}}",
       "sourceTime": "Datos observados a las {{time}}",
-      "changedTime": "Posiciones actualizadas a las {{time}}",
-      "source": "Horas de actualización"
-    },
-    "alertRule": {
-      "manage": "Abrir Automatizaciones"
+      "changedTime": "Posiciones actualizadas a las {{time}}"
     },
     "menu": {
       "research": "Investigación"
@@ -1736,16 +1716,13 @@
     },
     "addCustomInline": "Añadir «{{name}}» como etiqueta manual",
     "addShort": "Añadir",
-    "citeInChat": "Citar en el chat",
     "clearSearch": "Borrar búsqueda",
     "emptyWatchShort": "Aún no sigues ningún activo.",
-    "askToConnect": "Pedir a la IA que conecte",
     "kind": {
       "chart": "Gráfico"
     },
     "openChartForAsset": "Abrir gráfico",
     "searching": "Comprobando los registros locales…",
-    "watchAppendedShort": "Añadido al borrador",
     "watchCustomAdd": "Personalizado",
     "watchCustomCurrency": "Moneda (opcional)",
     "watchCustomExchange": "Bolsa (opcional)",
@@ -1769,7 +1746,6 @@
     },
     "watchSearchPlaceholder": "Buscar valores guardados por símbolo o FIGI, o añadir una etiqueta…",
     "portfolioView": {
-      "connectGuide": "Pega posiciones en el chat, conecta un servidor MCP de solo lectura o sincroniza con Mi código.",
       "kpi": {
         "cash": "Efectivo",
         "pendingChanges": "{{count}} pendientes de revisión",
@@ -2282,7 +2258,6 @@
       "unavailable": "No se pudo abrir esta página. Comprueba el acceso o selecciona otra página.",
       "retry": "Volver a intentarlo",
       "loading": "Abriendo Lens…",
-      "ask": "Preguntar al agente",
       "unsaved": "Borrador sin guardar",
       "discard": "Descartar borrador",
       "save": "Guardar",
@@ -2293,7 +2268,6 @@
       "readonly": "Solo lectura",
       "private": "Oculto para los agentes",
       "ambiguous": "Ambiguo",
-      "prompt": "Lee la página {{link}} guardada en Lens y revisa los cambios desde la última revisión.",
       "document": "Documento",
       "compare": "Comparar",
       "history": "Historial",

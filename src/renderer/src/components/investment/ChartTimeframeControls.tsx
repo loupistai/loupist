@@ -19,7 +19,7 @@ import {
 import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import type { InvestmentModel } from './investment-context'
-import { investmentSessionTabs } from './investment-sessions'
+import { pickRecentWorkspaceSessionTab } from './investment-sessions'
 import { chartSource } from './chart-labels'
 import { SessionChoices } from './SessionChoices'
 
@@ -156,9 +156,8 @@ export function ChartTimeframeControls({
   }
 
   function askAgent(tf: Timeframe) {
-    const tabs = investmentSessionTabs(useAppStore.getState(), model.scope)
-    const recent = [...tabs].sort((a, b) => (b.lastFocusedAt ?? 0) - (a.lastFocusedAt ?? 0))[0]
-    if (recent && (recent.lastFocusedAt || tabs.length === 1)) {
+    const recent = pickRecentWorkspaceSessionTab(useAppStore.getState(), model.scope)
+    if (recent) {
       sendDraft(tf, recent.entityId)
       return
     }
@@ -297,6 +296,7 @@ export function ChartTimeframeControls({
             {choosingSession ? (
               <div className="scrollbar-sleek max-h-72 overflow-y-auto">
                 <SessionChoices
+                  embedded
                   sessions={model.sessions}
                   choose={(sessionId) => sendDraft(unloadedTf, sessionId)}
                   cancel={() => setChoosingSession(false)}

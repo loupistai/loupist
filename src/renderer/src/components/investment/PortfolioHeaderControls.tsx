@@ -1,6 +1,4 @@
-import { appStoreActions } from '@/store/actions'
-import { useState } from 'react'
-import { ChevronDown, MessageSquarePlus, Plus, Settings2 } from 'lucide-react'
+import { ChevronDown, MessageSquarePlus, Plus } from 'lucide-react'
 import { useTranslate } from '@/i18n/use-translate'
 import { Button } from '../ui/button'
 import {
@@ -10,29 +8,25 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '../ui/dropdown-menu'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 
 export type PortfolioRoute = 'record' | 'connect' | 'review' | null
 
 export function PortfolioHeaderControls({
-  route,
+  choosingChat = false,
   showCreate = true,
   hasBooks = false,
   onOpenCreate,
   onSelectRoute,
   onCancelRoute
 }: {
-  route: PortfolioRoute
+  choosingChat?: boolean
   showCreate?: boolean
   hasBooks?: boolean
   onOpenCreate?: () => void
-  onSelectRoute: (next: PortfolioRoute) => void
+  onSelectRoute: (next: Exclude<PortfolioRoute, null>) => void
   onCancelRoute: () => void
 }): React.JSX.Element {
   const t = useTranslate()
-  const openAutomationsPage = appStoreActions.openAutomationsPage
-  const [optionsOpen, setOptionsOpen] = useState(false)
 
   return (
     <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 @2xl:flex-nowrap">
@@ -54,7 +48,7 @@ export function PortfolioHeaderControls({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
-        {route ? (
+        {choosingChat ? (
           <Button type="button" size="sm" variant="ghost" onClick={onCancelRoute}>
             {t('investment.close', 'Close')}
           </Button>
@@ -103,64 +97,6 @@ export function PortfolioHeaderControls({
             </DropdownMenu>
           </>
         )}
-
-        <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={t('investment.viewOptions', 'View options')}
-                >
-                  <Settings2 className="size-3.5" />
-                </Button>
-              </PopoverTrigger>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={4}>
-              {t('investment.viewOptions', 'View options')}
-            </TooltipContent>
-          </Tooltip>
-          <PopoverContent tone="panel" align="end" className="w-72">
-            <div className="space-y-3 p-3 text-xs">
-              <div className="space-y-1.5">
-                <p className="text-2xs text-muted-foreground">
-                  {t(
-                    'investment.portfolioView.connectGuide',
-                    'Paste holdings in chat, connect a read-only MCP server, or sync with My code.'
-                  )}
-                </p>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setOptionsOpen(false)
-                    onSelectRoute('connect')
-                  }}
-                >
-                  {t('investment.askToConnect', 'Ask AI to connect')}
-                </Button>
-              </div>
-              <div className="border-t border-border pt-2">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setOptionsOpen(false)
-                    openAutomationsPage()
-                  }}
-                >
-                  {t('investment.alertRule.manage', 'Open Automations')}
-                </Button>
-              </div>
-            </div>
-          </PopoverContent>
-        </Popover>
       </div>
     </header>
   )

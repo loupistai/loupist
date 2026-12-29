@@ -257,7 +257,7 @@ export function ChartCitation({
         >
           <Quote />
           <span className="truncate">
-            {range} · {count} · {snapshot.id.slice(0, 8)}
+            {range} · {count}
           </span>
         </Button>
         <span

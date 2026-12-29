@@ -215,31 +215,25 @@ export function PortfolioBookDetail({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-2xs text-muted-foreground">
-        {book.observedUs || book.committedUs ? (
-          <details>
-            <summary className="cursor-pointer hover:text-foreground">
-              {t('investment.ledger.source', 'Update times')}
-            </summary>
-            <div className="mt-1 space-y-0.5 tabular-nums">
-              {!!book.observedUs && (
-                <p>
-                  {t('investment.ledger.sourceTime', 'Data observed {{time}}', {
-                    time: new Date(book.observedUs / 1000).toLocaleString(locale)
-                  })}
-                </p>
-              )}
-              {!!book.committedUs && (
-                <p>
-                  {t('investment.ledger.changedTime', 'Holdings updated {{time}}', {
-                    time: new Date(book.committedUs / 1000).toLocaleString(locale)
-                  })}
-                </p>
-              )}
-            </div>
-          </details>
-        ) : (
-          <span />
-        )}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+          {book.committedUs ? (
+            <span>
+              {t('investment.ledger.changedTime', 'Holdings updated {{time}}', {
+                time: new Date(book.committedUs / 1000).toLocaleString(locale)
+              })}
+            </span>
+          ) : null}
+          {book.committedUs && book.observedUs && book.observedUs !== book.committedUs ? (
+            <span aria-hidden="true">·</span>
+          ) : null}
+          {book.observedUs && book.observedUs !== book.committedUs ? (
+            <span>
+              {t('investment.ledger.sourceTime', 'Data observed {{time}}', {
+                time: new Date(book.observedUs / 1000).toLocaleString(locale)
+              })}
+            </span>
+          ) : null}
+        </div>
         <span className="font-mono tabular-nums">
           {t('investment.portfolioView.version', 'Version {{revision}}', {
             revision: book.revision

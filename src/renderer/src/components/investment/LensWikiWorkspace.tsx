@@ -57,7 +57,6 @@ function Wiki({
   )
   const [previous, setPrevious] = useState<string[]>(saved?.previous ?? [])
   const [nextPages, setNextPages] = useState<string[]>(saved?.nextPages ?? [])
-  const [asking, setAsking] = useState(false)
   const [inspector, setInspector] = useState<LensInspectorTab>(saved?.inspector ?? 'outline')
   const [collapsed, setCollapsed] = useState(saved?.collapsed ?? false)
   const documentRef = useRef<HTMLElement>(null)
@@ -126,7 +125,6 @@ function Wiki({
       )
     }
     clearSeed()
-    setAsking(false)
     setPanel(undefined)
     setCitation(undefined)
     setRevision(undefined)
@@ -268,8 +266,6 @@ function Wiki({
             previous,
             nextPages,
             tools,
-            asking,
-            setAsking,
             mode,
             readOnly
           }}
@@ -323,8 +319,6 @@ function Wiki({
                 key={key}
                 {...{
                   model,
-                  asking,
-                  setAsking,
                   head,
                   page,
                   rules,

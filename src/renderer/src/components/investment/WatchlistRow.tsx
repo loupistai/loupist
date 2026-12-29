@@ -8,7 +8,6 @@ import { cn } from '@/lib/class-names'
 import type { WatchEntry } from '../../../../shared/desktop-assets'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { WatchCitationPopover } from './CatalogReference'
 import type { InvestmentModel } from './investment-context'
 import type { WatchlistViewPrefs } from './investment-view-prefs'
 import { resolveWatchDisplay, watchListingLabel } from './watch-display'
@@ -22,7 +21,6 @@ export const WatchlistRow = memo(
     fallback,
     selected,
     model,
-    destination,
     temporary,
     prefs,
     busy,
@@ -34,7 +32,6 @@ export const WatchlistRow = memo(
     fallback?: WatchEntry['quote']
     selected: boolean
     model: InvestmentModel
-    destination: InvestmentModel
     temporary: boolean
     prefs: WatchlistViewPrefs
     busy: boolean
@@ -60,9 +57,6 @@ export const WatchlistRow = memo(
     ].filter(Boolean)
 
     const listing = watchListingLabel(display)
-    const quoteText = [listing, entry.asset.candidate?.securityType, display.figi]
-      .filter(Boolean)
-      .join('\n')
 
     const openChart = (): void => {
       model.openObject(
@@ -160,12 +154,6 @@ export const WatchlistRow = memo(
                 onAddCustom={({ name }) => onRename(entry, name, ticker)}
               />
             ) : null}
-            <WatchCitationPopover
-              model={destination}
-              keepFocus={!temporary}
-              quoteText={quoteText}
-              disabled={busy}
-            />
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

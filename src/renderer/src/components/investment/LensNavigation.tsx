@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Columns2,
   FileText,
-  MessageSquarePlus,
   PanelLeft,
   PanelRight,
   type LucideIcon
@@ -26,11 +25,8 @@ export function LensNavigation({
   previous,
   nextPages,
   tools,
-  asking,
-  setAsking,
   mode,
   setMode,
-  readOnly,
   pages,
   onLibrary,
   onInspector
@@ -44,11 +40,8 @@ export function LensNavigation({
   previous: string[]
   nextPages: string[]
   tools?: React.ReactNode
-  asking: boolean
-  setAsking: (asking: boolean) => void
   mode: string
   setMode: (mode: string) => void
-  readOnly: boolean
   pages: LensLibraryPage[]
   onLibrary: () => void
   onInspector: () => void
@@ -81,14 +74,6 @@ export function LensNavigation({
         {...{ request, version, select }}
       />
       <div className="ml-auto flex items-center gap-1">
-        {page && !page.restricted && !readOnly && (
-          <NavButton
-            icon={MessageSquarePlus}
-            label={t('investment.wiki.ask', 'Ask Agent')}
-            onClick={() => setAsking(!asking)}
-            pressed={asking}
-          />
-        )}
         {page && (
           <NavButton
             icon={mode === 'document' ? Columns2 : FileText}

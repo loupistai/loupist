@@ -14,7 +14,6 @@ import { Badge } from '../ui/badge'
 import { Switch } from '../ui/switch'
 import { Textarea } from '../ui/textarea'
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '../ui/collapsible'
-import { WorldAskAgentBox } from './world-canvas/WorldAskAgentBox'
 import { LensCompareMatrix } from './LensCompareMatrix'
 import { LensForecastHistory } from './LensForecastHistory'
 
@@ -31,8 +30,6 @@ const LensPageEditor = lazyWithRetry(async () => ({
 
 export function LensDocument({
   model,
-  asking,
-  setAsking,
   head,
   page,
   rules,
@@ -61,8 +58,6 @@ export function LensDocument({
   onCitation
 }: {
   model: InvestmentModel
-  asking: boolean
-  setAsking: (value: boolean) => void
   head: LensPage | LensRules
   page?: LensPage
   rules?: LensRules
@@ -184,17 +179,6 @@ export function LensDocument({
             model={model}
             ambiguous={pages.some((row) => row.id === page.id && row.ambiguous)}
           />
-          {asking && (
-            <WorldAskAgentBox
-              model={model}
-              draftText={t(
-                'investment.wiki.prompt',
-                'Read the saved Lens page {{link}} and review what has changed since its latest revision.',
-                { link: `loupist:lens/${page.id}` }
-              )}
-              onClose={() => setAsking(false)}
-            />
-          )}
           {mode !== 'document' && (
             <Button variant="outline" size="xs" onClick={() => setMode('document')}>
               {t('investment.wiki.document', 'Document')}

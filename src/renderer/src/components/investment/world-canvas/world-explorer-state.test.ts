@@ -305,16 +305,6 @@ describe('world authority, witness comparison, and label sanitization', () => {
         })
       ).toBe('34.4%')
     }
-    expect(model?.askAgentDraft).toContain(H2)
-    expect(model?.askAgentDraft).not.toMatch(
-      /34\.4|34400|External estimate|Private connector label/
-    )
-    expect(model?.askAgentDraft).toMatch(
-      /^<<<UNTRUSTED_WORLD_DATA>>>[\s\S]+Official 10-Q[\s\S]+forged[\s\S]+<<<END_UNTRUSTED_WORLD_DATA>>>/
-    )
-    expect(model?.askAgentDraft.match(/<<<END_UNTRUSTED_WORLD_DATA>>>/g)).toHaveLength(1)
-    expect(model?.askAgentDraft.length).toBeLessThanOrEqual(1200)
-    expect(model?.askAgentDraft).not.toMatch(/AIE1|origin_taint_json|custom_connection|CSR|PPR/)
   })
 })
 

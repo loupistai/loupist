@@ -44,6 +44,9 @@ export function WorldInspectorData({
   const subject = edge?.from ?? viewModel.id
   const { observations } = viewModel
   const canCompare = viewModel.kind === 'entity' || viewModel.kind === 'relation'
+  const comparePeers = edge
+    ? [{ id: edge.to, label: labels.get(edge.to) ?? edge.to }]
+    : viewModel.peers
 
   const entityButton = (id: string) => (
     <Button
@@ -110,14 +113,14 @@ export function WorldInspectorData({
           )}
         </section>
       )}
-      {(canCompare || observations.length > 0) && (
+      {observations.length > 0 && (
         <section className="space-y-2 border-t pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="flex items-center gap-2 font-semibold">
               <ChartNoAxesColumn className="size-3.5 text-muted-foreground" />
               {t('investment.worldCanvas.figures', 'Figures')}
             </h4>
-            {canCompare && (
+            {canCompare && comparePeers.length > 0 && (
               <Button
                 variant="outline"
                 size="xs"
@@ -125,9 +128,7 @@ export function WorldInspectorData({
                   onCompareInLens({
                     subjectId: subject,
                     subjectLabel: labels.get(subject) ?? viewModel.title,
-                    peers: edge
-                      ? [{ id: edge.to, label: labels.get(edge.to) ?? edge.to }]
-                      : viewModel.peers
+                    peers: comparePeers
                   })
                 }
               >
@@ -136,13 +137,11 @@ export function WorldInspectorData({
               </Button>
             )}
           </div>
-          {observations.length > 0 && (
-            <FigureTable
-              observations={observations}
-              labels={labels}
-              showEntity={viewModel.kind !== 'entity'}
-            />
-          )}
+          <FigureTable
+            observations={observations}
+            labels={labels}
+            showEntity={viewModel.kind !== 'entity'}
+          />
         </section>
       )}
     </>

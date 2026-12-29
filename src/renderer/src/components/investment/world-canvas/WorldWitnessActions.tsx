@@ -66,7 +66,8 @@ export function WitnessActions({
                   hit,
                   <div className="scrollbar-sleek max-h-52 space-y-2 overflow-y-auto text-sm wrap-anywhere">
                     <p className="font-medium">
-                      <bdi>{hit.from}</bdi> · <bdi>{hit.relation}</bdi> · <bdi>{hit.to}</bdi>
+                      <bdi>{hit.from}</bdi> · <bdi>{hit.relation.replaceAll('_', ' ')}</bdi> ·{' '}
+                      <bdi>{hit.to}</bdi>
                     </p>
                     <blockquote dir="auto" className="whitespace-pre-wrap text-muted-foreground">
                       {hit.excerpt}

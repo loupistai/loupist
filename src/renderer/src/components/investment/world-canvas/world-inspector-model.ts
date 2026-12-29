@@ -16,7 +16,6 @@ import {
 } from './world-authority'
 import type { WorldSelection } from './world-explorer-state'
 import {
-  buildAskAgentDraft,
   buildContestedGroups,
   sortWitnesses,
   type ContestedWitnessGroup
@@ -49,7 +48,6 @@ export type WorldInspectorModel = {
   observations: WorldHit[]
   chartSymbol: string | null
   peers: WorldPeerCandidate[]
-  askAgentDraft: string
 }
 
 function mergeDedupedHits(primary: readonly WorldHit[], extra: readonly WorldHit[]): WorldHit[] {
@@ -91,11 +89,21 @@ function hitMatchesEdge(hit: WorldHit, edge: WorldEdge): boolean {
 function collectPeerCandidates(
   targetNode: WorldNode | undefined,
   page: WorldPage,
-  displayLabels: ReadonlyMap<string, string>
+  displayLabels: ReadonlyMap<string, string>,
+  allHits: readonly WorldHit[]
 ): WorldPeerCandidate[] {
   const entities = page.nodes.filter((node) => node.kind === 'entity')
+  const observedEntityIds = new Set(
+    allHits.filter((hit) => hit.observation).map((hit) => hit.fromId)
+  )
   if (!targetNode || targetNode.kind !== 'entity') {
-    return entities
+    return [...entities]
+      .sort(
+        (a, b) =>
+          (observedEntityIds.has(a.id) ? 0 : 1) - (observedEntityIds.has(b.id) ? 0 : 1) ||
+          b.evidenceCount - a.evidenceCount ||
+          a.label.localeCompare(b.label)
+      )
       .slice(0, 8)
       .map((node) => ({ id: node.id, label: displayLabels.get(node.id) ?? node.label }))
   }
@@ -111,6 +119,11 @@ function collectPeerCandidates(
   const ordered = entities
     .filter((node) => node.id !== targetNode.id)
     .sort((a, b) => {
+      const aObs = observedEntityIds.has(a.id) ? 0 : 1
+      const bObs = observedEntityIds.has(b.id) ? 0 : 1
+      if (aObs !== bObs) {
+        return aObs - bObs
+      }
       const aConn = connected.has(a.id) ? 0 : 1
       const bConn = connected.has(b.id) ? 0 : 1
       if (aConn !== bConn) {
@@ -185,14 +198,7 @@ export function buildWorldInspectorModel(args: {
       evidenceHits,
       observations: matchedHits.filter((hit) => hit.observation),
       chartSymbol: resolveChartSymbolForNode(node, allHits, watchedAssets, locale),
-      peers: collectPeerCandidates(node, page, displayLabels),
-      askAgentDraft: buildAskAgentDraft({
-        citations: node.citations,
-        contestedGroups,
-        contestedStatements,
-        evidenceHits,
-        t
-      })
+      peers: collectPeerCandidates(node, page, displayLabels, allHits)
     }
   }
 
@@ -224,13 +230,6 @@ export function buildWorldInspectorModel(args: {
       (hit) => hit.observation && (hit.fromId === edge.from || hit.fromId === edge.to)
     ),
     chartSymbol: null,
-    peers: [],
-    askAgentDraft: buildAskAgentDraft({
-      citations: edge.citations,
-      contestedGroups,
-      contestedStatements,
-      evidenceHits,
-      t
-    })
+    peers: []
   }
 }

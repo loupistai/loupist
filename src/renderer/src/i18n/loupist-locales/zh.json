@@ -1481,15 +1481,6 @@
       "importAlertsOff": "提醒不可用"
     },
     "worldCanvas": {
-      "identitySaved": "已保存实体匹配决定。",
-      "identityFailed": "请检查名称是否准确，并核对之前的决定。",
-      "identityTitle": "核对实体名称",
-      "identityHelp": "输入两个准确的名称。合并会汇总两者的证据，保持分开可防止日后自动匹配。",
-      "identityFirst": "第一个名称",
-      "identityOther": "第二个名称",
-      "identityMerge": "合并",
-      "identitySplit": "保持分开",
-      "clearIdentity": "撤销决定",
       "omitted": "已省略 {{count}} 条链接。请缩小搜索范围以查看更多。",
       "partial": "部分链接已隐藏。请缩小搜索范围以查看更多。",
       "legacyPrivate": "私密 · 对聊天隐藏",
@@ -1550,7 +1541,6 @@
       "customConnectorNotice": "受限共享",
       "externalTextNotice": "外部文本",
       "exploreClusterAction": "浏览聚类成员",
-      "askAgent": "询问智能体",
       "compareInLens": "在 Lens 中比较",
       "topMembersHeading": "聚类中的主要实体",
       "contestedHeading": "比较相互矛盾的证据",
@@ -1595,7 +1585,6 @@
       "unlabeledSecurity": "无标签证券",
       "factsCountShort": "{{count}} 条事实",
       "authorityHeading": "最高来源可信度",
-      "askPromptFooter": "查看引用的来源，指出尚未解决的差异。",
       "deleteFact": "移除事实",
       "factRestored": "已将事实恢复到 World。",
       "factRestoreFailed": "无法将事实恢复到 World。",
@@ -1641,10 +1630,7 @@
     "session": "选择此工作区中的对话",
     "noSessions": "请先从标签栏打开此工作区中的聊天，再返回这里。",
     "close": "关闭",
-    "showRequest": "预览聊天草稿",
-    "unsent": "追加到现有草稿，不发送",
     "appendFailed": "无法验证目标位置。请检查对话后重试。",
-    "append": "追加到聊天草稿",
     "reuseChanged": "无法验证此选择。请重新搜索。",
     "watchOpening": "正在加载自选列表…",
     "watchFailed": "无法确认更新。请刷新以同步。",
@@ -1657,20 +1643,14 @@
     "unwatch": "移除",
     "holdingDiscard": "放弃",
     "record": "在聊天中描述持仓",
-    "statement": "描述需要汇总的持仓、变动或数量。",
     "recordPrompt": "在我的 Loupist 投资组合中记录我指定的持仓或变动。如不清楚是哪个投资组合或有哪些变动，请先询问。未知项留空。不要交易或连接任何账户。",
     "connectPrompt": "帮我规划投资组合的只读连接。说明所需字段和权限，不要索取密钥等敏感信息，不要建立连接或下单。",
-    "changeSession": "切换聊天",
     "knowledge": "Knowledge",
     "ledger": {
       "apply": "应用",
       "priceFromChart": "图表 · {{time}}",
       "sourceTime": "数据观测时间 {{time}}",
-      "changedTime": "持仓更新时间 {{time}}",
-      "source": "更新时间"
-    },
-    "alertRule": {
-      "manage": "打开自动化"
+      "changedTime": "持仓更新时间 {{time}}"
     },
     "menu": {
       "research": "研究"
@@ -1735,16 +1715,13 @@
     },
     "addCustomInline": "将“{{name}}”添加为自定义标签",
     "addShort": "添加",
-    "citeInChat": "在聊天中引用",
     "clearSearch": "清除搜索",
     "emptyWatchShort": "暂无关注的资产。",
-    "askToConnect": "请 AI 帮助连接",
     "kind": {
       "chart": "图表"
     },
     "openChartForAsset": "打开图表",
     "searching": "正在检查本地记录…",
-    "watchAppendedShort": "已添加到草稿",
     "watchCustomAdd": "自定义",
     "watchCustomCurrency": "币种（可选）",
     "watchCustomExchange": "交易所（可选）",
@@ -1768,7 +1745,6 @@
     },
     "watchSearchPlaceholder": "按代码或 FIGI 搜索已保存的证券，或添加标签…",
     "portfolioView": {
-      "connectGuide": "在聊天中粘贴持仓、连接只读 MCP 服务，或通过我的代码同步。",
       "kpi": {
         "cash": "现金",
         "pendingChanges": "{{count}} 项待审核",
@@ -2281,7 +2257,6 @@
       "unavailable": "无法打开此页面。请检查访问权限或选择其他页面。",
       "retry": "重试",
       "loading": "正在打开 Lens…",
-      "ask": "询问智能体",
       "unsaved": "未保存的草稿",
       "discard": "放弃草稿",
       "save": "保存",
@@ -2292,7 +2267,6 @@
       "readonly": "只读",
       "private": "对智能体隐藏",
       "ambiguous": "存在歧义",
-      "prompt": "阅读已保存的 Lens 页面 {{link}}，查看自上次修订以来的变化。",
       "document": "文档",
       "compare": "比较",
       "history": "历史记录",

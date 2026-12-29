@@ -55,6 +55,7 @@ export function NewLensPage({
   const [kind, setKind] = useState(seed ? 'comparison' : 'note')
   const [peers, setPeers] = useState(seed?.peers.map((p) => p.label).join('\n') ?? '')
   const [slug, setSlug] = useState<string>()
+  const [showSlug, setShowSlug] = useState(false)
   const [fallback] = useState(() => createNonSecureContextUuid().slice(0, 10))
   const path =
     slug ??
@@ -66,7 +67,6 @@ export function NewLensPage({
       .replace(/-$/, '') ||
       fallback)
   const prefix = `${kind}/`
-  const address = `loupist:lens/${prefix}`
   const id = prefix + path
   const valid = pageId.safeParse(id).success && !isReservedLensId(id)
   const entity = (name: string) => ({ key: name, name })
@@ -122,26 +122,37 @@ export function NewLensPage({
           ))}
         </SelectContent>
       </Select>
-      <label className="grid gap-1">
-        {t('investment.wiki.address', 'Page link')}
-        <span className="flex items-center gap-1 text-muted-foreground">
-          {address}
-          <Input
-            variant="code"
-            spellCheck={false}
-            value={path}
-            aria-invalid={!valid}
-            onChange={(e) => setSlug(e.target.value)}
-          />
-        </span>
-      </label>
-      {!valid && (
-        <p role="alert">
-          {t(
-            'investment.wiki.badAddress',
-            'Use a unique name with lowercase letters, numbers and hyphens.'
+      {showSlug || !valid ? (
+        <label className="grid gap-1">
+          {t('investment.wiki.address', 'Page link')}
+          <span className="flex items-center gap-1 text-muted-foreground">
+            <span>{prefix}</span>
+            <Input
+              variant="code"
+              spellCheck={false}
+              value={path}
+              aria-invalid={!valid}
+              onChange={(e) => setSlug(e.target.value)}
+            />
+          </span>
+          {!valid && (
+            <p role="alert" className="text-destructive">
+              {t(
+                'investment.wiki.badAddress',
+                'Use a unique name with lowercase letters, numbers and hyphens.'
+              )}
+            </p>
           )}
-        </p>
+        </label>
+      ) : (
+        <Button
+          type="button"
+          variant="link-quiet"
+          size="inlineText"
+          onClick={() => setShowSlug(true)}
+        >
+          {t('investment.wiki.address', 'Page link')}
+        </Button>
       )}
       {(kind === 'entity' || kind === 'comparison') && (
         <label className="grid gap-1">

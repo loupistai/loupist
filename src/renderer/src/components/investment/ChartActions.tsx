@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Ellipsis, Pencil, Trash2 } from 'lucide-react'
+import { Copy, Ellipsis, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ChartMode, ChartSummary } from '../../../../shared/chart'
 import type { ChartCommand } from '../../../../shared/rpc-contract/chart-params'
@@ -117,6 +117,20 @@ export function ChartActions({
             <Pencil />
             {rename}
           </DropdownMenuItem>
+          {chart.name !== chart.id && (
+            <DropdownMenuItem
+              onSelect={() => {
+                void navigator.clipboard.writeText(chart.id).then(
+                  () => toast.success(t('investment.chart.idCopied', 'Chart ID copied')),
+                  () =>
+                    toast.error(t('investment.chart.copyFailed', 'Could not copy the chart ID.'))
+                )
+              }}
+            >
+              <Copy />
+              {t('investment.chart.copyId', 'Copy chart ID')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuLabel>{t('investment.chart.mode', 'Update mode')}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={chart.mode}>
