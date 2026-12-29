@@ -8,18 +8,18 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/loupistai/loupist/releases/tag/v0.3.14"><img src="https://img.shields.io/badge/release-v0.3.14-2563eb" alt="Release v0.3.14" /></a>
+  <a href="https://github.com/loupistai/loupist/releases/tag/v0.3.15"><img src="https://img.shields.io/badge/release-v0.3.15-2563eb" alt="Release v0.3.15" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb" alt="MIT License" /></a>
-  <a href="https://github.com/loupistai/loupist/releases/download/v0.3.14/Loupist-macOS-arm64.dmg"><img src="https://img.shields.io/badge/macOS_13.4%2B-Apple_Silicon-24292f" alt="macOS 13.4+ Apple Silicon" /></a>
+  <a href="https://github.com/loupistai/loupist/releases/download/v0.3.15/Loupist-macOS-arm64.dmg"><img src="https://img.shields.io/badge/macOS_13.4%2B-Apple_Silicon-24292f" alt="macOS 13.4+ Apple Silicon" /></a>
   <a href="https://apps.microsoft.com/detail/9PNDL3CWJSB4"><img src="https://img.shields.io/badge/Windows_x64-Microsoft_Store-0078d4" alt="Windows x64 Microsoft Store" /></a>
   <a href="https://loupist.com/docs/privacy-security"><img src="https://img.shields.io/badge/local--first-zero_telemetry-16a34a" alt="Local-first, zero telemetry" /></a>
 </p>
 
 <p align="center">
   <strong>
-    <a href="https://github.com/loupistai/loupist/releases/download/v0.3.14/Loupist-macOS-arm64.dmg">Download&nbsp;macOS&nbsp;(Apple&nbsp;Silicon)</a> ·
+    <a href="https://github.com/loupistai/loupist/releases/download/v0.3.15/Loupist-macOS-arm64.dmg">Download&nbsp;macOS&nbsp;(Apple&nbsp;Silicon)</a> ·
     <a href="https://apps.microsoft.com/detail/9PNDL3CWJSB4">Microsoft&nbsp;Store</a> ·
-    <a href="https://github.com/loupistai/loupist/releases/download/v0.3.14/Loupist-Windows-x64-setup.exe">Windows&nbsp;x64&nbsp;(EXE)</a>
+    <a href="https://github.com/loupistai/loupist/releases/download/v0.3.15/Loupist-Windows-x64-setup.exe">Windows&nbsp;x64&nbsp;(EXE)</a>
   </strong> ·
   <a href="https://loupist.com">loupist.com</a> ·
   <a href="https://loupist.com/docs">Docs</a>
@@ -29,11 +29,10 @@
   <img src="docs/assets/loupist-workspace-v030.webp" alt="Loupist workspace showing AI chat comparing positions alongside dual live candlestick charts, global Watchlist, and Portfolio on sample data" />
 </p>
 
-## What’s new in v0.3.14
+## What’s new in v0.3.15
 
-- **World and Lens stability.** Fixed a crash that could occur when Lens checked private sources while World loaded research history.
-- **More reliable restarts.** Loupist now finishes closing active Knowledge requests before reopening a profile and saves pending profile changes if startup fails.
-- **Windows setup.** Fixed a first-run issue that could block access to Knowledge if another app briefly locked its files.
+- **Claude and Cursor on macOS.** Loupist can use saved Keychain logins again. Before it updates or removes a Claude login, Loupist checks that it manages the profile.
+- **World and Lens diagnostics.** When storage is unavailable, Loupist reports which step failed without including file paths, credentials or research content.
 
 Use your existing AI provider, including OpenAI Codex, Claude, Gemini, Grok or OpenCode. Loupist requires no separate account.
 
@@ -148,20 +147,20 @@ Create a weekday 8:00 AM automation that scans overnight moves across my Watchli
 
 ---
 
-## Download v0.3.14
+## Download v0.3.15
 
 | Platform                        | Channel                                                                                                                       | Notes                                                          |
 | :------------------------------ | :---------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------- |
-| **macOS 13.4+ (Apple Silicon)** | [Loupist-macOS-arm64.dmg](https://github.com/loupistai/loupist/releases/download/v0.3.14/Loupist-macOS-arm64.dmg)             | Signed & notarized by Apple · Apple Silicon only               |
+| **macOS 13.4+ (Apple Silicon)** | [Loupist-macOS-arm64.dmg](https://github.com/loupistai/loupist/releases/download/v0.3.15/Loupist-macOS-arm64.dmg)             | Signed & notarized by Apple · Apple Silicon only               |
 | **Windows x64**                 | [Microsoft Store (`9PNDL3CWJSB4`)](https://apps.microsoft.com/detail/9PNDL3CWJSB4)                                            | Recommended on Windows · Managed Store updates                 |
-| **Windows x64 (Standalone)**    | [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/download/v0.3.14/Loupist-Windows-x64-setup.exe) | Per-user NSIS installer · **Unsigned** — verify checksum first |
+| **Windows x64 (Standalone)**    | [Loupist-Windows-x64-setup.exe](https://github.com/loupistai/loupist/releases/download/v0.3.15/Loupist-Windows-x64-setup.exe) | Per-user NSIS installer · **Unsigned** — verify checksum first |
 
-- **Verify standalone downloads**: Compare your file's SHA-256 hash against [SHA256SUMS](https://github.com/loupistai/loupist/releases/download/v0.3.14/SHA256SUMS) on the [v0.3.14 Release page](https://github.com/loupistai/loupist/releases/tag/v0.3.14) (see the [install & verification guide](https://loupist.com/docs/install)).
+- **Verify standalone downloads**: Compare your file's SHA-256 hash against [SHA256SUMS](https://github.com/loupistai/loupist/releases/download/v0.3.15/SHA256SUMS) on the [v0.3.15 Release page](https://github.com/loupistai/loupist/releases/tag/v0.3.15) (see the [install & verification guide](https://loupist.com/docs/install)).
 - **Check for updates** in Help or Settings → General. Starting with v0.3.2, direct installs on Mac and Windows check GitHub at launch and every 4 hours. Choose **Later** to snooze that release for 24 hours. Turn off periodic checks in General at any time. Choose **View release** to download an update yourself. Loupist never runs the unsigned Windows installer. Microsoft Store manages updates for its own installs.
 
 ### Updating from an earlier v0.3.x release
 
-On macOS, choose **Help → Check for updates**. If the updater in v0.3.7 or v0.3.8 pauses, use the [v0.3.14 DMG](https://github.com/loupistai/loupist/releases/download/v0.3.14/Loupist-macOS-arm64.dmg) once. The updater fix has been included since v0.3.9.
+On macOS, choose **Help → Check for updates**. If the updater in v0.3.7 or v0.3.8 pauses, use the [v0.3.15 DMG](https://github.com/loupistai/loupist/releases/download/v0.3.15/Loupist-macOS-arm64.dmg) once. The updater fix has been included since v0.3.9.
 
 Save your work, stop running scripts, and quit Loupist. On macOS, drag the new app into Applications and choose **Replace**. On Windows, run the standalone installer under the same user account or, if you installed from Microsoft Store, update there when available. Keep your existing profile in place.
 
