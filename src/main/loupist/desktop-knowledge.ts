@@ -1,8 +1,9 @@
+import { failureStage } from './storage/stage'
 import { app } from 'electron'
 import type { mainProcessState } from '../startup/main-process-state'
 import { isHostShuttingDown } from '../startup/quit/host-shutdown-state'
 import { requireThat } from './contract'
-import { installDesktopGraph } from './desktop-knowledge-graph'
+import { installDesktopGraph, recordRegistrationFailure } from './desktop-knowledge-graph'
 import { desktopKnowledgeSignal } from './lifetime'
 import { desktopKnowledgeResources } from './desktop-knowledge-resources'
 import type { KnowledgeSession } from './knowledge-operations'
@@ -58,8 +59,9 @@ function install(
 
   try {
     installDesktopGraph(state, client)
-  } catch {
+  } catch (error) {
     // An unavailable read adapter must not disable private Setup.
+    recordRegistrationFailure(active, failureStage(error, 'registration'))
   }
 }
 
@@ -73,6 +75,7 @@ export async function registerDesktopKnowledge(state: State) {
   ) {
     return
   }
+  const profile = state.activeOrcaProfile
   try {
     const { profileId, directory, addonPath, addonSha256 } = await desktopKnowledgeResources(state)
     desktopKnowledgeSignal.throwIfAborted()
@@ -88,7 +91,8 @@ export async function registerDesktopKnowledge(state: State) {
       },
       { once: true }
     )
-  } catch {
-    // Missing or incompatible local provisioning must leave normal execution receipts usable.
+  } catch (error) {
+    // Knowledge registration is optional for execution receipts.
+    recordRegistrationFailure(profile, failureStage(error, 'registration'))
   }
 }

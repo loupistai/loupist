@@ -214,10 +214,13 @@ nativeTest(
     const { scope, start, close, directory } = fixture()
     try {
       const missing = start(true)
-      expect(await worldStorageState((_view, run) => run(missing))).toBe('missing-binary')
+      expect(await worldStorageState((_view, run) => run(missing))).toEqual({
+        world: 'missing-binary',
+        storage: { reason: 'storage_unavailable', stage: 'knowledge_addon' }
+      })
       await closeProfileReceipts(directory)
       const ctx = start()
-      const status = () => worldStorageState((_view, run) => run(ctx))
+      const status = async () => (await worldStorageState((_view, run) => run(ctx))).world
       expect(existsSync(join(directory, 'loupist', 'knowledge-v1.sqlite'))).toBe(false)
       const editor = { purpose: 'editor', scope } as const
       await expect(authorized(ctx, { ...editor, passive: true }, ctx.signal)).rejects.toThrow(

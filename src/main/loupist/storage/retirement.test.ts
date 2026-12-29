@@ -37,11 +37,15 @@ it('blocks reuse after failed termination and still drains other profiles on shu
     failed.worker.terminate = async () => {
       throw new Error('still running')
     }
-    await expect(retireStorage(failed.directory)).rejects.toThrow('still running')
+    const redacted = {
+      message: 'Storage unavailable',
+      details: { reason: 'storage_unavailable', stage: 'worker_retirement' }
+    }
+    await expect(retireStorage(failed.directory)).rejects.toMatchObject(redacted)
     expect(failed.worker.threadId).not.toBe(-1)
     expect(profileStorage(failed.directory)).toBe(failed.storage)
     await expect(failed.storage.read(row, live)).rejects.toThrow()
-    await expect(shutdownLoupist()).rejects.toThrow('still running')
+    await expect(shutdownLoupist()).rejects.toMatchObject(redacted)
     expect(other.worker.threadId).toBe(-1)
     expect(() => profileStorage(other.directory)).toThrow()
   } finally {

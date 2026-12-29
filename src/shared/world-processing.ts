@@ -1,3 +1,4 @@
+import type { StorageDetails } from './loupist/domain-error'
 export type WorldProcessingIsolation = 'tool-free' | 'read-only-sandbox'
 
 export type WorldProcessingEffortOption = {
@@ -55,6 +56,7 @@ export type WorldStorageState =
 export type WorldProcessingState = {
   needsBackgroundApproval?: boolean
   world?: WorldStorageState
+  storage?: StorageDetails
   mode?: 'unset' | 'chat' | 'model'
   preference: WorldProcessingPreference
   choices: WorldProcessingRoute[]

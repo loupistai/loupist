@@ -1,3 +1,4 @@
+import { storageFailure } from './failure'
 import { workerPaths } from '../test-workers.test-fixture'
 import { upgradeInvestment } from '../upgrade/investment'
 import { randomUUID } from 'node:crypto'
@@ -85,7 +86,20 @@ it('rejects an insecure Windows sidecar but hardens a WAL recreated during conne
         return security.getDaclAces(path)
       }
     })
-    await expect(connect(directory)).rejects.toThrow('Unsupported or damaged database')
+    const blocked = await mkdtemp(join(root, 'blocked-'))
+    security.failing.add(blocked)
+    const hardened = await connect(blocked).catch((error: unknown) => error)
+    expect(storageFailure('read', hardened)).toEqual({
+      code: 'storage_unavailable',
+      message: 'Storage unavailable',
+      stage: 'acl'
+    })
+    const rejected = await connect(directory).catch((error: unknown) => error)
+    expect(storageFailure('read', rejected)).toEqual({
+      code: 'storage_unavailable',
+      message: 'Storage unavailable',
+      stage: 'sidecar'
+    })
     await rm(journal)
     await writeFile(wal, '')
     const db = await connect(directory)

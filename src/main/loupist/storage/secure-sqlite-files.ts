@@ -1,3 +1,4 @@
+import { atStorageStage } from './stage'
 import { chmod, lstat, open } from 'node:fs/promises'
 import { reportSecurePathHardening } from '../../../shared/secure-storage/secure-path-hardening-report'
 import {
@@ -46,6 +47,14 @@ export async function hardenWindowsSqlitePath(path: string, kind: SqlitePathKind
 }
 
 export async function secureSqlitePath(path: string, kind: SqlitePathKind) {
+  try {
+    await hardenPath(path, kind)
+  } catch (error) {
+    atStorageStage(error, kind === 'sidecar' ? 'sidecar' : 'acl')
+  }
+}
+
+async function hardenPath(path: string, kind: SqlitePathKind) {
   if (process.platform === 'win32' && kind === 'sidecar') {
     checkFormat(await hardenWindowsSqlitePath(path, kind))
     return
@@ -107,7 +116,15 @@ export async function secureSidecars(path: string) {
 }
 
 export async function prepareSqliteDatabase(path: string) {
-  await openAfterCreation(path, () => checkDatabasePath(path), { wal: true })
-  await ensureDatabaseFile(path)
+  try {
+    await openAfterCreation(path, () => checkDatabasePath(path), { wal: true })
+  } catch (error) {
+    atStorageStage(error, 'sidecar')
+  }
+  try {
+    await ensureDatabaseFile(path)
+  } catch (error) {
+    atStorageStage(error, 'file_creation')
+  }
   await secureSidecars(path)
 }

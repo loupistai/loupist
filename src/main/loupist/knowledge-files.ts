@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../shared/loupist/domain-error'
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, win32 } from 'node:path'
 import {
@@ -91,7 +92,9 @@ export function pinWindowsDatabase(
 export function pinKnowledgeFile(path: string, addon = false, optional = false) {
   if (process.platform === 'win32') {
     const security = loadWindowsSecurity()
-    requireThat(!('error' in security), 'unavailable')
+    if ('error' in security || !security.addon.pinPath) {
+      throw new LoupistDomainError('unavailable', undefined, 'windows_security_addon')
+    }
     const held = pinWindowsDatabase(path, security, addon, optional)
     try {
       requireThat(

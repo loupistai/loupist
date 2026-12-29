@@ -1,3 +1,4 @@
+import { atStorageStage } from './storage/stage'
 import { lstatSync, type Stats } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import type Database from '../sqlite/sync-database'
@@ -46,8 +47,13 @@ export function checkDatabasePath(path: string) {
   if (path === ':memory:') {
     return
   }
-  let main = stat(path)
-  checkFormat(!main || (main.isFile() && main.nlink === 1))
+  let main: Stats | undefined
+  try {
+    main = stat(path)
+    checkFormat(!main || (main.isFile() && main.nlink === 1))
+  } catch (error) {
+    atStorageStage(error, 'file_identity')
+  }
   for (const suffix of sqliteSidecars) {
     const sidecar = stat(`${path}${suffix}`)
     if (!sidecar || (sidecar.isFile() && sidecar.nlink === 0)) {

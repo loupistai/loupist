@@ -1,3 +1,4 @@
+import { atStorageStage } from './storage/stage'
 import { sqlitePath } from '../../shared/filesystem/sqlite-path'
 import { pinKnowledgeFile } from './knowledge-files'
 import { randomUUID } from 'node:crypto'
@@ -116,10 +117,10 @@ export async function openKnowledgeNative(options: Options) {
   } catch (error) {
     // A failed reply may follow a successful open. Close only this generation.
     discardSession()
-    if (error instanceof KnowledgeFailure) {
-      throw error
-    }
-    return unavailable()
+    atStorageStage(
+      error instanceof KnowledgeFailure ? error : new KnowledgeFailure('unavailable'),
+      'sqlite_open'
+    )
   }
   return {
     get active() {

@@ -1,3 +1,4 @@
+import { LoupistDomainError, type StorageDetails } from '../../../shared/loupist/domain-error'
 import { worldProcessor } from './desktop-processor'
 import { worldSummary } from './world-summary'
 import type { KnowledgeRequest } from '../../../shared/rpc-contract/loupist-params'
@@ -133,7 +134,7 @@ export function resolveProcessingChoice(
 export async function worldStorageState(
   reader: ReturnType<typeof desktopReader>,
   chat = false
-): Promise<WorldStorageState> {
+): Promise<{ world: WorldStorageState; storage?: StorageDetails }> {
   try {
     return await reader('world', async (context) => {
       const { hasContent } = await authorized(
@@ -146,18 +147,19 @@ export async function worldStorageState(
         },
         context.signal
       )
-      return hasContent ? ('ready' as const) : ('empty' as const)
+      return { world: hasContent ? ('ready' as const) : ('empty' as const) }
     })
   } catch (error) {
+    const storage = error instanceof LoupistDomainError ? error.details : undefined
     if (
       error instanceof Error &&
       (error.message === 'setup-required' ||
         error.message === 'missing-binary' ||
         error.message === 'disabled')
     ) {
-      return error.message
+      return { world: error.message, ...(storage && { storage }) }
     }
-    return 'unavailable'
+    return { world: 'unavailable', ...(storage && { storage }) }
   }
 }
 
@@ -166,9 +168,16 @@ export async function readDesktopModelsOrStatus(
   chat = false,
   refresh = false
 ): Promise<WorldProcessingState> {
-  const world = await worldStorageState(reader, chat)
+  const { world, storage } = await worldStorageState(reader, chat)
   if (world !== 'ready' && world !== 'empty') {
-    return { world, status: 'unavailable', revision: '', choices: [], preference: null }
+    return {
+      world,
+      status: 'unavailable',
+      revision: '',
+      choices: [],
+      preference: null,
+      ...(storage && { storage })
+    }
   }
   return reader('world', async (context) => {
     context.check()
@@ -189,6 +198,7 @@ export function describeProcessing(state: WorldProcessingState, operation: 'mode
     revision,
     preference,
     reason: state.reason,
+    ...(state.storage && { storage: state.storage }),
     ...(state.needsBackgroundApproval && { needsBackgroundApproval: true }),
     ...(operation === 'models' && { choices })
   }

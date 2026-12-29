@@ -7,7 +7,11 @@ import { projectData } from './project-data'
 import { watchlistScope } from './investment-storage'
 import { resolveWatchOwner } from './watchlist-owner'
 import { marketReader, type MarketReader, type RoomAction } from './bot-market-read'
-import { workspaceKnowledgeClient, type WorldContext } from './desktop-knowledge-graph'
+import {
+  workspaceKnowledgeClient,
+  missingKnowledgeClient,
+  type WorldContext
+} from './desktop-knowledge-graph'
 import { configurationLifetime, worldGrantSignal } from './world/lifetime'
 import { getCanonicalUserDataPath } from '../persistence/loading-store/user-data-path'
 import { readStoreInstallationId } from '../runtime/hosts/platform-probe/host-descriptor'
@@ -151,7 +155,10 @@ export function desktopReader(access: Access, signal: AbortSignal) {
     : randomUUID()
   return async function read<T>(view: 'world', run: (context: WorldContext) => Promise<T>) {
     const client = workspaceKnowledgeClient()
-    requireThat(client, 'missing-binary')
+    if (!client) {
+      requireThat(!signal.aborted && access.current(), 'denied')
+      throw missingKnowledgeClient(profile)
+    }
     const stop = new AbortController()
     const lifetime = worldGrantSignal(stop.signal, configurationLifetime(owner), signal)
     const check = () =>

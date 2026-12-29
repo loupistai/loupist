@@ -1,3 +1,6 @@
+import { setSecurePathHardeningReporter } from '../../../shared/secure-storage/secure-path-hardening-report'
+import { atStorageStage } from './stage'
+import { storageFailure } from './failure'
 import { closeStorage } from './close-storage'
 import type { signalQueue } from '../curation/queue'
 import { LoupistDomainError } from '../../../shared/loupist/domain-error'
@@ -10,6 +13,13 @@ import type { assetDatabase } from '../asset-cache/database'
 import type { createKnowledgeWorker } from '../knowledge-worker'
 
 installWorkerSendLedger('loupist-storage')
+setSecurePathHardeningReporter(({ stage }) => {
+  if (stage !== 'recovered') {
+    console.warn('[Loupist] Storage protection failed', {
+      stage: stage === 'addon' ? 'windows_security_addon' : 'acl'
+    })
+  }
+})
 const port = parentPort
 let closeLens: (() => void) | undefined
 let signals: ReturnType<typeof signalQueue> | undefined
@@ -89,26 +99,17 @@ port?.on('message', (request: Request) => {
             workerData.directory,
             request.op === 'chart' || request.op === 'watchCharts'
           )
-          reply = db.run(request, authorize)
+          try {
+            reply = db.run(request, authorize)
+          } catch (error) {
+            atStorageStage(error, 'sqlite_query')
+          }
         }
       }
     } catch (error) {
-      if (request.op === 'knowledge') {
-        const message =
-          error instanceof KnowledgeFailure ||
-          (error instanceof Error && ['denied', 'conflict', 'stale'].includes(error.message))
-            ? error.message
-            : 'unavailable'
-        reply.error = new LoupistDomainError(message).serialize()
-      } else if (error instanceof LoupistDomainError) {
-        reply.error = error.serialize()
-      } else {
-        console.error(
-          '[Loupist] Storage operation failed',
-          request.op,
-          error instanceof Error ? error.name : 'unknown'
-        )
-        reply.error = { code: 'storage_unavailable', message: 'Storage unavailable' }
+      reply.error = storageFailure(request.op, error)
+      if (reply.error.stage) {
+        console.error('[Loupist] Storage operation failed', { stage: reply.error.stage })
       }
     }
     port.postMessage(reply)

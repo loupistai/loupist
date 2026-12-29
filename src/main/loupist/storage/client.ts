@@ -1,3 +1,4 @@
+import { storageUnavailable } from '../../../shared/loupist/domain-error'
 import type { SignalWork } from '../curation/queue'
 import { PrioritySemaphore } from '../../../shared/concurrency/priority-semaphore'
 import { StorageWorker, awaitRetirements, storageWorkerFactory } from './storage-worker-client'
@@ -123,7 +124,10 @@ export class StorageClient {
       const registration = this.registration
       requireThat(registration?.provision === operation.provision, 'denied')
       if (!this.unclaimProfile) {
-        const profile = await stat(registration.directory, { bigint: true })
+        const profile = await stat(registration.directory, { bigint: true }).catch(() => {
+          requireThat(!stop.aborted && check(), 'denied')
+          throw storageUnavailable('file_identity')
+        })
         stop.throwIfAborted()
         this.unclaimProfile = claimKnowledgeProfile(profile)
       }
@@ -243,7 +247,7 @@ export class StorageClient {
       signal
     )
     if (!books) {
-      throw new Error('Storage unavailable')
+      throw storageUnavailable('worker_reply')
     }
     return books
   }
@@ -274,7 +278,7 @@ export class StorageClient {
   async read(row: Row, current: () => boolean, signal?: AbortSignal) {
     const result = await this.profile.call({ ...row, op: 'read' }, current, signal)
     if (!result.row) {
-      throw new Error('Storage unavailable')
+      throw storageUnavailable('worker_reply')
     }
     const { version, body } = result.row
     return { version, body: body && Buffer.from(body) }
@@ -292,7 +296,7 @@ export class StorageClient {
       opts?.signal
     )
     if (!result.row) {
-      throw new Error('Storage unavailable')
+      throw storageUnavailable('worker_reply')
     }
     return { version: result.row.version, body }
   }

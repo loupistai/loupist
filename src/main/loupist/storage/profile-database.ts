@@ -1,5 +1,10 @@
-import { profilePathMatches } from '../profile-path'
-import { LoupistDomainError } from '../../../shared/loupist/domain-error'
+import { atStorageStage } from './stage'
+import { requireProfilePath } from '../profile-path'
+import {
+  LoupistDomainError,
+  storageUnavailable,
+  type StorageStage
+} from '../../../shared/loupist/domain-error'
 import formats from '../../../shared/loupist/upgrade/formats.json'
 import {
   investmentSchema,
@@ -39,17 +44,24 @@ export async function openProfileDatabase(
   purpose: { ChartStore: typeof ChartStore } | 'journal',
   pin: boolean
 ) {
-  checkFormat(isSqliteAvailable())
-  if (!isAbsolute(directory) || !(await profilePathMatches(directory, 'profile-database'))) {
-    throw new LoupistDomainError('Storage unavailable', 'storage_unavailable')
+  if (!isSqliteAvailable()) {
+    throw storageUnavailable('sqlite_runtime')
   }
+  if (!isAbsolute(directory)) {
+    throw storageUnavailable('profile_path')
+  }
+  await requireProfilePath(directory, 'profile-database')
   await secureSqlitePath(directory, 'directory')
   const path = join(directory, 'loupist.sqlite')
   await prepareSqliteDatabase(path)
-  const lease = pin ? pinKnowledgeFile(path) : undefined
+  let stage: StorageStage = 'file_identity'
+  let lease: ReturnType<typeof pinKnowledgeFile> | undefined
   let db: Database | undefined
   try {
+    lease = pin ? pinKnowledgeFile(path) : undefined
+    stage = 'sqlite_open'
     db = new Database(path, { fileMustExist: true, timeout: 5000 })
+    stage = 'sqlite_format'
     initializeFormat(db, {
       application: investmentId,
       version: formats.investment,
@@ -62,13 +74,17 @@ export async function openProfileDatabase(
       create: recordInvestmentFormat
     })
     db.exec('PRAGMA foreign_keys=ON')
+    stage = 'sqlite_wal'
     await enableWal(db)
     await secureSidecars(path)
+    stage = 'sqlite_query'
     let charts: ChartStore | undefined
     if (purpose !== 'journal') {
       charts = new purpose.ChartStore(db)
     }
+    stage = 'file_identity'
     lease?.check()
+    stage = 'sqlite_query'
     return new ProfileDatabase(db, charts, lease)
   } catch (error) {
     try {
@@ -76,7 +92,7 @@ export async function openProfileDatabase(
     } finally {
       lease?.close()
     }
-    throw error
+    atStorageStage(error, stage)
   }
 }
 class ProfileDatabase {
@@ -96,12 +112,20 @@ class ProfileDatabase {
     }
   }
   private check() {
-    this.lease?.check()
-    checkFormat(
-      this.db.pragma('schema_version', { simple: true }) === this.schemaVersion &&
-        this.db.pragma('application_id', { simple: true }) === investmentId &&
-        this.db.pragma('user_version', { simple: true }) === formats.investment
-    )
+    try {
+      this.lease?.check()
+    } catch (error) {
+      atStorageStage(error, 'file_identity')
+    }
+    try {
+      checkFormat(
+        this.db.pragma('schema_version', { simple: true }) === this.schemaVersion &&
+          this.db.pragma('application_id', { simple: true }) === investmentId &&
+          this.db.pragma('user_version', { simple: true }) === formats.investment
+      )
+    } catch (error) {
+      atStorageStage(error, 'sqlite_format')
+    }
   }
   processingTransaction<T>(write: boolean, action: (db: Database) => T): T {
     checkFormat(this.lease)

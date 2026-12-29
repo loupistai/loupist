@@ -1,3 +1,4 @@
+import { storageFailure } from './failure'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -44,7 +45,13 @@ nativeTest(
       expect(await readdir(folder)).toEqual([])
       live = true
       const first = await publish('first')
-      await expect(publish('second')).rejects.toMatchObject({ code: 'EEXIST' })
+      const collision = await publish('second').catch((error: unknown) => error)
+      expect(collision).toMatchObject({ code: 'EEXIST' })
+      expect(storageFailure('knowledge', collision)).toEqual({
+        code: 'unavailable',
+        message: 'unavailable',
+        stage: 'publication'
+      })
       expect(await readdir(folder)).toEqual(['knowledge-v1.sqlite'])
       expect(await stat(path, { bigint: true })).toMatchObject({
         ino: first.ino,

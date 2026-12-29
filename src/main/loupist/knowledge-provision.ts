@@ -1,4 +1,5 @@
-import { profilePathMatches } from './profile-path'
+import { atStorageStage } from './storage/stage'
+import { requireProfilePath } from './profile-path'
 import { randomUUID } from 'node:crypto'
 import { pinKnowledgeFile } from './knowledge-files'
 import { createWindowsCredentialStage } from '../../shared/secure-storage/windows-credential-file-io'
@@ -59,7 +60,11 @@ export async function publishKnowledgeFile(
 ) {
   const session = randomUUID()
   const temp = `${path}.${session}`
-  await createPrivate(temp)
+  try {
+    await createPrivate(temp)
+  } catch (error) {
+    atStorageStage(error, 'file_creation')
+  }
   let moved = false
   try {
     requireThat(live(), 'denied')
@@ -95,6 +100,8 @@ export async function publishKnowledgeFile(
       await link(temp, path)
     }
     return expected
+  } catch (error) {
+    atStorageStage(error, 'publication')
   } finally {
     if (!moved) {
       removeFileWithWindowsRetry(temp)
@@ -118,10 +125,10 @@ export async function prepareKnowledgeFile(
       live() &&
       base.isDirectory() &&
       (process.platform === 'win32' ||
-        (uid !== undefined && base.uid === uid && (base.mode & 0o7777) === 0o700)) &&
-      (await profilePathMatches(folder, 'knowledge-provision')),
+        (uid !== undefined && base.uid === uid && (base.mode & 0o7777) === 0o700)),
     'unavailable'
   )
+  await requireProfilePath(folder, 'knowledge-provision')
   const path = join(folder, 'knowledge-v1.sqlite')
   const expected =
     identity(path) ??

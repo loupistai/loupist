@@ -1,3 +1,4 @@
+import { atStorageStage } from './storage/stage'
 import { isDeepStrictEqual } from 'node:util'
 import formats from '../../shared/loupist/upgrade/formats.json' with { type: 'json' }
 import manifest from '../../../crates/loupist-knowledge/schema-manifest.json' with { type: 'json' }
@@ -57,7 +58,7 @@ export async function loadKnowledgeAddon(addonPath: string, addonSha256: string)
   try {
     return await verifiedAddon(addonPath, addonSha256)
   } catch {
-    throw new KnowledgeFailure('missing-binary')
+    atStorageStage(new KnowledgeFailure('missing-binary'), 'knowledge_addon')
   }
 }
 

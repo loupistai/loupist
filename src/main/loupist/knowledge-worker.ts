@@ -1,4 +1,5 @@
-import { profilePathMatches } from './profile-path'
+import { atStorageStage } from './storage/stage'
+import { requireProfilePath } from './profile-path'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ensureProfileFolder } from './profile-folders'
@@ -18,15 +19,12 @@ async function knowledgePath(directory: string) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       throw new KnowledgeFailure('setup-required')
     }
-    throw error
+    atStorageStage(error, 'file_identity')
   })
-  requireThat(
-    file.isFile() &&
-      file.nlink === 1 &&
-      file.size > 0 &&
-      (await profilePathMatches(path, 'knowledge-worker')),
-    'unavailable'
-  )
+  if (!file.isFile() || file.nlink !== 1 || file.size <= 0) {
+    atStorageStage(new KnowledgeFailure('unavailable'), 'file_identity')
+  }
+  await requireProfilePath(path, 'knowledge-worker')
   return path
 }
 
@@ -53,7 +51,9 @@ export function createKnowledgeWorker(directory: string, provision: Provision) {
   async function prepare(begin: Begin) {
     current()
     if (!owner) {
-      await ensureProfileFolder(directory)
+      await ensureProfileFolder(directory).catch((error: unknown) =>
+        atStorageStage(error, 'file_creation')
+      )
     }
     const setup = await prepareScope(
       directory,
@@ -138,7 +138,7 @@ export function createKnowledgeWorker(directory: string, provision: Provision) {
       ) {
         opened.explain(actor, begin.revoked)
       }
-      throw error
+      atStorageStage(error, 'sqlite_query')
     }
   }
   async function run(knowledge: Begin): Promise<KnowledgeResult> {

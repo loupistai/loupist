@@ -1,5 +1,6 @@
+import { atStorageStage } from './storage/stage'
 import { knowledgeAddonPath } from '../../shared/loupist/knowledge-addon-path'
-import { profilePathMatches } from './profile-path'
+import { requireProfilePath } from './profile-path'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app } from 'electron'
@@ -21,11 +22,14 @@ export async function desktopKnowledgeResources(state: typeof mainProcessState) 
       !active.profile.cloud &&
       active.index.activeProfileId === profileId &&
       active.profileDirectory === directory &&
-      directory === join(getCanonicalUserDataPath(), 'profiles', profileId) &&
-      (await profilePathMatches(directory, 'desktop-knowledge')),
+      directory === join(getCanonicalUserDataPath(), 'profiles', profileId),
     'denied'
   )
-  return { profileId, directory, ...(await desktopKnowledgeAddon()) }
+  await requireProfilePath(directory, 'desktop-knowledge')
+  const addon = await desktopKnowledgeAddon().catch((error: unknown) =>
+    atStorageStage(error, 'knowledge_addon')
+  )
+  return { profileId, directory, ...addon }
 }
 
 export async function desktopKnowledgeAddon() {

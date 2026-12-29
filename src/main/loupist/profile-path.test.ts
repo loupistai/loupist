@@ -8,7 +8,7 @@ import {
   createFakeWindowsSecurity,
   FAKE_USER_SID
 } from '../../shared/secure-storage/windows-security-addon.test-fixture'
-import { profilePathMatches, profileWorkerData } from './profile-path'
+import { profilePathMatches, profileWorkerData, requireProfilePath } from './profile-path'
 
 const host = vi.hoisted(() => ({
   main: true,
@@ -135,4 +135,15 @@ it('rejects split directories, symlinks and reparse points on either chain and r
     host.reparse = name
     expect(await profilePathMatches(folder, 'knowledge-provision')).toBe(false)
   }
+})
+
+it('distinguishes an unavailable package helper from an unverified profile projection', async () => {
+  host.realpath.mockImplementation((path) => path)
+  await expect(requireProfilePath(profile, 'profile-database')).rejects.toMatchObject({
+    details: { reason: 'storage_unavailable', stage: 'profile_path' }
+  })
+  setWindowsSecurityForTests(null, 'private exception from a synthetic profile')
+  await expect(requireProfilePath(profile, 'profile-database')).rejects.toMatchObject({
+    details: { reason: 'storage_unavailable', stage: 'windows_security_addon' }
+  })
 })

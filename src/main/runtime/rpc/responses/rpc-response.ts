@@ -1,3 +1,4 @@
+import { LoupistDomainError } from '../../../../shared/loupist/domain-error'
 import { knowledgeRecovery } from '../../../loupist/knowledge-recovery'
 import { BotFailureError } from '../../../../shared/bots/bot-failure-copy'
 import { HostCopyError } from '../../../../shared/host-copy/host-copy-error'
@@ -290,7 +291,7 @@ export function mapRuntimeError(id: string, meta: RpcEnvelopeMeta, error: unknow
     meta,
     'runtime_error',
     formatTerminalStartFailure(error) ?? message,
-    orchestrationErrorData(error)
+    error instanceof LoupistDomainError ? error.details : orchestrationErrorData(error)
   )
 }
 

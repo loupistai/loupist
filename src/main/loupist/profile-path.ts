@@ -1,3 +1,4 @@
+import { storageUnavailable } from '../../shared/loupist/domain-error'
 import { lstat, realpath, stat } from 'node:fs/promises'
 import { win32 } from 'node:path'
 import { isMainThread, workerData } from 'node:worker_threads'
@@ -116,4 +117,20 @@ export async function profilePathMatches(path: string, stage: Stage) {
     })
   }
   return false
+}
+
+export async function requireProfilePath(path: string, stage: Stage) {
+  if (process.platform === 'win32') {
+    const security = await loadWindowsSecurityAsync()
+    const store = isMainThread ? process.windowsStore : workerData?.windowsStore
+    if (
+      'error' in security ||
+      (store && (!security.addon.pinPath || !security.addon.currentPackageAppData))
+    ) {
+      throw storageUnavailable('windows_security_addon')
+    }
+  }
+  if (!(await profilePathMatches(path, stage))) {
+    throw storageUnavailable('profile_path')
+  }
 }

@@ -1,3 +1,4 @@
+import { fromStorageFailure, workerFailure } from './failure'
 import {
   currentWorkerEntryLayout,
   resolveWorkerThreadEntryPath
@@ -7,7 +8,7 @@ import { profileWorkerData } from '../profile-path'
 import type { LensWork } from '../lens-wiki/worker'
 import type { LensProof } from '../lens-wiki/access'
 import { requireThat } from '../contract'
-import { LoupistDomainError } from '../../../shared/loupist/domain-error'
+import { LoupistDomainError, storageUnavailable } from '../../../shared/loupist/domain-error'
 import { admitWork } from '../write-barrier'
 import { captureActiveRpcCall } from '../../runtime/rpc/callers/active-call'
 import { WorkerThreadRequestQueue } from '../../worker-threads/worker-thread-request-queue'
@@ -36,7 +37,7 @@ export class StorageWorker {
       awaitRetirement: true,
       strictRetirement: true,
       onUnavailable: () => {},
-      createUnavailableError: () => new Error('Storage unavailable'),
+      createUnavailableError: () => storageUnavailable('worker_unavailable'),
       describeTimeout: () => 'Storage timeout',
       describeExit: () => 'Storage worker exited',
       describeCrashLoop: () => 'Storage unavailable'
@@ -80,44 +81,58 @@ export class StorageWorker {
     const stop = signal ? AbortSignal.any([signal, this.lifetime]) : this.lifetime
     stop.throwIfAborted()
     if (this.queue.isRetiring) {
-      await this.queue.retired()
+      await this.retired()
       stop.throwIfAborted()
     }
     const cancelled = new Int32Array(new SharedArrayBuffer(4))
     const cancel = () => Atomics.store(cancelled, 0, 1)
     stop.addEventListener('abort', cancel, { once: true })
     try {
-      const result = await this.queue.dispatch(
-        (id) => ({ ...operation, id, cancelled }),
-        60_000,
-        stop,
-        undefined,
-        true,
-        false,
-        () => {
+      const result = await this.queue
+        .dispatch(
+          (id) => ({ ...operation, id, cancelled }),
+          60_000,
+          stop,
+          undefined,
+          true,
+          false,
+          () => {
+            if (stop.aborted || !current()) {
+              throw new LoupistDomainError('denied')
+            }
+          }
+        )
+        .catch((error: unknown) => {
           if (stop.aborted || !current()) {
             throw new LoupistDomainError('denied')
           }
-        }
-      )
+          throw workerFailure(error)
+        })
       if (!current() || stop.aborted) {
         throw new Error('denied')
       }
       if (result.error) {
-        throw new LoupistDomainError(result.error.message, result.error.code)
+        throw fromStorageFailure(result.error)
       }
       return result
     } finally {
       cancel()
       stop.removeEventListener('abort', cancel)
       if (this.queue.isRetiring) {
-        await this.queue.retired()
+        await this.retired()
       }
+    }
+  }
+  private async retired() {
+    try {
+      await this.queue.retired()
+    } catch {
+      throw storageUnavailable('worker_retirement')
     }
   }
   async dispose() {
     this.queue.dispose()
-    await this.queue.retired()
+    await this.retired()
   }
   async release(op: 'close' | 'releaseKnowledge') {
     try {
@@ -130,14 +145,14 @@ export class StorageWorker {
         true
       )
       if (result.error) {
-        throw new Error(result.error.message)
+        throw fromStorageFailure(result.error)
       }
     } catch (error) {
       if (!(error instanceof Error) || error.message !== 'Worker is not running') {
-        throw error
+        throw workerFailure(error)
       }
     } finally {
-      await this.queue.retired()
+      await this.retired()
     }
   }
 }
