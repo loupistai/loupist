@@ -1,3 +1,4 @@
+import { requireProviderKeychainAccess } from '../macos-keychain/generic-password'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { runProcessSpecOnPosixWorkerStrict } from '../git/command-runner/process-capture/strict-posix-worker-run'
@@ -53,6 +54,7 @@ async function runSecurity(
   signal?: AbortSignal,
   strict = false
 ) {
+  requireProviderKeychainAccess()
   try {
     return await (strict ? runProcessSpecOnPosixWorkerStrict : runProcess)({
       program: '/usr/bin/security',
@@ -157,6 +159,7 @@ export async function readMacOSKeychainLock(
   signal?: AbortSignal
 ): Promise<'unlocked' | 'locked' | 'timeout'> {
   try {
+    requireProviderKeychainAccess()
     const result = await (
       strictProbeRunner.getStore() ? runProcessSpecOnPosixWorkerStrict : runProcess
     )({
@@ -318,6 +321,7 @@ export async function writeAntigravityMacOSCredential(
   if (Buffer.byteLength(input) > 4096) {
     throw new Error('Antigravity credentials exceed the macOS credential command limit.')
   }
+  requireProviderKeychainAccess()
   beforeWrite?.()
   const result = await runSecurity(['-i'], secretWaitMs(), input)
   if (result.code !== 0 || result.timedOut || result.signal || result.outputTruncated) {

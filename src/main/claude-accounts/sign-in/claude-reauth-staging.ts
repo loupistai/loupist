@@ -12,7 +12,8 @@ import { updateClaudeGlobalConfig } from '../../claude/configuration/claude-fold
 import { runWslClaudeStagingScript } from '../profiles/wsl/claude-profile-wsl-router'
 import type { ClaudeAccountFolder } from '../runtime-auth-service'
 import type { ClaudeAccountSelectionTarget } from '../selection/runtime-selection'
-import { deleteClaudeKeychainCredentials } from '../runtime-auth/keychain'
+import { isClaudeReauthDirectory } from '../profiles/claude-profile-paths'
+import { cleanupClaudeCredentials } from '../runtime-auth/keychain'
 import { claudeStateFileAsync, invalidateClaudeFolderLoginCache } from './claude-account-folder'
 import {
   transferStagedClaudeCredentials,
@@ -49,9 +50,7 @@ async function invalidateStagingCache(readPath: string): Promise<void> {
 
 async function removeHostStagingDir(dirPath: string): Promise<void> {
   await invalidateStagingCache(dirPath)
-  await deleteClaudeKeychainCredentials(dirPath).catch((error: unknown) => {
-    console.warn('[claude-accounts] Could not remove staged Keychain credentials:', error)
-  })
+  await cleanupClaudeCredentials(dirPath)
   await rm(dirPath, {
     recursive: true,
     force: true,
@@ -98,14 +97,14 @@ export async function createClaudeReauthStagingFolder(
   }
   const parentDir = dirname(realFolder.readPath)
   for (const name of await readdir(parentDir).catch(() => [])) {
-    if (name.startsWith(REAUTH_STAGING_PREFIX)) {
+    if (isClaudeReauthDirectory(name)) {
       await removeHostStagingDir(join(parentDir, name)).catch((e: unknown) =>
         console.warn('[claude-accounts] Could not remove stale re-auth staging folder:', e)
       )
     }
   }
   const stagingDir = join(parentDir, dirName)
-  await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+  await mkdir(stagingDir, { mode: 0o700 })
   if (process.platform !== 'win32') {
     await chmod(stagingDir, 0o700)
   }
@@ -132,7 +131,7 @@ export async function removeClaudeReauthStagingFolder(
     }
     return
   }
-  if (basename(stagingFolder.readPath).startsWith(REAUTH_STAGING_PREFIX)) {
+  if (isClaudeReauthDirectory(basename(stagingFolder.readPath))) {
     await removeHostStagingDir(stagingFolder.readPath)
   }
 }

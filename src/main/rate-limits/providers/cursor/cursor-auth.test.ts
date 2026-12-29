@@ -6,7 +6,7 @@ import { createCipheriv, pbkdf2Sync, randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runProcess } from '@orca/process-host'
 import { readCursorDesktopProfile } from '../../../foreign-sqlite-readers/foreign-sqlite-reader-spawn'
-import type * as Keychain from '../../../macos-keychain/generic-password'
+import { simulatePackagedMac } from '../../../macos-keychain/packaged-mac.test-fixture'
 import {
   resetWindowsSecurityLoadForTests,
   setWindowsSecurityForTests
@@ -23,12 +23,6 @@ function fakeWindowsDpapi(plaintext: Buffer): void {
   setWindowsSecurityForTests(fake)
 }
 
-vi.mock(
-  import('../../../../shared/app-lifecycle/identity/loupist-product.json'),
-  async (original) => ({
-    default: { ...(await original()).default, providerHomeIntegrationEnabled: true }
-  })
-)
 vi.mock('@orca/process-host', () => ({ runProcess: vi.fn() }))
 vi.mock('../../../foreign-sqlite-readers/foreign-sqlite-reader-spawn', () => ({
   readCursorDesktopProfile: vi.fn(async () => ({ status: 'missing' }))
@@ -38,11 +32,6 @@ vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof ChildProcess>()),
   execFile
 }))
-vi.mock('../../../macos-keychain/generic-password', async (importOriginal) => ({
-  ...(await importOriginal<typeof Keychain>()),
-  readKeychainPassword: vi.fn(async () => null)
-}))
-
 // Payload {"sub":"auth0|user_1"}; no exp, so it never expires.
 const jwt = 'e30.eyJzdWIiOiJhdXRoMHx1c2VyXzEifQ.sig'
 let dir: string
@@ -64,6 +53,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
   resetWindowsSecurityLoadForTests()
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 // Cursor 3.x encrypts the IDE token at rest: `cursor-safe-storage:v1:` + v10 + AES-256-GCM under the
@@ -132,26 +122,39 @@ function safeStorageCbcEncrypt(
   return `cursor-safe-storage:v1:${Buffer.concat([Buffer.from(version), ciphertext]).toString('base64')}`
 }
 
-function nextKeychainPrompt() {
-  const started = Promise.withResolvers<{
-    finish: (error: Error | null, stdout?: string) => void
-    kill: () => void
-  }>()
-  execFile.mockImplementationOnce((_file, _args, _options, finish) => {
-    const kill = vi.fn(() => queueMicrotask(() => finish(new Error('killed'))))
-    started.resolve({ finish, kill })
-    return { kill }
+it('uses the scoped CLI token in production and never probes either store during QA', async () => {
+  simulatePackagedMac()
+  ideProfile(safeStorageCbcEncrypt(jwt, 'v10', 'mac-safe-storage-secret', 1003))
+  vi.stubEnv('ORCA_BACKGROUND_LAUNCH', '1')
+  expect(await readCursorAuthSession(desktopSessionOptions())).toMatchObject({
+    failureKind: 'keychain-unavailable'
   })
-  return started.promise
-}
+  expect(execFile).not.toHaveBeenCalled()
+  vi.stubEnv('ORCA_BACKGROUND_LAUNCH', undefined)
+  execFile.mockImplementation((_file, args, _options, finish) => {
+    if (args.join(' ') === 'find-generic-password -s cursor-access-token -a cursor-user -w') {
+      finish(null, jwt)
+    } else {
+      finish(new Error('unexpected service'))
+    }
+  })
+  expect(await readCursorAuthSession(desktopSessionOptions())).toMatchObject({
+    status: 'ok',
+    session: { source: 'keychain', token: { raw: jwt } }
+  })
+})
 
 it('decrypts cursor-safe-storage:v1: IDE tokens on macOS and Linux (#37785)', async () => {
-  vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+  simulatePackagedMac()
   ideProfile(safeStorageCbcEncrypt(jwt, 'v10', 'mac-safe-storage-secret', 1003))
-  const prompt = nextKeychainPrompt()
-  const read = readCursorAuthSession(desktopSessionOptions())
-  ;(await prompt).finish(null, 'mac-safe-storage-secret\n')
-  expect(await read).toMatchObject({
+  execFile.mockImplementation((_file, args, _options, finish) => {
+    if (args[2] === 'Cursor Safe Storage') {
+      finish(null, 'mac-safe-storage-secret\n')
+    } else {
+      finish(Object.assign(new Error('missing'), { code: 44 }))
+    }
+  })
+  expect(await readCursorAuthSession(desktopSessionOptions())).toMatchObject({
     status: 'ok',
     session: { source: 'desktop', token: { raw: jwt } }
   })
@@ -160,7 +163,15 @@ it('decrypts cursor-safe-storage:v1: IDE tokens on macOS and Linux (#37785)', as
     status: 'ok',
     session: { source: 'desktop', token: { raw: jwt } }
   })
-  expect(execFile).toHaveBeenCalledTimes(1)
+  expect(execFile.mock.calls.filter(([, args]) => args[2] === 'Cursor Safe Storage')).toHaveLength(
+    1
+  )
+  vi.stubEnv('ORCA_BACKGROUND_LAUNCH', '1')
+  execFile.mockClear()
+  expect(await readCursorAuthSession(desktopSessionOptions())).toMatchObject({
+    failureKind: 'keychain-unavailable'
+  })
+  expect(execFile).not.toHaveBeenCalled()
 
   // Linux v10 uses the static peanuts key with zero subprocesses.
   resetCursorSafeStorageCacheForTests()

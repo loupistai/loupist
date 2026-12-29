@@ -8,8 +8,12 @@ import { isDefinitiveAbsence } from '../../../shared/errors/definitive-filesyste
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import { resolveClaudeGlobalConfigFile } from '../../claude/configuration/claude-folder-trust-file'
 import { resolveClaudeGlobalConfigFileAsync } from '../../claude/configuration/claude-folder-trust-file-async'
-import { describeClaudeProfile, readClaudeProfileObject } from '../profiles/claude-profile-paths'
-import { deleteClaudeKeychainCredentials } from '../runtime-auth/keychain'
+import {
+  describeClaudeProfile,
+  isClaudeReauthDirectory,
+  readClaudeProfileObject
+} from '../profiles/claude-profile-paths'
+import { cleanupClaudeCredentials } from '../runtime-auth/keychain'
 import { readClaudeStateObjectAsync } from './claude-state-login'
 
 export type ClaudeFolderLogin = {
@@ -272,18 +276,12 @@ export async function removeClaudeAccountFolder(
     executionHostId: 'local',
     runtime: 'host'
   })
-  await deleteClaudeKeychainCredentials(home, homedir()).catch((error: unknown) => {
-    console.warn('[claude-accounts] Could not remove Keychain credentials:', error)
-  })
+  await cleanupClaudeCredentials(home)
   const folder = dirname(home)
   if (process.platform === 'darwin') {
     for (const name of await readdir(folder).catch(() => [])) {
-      if (name.startsWith('.reauth-')) {
-        await deleteClaudeKeychainCredentials(join(folder, name), homedir()).catch(
-          (error: unknown) => {
-            console.warn('[claude-accounts] Could not remove staged Keychain credentials:', error)
-          }
-        )
+      if (isClaudeReauthDirectory(name)) {
+        await cleanupClaudeCredentials(join(folder, name))
       }
     }
   }

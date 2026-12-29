@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { chmod, readFile, rm, writeFile } from 'node:fs/promises'
-import { join, posix } from 'node:path'
+import { basename, dirname, join, posix } from 'node:path'
 import { isDefinitiveAbsence } from '../../../shared/errors/definitive-filesystem-absence'
 import { renameFileWithWindowsRetryAsync } from '../../../shared/file-write/windows-retry-file-operations'
 import {
@@ -10,12 +10,11 @@ import {
 import { parseJsonWithoutByteOrderMark } from '../../../shared/text/byte-order-mark'
 import { resolveLoginShellEnvironment } from '../../startup/shell-environment/login-shell-environment'
 import { runWslClaudeStagingScript } from '../profiles/wsl/claude-profile-wsl-router'
+import { isClaudeReauthDirectory } from '../profiles/claude-profile-paths'
 import type { ClaudeAccountFolder } from '../runtime-auth-service'
 import {
-  deleteActiveClaudeKeychainCredentials,
-  readClaudeKeychainCredentialsAllSpellings,
-  snapshotClaudeKeychainCredentials,
-  writeActiveClaudeKeychainCredentials
+  readStagedClaudeCredentials,
+  snapshotClaudeKeychainCredentials
 } from '../runtime-auth/keychain'
 import { isPlainRecord } from '../../../shared/validation/plain-record'
 
@@ -121,13 +120,22 @@ async function transferDarwinCredentials(
   prevCreds: Buffer | null,
   preserveExisting: boolean
 ): Promise<(() => Promise<void>) | null> {
-  const stagingKc = await readClaudeKeychainCredentialsAllSpellings(stagingDir)
+  if (
+    dirname(stagingDir) !== dirname(realDir) ||
+    basename(realDir) !== 'home' ||
+    !isClaudeReauthDirectory(basename(stagingDir))
+  ) {
+    throw new Error('Invalid Claude re-authentication folders')
+  }
+  const stagingKc = await readStagedClaudeCredentials(stagingDir)
   if (!stagingKc && !stagingFileRaw) {
     return null
   }
-  const { entries: previous, active: prevKc } = await snapshotClaudeKeychainCredentials(
-    realDir
-  ).catch(() => {
+  const {
+    entries: previous,
+    active: prevKc,
+    replace
+  } = await snapshotClaudeKeychainCredentials(realDir).catch(() => {
     throw new Error('Could not read the existing macOS Keychain login before updating it.')
   })
   const aliases = [...previous]
@@ -140,26 +148,21 @@ async function transferDarwinCredentials(
   const restoreBoth = async (): Promise<void> => {
     const ops: Promise<unknown>[] = []
     for (const dir of touched) {
-      const value = previous.get(dir)
-      ops.push(
-        value
-          ? writeActiveClaudeKeychainCredentials(dir, value)
-          : deleteActiveClaudeKeychainCredentials(dir)
-      )
+      ops.push(replace(dir, previous.get(dir) ?? null))
     }
     if (fileTouched) {
       ops.push(restoreSecretFile(realCredsPath, prevCreds))
     }
     for (const r of await Promise.allSettled(ops)) {
       if (r.status === 'rejected') {
-        console.warn('[claude-accounts] Could not restore previous credentials:', r.reason)
+        console.warn('[claude-accounts] Could not restore previous credentials')
       }
     }
   }
   try {
     if (stagingKc) {
       const mergedKc = mergeCredentials([prevFileRaw, prevKc], stagingKc, preserveExisting, aliases)
-      await writeActiveClaudeKeychainCredentials(realDir, mergedKc, () => touched.add(realDir))
+      await replace(realDir, mergedKc, () => touched.add(realDir))
     }
     const mergedFile = stagingFileRaw
       ? mergeCredentials([prevKc, prevFileRaw], stagingFileRaw, preserveExisting, aliases)
@@ -170,8 +173,7 @@ async function transferDarwinCredentials(
       if (stagingKc && dir === realDir) {
         continue
       }
-      touched.add(dir)
-      await deleteActiveClaudeKeychainCredentials(dir)
+      await replace(dir, null, () => touched.add(dir))
     }
   } catch (error) {
     await restoreBoth()

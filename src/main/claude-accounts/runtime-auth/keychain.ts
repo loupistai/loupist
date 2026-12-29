@@ -1,3 +1,7 @@
+import { getAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
+import { ownedClaudeConfigDirs } from '../profiles/claude-keychain-paths'
+import { readUserClaudeConfigDir } from '../profiles/claude-profile-paths'
+import { getClaudeProfileRouter } from '../profiles/routing/claude-profile-installed-router'
 import { createHash } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
@@ -28,7 +32,11 @@ export async function readActiveClaudeKeychainCredentialsStrict(
     return readClaudeKeychainPassword(claudeKeychainService(), getKeychainUser())
   }
   // Profile aliases must never fall back to System default credentials.
-  const services = (await claudeConfigDirKeychainAliases(configDir)).map(claudeKeychainService)
+  let aliases = await claudeConfigDirKeychainAliases(configDir)
+  if (aliases.length > 1 && basename(dirname(dirname(configDir))) === 'claude-profiles') {
+    aliases = await ownedDirectories(configDir)
+  }
+  const services = aliases.map(claudeKeychainService)
   const account = getKeychainUser()
   if (batchAliases && services.length === 2 && !services.some(needsKeychainApproval)) {
     return readKeychainAliasInOneProcess(services[0], services[1], account)
@@ -150,12 +158,14 @@ async function claudeConfigDirKeychainAliases(configDir: string): Promise<string
   return aliases
 }
 
-/** Include literal home-variable spellings Claude may have hashed into Keychain names. */
-export async function claudeConfigDirSpellings(
-  configDir: string,
-  userHome: string
-): Promise<string[]> {
-  return expandConfigDirSpellings(await claudeConfigDirKeychainAliases(configDir), userHome)
+function ownedDirectories(configDir: string) {
+  requireProviderKeychainAccess()
+  return ownedClaudeConfigDirs(
+    getAppEnvironment().getPath('userData'),
+    configDir,
+    homedir(),
+    getClaudeProfileRouter()?.userConfigDir() ?? readUserClaudeConfigDir(process.env)
+  )
 }
 
 function expandConfigDirSpellings(dirs: string[], userHome: string): string[] {
@@ -171,45 +181,36 @@ function expandConfigDirSpellings(dirs: string[], userHome: string): string[] {
   return [...spellings]
 }
 
-async function deleteKeychainService(service: string, account?: string): Promise<void> {
-  const target = ['delete-generic-password', '-s', service]
-  if (account) {
-    target.push('-a', account)
-  }
-  // Each delete removes only one Keychain item for this service.
-  for (let attempt = 0; attempt < (account ? 1 : 4); attempt += 1) {
-    try {
-      await execSecurityCommand(target)
-    } catch (error) {
-      if (isKeychainNotFoundError(error)) {
-        break
-      }
+async function ownedServices(configDir: string) {
+  const dirs = await ownedDirectories(configDir)
+  return new Set(expandConfigDirSpellings(dirs, homedir()).map(claudeKeychainService))
+}
+
+async function deleteKeychainService(service: string, account: string): Promise<void> {
+  try {
+    await execSecurityCommand(['delete-generic-password', '-s', service, '-a', account])
+  } catch (error) {
+    if (!isKeychainNotFoundError(error)) {
       throw new Error('Could not remove the macOS Keychain item for the Claude login.')
     }
   }
   forgetKeychainApproval(service)
 }
 
-// Re-auth owns only the current account at this exact spelling.
-export async function deleteActiveClaudeKeychainCredentials(configDir: string): Promise<void> {
-  if (process.platform !== 'darwin') {
-    return
-  }
-  await deleteKeychainService(claudeKeychainService(configDir), getKeychainUser())
+export async function cleanupClaudeCredentials(configDir: string): Promise<void> {
+  await deleteClaudeKeychainCredentials(configDir).catch(() => {
+    console.warn('[claude-accounts] Could not remove Claude Keychain credentials')
+  })
 }
 
-export async function deleteClaudeKeychainCredentials(
-  configDir: string,
-  userHome = homedir()
-): Promise<void> {
+export async function deleteClaudeKeychainCredentials(configDir: string): Promise<void> {
   if (process.platform !== 'darwin') {
     return
   }
-  const services = new Set(
-    (await claudeConfigDirSpellings(configDir, userHome)).map(claudeKeychainService)
-  )
+  const services = await ownedServices(configDir)
+  const account = getKeychainUser()
   for (const service of services) {
-    await deleteKeychainService(service)
+    await deleteKeychainService(service, account)
   }
 }
 
@@ -225,18 +226,9 @@ export function decodeKeychainPasswordText(raw: string): string {
 }
 
 /** Read Keychain credentials across every spelling Claude CLI may have hashed for `configDir`. */
-export async function readClaudeKeychainCredentialsAllSpellings(
-  configDir: string,
-  userHome = homedir()
-): Promise<string | null> {
-  if (process.platform !== 'darwin') {
-    return null
-  }
+export async function readStagedClaudeCredentials(configDir: string) {
   const account = getKeychainUser()
-  const services = new Set(
-    (await claudeConfigDirSpellings(configDir, userHome)).map(claudeKeychainService)
-  )
-  for (const service of services) {
+  for (const service of await ownedServices(configDir)) {
     const credentials = await readClaudeKeychainPassword(service, account)
     if (credentials) {
       return decodeKeychainPasswordText(credentials)
@@ -246,15 +238,13 @@ export async function readClaudeKeychainCredentialsAllSpellings(
 }
 
 /** Preserve each item's exact location so a rejected promotion restores even inactive aliases. */
-export async function snapshotClaudeKeychainCredentials(configDir: string): Promise<{
-  entries: Map<string, string>
-  active: string | null
-}> {
-  const dirs = await claudeConfigDirKeychainAliases(configDir)
+export async function snapshotClaudeKeychainCredentials(configDir: string) {
+  const dirs = await ownedDirectories(configDir)
   const entries = new Map<string, string>()
   const account = getKeychainUser()
   const services = new Set<string>()
-  for (const dir of [...dirs, ...expandConfigDirSpellings(dirs, homedir())]) {
+  const locations = new Set([...dirs, ...expandConfigDirSpellings(dirs, homedir())])
+  for (const dir of locations) {
     const service = claudeKeychainService(dir)
     if (services.has(service)) {
       continue
@@ -266,7 +256,20 @@ export async function snapshotClaudeKeychainCredentials(configDir: string): Prom
       entries.set(dir, decodeKeychainPasswordText(value))
     }
   }
-  return { entries, active: entries.get(configDir) ?? entries.get(dirs[1]) ?? null }
+  async function replace(dir: string, value: string | null, beforeWrite?: () => void) {
+    requireProviderKeychainAccess()
+    const service = claudeKeychainService(dir)
+    if (!locations.has(dir)) {
+      throw new Error('Unknown Claude credential location')
+    }
+    if (value === null) {
+      beforeWrite?.()
+      await deleteKeychainService(service, account)
+    } else {
+      await writeActiveClaudeKeychainCredentials(service, account, value, beforeWrite)
+    }
+  }
+  return { entries, active: entries.get(configDir) ?? entries.get(dirs[1]) ?? null, replace }
 }
 
 function compactKeychainCredentials(credentials: string): string {
@@ -280,17 +283,12 @@ function compactKeychainCredentials(credentials: string): string {
 const WRITE_FAILED = 'Could not update the macOS Keychain item for the Claude login.'
 
 /** Write OAuth credentials to the config-scoped macOS Keychain item. */
-export async function writeActiveClaudeKeychainCredentials(
-  configDir: string,
+async function writeActiveClaudeKeychainCredentials(
+  service: string,
+  account: string,
   credentials: string,
   beforeWrite?: () => void
 ): Promise<void> {
-  if (process.platform !== 'darwin') {
-    return
-  }
-  requireProviderKeychainAccess()
-  const service = claudeKeychainService(configDir)
-  const account = getKeychainUser()
   if ([service, account].some((value) => /[\r\n"\\]/.test(value))) {
     throw new Error('The Claude macOS Keychain target is invalid.')
   }

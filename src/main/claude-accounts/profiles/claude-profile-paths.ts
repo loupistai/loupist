@@ -175,6 +175,10 @@ export function prepareClaudeProfileDirectory(
   }
 }
 
+export function isClaudeReauthDirectory(name: string): boolean {
+  return /^\.reauth-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(name)
+}
+
 function assertClaudeProfileDescendant(root: string, destination: string): void {
   const suffix = relative(resolve(root), resolve(destination))
   if (!suffix || suffix === '..' || suffix.startsWith(`..${sep}`) || isAbsolute(suffix)) {
@@ -216,9 +220,7 @@ function canonicalPath(file: string): string {
   }
 }
 
-function assertDistinctClaudeProfile(profile: string, defaultHome: string): void {
-  const left = canonicalPath(profile)
-  const right = canonicalPath(defaultHome)
+export function assertDistinctClaudeProfile(left: string, right: string): void {
   for (const [root, destination] of [
     [left, right],
     [right, left]
@@ -233,16 +235,23 @@ function assertDistinctClaudeProfile(profile: string, defaultHome: string): void
   }
 }
 
+export function defaultClaudeHomes(userHome: string, userConfigDir?: string) {
+  const homes = [join(userHome, '.claude'), join(userHome, '.config', 'claude')]
+  if (userConfigDir !== undefined) {
+    homes.push(userConfigDir)
+  }
+  return homes
+}
+
 /** Profiles and default homes must not overlap in either direction. */
 function assertOutsideDefaultClaudeHomes(
   profileHome: string,
   userHome: string,
   userConfigDir?: string
 ): void {
-  assertDistinctClaudeProfile(profileHome, join(userHome, '.claude'))
-  assertDistinctClaudeProfile(profileHome, join(userHome, '.config', 'claude'))
-  if (userConfigDir !== undefined) {
-    assertDistinctClaudeProfile(profileHome, userConfigDir)
+  const profile = canonicalPath(profileHome)
+  for (const home of defaultClaudeHomes(userHome, userConfigDir)) {
+    assertDistinctClaudeProfile(profile, canonicalPath(home))
   }
 }
 

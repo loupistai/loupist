@@ -1,3 +1,4 @@
+import { simulatePackagedMac } from '../../../macos-keychain/packaged-mac.test-fixture'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,6 +26,7 @@ describe('Mistral Vibe keyring discovery budget', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
     vi.mocked(runProcess).mockReset()
     await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
   })
@@ -38,7 +40,7 @@ describe('Mistral Vibe keyring discovery budget', () => {
   it('spawns 0 security processes on automatic refreshes without VIBE_HOME on macOS, while explicit refresh still probes', async () => {
     const root = await makeTempDir()
     const env = { VIBE_HOME: join(root, 'missing-darwin') }
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    simulatePackagedMac()
     vi.mocked(runProcess).mockResolvedValue(missResult(44))
 
     expect(await readMistralVibeCredential({ env, force: false })).toEqual({ status: 'missing' })

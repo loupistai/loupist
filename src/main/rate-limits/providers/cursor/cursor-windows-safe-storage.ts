@@ -13,7 +13,8 @@ import type { EncryptionKeyResult } from '../../../browser/cookies/sources/chrom
 import { secretServiceProcessEnvironment } from '../../../linux-secret-service/session-bus-environment'
 import {
   execSecurityCommand,
-  isKeychainNotFoundError
+  isKeychainNotFoundError,
+  requireProviderKeychainAccess
 } from '../../../macos-keychain/generic-password'
 import { readChromiumLocalStateDpapiKey } from '../../../windows-dpapi/chromium-local-state-key'
 import { createLatestBlobDpapiUnprotect } from '../../../windows-dpapi/current-user-unprotect'
@@ -238,6 +239,11 @@ export async function decodeCursorIdeToken(
   if (process.platform === 'darwin') {
     if (version !== 'v10') {
       return { status: 'undecryptable' }
+    }
+    try {
+      requireProviderKeychainAccess()
+    } catch {
+      return { status: 'error', error: IDE_KEY_ERROR }
     }
     return decryptWithCachedPlatformKey(encrypted, 'darwin', false, prompt)
   }

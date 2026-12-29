@@ -1,3 +1,4 @@
+import { store } from '../runtime-auth/keychain.test-fixture'
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,16 +12,23 @@ import { ClaudeAccountService } from '../service'
 import { CLAUDE_SIGN_IN_NOT_FINISHED_MESSAGE } from './claude-account-registration'
 import type { ClaudeCommandConfig } from './claude-command-process'
 
-vi.mock('../../macos-keychain/generic-password', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  readKeychainPassword: async () => null,
-  execSecurityCommand: async () => {
-    throw Object.assign(new Error('not found'), { code: 44 })
-  }
-}))
+import { getAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
+import { simulatePackagedMac } from '../../macos-keychain/packaged-mac.test-fixture'
+import {
+  describeClaudeProfile,
+  prepareClaudeProfileDirectory
+} from '../profiles/claude-profile-paths'
+import { claudeKeychainService } from '../runtime-auth/keychain'
 
+const items = store.items
+const key = (dir: string) => `${claudeKeychainService(dir)}:synthetic`
 const roots: string[] = []
-afterEach(() => roots.splice(0).forEach((r) => rmSync(r, { recursive: true, force: true })))
+afterEach(() => {
+  roots.splice(0).forEach((r) => rmSync(r, { recursive: true, force: true }))
+  items.clear()
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
 
 const writeLogin = (dir: string, oauthAccount: object, creds?: object, extra?: object) => {
   mkdirSync(dir, { recursive: true })
@@ -39,6 +47,9 @@ const oauth = (k: 'a' | 'b') => ({
 it('flags mismatches, isolates refused/failed re-auth, and merges mcpOAuth only on same-account re-auth', async () => {
   const root = mkdtempSync(join(tmpdir(), 'claude-reauth-'))
   roots.push(root)
+  store.home = root
+  simulatePackagedMac()
+  vi.spyOn(getAppEnvironment(), 'getPath').mockReturnValue(root)
   const home = (id: string) => join(root, 'claude-profiles', id, 'home')
   const row = (k: 'a' | 'b') => ({
     id: k,
@@ -75,7 +86,11 @@ it('flags mismatches, isolates refused/failed re-auth, and merges mcpOAuth only 
       syncForCurrentSelection: vi.fn(async () => {}),
       publishAll: vi.fn(async () => {}),
       prepareAccountFolder: vi.fn(async (id: string) => {
-        mkdirSync(home(id), { recursive: true })
+        prepareClaudeProfileDirectory(
+          root,
+          describeClaudeProfile(root, id, { runtime: 'host', executionHostId: 'local' }),
+          root
+        )()
         return { configDir: home(id), readPath: home(id) }
       }),
       removeAccountFolder: vi.fn(async (id: string) =>
@@ -97,6 +112,24 @@ it('flags mismatches, isolates refused/failed re-auth, and merges mcpOAuth only 
     projects: { '/repo': { hasTrustDialogAccepted: true } }
   })
   writeLogin(home('b'), oauth('b'), { claudeAiOauth: { accessToken: 'tok-b' } })
+
+  const original = key(home('a'))
+  items.set(original, JSON.stringify(origCreds))
+  for (const cancel of [true, false]) {
+    const signIn = await service.beginSignIn({ accountId: 'a' })
+    writeLogin(signIn.configDir, oauth('b'))
+    items.set(key(signIn.configDir), JSON.stringify({ claudeAiOauth: { accessToken: 'wrong' } }))
+    await (cancel
+      ? service.cancelSignIn(signIn)
+      : expect(service.finishSignIn(signIn)).rejects.toThrow('already uses'))
+    expect([...items]).toEqual([[original, JSON.stringify(origCreds)]])
+  }
+  items.clear()
+  const added = await service.beginSignIn()
+  writeLogin(added.configDir, { emailAddress: 'new@example.test' })
+  items.set(key(added.configDir), JSON.stringify(origCreds))
+  expect((await service.finishSignIn(added)).activeAccountId).toBeNull()
+  expect((await service.selectAccount(added.accountId)).activeAccountId).toBe(added.accountId)
 
   for (const [account, creds, err] of [
     [oauth('b'), { claudeAiOauth: { accessToken: 'tok-b' } }, 'already uses'],

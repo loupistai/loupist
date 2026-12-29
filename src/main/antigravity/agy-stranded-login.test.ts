@@ -1,3 +1,4 @@
+import { simulatePackagedMac } from '../macos-keychain/packaged-mac.test-fixture'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -76,7 +77,7 @@ describe.skipIf(process.platform === 'win32')('a login agy moved into a chat slo
     home = await mkdtemp(join(tmpdir(), 'agy-stranded-login-'))
     slots = join(home, 'agy-sessions')
     await mkdir(join(home, '.gemini', 'antigravity-cli'), { recursive: true })
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    simulatePackagedMac()
     // agy keeps its login in a file, not the keychain, in a remote session.
     for (const name of [
       'SSH_TTY',

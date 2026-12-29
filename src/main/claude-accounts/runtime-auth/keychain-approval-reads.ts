@@ -1,5 +1,6 @@
 import {
   readKeychainPassword,
+  requireProviderKeychainAccess,
   waitForSharedKeychainRead
 } from '../../macos-keychain/generic-password'
 
@@ -45,6 +46,10 @@ export async function readClaudeKeychainPassword(
   service: string,
   account: string
 ): Promise<string | null> {
+  if (process.platform !== 'darwin') {
+    return null
+  }
+  requireProviderKeychainAccess()
   if (!approvalReads.has(service)) {
     return readKeychainPassword(service, account)
   }

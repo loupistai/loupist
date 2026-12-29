@@ -1,6 +1,5 @@
 import { userInfo } from 'node:os'
 
-// Only the archive admission policy depends on the Finder bundle.
 declare const LOUPIST_MAC_LOCAL_BUILD: boolean
 export const macLocalBuild =
   // oxlint-disable-next-line unicorn/no-typeof-undefined -- Only the Finder bundle defines this flag.
@@ -20,6 +19,17 @@ export function hasIsolatedMacHome() {
   }
   loginHome ??= userInfo().homedir
   return !!loginHome && process.env.HOME !== loginHome
+}
+
+export function isIsolatedMacLaunch(): boolean {
+  return (
+    macLocalBuild ||
+    process.env.ORCA_BACKGROUND_LAUNCH === '1' ||
+    !!process.env.ORCA_E2E_USER_DATA_DIR ||
+    !!process.env.LOUPIST_DEV_APP_DATA ||
+    process.env.NODE_ENV === 'test' ||
+    hasIsolatedMacHome()
+  )
 }
 
 export function assertMacLocalQaBackgroundPolicy(applied: boolean): void {

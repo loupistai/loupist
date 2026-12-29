@@ -1,4 +1,5 @@
-import product from '../../shared/app-lifecycle/identity/loupist-product.json'
+import { getAppEnvironment, hasAppEnvironment } from '../../shared/app-lifecycle/app-environment'
+import { isIsolatedMacLaunch } from '../startup/mac-local-build'
 import { execFile } from 'node:child_process'
 
 const KEYCHAIN_COMMAND_TIMEOUT_MS = 3_000
@@ -17,7 +18,12 @@ export class ProviderKeychainDisabledError extends Error {
 }
 
 export function requireProviderKeychainAccess(): void {
-  if (!product.providerHomeIntegrationEnabled) {
+  if (
+    process.platform !== 'darwin' ||
+    isIsolatedMacLaunch() ||
+    !hasAppEnvironment() ||
+    !getAppEnvironment().isPackaged()
+  ) {
     throw new ProviderKeychainDisabledError()
   }
 }
@@ -85,7 +91,7 @@ export function execSecurityCommand(
 
     // No execFile `timeout`: on expiry it discards output the child already wrote.
     try {
-      child = execFile('security', args, { encoding: 'utf8' }, (error, stdout, stderr) => {
+      child = execFile('/usr/bin/security', args, { encoding: 'utf8' }, (error, stdout, stderr) => {
         if (error) {
           settle(() => reject(Object.assign(error, { stdout, stderr })))
           return

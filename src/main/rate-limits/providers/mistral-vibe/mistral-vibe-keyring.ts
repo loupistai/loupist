@@ -1,3 +1,4 @@
+import { requireProviderKeychainAccess } from '../../../macos-keychain/generic-password'
 import { runProcess } from '@orca/process-host'
 import { secretServiceProcessEnvironment } from '../../../linux-secret-service/session-bus-environment'
 import { loadWindowsSecurityAsync } from '../../../../shared/secure-storage/windows-security-addon'
@@ -69,6 +70,7 @@ export async function readMacOSKeychain(
   if (signal?.aborted) {
     return { status: 'aborted' }
   }
+  requireProviderKeychainAccess()
   const result = await runProcess({
     program: '/usr/bin/security',
     args: [
