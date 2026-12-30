@@ -308,6 +308,7 @@ function applyLoupistElectronBuilderOverlay(config) {
       deleteAppDataOnUninstall: false,
       perMachine: false,
       allowElevation: false,
+      packElevateHelper: false,
       include: resolve(__dirname, 'nsis', 'loupist-installer-hooks.nsh')
     },
     mac: {
@@ -421,10 +422,25 @@ function applyLoupistElectronBuilderOverlay(config) {
       await finalizePackagedSessionBundles(resourcesDir, { macUpdates })
       ensureLoupistLauncherExecutable(resourcesDir, context.electronPlatformName)
       if (context.electronPlatformName === 'win32') {
+        const nsisOptions = context.packager.config?.nsis ?? result.nsis
+        const includeElevateHelper =
+          nsisOptions?.packElevateHelper !== false || nsisOptions?.perMachine === true
+        const includeUninstallerIcon =
+          typeof context.packager.getResource === 'function'
+            ? (await context.packager.getResource(
+                nsisOptions?.uninstallerIcon,
+                'uninstallerIcon.ico'
+              )) != null
+            : Boolean(nsisOptions?.uninstallerIcon)
         const manifests = writeWindowsNsisOwnedManifests(
           context.appOutDir,
           context.outDir,
-          context.packager.appInfo.productFilename
+          context.packager.appInfo.productFilename,
+          {
+            includeElevateHelper,
+            includeUninstallerIcon,
+            legacyExtraFiles: ['resources\\elevate.exe']
+          }
         )
         process.env.LOUPIST_OWNED_FILES_MANIFEST = manifests.ownedFilesPath
         process.env.LOUPIST_OWNED_DIRS_MANIFEST = manifests.ownedDirsPath

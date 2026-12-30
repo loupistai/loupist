@@ -311,6 +311,13 @@ it('retains Windows EXE SHA-256, accepts relocated dedicated install dirs, and d
       'C:\\Users\\u\\AppData\\Local\\Loupist'
     )
   ).rejects.toThrow()
+  const overlay = await readFile(
+    join(process.cwd(), 'config/loupist-electron-builder.overlay.cjs'),
+    'utf8'
+  )
+  expect(overlay).toContain('packElevateHelper: false')
+  expect(overlay).toContain('includeElevateHelper')
+  expect(overlay).toContain('includeUninstallerIcon')
   const nsisHooks = await readFile(
     join(process.cwd(), 'config/nsis/loupist-installer-hooks.nsh'),
     'utf8'
@@ -323,6 +330,7 @@ it('retains Windows EXE SHA-256, accepts relocated dedicated install dirs, and d
   expect(nsisHooks).toContain('!insertmacro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK $6 retry')
   expect(nsisHooks).toContain('!define MUI_CUSTOMFUNCTION_ABORT LoupistAbort')
   expect(nsisHooks).toContain('!define MUI_CUSTOMFUNCTION_UNABORT un.LoupistAbort')
+  expect(nsisHooks).toContain('!macro customHeader')
   expect(nsisHooks).not.toMatch(/^\s*Function\s+\.onUserAbort\b/m)
   expect(nsisHooks).not.toMatch(/^\s*Function\s+un\.onUserAbort\b/m)
   expect(nsisHooks).toContain('Function .onInstFailed')
@@ -330,8 +338,20 @@ it('retains Windows EXE SHA-256, accepts relocated dedicated install dirs, and d
   expect(nsisHooks).toContain('GetFinalPathNameByHandleW')
   expect(nsisHooks).toContain('LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT')
   expect(nsisHooks).toContain('Function LoupistVerifyTreeNoReparse')
-  expect(nsisHooks).toContain('Function LoupistVerifyDirAgainstManifest')
-  expect(nsisHooks).toContain('Function un.LoupistRestoreMovedFiles')
+  expect(nsisHooks).toContain('Function LoupistManifestContainsEntry')
+  expect(nsisHooks).toContain('Function LoupistMatchHashedAssetEntry')
+  expect(nsisHooks).toContain('Function LoupistVerifyTreeAgainstManifest')
+  expect(nsisHooks).not.toContain('Function LoupistVerifyDirAgainstManifest')
+  expect(nsisHooks).toContain('CompareStringOrdinal')
+  expect(nsisHooks).toContain('StrSpnW')
+  expect(nsisHooks).toContain('LoupistOwnedRemoval')
+  expect(nsisHooks).toContain('Function un.LoupistRestoreRollbackTree')
+  expect(nsisHooks).not.toContain('un.LoupistRestoreMovedFiles')
+  expect(nsisHooks).toContain('$LOCALAPPDATA\\Loupist\\.rollback-')
+  expect(nsisHooks).toContain('$loupistRestoreFailed')
+  expect(nsisHooks).not.toContain('loupist-moved-files.txt')
+  expect(nsisHooks).not.toMatch(/^\s*RMDir\s+\/r\b/im)
+  expect(nsisHooks).not.toContain('!macro customUnInstall')
   expect(nsisHooks).toContain('!macro customRemoveFiles')
   expect(nsisHooks).toContain('LOUPIST_OWNED_FILES_MANIFEST')
   expect(nsisHooks).toContain('LOUPIST_OWNED_DIRS_MANIFEST')
@@ -343,11 +363,15 @@ it('retains Windows EXE SHA-256, accepts relocated dedicated install dirs, and d
   const customUnInitBody = (nsisHooks.split('!macro customUnInit')[1] ?? '').split('!macroend')[0]
   expect(customUnInitBody).toContain('LOUPIST_ABORT_UNSAFE')
   expect(customUnInitBody).not.toMatch(/^\s*Abort\b/m)
-  const customUnInstallBody = nsisHooks.split('!macro customUnInstall')[1] ?? ''
-  expect(customUnInstallBody).not.toContain('LOUPIST_RELEASE_OWNED_INSTALL_LOCK')
-  expect(nsisHooks.split('!macro customRemoveFiles')[1] ?? '').toContain(
-    'LOUPIST_RELEASE_OWNED_INSTALL_LOCK'
-  )
+  const customRemoveFilesBody = (nsisHooks.split('!macro customRemoveFiles')[1] ?? '').split(
+    '!macroend'
+  )[0]
+  const commitIdx = customRemoveFilesBody.indexOf('RMDir "$INSTDIR"')
+  const unregIdx = customRemoveFilesBody.indexOf('LOUPIST_UNREGISTER_DOCUMENT_OPEN_WITH')
+  const releaseIdx = customRemoveFilesBody.indexOf('LOUPIST_RELEASE_OWNED_INSTALL_LOCK')
+  expect(commitIdx).toBeGreaterThan(-1)
+  expect(unregIdx).toBeGreaterThan(commitIdx)
+  expect(releaseIdx).toBeGreaterThan(unregIdx)
   // P2.2: Store identity stays retained on startup failure; unknown Windows installs block GitHub fallback.
   expect(unavailableUpdateState('unexpected', 'store')).toMatchObject({
     channel: 'store',
