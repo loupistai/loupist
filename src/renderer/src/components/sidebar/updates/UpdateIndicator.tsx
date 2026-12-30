@@ -1,6 +1,7 @@
 import { CircleAlert, CircleCheck, Download, Loader2 } from 'lucide-react'
 import {
   getLoupistUpdateLabel,
+  isUpdateNoticeHidden,
   openUpdateSettings,
   useLoupistUpdateState
 } from '@/app-shell/updates/loupist-updates'
@@ -12,15 +13,11 @@ export function UpdateIndicator({ rail, tabStop = false }: { rail?: boolean; tab
   const state = useLoupistUpdateState()
   const t = useTranslate()
   const { status, failure } = state
-  if (!failure && (status === 'idle' || status === 'checking' || status === 'current')) {
+  if (isUpdateNoticeHidden(state)) {
     return null
   }
-  const label = state.dismissed
-    ? t('loupist.updates.show', 'Show update')
-    : getLoupistUpdateLabel(state, t)
-  const icon = state.dismissed ? (
-    <Download className="size-4 text-muted-foreground" />
-  ) : failure ? (
+  const label = getLoupistUpdateLabel(state, t)
+  const icon = failure ? (
     <CircleAlert className="size-4 text-destructive" />
   ) : status === 'ready' ? (
     <CircleCheck className="size-4 text-status-success" />

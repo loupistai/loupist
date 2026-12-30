@@ -23,6 +23,7 @@ import { useTranslate } from '@/i18n/use-translate'
 import {
   useLoupistUpdateState,
   canCheckForLoupistUpdates,
+  openUpdateSettings,
   runLoupistUpdate
 } from '@/app-shell/updates/loupist-updates'
 import { appStoreActions } from '@/store/actions'
@@ -183,19 +184,31 @@ export function LoupistHelpMenuItems({
       )}
       {manualUpdates && (
         <DropdownMenuItem
-          disabled={!canCheckForLoupistUpdates(updates) || (pending && !updates.dismissed)}
-          onSelect={() =>
-            void (pending ? runLoupistUpdate('show', updates.version) : runLoupistUpdate('check'))
-          }
+          disabled={!pending && !updates.dismissed && !canCheckForLoupistUpdates(updates)}
+          onSelect={() => {
+            if (pending || (updates.status === 'available' && updates.dismissed)) {
+              openUpdateSettings()
+              if (updates.dismissed) {
+                void runLoupistUpdate('show', updates.version)
+              }
+              return
+            }
+            void runLoupistUpdate('check')
+          }}
         >
           {updates.status === 'checking' ? (
             <LoadingSpinner className="size-3.5" />
           ) : (
             <RefreshCw className="size-3.5" />
           )}
-          {pending
-            ? t('loupist.updates.show', 'Show update')
-            : t('auto.components.sidebar.SidebarSettingsHelpMenu.29c56f30ee', 'Check for Updates')}
+          {pending && updates.version
+            ? t('settings.about.status.ready', '{{version}} ready', { version: updates.version })
+            : pending || (updates.status === 'available' && updates.dismissed)
+              ? t('loupist.updates.show', 'Show update')
+              : t(
+                  'auto.components.sidebar.SidebarSettingsHelpMenu.29c56f30ee',
+                  'Check for Updates'
+                )}
         </DropdownMenuItem>
       )}
       {product.hostedServicesEnabled || manualUpdates ? innerSeparator : null}

@@ -102,3 +102,47 @@ export const collapsedDismissed = updates({ ...ready, dismissed: true }, 'rail')
 export const settings = updates(transfer, 'settings')
 export const storeSettings = updates(offer, 'settings')
 export const restartSettings = updates(ready, 'settings')
+const syntheticSha = 'a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0'
+export const settingsReadyEn = updates(
+  { ...ready, mode: 'notify', manualSha256: syntheticSha },
+  'settings',
+  'en'
+)
+export const settingsReadyKo = updates(
+  { ...ready, mode: 'auto-download', installOnQuit: true, manualSha256: syntheticSha },
+  'settings',
+  'ko'
+)
+export const settingsMacDegraded = updates(
+  {
+    channel: 'mac',
+    ...available,
+    canInstall: false,
+    failure: 'writable',
+    manualSha256: syntheticSha
+  },
+  'settings',
+  'en'
+)
+export const settingsNsisChecksum = updates(
+  { channel: 'nsis', ...available, mode: 'notify', manualSha256: syntheticSha },
+  'settings',
+  'ko'
+)
+export const settingsErrorFallback = updates(
+  {
+    channel: 'mac',
+    ...available,
+    canInstall: true,
+    failure: 'shipit',
+    manualSha256: syntheticSha,
+    blockers: [{ pid: 99999, kind: 'browser' }]
+  },
+  'settings',
+  'en'
+)
+export const settingsStoreOffline = updates(
+  { channel: 'store', status: 'error', failure: 'store-check', storeProductId: '9PNDL3CWJSB4' },
+  'settings',
+  'ko'
+)

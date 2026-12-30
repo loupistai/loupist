@@ -7,11 +7,17 @@ import { getGeneralUpdatesTitleSearchEntries } from '../general/general-search'
 import { getCheckForUpdatesSearchEntry } from './updates-search'
 
 export const getLoupistAutomaticChecks = createLocalizedCatalog(() => ({
-  title: translate('loupist.updates.automatic', 'Automatic update checks'),
+  title: translate('loupist.updates.modeLabel', 'Update preference'),
   description: translate(
     'loupist.updates.frequency',
     'Check GitHub at launch and every 4 hours. Downloads are always manual.'
-  )
+  ),
+  keywords: [
+    translate('loupist.updates.automatic', 'Automatic update checks'),
+    translate('loupist.updates.modeManual', 'Manual'),
+    translate('loupist.updates.modeNotify', 'Notify'),
+    translate('loupist.updates.modeAutoDownload', 'Auto-download')
+  ]
 }))
 
 export function getUpdateSearchChannel({ channel, failure, canCheck }: LoupistUpdateState) {
@@ -24,11 +30,8 @@ export function getUpdateSearchChannel({ channel, failure, canCheck }: LoupistUp
 export type UpdateSearchChannel = ReturnType<typeof getUpdateSearchChannel>
 
 export function getLoupistUpdateSearchEntries(channel: UpdateSearchChannel): SettingsSearchEntry[] {
-  if (channel === 'disabled') {
-    return []
-  }
   const entries: SettingsSearchEntry[] = [...getGeneralUpdatesTitleSearchEntries()]
-  if (channel === 'refused') {
+  if (channel === 'disabled' || channel === 'refused') {
     return entries
   }
   if (channel !== 'managed') {

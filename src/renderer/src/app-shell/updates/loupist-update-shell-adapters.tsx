@@ -62,20 +62,26 @@ export function LoupistSidebarUpdatePill({
   }
 
   const action = updateAction(release, t)
-  const dismissed = release.dismissed
-  const label = dismissed
-    ? t('loupist.updates.show', 'Show update')
-    : v.phase === 'updating'
+  const mustStayVisible = release.failure === 'signature' || release.status === 'uncertain'
+  if (release.dismissed && !mustStayVisible) {
+    return null
+  }
+  const label =
+    v.phase === 'updating'
       ? v.label
       : release.failure || release.channel === 'store' || !release.version
         ? getLoupistUpdateLabel(release, t)
         : release.status === 'ready'
-          ? t('settings.about.status.ready', '{{version}} ready', { version: release.version })
+          ? release.installOnQuit
+            ? t('loupist.updates.installOnQuitBadge', '{{version}} installs on quit', {
+                version: release.version
+              })
+            : t('settings.about.status.ready', '{{version}} ready', { version: release.version })
           : t('settings.about.status.available', '{{version}} available', {
               version: release.version
             })
   const hint =
-    dismissed || release.status !== 'available' || release.failure
+    release.status !== 'available' || release.failure
       ? undefined
       : release.channel === 'store'
         ? updateHint(release, t)
@@ -85,6 +91,9 @@ export function LoupistSidebarUpdatePill({
               'Unsigned installer. Check SHA256SUMS before running it.'
             )
           : undefined
+  const canDismiss =
+    !mustStayVisible &&
+    (release.status === 'available' || release.status === 'ready' || Boolean(release.failure))
   const [Icon, ic] =
     v.phase === 'updating'
       ? [Loader2, 'animate-spin text-muted-foreground motion-reduce:animate-none']
@@ -105,12 +114,7 @@ export function LoupistSidebarUpdatePill({
       <div
         data-sidebar-update-pill=""
         data-phase={v.phase}
-        className={cn(
-          PILL,
-          tone,
-          'flex-wrap gap-y-1',
-          dismissed && 'w-fit bg-transparent text-muted-foreground'
-        )}
+        className={cn(PILL, tone, 'flex-wrap gap-y-1')}
       >
         <span role="status" className="sr-only">
           {v.phase === 'updating' ? t('agentCliUpdate.updating', 'Updating…') : label}
@@ -118,9 +122,7 @@ export function LoupistSidebarUpdatePill({
         <button
           type="button"
           aria-label={label}
-          onClick={
-            dismissed ? () => void runLoupistUpdate('show', release.version) : openUpdateSettings
-          }
+          onClick={openUpdateSettings}
           className={cn(TRIG, 'flex-auto')}
         >
           <Icon className={cn('size-3.5 shrink-0', ic)} />
@@ -128,7 +130,18 @@ export function LoupistSidebarUpdatePill({
             {label}
           </span>
         </button>
-        {action && !dismissed && (
+        {release.status === 'downloading' && (
+          <Button
+            type="button"
+            variant="ghost-muted"
+            size="icon-xs"
+            aria-label={t('common.cancel', 'Cancel')}
+            onClick={() => void runLoupistUpdate('cancel-download')}
+          >
+            <X className="size-3.5" />
+          </Button>
+        )}
+        {action && release.status !== 'downloading' && (
           <div className="ms-auto flex max-w-full items-center gap-1">
             <Button
               type="button"
@@ -140,12 +153,12 @@ export function LoupistSidebarUpdatePill({
             >
               {action.label}
             </Button>
-            {(release.status === 'available' || release.status === 'ready') && (
+            {canDismiss && (
               <Button
                 type="button"
                 variant="ghost-muted"
                 size="icon-xs"
-                aria-label={t('featureTips.chatUiHere.dismiss', 'Dismiss')}
+                aria-label={t('loupist.updates.later', 'Later')}
                 onClick={() => {
                   setOpen(false)
                   void runLoupistUpdate('dismiss', release.version)
