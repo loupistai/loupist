@@ -17,9 +17,23 @@
 Var /GLOBAL loupistLockOwned
 Var /GLOBAL loupistLockPid
 
+!macro LOUPIST_TRIM_EOL REG
+  Push $R9
+  ${Do}
+    StrCpy $R9 ${REG} 1 -1
+    ${If} $R9 == "$\r"
+    ${OrIf} $R9 == "$\n"
+      StrCpy ${REG} ${REG} -1
+    ${Else}
+      ${ExitDo}
+    ${EndIf}
+  ${Loop}
+  Pop $R9
+!macroend
+
 ; Sync %LOCALAPPDATA%\Loupist\install.lock with windowsInstallLockPath() in
 ; src/shared/remote-runtime/serve-supervisor/serve-bundle-coordination.ts.
-!macro LOUPIST_WRITE_INSTALL_LOCK PID_REG
+!macro LOUPIST_WRITE_INSTALL_LOCK PID_REG LABEL_SUFFIX
   Push $R3
   Push $R4
   Push $R5
@@ -29,25 +43,25 @@ Var /GLOBAL loupistLockPid
   ${If} $R3 != -1
     IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
     ${If} $R4 != 0
-      Goto loupist_write_lock_done
+      Goto loupist_write_lock_done_${LABEL_SUFFIX}
     ${EndIf}
     IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
     ${If} $R4 == 0
-      Goto loupist_write_lock_done
+      Goto loupist_write_lock_done_${LABEL_SUFFIX}
     ${EndIf}
   ${Else}
     CreateDirectory "$LOCALAPPDATA\Loupist"
     System::Call "kernel32::GetFileAttributesW(w R5) i .R3"
     ${If} $R3 == -1
-      Goto loupist_write_lock_done
+      Goto loupist_write_lock_done_${LABEL_SUFFIX}
     ${EndIf}
     IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
     ${If} $R4 != 0
-      Goto loupist_write_lock_done
+      Goto loupist_write_lock_done_${LABEL_SUFFIX}
     ${EndIf}
     IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
     ${If} $R4 == 0
-      Goto loupist_write_lock_done
+      Goto loupist_write_lock_done_${LABEL_SUFFIX}
     ${EndIf}
   ${EndIf}
   StrCpy $R5 "$LOCALAPPDATA\Loupist\install.lock.${PID_REG}.tmp"
@@ -69,7 +83,7 @@ Var /GLOBAL loupistLockPid
       Delete "$R5"
     ${EndIf}
   ${EndIf}
-  loupist_write_lock_done:
+  loupist_write_lock_done_${LABEL_SUFFIX}:
   ClearErrors
   Pop $R6
   Pop $R5
@@ -105,15 +119,15 @@ Var /GLOBAL loupistLockPid
 ; During an update, uninstallOldVersion runs this uninstaller while the outer installer still owns
 ; install.lock; never overwrite or delete the outer installer's lock.
 ; Preserve $R9: electron-builder's ${isUpdated} overwrites $R9 with "true"/"false".
-!macro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK PID_REG
+!macro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK PID_REG LABEL_SUFFIX
   !ifdef BUILD_UNINSTALLER
     Push $R9
     ${IfNot} ${isUpdated}
-      !insertmacro LOUPIST_WRITE_INSTALL_LOCK ${PID_REG}
+      !insertmacro LOUPIST_WRITE_INSTALL_LOCK ${PID_REG} ${LABEL_SUFFIX}
     ${EndIf}
     Pop $R9
   !else
-    !insertmacro LOUPIST_WRITE_INSTALL_LOCK ${PID_REG}
+    !insertmacro LOUPIST_WRITE_INSTALL_LOCK ${PID_REG} ${LABEL_SUFFIX}
   !endif
 !macroend
 
@@ -261,149 +275,6 @@ Var /GLOBAL loupistLockPid
   Pop $R0
 !macroend
 
-!macro LOUPIST_IS_OWNED_TOP_LEVEL_FILE NAME_REG OUT_REG
-  Push $R5
-  StrCpy ${OUT_REG} "0"
-  StrCpy $R5 ${NAME_REG} "" -4
-  ${If} ${NAME_REG} == "${APP_EXECUTABLE_FILENAME}"
-  ${OrIf} ${NAME_REG} == "${UNINSTALL_FILENAME}"
-  ${OrIf} ${NAME_REG} == "uninstallerIcon.ico"
-  ${OrIf} ${NAME_REG} == "icudtl.dat"
-  ${OrIf} ${NAME_REG} == "LICENSE.electron.txt"
-  ${OrIf} ${NAME_REG} == "LICENSES.chromium.html"
-  ${OrIf} ${NAME_REG} == "snapshot_blob.bin"
-  ${OrIf} ${NAME_REG} == "v8_context_snapshot.bin"
-  ${OrIf} ${NAME_REG} == "vk_swiftshader_icd.json"
-  ${OrIf} ${NAME_REG} == "version"
-  ${OrIf} $R5 == ".dll"
-  ${OrIf} $R5 == ".pak"
-    StrCpy ${OUT_REG} "1"
-  ${EndIf}
-  Pop $R5
-!macroend
-
-!macro LOUPIST_VERIFY_DEDICATED_LAYOUT
-  Push $R0
-  Push $R1
-  Push $R2
-  Push $R3
-  Push $R4
-  Push $R6
-  StrCpy $R6 "$INSTDIR"
-  System::Call "kernel32::GetFileAttributesW(w R6) i .R2"
-  ${If} $R2 != -1
-    FindFirst $R0 $R1 "$INSTDIR\*.*"
-    ${If} $R1 == ""
-      FindClose $R0
-      Pop $R6
-      Pop $R4
-      Pop $R3
-      Pop $R2
-      Pop $R1
-      Pop $R0
-      !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
-    ${EndIf}
-    ${DoWhile} $R1 != ""
-      ${If} $R1 != "."
-      ${AndIf} $R1 != ".."
-        StrCpy $R6 "$INSTDIR\$R1"
-        System::Call "kernel32::GetFileAttributesW(w R6) i .R2"
-        ${If} $R2 == -1
-          FindClose $R0
-          Pop $R6
-          Pop $R4
-          Pop $R3
-          Pop $R2
-          Pop $R1
-          Pop $R0
-          !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
-        ${EndIf}
-        IntOp $R3 $R2 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
-        ${If} $R3 != 0
-          FindClose $R0
-          Pop $R6
-          Pop $R4
-          Pop $R3
-          Pop $R2
-          Pop $R1
-          Pop $R0
-          !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
-        ${EndIf}
-        IntOp $R3 $R2 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
-        ${If} $R3 != 0
-          ${If} $R1 != "locales"
-          ${AndIf} $R1 != "resources"
-            FindClose $R0
-            Pop $R6
-            Pop $R4
-            Pop $R3
-            Pop $R2
-            Pop $R1
-            Pop $R0
-            !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
-          ${EndIf}
-        ${Else}
-          !insertmacro LOUPIST_IS_OWNED_TOP_LEVEL_FILE $R1 $R4
-          ${If} $R4 != "1"
-            FindClose $R0
-            Pop $R6
-            Pop $R4
-            Pop $R3
-            Pop $R2
-            Pop $R1
-            Pop $R0
-            !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
-          ${EndIf}
-        ${EndIf}
-      ${EndIf}
-      FindNext $R0 $R1
-    ${Loop}
-    FindClose $R0
-  ${EndIf}
-  ClearErrors
-  Pop $R6
-  Pop $R4
-  Pop $R3
-  Pop $R2
-  Pop $R1
-  Pop $R0
-!macroend
-
-; Keep setup and legacy-uninstaller invocation strictly inside the verified canonical directory.
-!macro customInit
-  StrCpy $INSTDIR "${LOUPIST_DIR}"
-  ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
-  ReadRegStr $1 HKCU "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
-  ${If} $0 != ""
-  ${AndIf} $0 != "$INSTDIR"
-    Abort "Unexpected Loupist install location"
-  ${EndIf}
-  ${If} $1 != ""
-  ${AndIf} $1 != '"$INSTDIR\${UNINSTALL_FILENAME}" /currentuser'
-    Abort "Unexpected Loupist uninstaller"
-  ${EndIf}
-  !ifdef UNINSTALL_REGISTRY_KEY_2
-    ReadRegStr $2 HKCU "${UNINSTALL_REGISTRY_KEY_2}" "UninstallString"
-    ${If} $2 != ""
-    ${AndIf} $2 != '"$INSTDIR\${UNINSTALL_FILENAME}" /currentuser'
-      Abort "Unexpected Loupist uninstaller"
-    ${EndIf}
-  !endif
-  !insertmacro LOUPIST_VERIFY_CANONICAL_INSTALL_DIR
-  !insertmacro LOUPIST_ABORT_IF_REPARSE_FILE "$INSTDIR\${UNINSTALL_FILENAME}"
-  !insertmacro LOUPIST_ABORT_IF_REPARSE_FILE "$INSTDIR\Loupist.exe"
-  !insertmacro LOUPIST_VERIFY_DEDICATED_LAYOUT
-!macroend
-
-!macro customUnInit
-  !insertmacro LOUPIST_VERIFY_CANONICAL_INSTALL_DIR
-  !insertmacro LOUPIST_ABORT_IF_REPARSE_FILE "$INSTDIR\Loupist.exe"
-  ${IfNot} ${FileExists} "$INSTDIR\Loupist.exe"
-    Abort "Unexpected Loupist install location"
-  ${EndIf}
-!macroend
-
-; Release only our owned install.lock on abort or failure exits without colliding with MUI2.
 !ifndef BUILD_UNINSTALLER
   !define MUI_CUSTOMFUNCTION_ABORT LoupistAbort
 
@@ -413,6 +284,172 @@ Var /GLOBAL loupistLockPid
 
   Function LoupistAbort
     !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
+  FunctionEnd
+
+  ; Recursively reject unreadable or reparse-point descendants without following links.
+  Function LoupistVerifyTreeNoReparse
+    Exch $R0
+    Push $R1
+    Push $R2
+    Push $R3
+    Push $R4
+    Push $R5
+    Push $R6
+    StrCpy $R6 "0"
+    FindFirst $R1 $R2 "$R0\*.*"
+    ${If} $R2 == ""
+      Goto loupist_verify_tree_done
+    ${EndIf}
+    StrCpy $R6 "1"
+    ${DoWhile} $R2 != ""
+      ${If} $R2 != "."
+      ${AndIf} $R2 != ".."
+        StrCpy $R5 "$R0\$R2"
+        System::Call "kernel32::GetFileAttributesW(w R5) i .R3"
+        ${If} $R3 == -1
+          StrCpy $R6 "0"
+          ${ExitDo}
+        ${EndIf}
+        IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
+        ${If} $R4 != 0
+          StrCpy $R6 "0"
+          ${ExitDo}
+        ${EndIf}
+        IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
+        ${If} $R4 != 0
+          Push "$R5"
+          Call LoupistVerifyTreeNoReparse
+          Pop $R4
+          ${If} $R4 != "1"
+            StrCpy $R6 "0"
+            ${ExitDo}
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+      FindNext $R1 $R2
+    ${Loop}
+    FindClose $R1
+    loupist_verify_tree_done:
+    ClearErrors
+    StrCpy $R0 $R6
+    Pop $R6
+    Pop $R5
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Exch $R0
+  FunctionEnd
+
+  ; Args on stack: manifestPath, entryKey ("F|rel" or "D|rel"). Returns "1" if found, else "0".
+  Function LoupistManifestContainsEntry
+    Exch $R0
+    Exch
+    Exch $R1
+    Push $R2
+    Push $R3
+    Push $R4
+    StrCpy $R4 "0"
+    ClearErrors
+    FileOpen $R2 "$R1" r
+    ${IfNot} ${Errors}
+      ${Do}
+        ClearErrors
+        FileReadUTF16LE $R2 $R3
+        ${If} ${Errors}
+          ${ExitDo}
+        ${EndIf}
+        !insertmacro LOUPIST_TRIM_EOL $R3
+        ${If} $R3 == $R0
+          StrCpy $R4 "1"
+          ${ExitDo}
+        ${EndIf}
+      ${Loop}
+      FileClose $R2
+    ${EndIf}
+    ClearErrors
+    StrCpy $R0 $R4
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Exch $R0
+  FunctionEnd
+
+  ; Args on stack: dirPath, relPrefix ("" or "resources\"). Returns "1" if every entry is allowlisted.
+  Function LoupistVerifyDirAgainstManifest
+    Exch $R0
+    Exch
+    Exch $R1
+    Push $R2
+    Push $R3
+    Push $R4
+    Push $R5
+    Push $R6
+    Push $R7
+    StrCpy $R7 "1"
+    System::Call "kernel32::GetFileAttributesW(w R1) i .R4"
+    ${If} $R4 == -1
+      Goto loupist_verify_dir_done
+    ${EndIf}
+    IntOp $R5 $R4 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
+    ${If} $R5 != 0
+      StrCpy $R7 "0"
+      Goto loupist_verify_dir_done
+    ${EndIf}
+    IntOp $R5 $R4 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
+    ${If} $R5 == 0
+      StrCpy $R7 "0"
+      Goto loupist_verify_dir_done
+    ${EndIf}
+    FindFirst $R2 $R3 "$R1\*.*"
+    ${If} $R3 == ""
+      StrCpy $R7 "0"
+      Goto loupist_verify_dir_done
+    ${EndIf}
+    ${DoWhile} $R3 != ""
+      ${If} $R3 != "."
+      ${AndIf} $R3 != ".."
+        StrCpy $R5 "$R1\$R3"
+        System::Call "kernel32::GetFileAttributesW(w R5) i .R4"
+        ${If} $R4 == -1
+          StrCpy $R7 "0"
+          ${ExitDo}
+        ${EndIf}
+        IntOp $R6 $R4 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
+        ${If} $R6 != 0
+          StrCpy $R7 "0"
+          ${ExitDo}
+        ${EndIf}
+        IntOp $R6 $R4 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
+        ${If} $R6 != 0
+          StrCpy $R5 "D|$R0$R3"
+        ${Else}
+          StrCpy $R5 "F|$R0$R3"
+        ${EndIf}
+        Push "$PLUGINSDIR\loupist-legacy-allowlist.txt"
+        Push "$R5"
+        Call LoupistManifestContainsEntry
+        Pop $R6
+        ${If} $R6 != "1"
+          StrCpy $R7 "0"
+          ${ExitDo}
+        ${EndIf}
+      ${EndIf}
+      FindNext $R2 $R3
+    ${Loop}
+    FindClose $R2
+    loupist_verify_dir_done:
+    ClearErrors
+    StrCpy $R0 $R7
+    Pop $R7
+    Pop $R6
+    Pop $R5
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Exch $R0
   FunctionEnd
 !else
   !define MUI_CUSTOMFUNCTION_UNABORT un.LoupistAbort
@@ -425,53 +462,29 @@ Var /GLOBAL loupistLockPid
     !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
   FunctionEnd
 
-  Function un.LoupistSafeRmTree
-    Exch $R0
+  Function un.LoupistRestoreMovedFiles
+    Push $R0
     Push $R1
     Push $R2
-    Push $R3
-    Push $R4
-    Push $R5
-    System::Call "kernel32::GetFileAttributesW(w R0) i .R3"
-    ${If} $R3 == -1
-      Goto loupist_rm_tree_done
-    ${EndIf}
-    IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
-    ${If} $R4 != 0
-      Goto loupist_rm_tree_done
-    ${EndIf}
-    IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
-    ${If} $R4 == 0
-      Goto loupist_rm_tree_done
-    ${EndIf}
-    FindFirst $R1 $R2 "$R0\*.*"
-    ${DoWhile} $R2 != ""
-      ${If} $R2 != "."
-      ${AndIf} $R2 != ".."
-        StrCpy $R5 "$R0\$R2"
-        System::Call "kernel32::GetFileAttributesW(w R5) i .R3"
-        ${If} $R3 != -1
-          IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
-          ${If} $R4 == 0
-            IntOp $R4 $R3 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
-            ${If} $R4 != 0
-              Push "$R5"
-              Call un.LoupistSafeRmTree
-            ${Else}
-              Delete "$R5"
-            ${EndIf}
-          ${EndIf}
-        ${EndIf}
-      ${EndIf}
-      FindNext $R1 $R2
-    ${Loop}
-    FindClose $R1
-    RMDir "$R0"
-    loupist_rm_tree_done:
     ClearErrors
-    Pop $R5
-    Pop $R4
-    Pop $R3
+    FileOpen $R0 "$PLUGINSDIR\loupist-moved-files.txt" r
+    ${IfNot} ${Errors}
+      ${Do}
+        ClearErrors
+        FileReadUTF16LE $R0 $R1
+        ${If} ${Errors}
+          ${ExitDo}
+        ${EndIf}
+        !insertmacro LOUPIST_TRIM_EOL $R1
+        ${If} $R1 != ""
+          ${StdUtils.GetParentPath} $R2 "$INSTDIR\$R1"
+          CreateDirectory "$R2"
+          Rename "$PLUGINSDIR\old-install\$R1" "$INSTDIR\$R1"
+        ${EndIf}
+      ${Loop}
+      FileClose $R0
+    ${EndIf}
+    ClearErrors
     Pop $R2
     Pop $R1
     Pop $R0
@@ -479,6 +492,7 @@ Var /GLOBAL loupistLockPid
 
   !macro customRemoveFiles
     !insertmacro LOUPIST_VERIFY_CANONICAL_INSTALL_DIR
+    InitPluginsDir
     SetOutPath $TEMP
     ; Keep electron-builder's internal uninstaller helpers referenced under makensis -WX.
     Goto loupist_custom_remove_start
@@ -489,55 +503,274 @@ Var /GLOBAL loupistLockPid
       Call un.restoreFiles
       Pop $R0
     loupist_custom_remove_start:
+    File "/oname=$PLUGINSDIR\loupist-owned-files.txt" "$%LOUPIST_OWNED_FILES_MANIFEST%"
+    File "/oname=$PLUGINSDIR\loupist-owned-dirs.txt" "$%LOUPIST_OWNED_DIRS_MANIFEST%"
+
     Push $R0
     Push $R1
     Push $R2
     Push $R3
     Push $R4
     Push $R5
-    FindFirst $R0 $R1 "$INSTDIR\*.*"
-    ${DoWhile} $R1 != ""
-      ${If} $R1 != "."
-      ${AndIf} $R1 != ".."
+
+    ; Reject any reparse-point or non-directory owned folder before moving files.
+    ClearErrors
+    FileOpen $R0 "$PLUGINSDIR\loupist-owned-dirs.txt" r
+    ${If} ${Errors}
+      Pop $R5
+      Pop $R4
+      Pop $R3
+      Pop $R2
+      Pop $R1
+      Pop $R0
+      !insertmacro LOUPIST_ABORT_UNSAFE "Missing Loupist file manifest"
+    ${EndIf}
+    ${Do}
+      ClearErrors
+      FileReadUTF16LE $R0 $R1
+      ${If} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      !insertmacro LOUPIST_TRIM_EOL $R1
+      ${If} $R1 != ""
         StrCpy $R5 "$INSTDIR\$R1"
         System::Call "kernel32::GetFileAttributesW(w R5) i .R2"
         ${If} $R2 != -1
-          IntOp $R3 $R2 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
-          ${If} $R3 == 0
-            IntOp $R3 $R2 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
-            ${If} $R3 != 0
-              ${If} $R1 == "locales"
-              ${OrIf} $R1 == "resources"
-                Push "$R5"
-                Call un.LoupistSafeRmTree
+          IntOp $R4 $R2 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
+          ${If} $R4 != 0
+            FileClose $R0
+            Pop $R5
+            Pop $R4
+            Pop $R3
+            Pop $R2
+            Pop $R1
+            Pop $R0
+            !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+          ${EndIf}
+          IntOp $R4 $R2 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
+          ${If} $R4 == 0
+            FileClose $R0
+            Pop $R5
+            Pop $R4
+            Pop $R3
+            Pop $R2
+            Pop $R1
+            Pop $R0
+            !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+    ${Loop}
+    FileClose $R0
+
+    ; Atomically move only exact owned files; roll back everything if any file is locked.
+    RMDir /r "$PLUGINSDIR\old-install"
+    CreateDirectory "$PLUGINSDIR\old-install"
+    Delete "$PLUGINSDIR\loupist-moved-files.txt"
+    ClearErrors
+    FileOpen $R3 "$PLUGINSDIR\loupist-moved-files.txt" w
+    ${If} ${Errors}
+      Pop $R5
+      Pop $R4
+      Pop $R3
+      Pop $R2
+      Pop $R1
+      Pop $R0
+      !insertmacro LOUPIST_ABORT_UNSAFE "Could not stage Loupist removal"
+    ${EndIf}
+    ClearErrors
+    FileOpen $R0 "$PLUGINSDIR\loupist-owned-files.txt" r
+    ${If} ${Errors}
+      FileClose $R3
+      Pop $R5
+      Pop $R4
+      Pop $R3
+      Pop $R2
+      Pop $R1
+      Pop $R0
+      !insertmacro LOUPIST_ABORT_UNSAFE "Missing Loupist file manifest"
+    ${EndIf}
+    ${Do}
+      ClearErrors
+      FileReadUTF16LE $R0 $R1
+      ${If} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      !insertmacro LOUPIST_TRIM_EOL $R1
+      ${If} $R1 != ""
+      ${AndIf} $R1 != "${UNINSTALL_FILENAME}"
+        StrCpy $R5 "$INSTDIR\$R1"
+        System::Call "kernel32::GetFileAttributesW(w R5) i .R2"
+        ${If} $R2 != -1
+          IntOp $R4 $R2 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
+          ${If} $R4 == 0
+            IntOp $R4 $R2 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
+            ${If} $R4 == 0
+              ${StdUtils.GetParentPath} $R4 "$PLUGINSDIR\old-install\$R1"
+              CreateDirectory "$R4"
+              ClearErrors
+              Rename "$R5" "$PLUGINSDIR\old-install\$R1"
+              ${If} ${Errors}
+                FileClose $R0
+                FileClose $R3
+                Call un.LoupistRestoreMovedFiles
+                RMDir /r "$PLUGINSDIR\old-install"
+                Delete "$PLUGINSDIR\loupist-moved-files.txt"
+                Pop $R5
+                Pop $R4
+                Pop $R3
+                Pop $R2
+                Pop $R1
+                Pop $R0
+                !insertmacro LOUPIST_ABORT_UNSAFE "Could not remove Loupist files"
               ${EndIf}
-            ${Else}
-              !insertmacro LOUPIST_IS_OWNED_TOP_LEVEL_FILE $R1 $R4
-              ${If} $R4 == "1"
-                Delete "$R5"
-              ${EndIf}
+              FileWriteUTF16LE $R3 "$R1$\r$\n"
             ${EndIf}
           ${EndIf}
         ${EndIf}
       ${EndIf}
-      FindNext $R0 $R1
     ${Loop}
-    FindClose $R0
+    FileClose $R0
+    FileClose $R3
+
+    ; Commit only after every owned file moved cleanly.
+    StrCpy $R5 "$INSTDIR\${UNINSTALL_FILENAME}"
+    System::Call "kernel32::GetFileAttributesW(w R5) i .R2"
+    ${If} $R2 != -1
+      IntOp $R4 $R2 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
+      ${If} $R4 == 0
+        IntOp $R4 $R2 & ${LOUPIST_FILE_ATTRIBUTE_DIRECTORY}
+        ${If} $R4 == 0
+          Delete "$R5"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    RMDir /r "$PLUGINSDIR\old-install"
+    Delete "$PLUGINSDIR\loupist-moved-files.txt"
+
+    ; Remove only empty non-reparse owned directories deepest-first; preserve mixed user folders.
+    ClearErrors
+    FileOpen $R0 "$PLUGINSDIR\loupist-owned-dirs.txt" r
+    ${IfNot} ${Errors}
+      ${Do}
+        ClearErrors
+        FileReadUTF16LE $R0 $R1
+        ${If} ${Errors}
+          ${ExitDo}
+        ${EndIf}
+        !insertmacro LOUPIST_TRIM_EOL $R1
+        ${If} $R1 != ""
+          StrCpy $R5 "$INSTDIR\$R1"
+          System::Call "kernel32::GetFileAttributesW(w R5) i .R2"
+          ${If} $R2 != -1
+            IntOp $R4 $R2 & ${LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT}
+            ${If} $R4 == 0
+              RMDir "$R5"
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+      ${Loop}
+      FileClose $R0
+    ${EndIf}
+    Delete "$PLUGINSDIR\loupist-owned-files.txt"
+    Delete "$PLUGINSDIR\loupist-owned-dirs.txt"
+
     Pop $R5
     Pop $R4
     Pop $R3
     Pop $R2
     Pop $R1
     Pop $R0
-    ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
-      !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
-      Abort "Could not remove ${APP_EXECUTABLE_FILENAME}"
-    ${EndIf}
     RMDir "$INSTDIR"
     ClearErrors
     !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
   !macroend
 !endif
+
+; Keep setup and legacy-uninstaller invocation strictly inside the verified canonical dedicated tree.
+!macro customInit
+  StrCpy $INSTDIR "${LOUPIST_DIR}"
+  ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+  ReadRegStr $1 HKCU "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
+  ${If} $0 != ""
+  ${AndIf} $0 != "$INSTDIR"
+    !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+  ${EndIf}
+  ${If} $1 != ""
+  ${AndIf} $1 != '"$INSTDIR\${UNINSTALL_FILENAME}" /currentuser'
+    !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist uninstaller"
+  ${EndIf}
+  !ifdef UNINSTALL_REGISTRY_KEY_2
+    ReadRegStr $2 HKCU "${UNINSTALL_REGISTRY_KEY_2}" "UninstallString"
+    ${If} $2 != ""
+    ${AndIf} $2 != '"$INSTDIR\${UNINSTALL_FILENAME}" /currentuser'
+      !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist uninstaller"
+    ${EndIf}
+  !endif
+  !insertmacro LOUPIST_VERIFY_CANONICAL_INSTALL_DIR
+  !insertmacro LOUPIST_ABORT_IF_REPARSE_FILE "$INSTDIR\${UNINSTALL_FILENAME}"
+  !insertmacro LOUPIST_ABORT_IF_REPARSE_FILE "$INSTDIR\Loupist.exe"
+  StrCpy $2 "$INSTDIR"
+  System::Call "kernel32::GetFileAttributesW(w r2) i .r0"
+  ${If} $0 != -1
+    Push "$INSTDIR"
+    Call LoupistVerifyTreeNoReparse
+    Pop $0
+    ${If} $0 != "1"
+      !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+    ${EndIf}
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\loupist-legacy-allowlist.txt" "$%LOUPIST_LEGACY_ALLOWLIST_MANIFEST%"
+    Push "$INSTDIR"
+    Push ""
+    Call LoupistVerifyDirAgainstManifest
+    Pop $0
+    ${If} $0 != "1"
+      Delete "$PLUGINSDIR\loupist-legacy-allowlist.txt"
+      !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+    ${EndIf}
+    Push "$INSTDIR\locales"
+    Push "locales\"
+    Call LoupistVerifyDirAgainstManifest
+    Pop $0
+    ${If} $0 != "1"
+      Delete "$PLUGINSDIR\loupist-legacy-allowlist.txt"
+      !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+    ${EndIf}
+    Push "$INSTDIR\resources"
+    Push "resources\"
+    Call LoupistVerifyDirAgainstManifest
+    Pop $0
+    ${If} $0 != "1"
+      Delete "$PLUGINSDIR\loupist-legacy-allowlist.txt"
+      !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+    ${EndIf}
+    Push "$INSTDIR\resources\bin"
+    Push "resources\bin\"
+    Call LoupistVerifyDirAgainstManifest
+    Pop $0
+    ${If} $0 != "1"
+      Delete "$PLUGINSDIR\loupist-legacy-allowlist.txt"
+      !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+    ${EndIf}
+    Push "$INSTDIR\resources\loupist"
+    Push "resources\loupist\"
+    Call LoupistVerifyDirAgainstManifest
+    Pop $0
+    Delete "$PLUGINSDIR\loupist-legacy-allowlist.txt"
+    ${If} $0 != "1"
+      !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro customUnInit
+  !insertmacro LOUPIST_VERIFY_CANONICAL_INSTALL_DIR
+  !insertmacro LOUPIST_ABORT_IF_REPARSE_FILE "$INSTDIR\Loupist.exe"
+  ${IfNot} ${FileExists} "$INSTDIR\Loupist.exe"
+    !insertmacro LOUPIST_ABORT_UNSAFE "Unexpected Loupist install location"
+  ${EndIf}
+!macroend
 
 ; The Store app and older releases share the executable name. Scan by full image path under $INSTDIR\ only.
 !macro customCheckAppRunning
@@ -559,7 +792,7 @@ Var /GLOBAL loupistLockPid
   Push $R7
   Push $R8
   System::Call "kernel32::GetCurrentProcessId() i .r6"
-  !insertmacro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK $6
+  !insertmacro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK $6 initial
   System::Call "kernel32::GetTickCount() i .r3"
   !insertmacro LOUPIST_SET_BUSY_FILE_GRACE $3 $R8
 
@@ -629,7 +862,7 @@ Var /GLOBAL loupistLockPid
       ${EndIf}
       System::Call "kernel32::GetTickCount() i .r3"
       !insertmacro LOUPIST_SET_BUSY_FILE_GRACE $3 $R8
-      !insertmacro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK $6
+      !insertmacro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK $6 retry
     ${EndIf}
 
     Sleep 100

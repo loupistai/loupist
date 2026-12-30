@@ -188,6 +188,10 @@ export async function streamZipSnapshot(
       const toRead = Math.min(CHUNK_SIZE, snapshot.size - offset)
       const chunk = Buffer.allocUnsafe(toRead)
       const { bytesRead } = await snapshot.fd.read(chunk, 0, toRead, offset)
+      if (response.destroyed || failed || prematureClose) {
+        failed = true
+        break
+      }
       if (bytesRead === 0) {
         failed = true
         break

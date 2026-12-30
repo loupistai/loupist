@@ -20,6 +20,9 @@ const {
   buildElectronBuilderExtraMetadata
 } = require('./scripts/desktop-distribution/windows/windows-pe-short-version.cjs')
 const { windowsDesktopLauncher } = require('./windows-desktop-launcher.cjs')
+const {
+  writeWindowsNsisOwnedManifests
+} = require('./scripts/desktop-distribution/windows/windows-nsis-owned-manifest.cjs')
 
 const product = require('../src/shared/app-lifecycle/identity/loupist-product.json')
 const { files: windowsLauncherFiles } = windowsDesktopLauncher(product)
@@ -417,6 +420,16 @@ function applyLoupistElectronBuilderOverlay(config) {
         await import('./scripts/skills/bundle-generation/generate-bundled-skill-guides.mjs')
       await finalizePackagedSessionBundles(resourcesDir, { macUpdates })
       ensureLoupistLauncherExecutable(resourcesDir, context.electronPlatformName)
+      if (context.electronPlatformName === 'win32') {
+        const manifests = writeWindowsNsisOwnedManifests(
+          context.appOutDir,
+          context.outDir,
+          context.packager.appInfo.productFilename
+        )
+        process.env.LOUPIST_OWNED_FILES_MANIFEST = manifests.ownedFilesPath
+        process.env.LOUPIST_OWNED_DIRS_MANIFEST = manifests.ownedDirsPath
+        process.env.LOUPIST_LEGACY_ALLOWLIST_MANIFEST = manifests.legacyAllowlistPath
+      }
     }
   }
   delete result.protocols

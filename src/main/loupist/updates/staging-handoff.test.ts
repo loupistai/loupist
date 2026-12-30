@@ -401,6 +401,40 @@ it('unlinks snapshot before copying on POSIX and fails streamZipSnapshot on prem
     expect(fakeResponse.listenerCount('drain')).toBe(0)
     expect(fakeResponse.listenerCount('close')).toBe(0)
     expect(fakeResponse.listenerCount('error')).toBe(0)
+
+    // Recheck premature close immediately after awaited fd.read before writing.
+    let writeCalls = 0
+    const closingResponse = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      writeHead: () => {},
+      write: () => {
+        writeCalls++
+        return true
+      },
+      end: () => {},
+      destroy() {
+        this.destroyed = true
+      }
+    })
+    const realRead = snap.fd.read.bind(snap.fd)
+    const wrappedSnap = {
+      ...snap,
+      fd: Object.assign(Object.create(snap.fd), {
+        read: async (...args: Parameters<typeof realRead>) => {
+          const result = await realRead(...args)
+          closingResponse.emit('close')
+          return result
+        }
+      })
+    }
+    let postReadCompletion: { servedBytes: number; failed: boolean } | undefined
+    await streamZipSnapshot(wrappedSnap, closingResponse, (servedBytes, failed) => {
+      postReadCompletion = { servedBytes, failed }
+    })
+    expect(writeCalls).toBe(0)
+    expect(postReadCompletion).toEqual({ servedBytes: 0, failed: true })
+    expect(closingResponse.listenerCount('close')).toBe(0)
+    expect(closingResponse.listenerCount('error')).toBe(0)
   } finally {
     await snap.close()
   }
@@ -457,10 +491,13 @@ it('correlates late unsettled settlement to exact asset URL and discards stale r
   expect(ownerReleased).toBe(1)
   expect(hasUnsettledNativeAttempt(native)).toBe(false)
 
-  // Stale concurrent reconcile completion must not override a newer reconcile result.
-  const first = Promise.withResolvers<'interrupted' | 'uncertain'>()
-  const second = Promise.withResolvers<'interrupted' | 'uncertain'>()
-  let calls = 0
+  // Overlapping recovery and manual check share one reconcile promise per sessionRevision (P1.4).
+  vi.useRealTimers()
+  const handoff = updateHandoff(home, '0.3.15', '0.3.17', sha('e'))
+  await handoff('uncertain')
+  const gate = Promise.withResolvers<void>()
+  let reconcileCalls = 0
+  let checkCalls = 0
   const session = new ReleaseSession({
     channel: 'mac',
     current: '0.3.15',
@@ -468,16 +505,53 @@ it('correlates late unsettled settlement to exact asset URL and discards stale r
     canInstall: true,
     publish: () => {},
     trace: () => {},
-    source: null,
-    reconcile: () => (calls++ === 0 ? first.promise : second.promise)
+    source: {
+      check: async () => {
+        checkCalls++
+        return { release: null }
+      },
+      open: async () => {}
+    },
+    reconcile: async () => {
+      reconcileCalls++
+      await gate.promise
+      return reconcileUpdate(home, '0.3.15', {
+        isInstallerActive: async () => false,
+        hasPendingRequest: async () => false
+      })
+    }
   })
   const p1 = session.reconcileIfUncertain()
-  const p2 = session.reconcileIfUncertain()
-  second.resolve('uncertain')
-  await p2
-  first.resolve('interrupted')
-  await p1
-  expect(session.snapshot().status).toBe('uncertain')
+  const p2 = session.command('check')
+  expect(p1).not.toBe(p2)
+  gate.resolve()
+  const [r1, r2] = await Promise.all([p1, p2])
+  expect(reconcileCalls).toBe(1)
+  expect(checkCalls).toBe(1)
+  expect(existsSync(join(home, '.loupist-upgrades', 'handoff.json'))).toBe(false)
+  expect(r1).toMatchObject({ status: 'idle', failure: 'interrupted' })
+  expect(r2.status).toBe('current')
+  expect(session.snapshot().status).toBe('current')
+
+  // Revision bump during an in-flight reconciliation still discards the stale result.
+  const { coalesceUncertainReconcile } =
+    await import('../../updater/lifecycle/release-check-schedule')
+  const staleGate = Promise.withResolvers<'interrupted'>()
+  let rev = 1
+  let latest = session.snapshot()
+  latest = { ...latest, status: 'uncertain' }
+  let active: { revision: number; promise: Promise<typeof latest> } | null = null
+  const staleRun = coalesceUncertainReconcile({
+    getLatest: () => latest,
+    reconcile: () => staleGate.promise,
+    getRevision: () => rev,
+    getActive: () => active,
+    setActive: (next) => (active = next),
+    setStatus: (status, _dismissed, failure) => (latest = { ...latest, status, failure })
+  })
+  rev = 2
+  staleGate.resolve('interrupted')
+  expect((await staleRun).status).toBe('uncertain')
 })
 
 it('blocks createMacReconciler from consuming handoff.json while native attempt is unsettled (Blocker 5)', async () => {

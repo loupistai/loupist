@@ -316,6 +316,11 @@ it('retains Windows EXE SHA-256, accepts relocated dedicated install dirs, and d
     'utf8'
   )
   expect(nsisHooks).toContain('!include "LogicLib.nsh"')
+  expect(nsisHooks).toContain('!macro LOUPIST_WRITE_INSTALL_LOCK PID_REG LABEL_SUFFIX')
+  expect(nsisHooks).toContain('loupist_write_lock_done_${LABEL_SUFFIX}:')
+  expect(nsisHooks).not.toContain('loupist_write_lock_done:')
+  expect(nsisHooks).toContain('!insertmacro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK $6 initial')
+  expect(nsisHooks).toContain('!insertmacro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK $6 retry')
   expect(nsisHooks).toContain('!define MUI_CUSTOMFUNCTION_ABORT LoupistAbort')
   expect(nsisHooks).toContain('!define MUI_CUSTOMFUNCTION_UNABORT un.LoupistAbort')
   expect(nsisHooks).not.toMatch(/^\s*Function\s+\.onUserAbort\b/m)
@@ -324,10 +329,20 @@ it('retains Windows EXE SHA-256, accepts relocated dedicated install dirs, and d
   expect(nsisHooks).toContain('Function un.onUninstFailed')
   expect(nsisHooks).toContain('GetFinalPathNameByHandleW')
   expect(nsisHooks).toContain('LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT')
+  expect(nsisHooks).toContain('Function LoupistVerifyTreeNoReparse')
+  expect(nsisHooks).toContain('Function LoupistVerifyDirAgainstManifest')
+  expect(nsisHooks).toContain('Function un.LoupistRestoreMovedFiles')
   expect(nsisHooks).toContain('!macro customRemoveFiles')
-  expect(nsisHooks).toContain('Function un.LoupistSafeRmTree')
+  expect(nsisHooks).toContain('LOUPIST_OWNED_FILES_MANIFEST')
+  expect(nsisHooks).toContain('LOUPIST_OWNED_DIRS_MANIFEST')
+  expect(nsisHooks).toContain('LOUPIST_LEGACY_ALLOWLIST_MANIFEST')
+  expect(nsisHooks).not.toContain('".dll"')
+  expect(nsisHooks).not.toContain('".pak"')
   expect(nsisHooks).toContain('loupistLockOwned')
   expect(nsisHooks).toContain('loupistLockPid')
+  const customUnInitBody = (nsisHooks.split('!macro customUnInit')[1] ?? '').split('!macroend')[0]
+  expect(customUnInitBody).toContain('LOUPIST_ABORT_UNSAFE')
+  expect(customUnInitBody).not.toMatch(/^\s*Abort\b/m)
   const customUnInstallBody = nsisHooks.split('!macro customUnInstall')[1] ?? ''
   expect(customUnInstallBody).not.toContain('LOUPIST_RELEASE_OWNED_INSTALL_LOCK')
   expect(nsisHooks.split('!macro customRemoveFiles')[1] ?? '').toContain(

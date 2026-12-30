@@ -79,6 +79,11 @@ export async function applyModeUpdate(params: {
   return next
 }
 
+export type ActiveUncertainReconcile = {
+  revision: number
+  promise: Promise<LoupistUpdateState>
+}
+
 export async function runUncertainReconcile(
   status: LoupistUpdateState['status'],
   reconcile: ReleaseSessionOptions['reconcile'],
@@ -104,6 +109,44 @@ export async function runUncertainReconcile(
     return setStatus('idle', false, 'interrupted')
   }
   return getLatest()
+}
+
+/** Share one in-flight reconciliation per session revision so overlapping checks never read ENOENT. */
+export function coalesceUncertainReconcile(params: {
+  getLatest: () => LoupistUpdateState
+  reconcile: ReleaseSessionOptions['reconcile']
+  getRevision: () => number
+  getActive: () => ActiveUncertainReconcile | null
+  setActive: (next: ActiveUncertainReconcile | null) => void
+  setStatus: (
+    next: LoupistUpdateState['status'],
+    dismissed?: boolean,
+    failure?: LoupistUpdateState['failure']
+  ) => LoupistUpdateState
+}): Promise<LoupistUpdateState> {
+  const { getLatest, reconcile, getRevision, getActive, setActive, setStatus } = params
+  const status = getLatest().status
+  if (status !== 'uncertain' || !reconcile) {
+    return Promise.resolve(getLatest())
+  }
+  const revision = getRevision()
+  const active = getActive()
+  if (active?.revision === revision) {
+    return active.promise
+  }
+  const promise = runUncertainReconcile(
+    status,
+    reconcile,
+    setStatus,
+    getLatest,
+    () => revision === getRevision()
+  ).finally(() => {
+    if (getActive()?.promise === promise) {
+      setActive(null)
+    }
+  })
+  setActive({ revision, promise })
+  return promise
 }
 
 export function runStoreCheckIfReady(params: {

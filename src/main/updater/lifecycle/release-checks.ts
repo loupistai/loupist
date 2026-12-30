@@ -24,10 +24,11 @@ import {
 } from './release-check-runner'
 import {
   applyModeUpdate,
+  coalesceUncertainReconcile,
   runStoreCheckIfReady,
-  runUncertainReconcile,
   startReminderTimer,
-  startTimerIfNeeded
+  startTimerIfNeeded,
+  type ActiveUncertainReconcile
 } from './release-check-schedule'
 
 export abstract class ReleaseChecks {
@@ -43,7 +44,7 @@ export abstract class ReleaseChecks {
   protected armedInstallOnQuit: { version: string; digest: string } | null = null
   protected diagnostic: DiagnosticRecord = { attempt: 0 }
   private checkGeneration = 0
-  private reconcileGeneration = 0
+  private reconciling: ActiveUncertainReconcile | null = null
   private checking: Promise<LoupistUpdateState> | null = null
   private localCooldownUntil = 0
   private rateLimitedUntil = 0
@@ -106,15 +107,14 @@ export abstract class ReleaseChecks {
   }
 
   reconcileIfUncertain(): Promise<LoupistUpdateState> {
-    const generation = ++this.reconcileGeneration
-    const revision = this.sessionRevision
-    return runUncertainReconcile(
-      this.state.status,
-      this.options.reconcile,
-      (s, d, f) => this.set(s, d, f),
-      () => this.state,
-      () => generation === this.reconcileGeneration && revision === this.sessionRevision
-    )
+    return coalesceUncertainReconcile({
+      getLatest: () => this.state,
+      reconcile: this.options.reconcile,
+      getRevision: () => this.sessionRevision,
+      getActive: () => this.reconciling,
+      setActive: (next) => (this.reconciling = next),
+      setStatus: (s, d, f) => this.set(s, d, f)
+    })
   }
 
   protected onAutoDownloadAvailable(): void {}
