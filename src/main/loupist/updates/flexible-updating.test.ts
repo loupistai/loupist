@@ -1,15 +1,22 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  app: { getVersion: () => '0.3.15', once: () => {} },
+  clipboard: { writeText: () => {} },
+  powerMonitor: { on: () => {}, off: () => {} },
+  shell: { openExternal: async () => {} }
+}))
 import { formatRedactedUpdateDiagnostics } from '../../../shared/loupist/update-details'
 import {
   handleElectronUpdaterProxyLogin,
   shouldAcceptPublicUpdateResponse
 } from '../../updater/lifecycle/electron-updater-proxy-session'
 import { ReleaseSession } from '../../updater/lifecycle/release-session'
+import { canOpenExternalManualFallback, unavailableUpdateState } from './desktop-fallback'
 import { resolveDesktopUpdatePolicy, verifyWindowsInstallerPath } from './policy'
-import { resolveWindowsUpdateInstallDirectory } from '../../updater/lifecycle/windows-update-install-directory'
 import { updatePreferences } from './preferences'
 import { parseRelease, RateLimitError } from './release'
 
@@ -294,25 +301,36 @@ it('retains Windows EXE SHA-256, accepts relocated dedicated install dirs, and d
   await mkdir(dedicated, { recursive: true })
   await writeFile(join(dedicated, 'Loupist.exe'), 'exe')
   await writeFile(join(dedicated, 'Uninstall Loupist.exe'), 'uninst')
-  expect(resolveWindowsUpdateInstallDirectory('win32', join(dedicated, 'Loupist.exe'))).toBe(
-    dedicated
-  )
-  await writeFile(join(dedicated, 'notes.txt'), 'user-file')
-  expect(
-    resolveWindowsUpdateInstallDirectory('win32', join(dedicated, 'Loupist.exe'))
-  ).toBeUndefined()
-  expect(
-    resolveWindowsUpdateInstallDirectory(
-      'win32',
-      'C:\\Users\\bad\\AppData\\Local\\Temp\\ns1.tmp\\old-install\\Loupist.exe'
-    )
-  ).toBeUndefined()
+  // P1.1: non-default relocated directories must be rejected to match fixed NSIS uninstaller hooks.
+  await expect(
+    verifyWindowsInstallerPath(join(dedicated, 'Loupist.exe'), join(home, 'localappdata'))
+  ).resolves.toBe(false)
   await expect(
     verifyWindowsInstallerPath(
       'C:\\Users\\bad\\AppData\\Local\\Temp\\ns1.tmp\\old-install\\Loupist.exe',
       'C:\\Users\\u\\AppData\\Local\\Loupist'
     )
   ).rejects.toThrow()
+  const nsisHooks = await readFile(
+    join(process.cwd(), 'config/nsis/loupist-installer-hooks.nsh'),
+    'utf8'
+  )
+  expect(nsisHooks).toContain('StrCpy $INSTDIR "${LOUPIST_DIR}"')
+  expect(nsisHooks).toContain('LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK')
+  expect(nsisHooks).toContain('LOUPIST_RELEASE_OWNED_INSTALL_LOCK')
+  expect(nsisHooks).toContain('Function .onInstFailed')
+  expect(nsisHooks).toContain('Function un.onUninstFailed')
+  // P2.2: Store identity stays retained on startup failure; unknown Windows installs block GitHub fallback.
+  expect(unavailableUpdateState('unexpected', 'store')).toMatchObject({
+    channel: 'store',
+    storeProductId: '9PNDL3CWJSB4',
+    failure: 'unexpected'
+  })
+  if (process.platform === 'win32') {
+    expect(canOpenExternalManualFallback('unknown')).toBe(false)
+    expect(canOpenExternalManualFallback('nsis')).toBe(true)
+  }
+  expect(canOpenExternalManualFallback('store')).toBe(false)
 })
 
 it('accepts chunked/identity public update responses, cancels unsupported proxy auth, and redacts diagnostics', () => {

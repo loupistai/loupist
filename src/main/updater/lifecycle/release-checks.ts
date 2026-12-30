@@ -14,18 +14,21 @@ import {
   HOUR_MS,
   initializeCheckSession,
   normalizeModeForChannel,
-  startStoreCheck,
   type DiagnosticRecord
 } from './release-check-policy'
 import {
   applyCachedDownloadHydration,
-  applyModeUpdate,
   buildNextReleaseState,
   runReleaseCheckRequest,
-  startReminderTimer,
-  startTimerIfNeeded,
   type CheckRunnerContext
 } from './release-check-runner'
+import {
+  applyModeUpdate,
+  runStoreCheckIfReady,
+  runUncertainReconcile,
+  startReminderTimer,
+  startTimerIfNeeded
+} from './release-check-schedule'
 
 export abstract class ReleaseChecks {
   protected state: LoupistUpdateState
@@ -36,7 +39,8 @@ export abstract class ReleaseChecks {
   protected reminder?: NodeJS.Timeout
   protected downloaded: DownloadedUpdate | null = null
   protected downloadGeneration = 0
-  protected armedInstallOnQuit: { version: string; digest?: string } | null = null
+  protected sessionRevision = 0
+  protected armedInstallOnQuit: { version: string; digest: string } | null = null
   protected diagnostic: DiagnosticRecord = { attempt: 0 }
   private checkGeneration = 0
   private checking: Promise<LoupistUpdateState> | null = null
@@ -47,6 +51,7 @@ export abstract class ReleaseChecks {
   private request?: AbortController
   private manual = false
 
+  private readonly runnerCtx: CheckRunnerContext
   constructor(protected readonly options: ReleaseSessionOptions) {
     const init = initializeCheckSession(options)
     this.state = init.state
@@ -54,16 +59,57 @@ export abstract class ReleaseChecks {
     this.rateLimitedUntil = init.rateLimitedUntil
     this.snooze = init.snooze
     this.storeSnooze = init.storeSnooze
+    this.runnerCtx = {
+      options,
+      diagnostic: this.diagnostic,
+      getState: () => this.state,
+      getPending: () => this.pending,
+      setPending: (r) => (this.pending = r),
+      getLatest: () => this.latest,
+      setLatest: (s) => (this.latest = s),
+      getDownloaded: () => this.downloaded,
+      clearDownloaded: this.clearDownloaded,
+      clearArmed: () => (this.armedInstallOnQuit = null),
+      getRevision: () => this.sessionRevision,
+      bumpRevision: () => {
+        this.sessionRevision++
+      },
+      isManual: () => this.manual,
+      isSnoozed: (v) => Boolean(this.snooze?.version === v && (this.snooze?.until ?? 0) > Date.now()),
+      remindLater: () => this.remindLater(),
+      setRateLimitedUntil: (u) => (this.rateLimitedUntil = u),
+      getRateLimitedUntil: () => this.rateLimitedUntil,
+      setLocalCooldownUntil: (u) => (this.localCooldownUntil = u),
+      incrementFailures: () => ++this.transientFailureCount,
+      resetFailures: () => (this.transientFailureCount = 0),
+      schedule: (d) => this.schedule(d),
+      setStatus: (s, d, f, e) => this.set(s, d, f, e),
+      onAutoDownloadAvailable: () => this.onAutoDownloadAvailable()
+    }
     if (init.shouldSchedule) {
       this.schedule()
     }
   }
 
   private clearDownloaded = (): void => {
+    this.sessionRevision++
     this.downloaded?.dispose?.()
     this.downloaded = null
     this.armedInstallOnQuit = null
     void this.options.source?.clearCachedMacUpdate?.().catch(() => undefined)
+  }
+
+  getRevision(): number {
+    return this.sessionRevision
+  }
+
+  reconcileIfUncertain(): Promise<LoupistUpdateState> {
+    return runUncertainReconcile(
+      this.state.status,
+      this.options.reconcile,
+      (s, d, f) => this.set(s, d, f),
+      () => this.state
+    )
   }
 
   protected onAutoDownloadAvailable(): void {}
@@ -92,13 +138,17 @@ export abstract class ReleaseChecks {
       delay,
       this.rateLimitedUntil,
       this.transientFailureCount,
-      (nextDelay) => this.schedule(nextDelay),
+      (d) => this.schedule(d),
       () => this.checkAutomatically(),
       HOUR_MS
     )
   }
 
   async checkAutomatically(): Promise<void> {
+    if (this.state.status === 'uncertain') {
+      await this.reconcileIfUncertain()
+      return
+    }
     if (this.state.channel === 'store') {
       await this.checkStore(false)
       return
@@ -149,7 +199,7 @@ export abstract class ReleaseChecks {
       pending: this.pending,
       downloaded: this.downloaded,
       clearDownloaded: this.clearDownloaded,
-      armedVersion: this.armedInstallOnQuit?.version,
+      armed: this.armedInstallOnQuit,
       rateLimitedUntil: this.rateLimitedUntil,
       diagnostic: this.diagnostic,
       status,
@@ -163,35 +213,22 @@ export abstract class ReleaseChecks {
   }
 
   protected checkStore(manual: boolean): Promise<LoupistUpdateState> {
-    const check = this.options.store?.check
-    if (!check) {
-      return Promise.resolve(this.state)
-    }
-    const hadOffer = this.state.status === 'available'
-    if (manual) {
-      this.manual = true
-      if (this.state.status !== 'checking') {
-        this.set('checking')
-      }
-    }
-    if (this.checking) {
-      return this.checking
-    }
-    this.manual = manual
-    const request = new AbortController()
-    this.request = request
-    return (this.checking = startStoreCheck({
-      check,
-      signal: request.signal,
-      hadOffer,
+    const next = runStoreCheckIfReady({
+      check: this.options.store?.check,
+      manual,
+      checking: this.checking,
+      state: this.state,
+      diagnostic: this.diagnostic,
       isManual: () => this.manual,
+      setManual: (value) => (this.manual = value),
       isSnoozed: () => Boolean(this.storeSnooze && this.storeSnooze.until > Date.now()),
       remindLater: () => this.remindLater(),
-      diagnostic: this.diagnostic,
       getState: () => this.state,
-      set: (s, d, f, e) => this.set(s, d, f, e),
+      setStatus: (s, d, f, e) => this.set(s, d, f, e),
+      setRequest: (req) => (this.request = req),
       onDone: () => this.clearActiveRequest()
-    }))
+    })
+    return next ? (this.checking = next) : Promise.resolve(this.state)
   }
 
   private clearActiveRequest(): void {
@@ -205,7 +242,7 @@ export abstract class ReleaseChecks {
     const request = new AbortController()
     this.request = request
     return runReleaseCheckRequest({
-      ctx: this.makeCtx(),
+      ctx: this.runnerCtx,
       channel,
       manual,
       signal: request.signal,
@@ -214,46 +251,20 @@ export abstract class ReleaseChecks {
     })
   }
 
-  private makeCtx(): CheckRunnerContext {
-    return {
-      options: this.options,
-      diagnostic: this.diagnostic,
-      getState: () => this.state,
-      getPending: () => this.pending,
-      setPending: (r) => (this.pending = r),
-      getLatest: () => this.latest,
-      setLatest: (s) => (this.latest = s),
-      getDownloaded: () => this.downloaded,
-      clearDownloaded: this.clearDownloaded,
-      isManual: () => this.manual,
-      isSnoozed: (v) =>
-        Boolean(this.snooze && this.snooze.version === v && this.snooze.until > Date.now()),
-      remindLater: () => this.remindLater(),
-      setRateLimitedUntil: (u) => (this.rateLimitedUntil = u),
-      getRateLimitedUntil: () => this.rateLimitedUntil,
-      setLocalCooldownUntil: (u) => (this.localCooldownUntil = u),
-      incrementFailures: () => ++this.transientFailureCount,
-      resetFailures: () => (this.transientFailureCount = 0),
-      schedule: (d) => this.schedule(d),
-      setStatus: (s, d, f, e) => this.set(s, d, f, e),
-      onAutoDownloadAvailable: () => this.onAutoDownloadAvailable()
-    }
+  private setModeState = (next: LoupistUpdateState) => {
+    this.state = next
   }
-
   protected setMode(requested: LoupistUpdateMode): Promise<LoupistUpdateState> {
     return applyModeUpdate({
-      state: this.state,
+      getState: () => this.state,
       requested,
-      normalize: (mode) =>
-        normalizeModeForChannel(this.state.channel, !!this.state.canInstall, mode),
+      normalize: (m) => normalizeModeForChannel(this.state.channel, !!this.state.canInstall, m),
       preferences: this.options.preferences,
       isManual: () => this.manual,
-      setState: (state) => {
-        this.state = state
-      },
+      setState: this.setModeState,
       abortActiveCheck: () => this.abortActiveCheck(),
       schedule: () => this.schedule(),
-      publish: (state) => this.options.publish(state),
+      publish: (s) => this.options.publish(s),
       onAutoDownloadAvailable: () => this.onAutoDownloadAvailable()
     })
   }
@@ -261,6 +272,9 @@ export abstract class ReleaseChecks {
   protected setAutomatic = (automatic: boolean) => this.setMode(automatic ? 'notify' : 'manual')
 
   protected async checkNow(channel: 'mac' | 'nsis'): Promise<LoupistUpdateState> {
+    if (this.state.status === 'uncertain') {
+      await this.reconcileIfUncertain()
+    }
     const { status, dismissed } = this.state
     if (status === 'uncertain' || status === 'restarting' || status === 'downloading') {
       return this.state
@@ -285,9 +299,13 @@ export abstract class ReleaseChecks {
     return this.checking
   }
 
-  hydrateCachedDownload(release: Release, downloaded: DownloadedUpdate): boolean {
-    return applyCachedDownloadHydration(this.makeCtx(), release, downloaded, (artifact) => {
-      this.downloaded = artifact
-    })
+  hydrateCachedDownload(release: Release, downloaded: DownloadedUpdate, rev?: number): boolean {
+    return applyCachedDownloadHydration(
+      this.runnerCtx,
+      release,
+      downloaded,
+      (a) => (this.downloaded = a),
+      rev
+    )
   }
 }

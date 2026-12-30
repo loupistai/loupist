@@ -52,14 +52,24 @@ export type ShipItSkipReason = 'locked' | 'owner-live' | 'installer-running' | '
 export type ShipItStagingResult =
   | { kind: 'clean'; releaseOwner?: () => Promise<void> }
   | { kind: 'recovered'; removed: string[]; releaseOwner?: () => Promise<void> }
+  | { kind: 'cleanup-failed'; errno?: string; releaseOwner?: () => Promise<void> }
   | { kind: 'skipped'; reason: ShipItSkipReason }
 
 export type LoupistShipItPrepOutcome = {
-  outcome: 'clean' | 'recovered' | 'skipped' | 'failed'
+  outcome: 'clean' | 'recovered' | 'cleanup-failed' | 'skipped' | 'failed'
   reason?: ShipItSkipReason
   removed?: string[]
   errno?: string
   releaseOwner?: () => Promise<void>
+}
+
+export type LoupistShipItPrepOptions = {
+  registerOwner?: boolean
+  overrides?: {
+    bundleId?: string
+    cacheDir?: string
+    coordinationDir?: string
+  }
 }
 
 const SHIPIT_STATE_FILE = 'ShipItState.plist'
@@ -99,53 +109,6 @@ async function leftoverNames(cacheDir: string, expectedUid: number | undefined):
   return names.filter((name) => name === SHIPIT_STATE_FILE || STAGED_UPDATE_PATTERN.test(name))
 }
 
-/** Always coordinate under install.lock; never register an owner when skipped or sweeping only. */
-export async function prepareShipItStaging(deps: ShipItStagingDeps): Promise<ShipItStagingResult> {
-  const release = await acquireShipItInstallLock(deps)
-  if (!release) {
-    return { kind: 'skipped', reason: 'locked' }
-  }
-  try {
-    const result = await recoverUnderLock(deps)
-    if (result.kind === 'skipped' || deps.registerOwner === false) {
-      return result
-    }
-    const releaseOwner = await registerShipItOwner(deps)
-    return { ...result, releaseOwner }
-  } finally {
-    await release()
-  }
-}
-
-async function recoverUnderLock(deps: ShipItStagingDeps): Promise<ShipItStagingResult> {
-  const expectedUid = deps.uid ?? process.getuid?.()
-  const names = await leftoverNames(deps.cacheDir, expectedUid)
-  if (names.length === 0) {
-    return { kind: 'clean' }
-  }
-  if ((await otherLiveShipItOwners(deps)).length > 0) {
-    return { kind: 'skipped', reason: 'owner-live' }
-  }
-  const listing = await deps.listProcesses()
-  if (listing === null) {
-    return { kind: 'skipped', reason: 'installer-unknown' }
-  }
-  if (isShipItRunningForBundleId(listing, deps.bundleId)) {
-    return { kind: 'skipped', reason: 'installer-running' }
-  }
-  if ((await otherLiveShipItOwners(deps)).length > 0) {
-    return { kind: 'skipped', reason: 'owner-live' }
-  }
-  const removed = (await leftoverNames(deps.cacheDir, expectedUid)).sort()
-  if (removed.length === 0) {
-    return { kind: 'clean' }
-  }
-  for (const name of removed) {
-    await rmAsarTransparent(join(deps.cacheDir, name), { recursive: true, force: true })
-  }
-  return { kind: 'recovered', removed }
-}
-
 function readErrno(error: unknown): string | undefined {
   if (
     error &&
@@ -159,19 +122,76 @@ function readErrno(error: unknown): string | undefined {
   return undefined
 }
 
-/** Packaged macOS only. Inactive cleanup failures warn and self-heal without escaping. */
-export function prepareLoupistShipItStaging(options?: {
-  registerOwner?: boolean
-}): Promise<LoupistShipItPrepOutcome> | null {
-  if (process.platform !== 'darwin' || !process.execPath.includes('.app/Contents/MacOS/')) {
+/** Always coordinate under install.lock and check owners/ShipIt even when the cache is empty. */
+export async function prepareShipItStaging(deps: ShipItStagingDeps): Promise<ShipItStagingResult> {
+  const release = await acquireShipItInstallLock(deps)
+  if (!release) {
+    return { kind: 'skipped', reason: 'locked' }
+  }
+  try {
+    if ((await otherLiveShipItOwners(deps)).length > 0) {
+      return { kind: 'skipped', reason: 'owner-live' }
+    }
+    const listing = await deps.listProcesses()
+    if (listing === null) {
+      return { kind: 'skipped', reason: 'installer-unknown' }
+    }
+    if (isShipItRunningForBundleId(listing, deps.bundleId)) {
+      return { kind: 'skipped', reason: 'installer-running' }
+    }
+    if ((await otherLiveShipItOwners(deps)).length > 0) {
+      return { kind: 'skipped', reason: 'owner-live' }
+    }
+    const releaseOwner = deps.registerOwner === false ? undefined : await registerShipItOwner(deps)
+    const expectedUid = deps.uid ?? process.getuid?.()
+    try {
+      const removed = (await leftoverNames(deps.cacheDir, expectedUid)).sort()
+      if (removed.length === 0) {
+        return { kind: 'clean', releaseOwner }
+      }
+      for (const name of removed) {
+        await rmAsarTransparent(join(deps.cacheDir, name), { recursive: true, force: true })
+      }
+      return { kind: 'recovered', removed, releaseOwner }
+    } catch (error) {
+      return { kind: 'cleanup-failed', errno: readErrno(error), releaseOwner }
+    }
+  } finally {
+    await release()
+  }
+}
+
+function isPackagedMacProductionBundle(): boolean {
+  if (
+    process.platform !== 'darwin' ||
+    Boolean(process.defaultApp) ||
+    !process.execPath.includes('.app/Contents/MacOS/')
+  ) {
+    return false
+  }
+  if (process.versions.electron) {
+    return !/Electron\.app\/Contents\/MacOS\//.test(process.execPath)
+  }
+  return false
+}
+
+/** Packaged macOS production only (unless explicit disposable overrides are provided). */
+export function prepareLoupistShipItStaging(
+  options?: LoupistShipItPrepOptions
+): Promise<LoupistShipItPrepOutcome> | null {
+  const overrides = options?.overrides
+  if (!overrides && !isPackagedMacProductionBundle()) {
     return null
   }
   const home = homedir()
-  const bundleId = LOCAL_BUILD_COMPATIBILITY_CONTRACT.appId
+  const bundleId = overrides?.bundleId ?? LOCAL_BUILD_COMPATIBILITY_CONTRACT.appId
+  const cacheDir = overrides?.cacheDir ?? join(home, 'Library', 'Caches', `${bundleId}.ShipIt`)
+  const coordinationDir =
+    overrides?.coordinationDir ?? join(macCoordinationRoot(home), 'bundle-coordination')
   return prepareShipItStaging({
     bundleId,
-    cacheDir: join(home, 'Library', 'Caches', `${bundleId}.ShipIt`),
-    coordinationDir: join(macCoordinationRoot(home), 'bundle-coordination'),
+    cacheDir,
+    coordinationDir,
     pid: process.pid,
     registerOwner: options?.registerOwner ?? true,
     isProcessAlive,
@@ -182,7 +202,12 @@ export function prepareLoupistShipItStaging(options?: {
       if (result.kind !== 'clean') {
         recordUpdaterLifecycle('macos_shipit_leftovers', {
           outcome: result.kind,
-          detail: result.kind === 'recovered' ? result.removed.join(', ') : result.reason
+          detail:
+            result.kind === 'recovered'
+              ? result.removed.join(', ')
+              : result.kind === 'skipped'
+                ? result.reason
+                : (result.errno ?? 'cleanup-failed')
         })
       }
       if (result.kind === 'skipped') {
@@ -190,6 +215,9 @@ export function prepareLoupistShipItStaging(options?: {
       }
       if (result.kind === 'recovered') {
         return { outcome: 'recovered', removed: result.removed, releaseOwner: result.releaseOwner }
+      }
+      if (result.kind === 'cleanup-failed') {
+        return { outcome: 'cleanup-failed', errno: result.errno, releaseOwner: result.releaseOwner }
       }
       return { outcome: 'clean', releaseOwner: result.releaseOwner }
     },

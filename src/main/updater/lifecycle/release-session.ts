@@ -47,6 +47,9 @@ export class ReleaseSession extends ReleaseChecks {
       clearArmed: () => {
         this.armedInstallOnQuit = null
       },
+      bumpRevision: () => {
+        this.sessionRevision++
+      },
       setStatus: (status, dismissed, failure, extra) => this.set(status, dismissed, failure, extra),
       abortActiveCheck: () => this.abortActiveCheck(),
       checkNow: (channel) => this.checkNow(channel),
@@ -68,13 +71,17 @@ export class ReleaseSession extends ReleaseChecks {
   }
 
   hasArmedInstallOnQuit(): boolean {
+    const armed = this.armedInstallOnQuit
     return (
       this.state.channel === 'mac' &&
       this.state.canInstall === true &&
       this.state.status === 'ready' &&
-      this.armedInstallOnQuit !== null &&
+      armed !== null &&
       this.downloaded !== null &&
-      this.pending?.version === this.armedInstallOnQuit.version
+      this.pending?.version === armed.version &&
+      this.pending.mac?.sha256 === armed.digest &&
+      this.downloaded.version === armed.version &&
+      this.downloaded.digest === armed.digest
     )
   }
 
@@ -119,14 +126,18 @@ export class ReleaseSession extends ReleaseChecks {
       await this.options.preferences?.save({ storeSnooze: undefined })
       this.storeSnooze = undefined
       clearTimeout(this.reminder)
-      return this.set(status)
+      return this.state.channel === 'store'
+        ? this.set(this.state.status, false, this.state.failure)
+        : this.state
     }
     if (action === 'dismiss' && status === 'available') {
       const storeSnooze = { until: Date.now() + 24 * HOUR_MS }
       await this.options.preferences?.save({ storeSnooze })
       this.storeSnooze = storeSnooze
       this.remindLater()
-      return this.set(status, true)
+      return this.state.channel === 'store' && this.state.status === 'available'
+        ? this.set(this.state.status, true, this.state.failure)
+        : this.state
     }
     if (action === 'open-store') {
       try {
@@ -194,7 +205,16 @@ export class ReleaseSession extends ReleaseChecks {
         this.snooze = snooze
         this.remindLater()
       }
-      return this.set(status, true, this.state.failure)
+      const latest = this.state
+      if (
+        latest.failure === 'signature' ||
+        latest.status === 'uncertain' ||
+        latest.status === 'restarting' ||
+        (target && this.pending?.version !== target)
+      ) {
+        return latest
+      }
+      return this.set(latest.status, true, latest.failure)
     }
     if (
       args.length !== 2 ||
@@ -208,18 +228,23 @@ export class ReleaseSession extends ReleaseChecks {
       await this.options.preferences?.save({ snooze: undefined })
       this.snooze = undefined
       clearTimeout(this.reminder)
-      return this.pending?.version === arg && this.state.status === status
-        ? this.set(status)
-        : this.state
+      const latest = this.state
+      return this.pending?.version === arg &&
+        (latest.status === 'available' || latest.status === 'ready')
+        ? this.set(latest.status, false, latest.failure)
+        : latest
     }
     if (
       action === 'install-on-quit' &&
       channel === 'mac' &&
       status === 'ready' &&
       this.state.canInstall &&
-      this.downloaded
+      this.downloaded &&
+      this.pending.mac?.sha256 &&
+      this.downloaded.version === this.pending.version &&
+      this.downloaded.digest === this.pending.mac.sha256
     ) {
-      this.armedInstallOnQuit = { version: this.pending.version, digest: this.pending.mac?.sha256 }
+      this.armedInstallOnQuit = { version: this.pending.version, digest: this.pending.mac.sha256 }
       return this.set('ready', this.state.dismissed)
     }
     if (action === 'cancel-install-on-quit') {

@@ -8,7 +8,6 @@ import { desktopProfileCandidate } from '../../../shared/app-lifecycle/identity/
 import { macLocalBuild } from '../../startup/mac-local-build'
 import { isOrcadSidecarLaunch } from '../../window/activation/foreground-activation-policy'
 import { resolveOrcaInstallIdentity } from '../../uninstall/orca-install-identity'
-import { resolveWindowsUpdateInstallDirectoryAsync } from '../../updater/lifecycle/windows-update-install-directory'
 
 declare const LOUPIST_RELEASE_TAG: string | null
 
@@ -159,8 +158,7 @@ export async function verifyMacHost(exe: string): Promise<boolean> {
 
 export async function verifyWindowsInstallerPath(
   exe: string,
-  localAppData = process.env.LOCALAPPDATA,
-  tempRoots?: readonly string[]
+  localAppData = process.env.LOCALAPPDATA
 ): Promise<boolean> {
   if (!localAppData || !win32.isAbsolute(localAppData)) {
     return false
@@ -169,10 +167,7 @@ export async function verifyWindowsInstallerPath(
     return false
   }
   const defaultExe = win32.join(localAppData, 'Loupist', 'Desktop', 'Loupist.exe')
-  if (win32.relative(defaultExe, exe) === '') {
-    return true
-  }
-  return (await resolveWindowsUpdateInstallDirectoryAsync('win32', exe, tempRoots)) !== undefined
+  return win32.relative(defaultExe, exe) === ''
 }
 
 async function verifyWindowsInstaller(exe: string): Promise<boolean> {

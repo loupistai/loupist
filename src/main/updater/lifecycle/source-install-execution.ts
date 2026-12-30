@@ -1,27 +1,24 @@
 import { app, BaseWindow } from 'electron'
-import { homedir } from 'node:os'
 import { lifecycle, bounded, LifecycleError } from '../../core-desktop/lifecycle-coordinator'
 import { isInstalledBundleReplaced } from '../../startup/quit/installed-bundle-replacement'
-import {
-  UpdaterMacInstallPreflight,
-  remainingMacInstances
-} from '../mac-install/updater-mac-install-preflight'
-import { getMacUpdateRunningInstances } from '../mac-install/macos-update-running-instances'
-import { describeMacUpdateBlockers } from '../mac-install/mac-browser-sidecar-recovery'
+import { UpdaterMacInstallPreflight } from '../mac-install/updater-mac-install-preflight'
 import { configureMacShipItScheduling } from '../mac-install/macos-shipit-scheduling'
-import { macCoordinationRoot } from '../../../shared/remote-runtime/serve-supervisor/serve-bundle-coordination'
-import {
-  commitServeSupervisorPark,
-  parkServeSupervisorsForInstall,
-  releaseServeSupervisorPark
-} from './serve-supervisor-install-park'
+import { releaseServeSupervisorPark } from './serve-supervisor-install-park'
 import { captureUpdateConsent, registerSessionImpacts, type ConsentHooks } from './update-consent'
 import { traceLifecycle } from './update-trace'
-import type { DownloadedUpdate } from '../mac-install/consent-staging'
+import {
+  attachOwnerToUnsettledAttempt,
+  type DownloadedUpdate
+} from '../mac-install/consent-staging'
 import * as installerSessionRelease from './updater-installer-session-release'
 import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
 import { runWithLaunchPath } from '../../startup/shell-environment/hydrate-shell-path'
 import { prepareLoupistShipItStaging } from '../mac-install/shipit-leftover-recovery'
+import {
+  parkOrRefuseMacInstallBlockers,
+  verifyMacFastPreflight,
+  verifyMacInstallHost
+} from './mac-install-preflight-helpers'
 import { ReleaseSession } from './release-session'
 import { updateStatus } from '../../../shared/loupist/updates'
 import type {
@@ -68,9 +65,7 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
       !update.version ||
       (expected &&
         (update.version !== expected.version ||
-          (expected.digest !== undefined &&
-            update.digest !== undefined &&
-            update.digest !== expected.digest)))
+          (expected.digest !== undefined && update.digest !== expected.digest)))
     ) {
       throw new LifecycleError('artifact')
     }
@@ -82,76 +77,49 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
     let releaseShipItOwner: (() => Promise<void>) | undefined
     let parkedServe = false
     let requested = false
-    let submitted = false
+    let nativeAccepted = false
     let nativeQuitInvoked = false
     let failed: LifecycleError | undefined
     let reserved = false
-    const preflight = async (fast: boolean) => {
-      if (await isInstalledBundleReplaced()) {
-        throw new LifecycleError('replaced')
-      }
-      await (fast && hooks.verifyHostFast ? hooks.verifyHostFast() : hooks.verifyHost())
-      const pids = await remainingMacInstances().catch((cause) => {
-        throw new LifecycleError('probe', cause)
-      })
-      if (fast) {
-        if (parkedServe) {
-          await commitServeSupervisorPark(() => getMacUpdateRunningInstances()).catch((cause) => {
-            throw new LifecycleError('instance', cause)
-          })
-        } else if (pids.length > 0) {
-          throw new LifecycleError('instance')
-        }
-        return
-      }
-      const park = await parkServeSupervisorsForInstall(process.execPath, pids, {
-        macUserDataRoot: macCoordinationRoot(homedir()),
-        listBlockers: () => getMacUpdateRunningInstances()
-      })
-      if (park.kind === 'parked') {
-        parkedServe = true
-        return
-      }
-      if (park.pids.length > 0) {
-        const blockers = await describeMacUpdateBlockers(process.execPath, park.pids).catch(() =>
-          park.pids.map((pid) => ({ pid, kind: 'unknown' as const }))
-        )
-        diagnostics?.onBlockers?.(blockers)
-        diagnostics?.onStage?.({
-          stage: 'preflight',
-          reason: 'instance',
-          blockerKinds: blockers.map((blocker) => blocker.kind)
-        })
-        traceLifecycle('instance', blockers.length)
-        throw new LifecycleError('instance')
-      }
-    }
     try {
       lifecycle.assertOpen()
       lifecycle.assertSafe('manual-update')
       consent = captureUpdateConsent()
       diagnostics?.onStage?.({ stage: 'preflight' })
-      await preflight(false)
+      await verifyMacInstallHost(hooks, false)
+      // Review before starting the 2-minute serve-supervisor park timer.
       if (!(await consent.review(review))) {
         traceLifecycle('cancelled')
         return
       }
+      parkedServe = await parkOrRefuseMacInstallBlockers(diagnostics)
       lifecycle.reserve('manual-update')
       reserved = true
       this.quittingForUpdate = true
       configureMacShipItScheduling()
       diagnostics?.onStage?.({ stage: 'shipit' })
       const shipItPrep = await prepareLoupistShipItStaging({ registerOwner: true })
-      if (shipItPrep?.outcome === 'skipped') {
-        diagnostics?.onStage?.({ stage: 'shipit', reason: shipItPrep.reason })
-        if (shipItPrep.reason === 'installer-running' || shipItPrep.reason === 'owner-live') {
+      if (shipItPrep) {
+        if (
+          shipItPrep.outcome === 'skipped' ||
+          shipItPrep.outcome === 'failed' ||
+          !shipItPrep.releaseOwner
+        ) {
+          diagnostics?.onStage?.({
+            stage: 'shipit',
+            reason: shipItPrep.reason,
+            errno: shipItPrep.errno
+          })
           throw new LifecycleError('shipit')
         }
-      } else if (shipItPrep?.outcome === 'failed') {
-        diagnostics?.onStage?.({ stage: 'shipit', errno: shipItPrep.errno })
+        if (shipItPrep.outcome === 'cleanup-failed') {
+          diagnostics?.onStage?.({ stage: 'shipit', errno: shipItPrep.errno })
+        }
+        releaseShipItOwner = shipItPrep.releaseOwner
       }
-      releaseShipItOwner = shipItPrep?.releaseOwner
-      // Do not freeze renderer input (document.body.inert) during slow ZIP hashing or Squirrel staging.
+      lifecycle.assertSafe('manual-update')
+      consent.validate()
+      await consent.recheck()
       await update.stage(
         async () => {
           consent?.validate()
@@ -167,13 +135,13 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
         },
         () => {
           consent?.validate()
-          submitted = true
           diagnostics?.onStage?.({ stage: 'stage', submitted: true })
           traceLifecycle('submitted')
         },
-        { timeoutMs: diagnostics?.installOnQuit ? 15_000 : 120_000 }
+        { timeoutMs: diagnostics?.installOnQuit ? 15_000 : 95_000 }
       )
-      // Final brief checkpoint only after Squirrel verified readiness.
+      nativeAccepted = true
+      // Brief final checkpoint only after Squirrel verified readiness.
       diagnostics?.onStage?.({ stage: 'checkpoint', submitted: true })
       lifecycle.assertSafe('manual-update')
       consent.validate()
@@ -191,7 +159,8 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
           throw new LifecycleError('parking', cause)
         }
       }
-      await preflight(true)
+      await verifyMacInstallHost(hooks, true)
+      await verifyMacFastPreflight(parkedServe)
       reopen = await hooks.sealWrites()
       installerSessionRelease.freezeWindowListForInstaller()
       diagnostics?.onStage?.({ stage: 'commit', submitted: true })
@@ -205,7 +174,6 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
       } catch (error) {
         this.recordPostCommitCleanupFailure(error)
       }
-      // Electron 45 retains an observer if quitAndInstall sees a nonempty native window list.
       for (const win of BaseWindow.getAllWindows()) {
         if (!win.isDestroyed()) {
           try {
@@ -235,20 +203,25 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
         app.quit()
         return
       }
-      let stillUncertain = submitted
-      if (submitted) {
-        const sweep = await prepareLoupistShipItStaging({ registerOwner: false })
-        if (sweep?.outcome === 'clean' || sweep?.outcome === 'recovered') {
-          stillUncertain = false
-        }
+      const indeterminate =
+        nativeAccepted || (error instanceof LifecycleError && error.code === 'uncertain')
+      if (nativeAccepted) {
+        update.dispose?.()
       }
-      if (requested && !stillUncertain) {
-        await bounded(handoff('rollback'), 1000, 'handoff').catch(() => traceLifecycle('handoff'))
-      }
-      if (stillUncertain) {
+      if (indeterminate) {
         await bounded(handoff('uncertain'), 1000, 'handoff').catch(() => traceLifecycle('handoff'))
+        if (
+          releaseShipItOwner &&
+          update.native &&
+          attachOwnerToUnsettledAttempt(update.native, releaseShipItOwner)
+        ) {
+          releaseShipItOwner = undefined
+        }
         failed = new LifecycleError('uncertain', error)
       } else {
+        if (requested) {
+          await bounded(handoff('rollback'), 1000, 'handoff').catch(() => traceLifecycle('handoff'))
+        }
         failed = error instanceof LifecycleError ? error : new LifecycleError('unexpected', error)
       }
     } finally {

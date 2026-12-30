@@ -104,6 +104,9 @@ export function updateAction(
   if (status === 'idle' && failure === 'writable') {
     return action('download-manual', t('loupist.updates.downloadDmg', 'Download official DMG'))
   }
+  if (status === 'ready' && canInstall) {
+    return action('restart', t('loupist.updates.restart', 'Restart & install'))
+  }
   if (status === 'error' || failure === 'check' || (status === 'idle' && failure)) {
     return action('check', t('common.retry', 'Retry'))
   }
@@ -115,9 +118,6 @@ export function updateAction(
       ? action('download', t('loupist.updates.download', 'Download update'))
       : action('download-manual', t('loupist.updates.downloadDmg', 'Download official DMG'))
   }
-  if (status === 'ready' && canInstall) {
-    return action('restart', t('loupist.updates.restart', 'Restart & install'))
-  }
   return null
 }
 
@@ -125,18 +125,21 @@ export function updateHint(
   { status, channel, canInstall, failure, installOnQuit, storeProductId }: LoupistUpdateState,
   t: Translate
 ): string | undefined {
-  if (channel === 'store' && failure === 'store-open') {
-    return t(
+  if (channel === 'store' && (failure === 'store-check' || failure === 'store-open')) {
+    const productHint = t(
       'loupist.updates.storeProductIdHint',
       'Search for product ID {{productId}} in Microsoft Store.',
       { productId: storeProductId ?? '9PNDL3CWJSB4' }
     )
-  }
-  if (channel === 'store' && failure === 'store-check') {
-    return t(
-      'loupist.updates.storeCheckFallbackHint',
-      'Open Microsoft Store directly to check for updates.'
-    )
+    return failure === 'store-open'
+      ? productHint
+      : [
+          t(
+            'loupist.updates.storeCheckFallbackHint',
+            'Open Microsoft Store directly to check for updates.'
+          ),
+          productHint
+        ].join(' ')
   }
   if (failure === 'signature') {
     return t(

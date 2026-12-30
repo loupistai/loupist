@@ -40,21 +40,56 @@
   ClearErrors
 !macroend
 
-; Keep the stock uninstaller and its recursive cleanup inside a verified per-user install.
+; During an update, uninstallOldVersion runs this uninstaller while the outer installer still owns
+; install.lock; never overwrite or delete the outer installer's lock.
+; Preserve $R9: electron-builder's ${isUpdated} overwrites $R9 with "true"/"false".
+!macro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK PID_REG
+  !ifdef BUILD_UNINSTALLER
+    Push $R9
+    ${IfNot} ${isUpdated}
+      !insertmacro LOUPIST_WRITE_INSTALL_LOCK ${PID_REG}
+    ${EndIf}
+    Pop $R9
+  !else
+    !insertmacro LOUPIST_WRITE_INSTALL_LOCK ${PID_REG}
+  !endif
+!macroend
+
+!macro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
+  !ifdef BUILD_UNINSTALLER
+    Push $R9
+    ${IfNot} ${isUpdated}
+      !insertmacro LOUPIST_REMOVE_INSTALL_LOCK
+    ${EndIf}
+    Pop $R9
+  !else
+    !insertmacro LOUPIST_REMOVE_INSTALL_LOCK
+  !endif
+!macroend
+
+; Set GRACE_REG to NOW_REG + grace when we own install.lock, or NOW_REG during uninstallOldVersion retries.
+!macro LOUPIST_SET_BUSY_FILE_GRACE NOW_REG GRACE_REG
+  !ifdef BUILD_UNINSTALLER
+    Push $R9
+    ${If} ${isUpdated}
+      StrCpy ${GRACE_REG} ${NOW_REG}
+    ${Else}
+      IntOp ${GRACE_REG} ${NOW_REG} + ${LOUPIST_UPDATE_EXIT_GRACE_MS}
+    ${EndIf}
+    Pop $R9
+  !else
+    IntOp ${GRACE_REG} ${NOW_REG} + ${LOUPIST_UPDATE_EXIT_GRACE_MS}
+  !endif
+!macroend
+
+; Keep the stock uninstaller and its recursive cleanup strictly inside the fixed per-user directory.
 !macro customInit
+  StrCpy $INSTDIR "${LOUPIST_DIR}"
   ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
   ReadRegStr $1 HKCU "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
   ${If} $0 != ""
-  ${AndIf} $0 != "${LOUPIST_DIR}"
-    ${If} ${FileExists} "$0\Loupist.exe"
-    ${AndIf} ${FileExists} "$0\${UNINSTALL_FILENAME}"
-    ${AndIf} $1 == '"$0\${UNINSTALL_FILENAME}" /currentuser'
-      StrCpy $INSTDIR "$0"
-    ${Else}
-      Abort "Unexpected Loupist install location"
-    ${EndIf}
-  ${Else}
-    StrCpy $INSTDIR "${LOUPIST_DIR}"
+  ${AndIf} $0 != "$INSTDIR"
+    Abort "Unexpected Loupist install location"
   ${EndIf}
   ${If} $1 != ""
   ${AndIf} $1 != '"$INSTDIR\${UNINSTALL_FILENAME}" /currentuser'
@@ -63,16 +98,30 @@
 !macroend
 
 !macro customUnInit
-  ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
-  ${IfNot} ${FileExists} "$INSTDIR\Loupist.exe"
-  ${OrIfNot} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
-    Abort "Unexpected Loupist install location"
-  ${EndIf}
   ${If} $INSTDIR != "${LOUPIST_DIR}"
-  ${AndIf} $INSTDIR != "$0"
+  ${OrIfNot} ${FileExists} "$INSTDIR\Loupist.exe"
     Abort "Unexpected Loupist install location"
   ${EndIf}
 !macroend
+
+; Release only our owned install.lock on abort or failure exits.
+!ifndef BUILD_UNINSTALLER
+  Function .onInstFailed
+    !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
+  FunctionEnd
+
+  Function .onUserAbort
+    !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
+  FunctionEnd
+!else
+  Function un.onUninstFailed
+    !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
+  FunctionEnd
+
+  Function un.onUserAbort
+    !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
+  FunctionEnd
+!endif
 
 ; The Store app and older releases share the executable name. Scan by full image path under $INSTDIR\ only.
 !macro customCheckAppRunning
@@ -94,9 +143,9 @@
   Push $R7
   Push $R8
   System::Call "kernel32::GetCurrentProcessId() i .r6"
-  !insertmacro LOUPIST_WRITE_INSTALL_LOCK $6
-  System::Call "kernel32::GetTickCount() i .R8"
-  IntOp $R8 $R8 + ${LOUPIST_UPDATE_EXIT_GRACE_MS}
+  !insertmacro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK $6
+  System::Call "kernel32::GetTickCount() i .r3"
+  !insertmacro LOUPIST_SET_BUSY_FILE_GRACE $3 $R8
 
   ${Do}
     System::Call "kernel32::GetTickCount() i .r3"
@@ -158,13 +207,13 @@
 
     ${If} $1 >= 0
       ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close Loupist (choose Quit Completely if background work is running) before continuing." /SD IDCANCEL IDCANCEL`
-        !insertmacro LOUPIST_REMOVE_INSTALL_LOCK
+        !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
         SetErrorLevel 2
         Quit
       ${EndIf}
-      System::Call "kernel32::GetTickCount() i .R8"
-      IntOp $R8 $R8 + ${LOUPIST_UPDATE_EXIT_GRACE_MS}
-      !insertmacro LOUPIST_WRITE_INSTALL_LOCK $6
+      System::Call "kernel32::GetTickCount() i .r3"
+      !insertmacro LOUPIST_SET_BUSY_FILE_GRACE $3 $R8
+      !insertmacro LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK $6
     ${EndIf}
 
     Sleep 100
@@ -219,7 +268,7 @@
   !insertmacro LOUPIST_REGISTER_DOCUMENT_OPEN_WITH ".csv" "${TABULAR_PROGID}"
   !insertmacro LOUPIST_REGISTER_DOCUMENT_OPEN_WITH ".tsv" "${TABULAR_PROGID}"
   System::Call "shell32::SHChangeNotify(i,i,i,i) (0x08000000, 0x1000, 0, 0)"
-  !insertmacro LOUPIST_REMOVE_INSTALL_LOCK
+  !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
 !macroend
 
 !macro customUnInstall
@@ -231,4 +280,5 @@
   !insertmacro LOUPIST_UNREGISTER_DOCUMENT_OPEN_WITH ".csv" "${TABULAR_PROGID}"
   !insertmacro LOUPIST_UNREGISTER_DOCUMENT_OPEN_WITH ".tsv" "${TABULAR_PROGID}"
   System::Call "shell32::SHChangeNotify(i,i,i,i) (0x08000000, 0x1000, 0, 0)"
+  !insertmacro LOUPIST_RELEASE_OWNED_INSTALL_LOCK
 !macroend

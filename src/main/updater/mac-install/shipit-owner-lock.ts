@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readdir, rename, unlink } from 'node:fs/promises'
+import { link, mkdir, open, readdir, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   inspectMacProcess,
@@ -8,6 +8,7 @@ import {
   readBoundedRecordText,
   readInstallLockSnapshot,
   type InspectedProcess,
+  type InstallLockSnapshot,
   type LockOwnerRecord
 } from './shipit-process-record'
 
@@ -57,48 +58,144 @@ async function unlinkIfSameNonce(path: string, nonce: string): Promise<void> {
   }
 }
 
+async function writeExclusiveFile(path: string, payload: string): Promise<void> {
+  const handle = await open(path, 'wx', 0o600)
+  try {
+    await handle.writeFile(payload)
+  } finally {
+    await handle.close()
+  }
+}
+
+async function tryAtomicLinkLock(path: string, payload: string, nonce: string): Promise<boolean> {
+  const temp = `${path}.${nonce}.tmp`
+  try {
+    await writeExclusiveFile(temp, payload)
+    await link(temp, path)
+    return true
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
+      return false
+    }
+    throw error
+  } finally {
+    await unlink(temp).catch(() => undefined)
+  }
+}
+
+async function acquireReclaimMutex(
+  reclaimPath: string,
+  payload: string,
+  nonce: string,
+  deps: ShipItOwnerLockDeps
+): Promise<(() => Promise<void>) | null> {
+  const now = deps.now ?? Date.now
+  if (await tryAtomicLinkLock(reclaimPath, payload, nonce)) {
+    return () => unlinkIfSameNonce(reclaimPath, nonce)
+  }
+  const snap = await readInstallLockSnapshot(reclaimPath)
+  if (snap.missing || snap.unreadable) {
+    return null
+  }
+  const holder = snap.raw !== null ? parseLockOwnerRecord(snap.raw) : null
+  if (holder && (await isLockOwnerStillLive(holder, deps.isProcessAlive, deps.inspectProcess))) {
+    return null
+  }
+  if (!holder && (snap.mtimeMs === null || now() - snap.mtimeMs < CORRUPT_LOCK_GRACE_MS)) {
+    return null
+  }
+  await unlink(reclaimPath).catch(() => undefined)
+  return (await tryAtomicLinkLock(reclaimPath, payload, nonce))
+    ? () => unlinkIfSameNonce(reclaimPath, nonce)
+    : null
+}
+
+async function waitThroughEmptyLockGrace(
+  path: string,
+  initial: InstallLockSnapshot,
+  now: () => number,
+  sleep: (ms: number) => Promise<void>
+): Promise<InstallLockSnapshot> {
+  let snap = initial
+  while (!snap.missing && !snap.unreadable && snap.raw !== null && snap.raw.trim() === '') {
+    if (snap.mtimeMs === null) {
+      return snap
+    }
+    const remaining = CORRUPT_LOCK_GRACE_MS - (now() - snap.mtimeMs)
+    if (remaining <= 0) {
+      return snap
+    }
+    await sleep(Math.min(CORRUPT_LOCK_RETRY_MS, remaining))
+    snap = await readInstallLockSnapshot(path)
+  }
+  return snap
+}
+
+const sameFileIdentity = (a: InstallLockSnapshot, b: InstallLockSnapshot): boolean =>
+  a.dev !== undefined && a.ino !== undefined && a.dev === b.dev && a.ino === b.ino
+
 export async function acquireShipItInstallLock(
   deps: ShipItOwnerLockDeps
 ): Promise<(() => Promise<void>) | null> {
   const path = shipItInstallLockPath(deps.coordinationDir)
+  const reclaimPath = `${path}.reclaim`
   const now = deps.now ?? Date.now
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
   await mkdir(deps.coordinationDir, { recursive: true, mode: 0o700 })
   for (let attempt = 0; attempt < 3; attempt++) {
     const nonce = randomUUID()
     const payload = JSON.stringify(await buildOwnRecord(deps, nonce))
-    try {
-      const handle = await open(path, 'wx', 0o600)
-      try {
-        await handle.writeFile(payload)
-      } finally {
-        await handle.close()
-      }
+    if (await tryAtomicLinkLock(path, payload, nonce)) {
       return async () => {
         await unlinkIfSameNonce(path, nonce)
       }
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
-        throw error
-      }
     }
-    let snapshot = await readInstallLockSnapshot(path)
-    if (snapshot.mtimeMs === null && snapshot.raw === '') {
+    const rawSnapshot = await readInstallLockSnapshot(path)
+    if (rawSnapshot.missing) {
       continue
     }
-    let holder = snapshot.raw !== null ? parseLockOwnerRecord(snapshot.raw) : null
-    if (!holder && snapshot.mtimeMs !== null && now() - snapshot.mtimeMs < CORRUPT_LOCK_GRACE_MS) {
-      await sleep(CORRUPT_LOCK_RETRY_MS)
-      snapshot = await readInstallLockSnapshot(path)
-      if (snapshot.mtimeMs === null && snapshot.raw === '') {
-        continue
-      }
-      holder = snapshot.raw !== null ? parseLockOwnerRecord(snapshot.raw) : null
+    if (rawSnapshot.unreadable) {
+      return null
     }
+    const snapshot = await waitThroughEmptyLockGrace(path, rawSnapshot, now, sleep)
+    if (snapshot.missing) {
+      continue
+    }
+    if (snapshot.unreadable) {
+      return null
+    }
+    const holder = snapshot.raw !== null ? parseLockOwnerRecord(snapshot.raw) : null
     if (holder && (await isLockOwnerStillLive(holder, deps.isProcessAlive, deps.inspectProcess))) {
       return null
     }
-    await unlink(path).catch(() => undefined)
+    if (
+      !holder &&
+      (snapshot.mtimeMs === null || now() - snapshot.mtimeMs < CORRUPT_LOCK_GRACE_MS)
+    ) {
+      return null
+    }
+    const releaseReclaim = await acquireReclaimMutex(reclaimPath, payload, nonce, deps)
+    if (!releaseReclaim) {
+      continue
+    }
+    try {
+      const current = await readInstallLockSnapshot(path)
+      if (!current.missing && !current.unreadable && sameFileIdentity(snapshot, current)) {
+        const currentHolder = current.raw !== null ? parseLockOwnerRecord(current.raw) : null
+        const stillLive =
+          currentHolder !== null &&
+          (await isLockOwnerStillLive(currentHolder, deps.isProcessAlive, deps.inspectProcess))
+        const stillCorruptPastGrace =
+          currentHolder === null &&
+          current.mtimeMs !== null &&
+          now() - current.mtimeMs >= CORRUPT_LOCK_GRACE_MS
+        if (!stillLive && (currentHolder !== null || stillCorruptPastGrace)) {
+          await unlink(path).catch(() => undefined)
+        }
+      }
+    } finally {
+      await releaseReclaim()
+    }
   }
   return null
 }
@@ -113,12 +210,7 @@ export async function registerShipItOwner(deps: ShipItOwnerLockDeps): Promise<()
   const target = join(dir, String(deps.pid))
   const temp = `${target}.${nonce}.tmp`
   try {
-    const handle = await open(temp, 'wx', 0o600)
-    try {
-      await handle.writeFile(JSON.stringify(record))
-    } finally {
-      await handle.close()
-    }
+    await writeExclusiveFile(temp, JSON.stringify(record))
     await rename(temp, target)
   } finally {
     await unlink(temp).catch(() => undefined)

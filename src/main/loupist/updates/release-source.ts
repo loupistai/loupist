@@ -6,6 +6,7 @@ import { requireWritableMacBundle, verifyMacBundleSignature } from './policy'
 import {
   clearCachedDownloadReceipt,
   loadVerifiedCachedDownload,
+  pruneSupersededCachedZips,
   saveCachedDownloadReceipt
 } from './cached-download'
 
@@ -22,10 +23,18 @@ export class LoupistReleaseFeedAdapter implements ReleaseSource {
       shell.openExternal(mac ? macDmgUrl(version) : windowsInstallerUrl(version))
     if (mac && canInstall) {
       this.download = async (version, assets, onProgress, options) => {
-        const { downloadMacUpdate } = await import('./mac')
+        const { downloadMacUpdate, macUpdaterCacheDir } = await import('./mac')
         return downloadMacUpdate(version, assets, onProgress, {
           signal: options?.signal,
-          onVerified: userData ? (record) => saveCachedDownloadReceipt(userData, record) : undefined
+          onVerified: userData
+            ? async (record) => {
+                await saveCachedDownloadReceipt(userData, record)
+                await pruneSupersededCachedZips(
+                  macUpdaterCacheDir(),
+                  `Loupist-${record.version}-macOS-arm64.zip`
+                )
+              }
+            : undefined
         })
       }
       if (userData) {

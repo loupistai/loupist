@@ -170,17 +170,28 @@ export function canCheckAutomatically(
 }
 
 export function hasMatchingDownload(
-  downloadedVersion: string | undefined,
-  pendingVersion: string | undefined
+  downloaded: { version?: string; digest?: string } | null,
+  pending: Release | null
 ): boolean {
-  return downloadedVersion === undefined || downloadedVersion === pendingVersion
+  if (!downloaded || !pending) {
+    return false
+  }
+  const versionOk = downloaded.version === undefined || downloaded.version === pending.version
+  const digestOk =
+    downloaded.digest === undefined ||
+    (pending.mac?.sha256 !== undefined && downloaded.digest === pending.mac.sha256)
+  return versionOk && digestOk
 }
 
 export function shouldDropDownloadedOnCheck(
   current: Release | null,
   next: Release | null
 ): boolean {
-  return current?.version !== next?.version || current?.mac?.sha256 !== next?.mac?.sha256
+  return (
+    current?.version !== next?.version ||
+    current?.mac?.sha256 !== next?.mac?.sha256 ||
+    current?.mac?.manifestSha256 !== next?.mac?.manifestSha256
+  )
 }
 
 export function startStoreCheck(params: {

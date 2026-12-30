@@ -57,6 +57,7 @@ export type ReleaseSessionOptions = {
     check?: (signal: AbortSignal) => Promise<boolean>
     open: () => Promise<void>
   }
+  reconcile?: () => Promise<'installed' | 'interrupted' | 'uncertain' | 'handoff' | undefined>
   failure?: LifecycleFailure
   trace: (code: LifecycleFailure | LoupistUpdateState['status']) => void
   restart?: (

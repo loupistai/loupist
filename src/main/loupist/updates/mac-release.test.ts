@@ -142,9 +142,10 @@ it('requires a fresh native staging result and consumes restart consent once', a
   }
   const failed = consentStaging(native, async () => {}, install)
   await expect(failed.stage()).rejects.toThrow('Invalid signature')
-  await expect(failed.stage()).rejects.toThrow('cannot be staged')
+  // Conclusive native rejection resets cleanly for retry while ignoring uncorrelated events.
   native.emit('update-downloaded')
   expect(() => failed.quitAndInstall()).toThrow()
+  await expect(failed.stage()).rejects.toThrow('Invalid signature')
   native.checkForUpdates = () => {
     native.emit('update-downloaded')
   }

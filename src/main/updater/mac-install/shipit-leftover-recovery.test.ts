@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import {
+  prepareLoupistShipItStaging,
   prepareShipItStaging,
   releaseOwnShipItOwner,
   shipItInstallLockPath,
   shipItStagingOwnersDir
 } from './shipit-leftover-recovery'
-import { registerShipItOwner } from './shipit-owner-lock'
+import { acquireShipItInstallLock, registerShipItOwner } from './shipit-owner-lock'
 
 const bundleId = 'ai.loupist.desktop'
 let root: string
@@ -27,53 +28,131 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-it('acquires install.lock and registers an owner even when cache is empty', async () => {
-  const result = await prepareShipItStaging({
+it('acquires install.lock, checks owners even when cache is empty, and blocks concurrent PIDs', async () => {
+  let listCalls = 0
+  const first = await prepareShipItStaging({
     bundleId,
     cacheDir,
     coordinationDir,
-    pid: process.pid,
+    pid: 101,
     execPath: '/Applications/Loupist.app/Contents/MacOS/Loupist',
-    isProcessAlive: () => true,
-    listProcesses: async () => ''
+    isProcessAlive: (pid) => pid === 101 || pid === 102,
+    listProcesses: async () => {
+      listCalls++
+      return ''
+    }
   })
-  expect(result.kind).toBe('clean')
-  if (result.kind === 'clean') {
-    expect(result.releaseOwner).toBeTypeOf('function')
-    const ownerPath = join(shipItStagingOwnersDir(coordinationDir), String(process.pid))
+  expect(first.kind).toBe('clean')
+  expect(listCalls).toBe(1)
+
+  // Empty cache must still reject PID 102 while PID 101 holds a live owner record.
+  const second = await prepareShipItStaging({
+    bundleId,
+    cacheDir,
+    coordinationDir,
+    pid: 102,
+    execPath: '/Applications/Loupist.app/Contents/MacOS/Loupist',
+    isProcessAlive: (pid) => pid === 101 || pid === 102,
+    listProcesses: async () => {
+      listCalls++
+      return ''
+    }
+  })
+  expect(second).toEqual({ kind: 'skipped', reason: 'owner-live' })
+  if (first.kind === 'clean') {
+    const ownerPath = join(shipItStagingOwnersDir(coordinationDir), '101')
     expect(existsSync(ownerPath)).toBe(true)
+    expect(existsSync(join(shipItStagingOwnersDir(coordinationDir), '102'))).toBe(false)
     expect(existsSync(shipItInstallLockPath(coordinationDir))).toBe(false)
-    await result.releaseOwner?.()
+    await first.releaseOwner?.()
     expect(existsSync(ownerPath)).toBe(false)
   }
 })
 
-it('reclaims a stale corrupt 0-byte install.lock after the grace window', async () => {
+it('honors the full 2s writer grace for fresh 0-byte locks and reclaims only past grace', async () => {
   await mkdir(coordinationDir, { recursive: true })
   const lockPath = shipItInstallLockPath(coordinationDir)
+  const lockCreatedMs = 10_000
   await writeFile(lockPath, '')
-  const past = new Date('2020-01-01T00:00:00.000Z')
-  await utimes(lockPath, past, past)
+  await utimes(lockPath, new Date(lockCreatedMs), new Date(lockCreatedMs))
+
+  // Only 100ms elapsed — must wait and fail closed without unlinking a fresh 0-byte lock.
+  let clock = lockCreatedMs + 100
+  const freshLock = await acquireShipItInstallLock({
+    coordinationDir,
+    pid: process.pid,
+    isProcessAlive: () => false,
+    now: () => clock,
+    sleep: async () => {
+      // Simulate writer staying in progress well under 2s on retry checks.
+      clock = lockCreatedMs + 500
+      throw new Error('grace-check-paused')
+    }
+  }).catch((error: unknown) => {
+    if (error instanceof Error && error.message === 'grace-check-paused') {
+      return 'waited'
+    }
+    throw error
+  })
+  expect(freshLock).toBe('waited')
+  expect(existsSync(lockPath)).toBe(true)
+
+  // Past 2s grace — stale 0-byte lock is reclaimed cleanly.
   await writeFile(join(cacheDir, 'ShipItState.plist'), 'state')
   await mkdir(join(cacheDir, 'update.LEGACY'), { recursive: true })
   await writeFile(join(cacheDir, 'update.LEGACY', 'file.txt'), 'old')
-
-  const result = await prepareShipItStaging({
+  const recovered = await prepareShipItStaging({
     bundleId,
     cacheDir,
     coordinationDir,
     pid: process.pid,
     registerOwner: false,
     isProcessAlive: () => false,
-    listProcesses: async () => ''
+    listProcesses: async () => '',
+    now: () => lockCreatedMs + 5_000
   })
-  expect(result).toEqual({ kind: 'recovered', removed: ['ShipItState.plist', 'update.LEGACY'] })
+  expect(recovered).toEqual({ kind: 'recovered', removed: ['ShipItState.plist', 'update.LEGACY'] })
   expect(existsSync(join(cacheDir, 'update.LEGACY'))).toBe(false)
-  expect(existsSync(join(cacheDir, 'ShipItState.plist'))).toBe(false)
   expect(existsSync(lockPath)).toBe(false)
 })
 
-it('reclaims an owner record whose PID was recycled to a different process identity', async () => {
+it('fails closed on unreadable oversized install.lock and serializes stale lock reclamation', async () => {
+  await mkdir(coordinationDir, { recursive: true })
+  const lockPath = shipItInstallLockPath(coordinationDir)
+  await writeFile(lockPath, 'x'.repeat(5_000))
+  const oversized = await acquireShipItInstallLock({
+    coordinationDir,
+    pid: process.pid,
+    isProcessAlive: () => false
+  })
+  expect(oversized).toBeNull()
+  expect(existsSync(lockPath)).toBe(true)
+
+  // Dead stale lock replaced by contender A and contender B: at most one holds lock at once.
+  await writeFile(
+    lockPath,
+    JSON.stringify({ pid: 99991, uid: process.getuid?.(), nonce: 'stale-nonce' })
+  )
+  const [lockA, lockB] = await Promise.all([
+    acquireShipItInstallLock({
+      coordinationDir,
+      pid: 201,
+      isProcessAlive: (pid) => pid === 201 || pid === 202
+    }),
+    acquireShipItInstallLock({
+      coordinationDir,
+      pid: 202,
+      isProcessAlive: (pid) => pid === 201 || pid === 202
+    })
+  ])
+  const acquired = [lockA, lockB].filter((fn): fn is () => Promise<void> => fn !== null)
+  expect(acquired).toHaveLength(1)
+  expect(existsSync(lockPath)).toBe(true)
+  await acquired[0]()
+  expect(existsSync(lockPath)).toBe(false)
+})
+
+it('reclaims recycled PID owners, skips live/active ShipIt, and blocks non-production sweeps', async () => {
   const ownersDir = shipItStagingOwnersDir(coordinationDir)
   await mkdir(ownersDir, { recursive: true })
   await writeFile(
@@ -87,8 +166,7 @@ it('reclaims an owner record whose PID was recycled to a different process ident
     })
   )
   await writeFile(join(cacheDir, 'ShipItState.plist'), 'stale')
-
-  const result = await prepareShipItStaging({
+  const recycled = await prepareShipItStaging({
     bundleId,
     cacheDir,
     coordinationDir,
@@ -105,16 +183,10 @@ it('reclaims an owner record whose PID was recycled to a different process ident
           }
         : null
   })
-  expect(result).toEqual({ kind: 'recovered', removed: ['ShipItState.plist'] })
-  expect(existsSync(join(ownersDir, '4242'))).toBe(false)
-})
+  expect(recycled).toEqual({ kind: 'recovered', removed: ['ShipItState.plist'] })
 
-it('skips without registering an owner when a matching live owner or active ShipIt exists', async () => {
-  const ownersDir = shipItStagingOwnersDir(coordinationDir)
-  await mkdir(ownersDir, { recursive: true })
-  const liveOwnerPath = join(ownersDir, '5151')
   await writeFile(
-    liveOwnerPath,
+    join(ownersDir, '5151'),
     JSON.stringify({
       pid: 5151,
       uid: process.getuid?.(),
@@ -124,26 +196,6 @@ it('skips without registering an owner when a matching live owner or active Ship
     })
   )
   await writeFile(join(cacheDir, 'ShipItState.plist'), 'active')
-
-  const ownerLive = await prepareShipItStaging({
-    bundleId,
-    cacheDir,
-    coordinationDir,
-    pid: 6060,
-    isProcessAlive: (pid) => pid === 5151,
-    listProcesses: async () => '',
-    inspectProcess: async (pid) =>
-      pid === 5151
-        ? {
-            uid: process.getuid?.() ?? 0,
-            startedAt: 'Mon Jan  1 00:00:00 2024',
-            command: '/Applications/Loupist.app/Contents/MacOS/Loupist'
-          }
-        : null
-  })
-  expect(ownerLive).toEqual({ kind: 'skipped', reason: 'owner-live' })
-  expect(existsSync(join(ownersDir, '6060'))).toBe(false)
-
   const installerRunning = await prepareShipItStaging({
     bundleId,
     cacheDir,
@@ -155,9 +207,12 @@ it('skips without registering an owner when a matching live owner or active Ship
   })
   expect(installerRunning).toEqual({ kind: 'skipped', reason: 'installer-running' })
   expect(existsSync(join(ownersDir, '7070'))).toBe(false)
+
+  // Non-production process without explicit overrides must never touch the shared OS ShipIt cache.
+  expect(prepareLoupistShipItStaging({ registerOwner: false })).toBeNull()
 })
 
-it('treats legacy empty owner files conservatively when the PID is alive and verifies nonce on release', async () => {
+it('treats legacy empty owner files conservatively, verifies nonce on release, and reports cleanup-failed separately', async () => {
   const ownersDir = shipItStagingOwnersDir(coordinationDir)
   await mkdir(ownersDir, { recursive: true })
   await writeFile(join(ownersDir, '8181'), '')

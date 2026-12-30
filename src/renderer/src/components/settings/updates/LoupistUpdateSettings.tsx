@@ -111,7 +111,7 @@ export function LoupistUpdateSettings({ query }: { query: string }): React.JSX.E
               size="sm"
               ariaLabel={t('loupist.updates.modeLabel', 'Update preference')}
               value={activeMode}
-              options={modeOptions.map((opt) => ({ ...opt, disabled: saving }))}
+              options={modeOptions.map((opt) => ({ ...opt, disabled: saving || restarting }))}
               onChange={setMode}
             />
           }

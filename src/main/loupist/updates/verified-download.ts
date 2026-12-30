@@ -44,7 +44,8 @@ type Transfer = {
   session: (policy: AssetPolicy) => Pick<Electron.Session, 'fetch'>
   reuse?: (
     path: string,
-    size: number
+    assets: MacAssets,
+    expectedSha512: string
   ) => Promise<{
     install: () => void
     prepareFeed?: () => Promise<LocalSquirrelFeedHandle>
@@ -52,7 +53,8 @@ type Transfer = {
   zip: (
     info: UpdateInfo,
     url: string,
-    policy: AssetPolicy
+    policy: AssetPolicy,
+    expectedSha512: string
   ) => Promise<{
     path: string
     install: () => void
@@ -115,12 +117,14 @@ export async function verifiedDownload(
     let prepareFeed: (() => Promise<LocalSquirrelFeedHandle>) | undefined
     if (reused) {
       asset = null
-      const prepared = transfer.reuse ? await transfer.reuse(expectedPath, assets.size) : undefined
+      const prepared = transfer.reuse
+        ? await transfer.reuse(expectedPath, assets, expectedSha512)
+        : undefined
       install = prepared?.install ?? (() => {})
       prepareFeed = prepared?.prepareFeed
     } else {
       asset = files.zip
-      const downloaded = await transfer.zip(info, files.zip, policy)
+      const downloaded = await transfer.zip(info, files.zip, policy, expectedSha512)
       asset = null
       if (downloaded.path !== expectedPath) {
         throw new LifecycleError('artifact')

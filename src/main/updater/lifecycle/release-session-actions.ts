@@ -20,6 +20,7 @@ export type SessionActionContext = {
   getDownloaded: () => DownloadedUpdate | null
   setDownloaded: (artifact: DownloadedUpdate | null) => void
   clearArmed: () => void
+  bumpRevision: () => void
   setStatus: (
     status: LoupistUpdateState['status'],
     dismissed?: boolean,
@@ -102,6 +103,7 @@ export async function runSessionDownload(
     return state
   }
   ctx.abortActiveCheck()
+  ctx.bumpRevision()
   const targetDigest = pending.mac.sha256
   const targetAssets = { ...pending.mac }
   const generation = ctx.nextDownloadGeneration()
@@ -157,6 +159,7 @@ export async function runSessionDownload(
       void ctx.checkNow('mac')
       return ctx.getState()
     }
+    ctx.bumpRevision()
     ctx.setDownloaded(artifact)
     return ctx.setStatus('ready')
   } catch (error) {
@@ -196,6 +199,8 @@ export async function runSessionRestart(
     void ctx.checkNow('mac')
     return ctx.getState()
   }
+  ctx.abortActiveCheck()
+  ctx.bumpRevision()
   ctx.clearArmed()
   ctx.diagnostic.attempt++
   ctx.setStatus('restarting')

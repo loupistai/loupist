@@ -20,6 +20,16 @@ import { monitorIdle } from './write-barrier'
 export function installProgramDesktopLifetime(): void {
   let detaching = false
   let systemShutdown = false
+  let internalRetirement = false
+
+  function quitInternally(): void {
+    internalRetirement = true
+    try {
+      quitProcess()
+    } finally {
+      internalRetirement = false
+    }
+  }
 
   function detachWhenClosed() {
     if (!detaching || appWindows().length > 0 || state.isQuitting) {
@@ -30,7 +40,7 @@ export function installProgramDesktopLifetime(): void {
     void programMode.setBackground(true).catch(() => {
       // A desktop-only process that could not be stopped must not run unattended.
       if (programMode.isBackground()) {
-        quitProcess()
+        quitInternally()
       }
     })
   }
@@ -68,7 +78,12 @@ export function installProgramDesktopLifetime(): void {
         const intent = complete ? 'user-quit-completely' : 'user-quit'
         if (isFullQuit) {
           lifecycle.assertSafe(intent)
-          if (!systemShutdown && tryStartArmedInstallOnQuit()) {
+          if (
+            !systemShutdown &&
+            !internalRetirement &&
+            appWindows().length > 0 &&
+            tryStartArmedInstallOnQuit({ stopBackground: complete })
+          ) {
             event.preventDefault()
             return
           }
@@ -125,7 +140,7 @@ export function installProgramDesktopLifetime(): void {
     }
     try {
       if (programMode.canRetire()) {
-        quitProcess()
+        quitInternally()
       }
     } catch {
       console.warn('[Loupist] Could not verify that background work has stopped.')

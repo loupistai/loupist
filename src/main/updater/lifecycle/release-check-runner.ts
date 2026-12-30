@@ -21,6 +21,9 @@ export type CheckRunnerContext = {
   setLatest: (snapshot: ReleaseSnapshot) => void
   getDownloaded: () => DownloadedUpdate | null
   clearDownloaded: () => void
+  clearArmed: () => void
+  getRevision: () => number
+  bumpRevision: () => void
   isManual: () => boolean
   isSnoozed: (version: string | undefined) => boolean
   remindLater: () => void
@@ -66,9 +69,13 @@ export function applyReleaseCheckSnapshot(
       lastCheckFromCache: notModified === true
     })
   }
-  if (ctx.getDownloaded() && changed) {
-    ctx.clearDownloaded()
+  if (changed) {
+    ctx.clearArmed()
+    if (ctx.getDownloaded()) {
+      ctx.clearDownloaded()
+    }
   }
+  ctx.bumpRevision()
   ctx.setPending(release)
   const dismissed = !ctx.isManual() && ctx.isSnoozed(release?.version)
   if (dismissed) {
@@ -88,6 +95,14 @@ export function handleReleaseCheckError(
   error: unknown,
   wasReady: boolean
 ): LoupistUpdateState {
+  const state = ctx.getState()
+  if (
+    state.status === 'downloading' ||
+    state.status === 'restarting' ||
+    state.status === 'uncertain'
+  ) {
+    return state
+  }
   const failures = ctx.incrementFailures()
   ctx.diagnostic.stage = 'check'
   ctx.diagnostic.reason = error instanceof RateLimitError ? 'rate-limited' : 'check'
@@ -97,7 +112,7 @@ export function handleReleaseCheckError(
   ctx.options.trace('check')
   if (ctx.isManual()) {
     const keepStatus = wasReady ? 'ready' : ctx.getPending() ? 'available' : 'error'
-    return ctx.setStatus(keepStatus, ctx.getState().dismissed, 'check')
+    return ctx.setStatus(keepStatus, state.dismissed, 'check')
   }
   ctx.schedule(transientBackoffMs(failures))
   return ctx.getState()
@@ -107,20 +122,39 @@ export function applyCachedDownloadHydration(
   ctx: CheckRunnerContext,
   release: Release,
   downloaded: DownloadedUpdate,
-  setDownloaded: (artifact: DownloadedUpdate) => void
+  setDownloaded: (artifact: DownloadedUpdate) => void,
+  expectedRevision?: number
 ): boolean {
   const state = ctx.getState()
+  const pending = ctx.getPending()
+  const exactArtifact =
+    Boolean(release.mac) &&
+    downloaded.version === release.version &&
+    downloaded.digest === release.mac?.sha256
+  const untouchedInitial =
+    (expectedRevision === undefined || ctx.getRevision() === expectedRevision) &&
+    state.status === 'idle' &&
+    !pending &&
+    !ctx.getDownloaded()
+  const matchesPending =
+    state.status === 'available' &&
+    !ctx.getDownloaded() &&
+    pending?.version === release.version &&
+    pending.mac?.sha256 === release.mac?.sha256
   if (
     state.status === 'uncertain' ||
+    state.status === 'downloading' ||
+    state.status === 'restarting' ||
     !state.canInstall ||
     state.channel !== 'mac' ||
-    !release.mac ||
-    downloaded.version !== release.version ||
-    downloaded.digest !== release.mac.sha256
+    !exactArtifact ||
+    (!untouchedInitial && !matchesPending)
   ) {
     downloaded.dispose?.()
     return false
   }
+  ctx.clearArmed()
+  ctx.bumpRevision()
   ctx.setPending(release)
   setDownloaded(downloaded)
   const dismissed = ctx.isSnoozed(release.version)
@@ -136,7 +170,7 @@ export function buildNextReleaseState(params: {
   pending: Release | null
   downloaded: DownloadedUpdate | null
   clearDownloaded: () => void
-  armedVersion: string | undefined
+  armed: { version: string; digest: string } | null
   rateLimitedUntil: number
   diagnostic: DiagnosticRecord
   status: LoupistUpdateState['status']
@@ -148,12 +182,19 @@ export function buildNextReleaseState(params: {
   let nextStatus = params.status
   if (
     (nextStatus === 'ready' || nextStatus === 'restarting') &&
-    (!params.downloaded || !hasMatchingDownload(params.downloaded.version, params.pending?.version))
+    !hasMatchingDownload(params.downloaded, params.pending)
   ) {
     params.clearDownloaded()
     nextStatus = params.pending ? 'available' : 'idle'
   }
   const version = params.pending?.version
+  const armedMatch =
+    nextStatus === 'ready' &&
+    params.armed !== null &&
+    params.armed.version === version &&
+    params.armed.digest === params.pending?.mac?.sha256 &&
+    params.downloaded?.version === params.armed.version &&
+    params.downloaded?.digest === params.armed.digest
   params.trace(params.failure ?? nextStatus)
   if (params.failure) {
     params.diagnostic.reason = params.failure
@@ -165,87 +206,12 @@ export function buildNextReleaseState(params: {
     dismissed: params.dismissed,
     failure: params.failure,
     manualSha256: manualDigestForRelease(params.state.channel, params.pending),
-    installOnQuit: nextStatus === 'ready' && params.armedVersion === version ? true : undefined,
+    installOnQuit: armedMatch ? true : undefined,
     retryAfterAt: params.rateLimitedUntil > Date.now() ? params.rateLimitedUntil : undefined,
     progress: undefined,
     ...(params.failure !== 'instance' ? { blockers: undefined } : {}),
     ...params.extra
   }
-}
-
-export function startTimerIfNeeded(
-  state: LoupistUpdateState,
-  delay: number,
-  rateLimitedUntil: number,
-  transientFailures: number,
-  schedule: (nextDelay: number) => void,
-  checkAutomatically: () => Promise<void>,
-  hourMs: number
-): NodeJS.Timeout | undefined {
-  const store = state.channel === 'store'
-  if (!store && state.mode === 'manual') {
-    return undefined
-  }
-  const wait = Math.max(delay, store ? 0 : Math.min(4 * hourMs, rateLimitedUntil - Date.now()))
-  const timer = setTimeout(() => {
-    schedule(
-      !store && transientFailures > 0
-        ? transientBackoffMs(transientFailures)
-        : (store ? 6 : 4) * hourMs
-    )
-    void checkAutomatically()
-  }, wait)
-  timer.unref()
-  return timer
-}
-
-export function startReminderTimer(
-  until: number | undefined,
-  active: boolean,
-  onDue: () => void,
-  hourMs: number
-): NodeJS.Timeout | undefined {
-  if (!until || !active) {
-    return undefined
-  }
-  const timer = setTimeout(onDue, Math.max(0, Math.min(24 * hourMs, until - Date.now())))
-  timer.unref()
-  return timer
-}
-
-export async function applyModeUpdate(params: {
-  state: LoupistUpdateState
-  requested: LoupistUpdateState['mode']
-  normalize: (
-    mode: NonNullable<LoupistUpdateState['mode']>
-  ) => NonNullable<LoupistUpdateState['mode']>
-  preferences: ReleaseSessionOptions['preferences']
-  isManual: () => boolean
-  setState: (state: LoupistUpdateState) => void
-  abortActiveCheck: () => void
-  schedule: () => void
-  publish: (state: LoupistUpdateState) => void
-  onAutoDownloadAvailable: () => void
-}): Promise<LoupistUpdateState> {
-  if (!params.requested) {
-    return params.state
-  }
-  const mode = params.normalize(params.requested)
-  if (!params.preferences || mode === params.state.mode) {
-    return params.state
-  }
-  await params.preferences.save({ mode, automatic: mode !== 'manual' })
-  const next: LoupistUpdateState = { ...params.state, mode, automatic: mode !== 'manual' }
-  params.setState(next)
-  if (mode === 'manual' && !params.isManual()) {
-    params.abortActiveCheck()
-  }
-  params.schedule()
-  params.publish(next)
-  if (mode === 'auto-download' && next.status === 'available' && next.canInstall) {
-    params.onAutoDownloadAvailable()
-  }
-  return next
 }
 
 export async function runReleaseCheckRequest(params: {

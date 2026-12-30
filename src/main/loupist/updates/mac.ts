@@ -43,11 +43,12 @@ export async function downloadMacUpdate(
       onVerified: options?.onVerified,
       session: (policy) =>
         preparePublicUpdateSession(mainProcessState.nativeSettings?.getSettings(), policy),
-      reuse: async (path) => ({
-        prepareFeed: () => startLocalSquirrelFeed(autoUpdater, path, assets.size),
+      reuse: async (path, verifiedAssets, expectedSha512) => ({
+        prepareFeed: () =>
+          startLocalSquirrelFeed(autoUpdater, path, verifiedAssets, expectedSha512),
         install: () => autoUpdater.quitAndInstall()
       }),
-      zip: async (info, url, policy) => {
+      zip: async (info, url, policy, expectedSha512) => {
         const destination = join(macUpdaterCacheDir(), 'pending', info.files[0].url)
         const session = preparePublicUpdateSession(
           mainProcessState.nativeSettings?.getSettings(),
@@ -63,7 +64,7 @@ export async function downloadMacUpdate(
         })
         return {
           path,
-          prepareFeed: () => startLocalSquirrelFeed(autoUpdater, path, assets.size),
+          prepareFeed: () => startLocalSquirrelFeed(autoUpdater, path, assets, expectedSha512),
           install: () => autoUpdater.quitAndInstall()
         }
       }

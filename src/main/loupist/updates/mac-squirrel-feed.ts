@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createWriteStream } from 'node:fs'
 import { mkdir, rename, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { dirname } from 'node:path'
@@ -12,6 +12,7 @@ import {
 } from '../../updater/mac-install/consent-staging'
 import { answerProxyLoginOnce } from '../../network/electron-proxy-credentials'
 import { allowMacAssetRequest, verifyMacZip } from './mac-release'
+import { openVerifiedMacZipSnapshot, streamZipSnapshot } from './mac-zip-snapshot'
 import type { MacAssets } from './release'
 
 const MAX_REDIRECTS = 5
@@ -169,8 +170,10 @@ export async function downloadVerifiedZip(options: StreamZipOptions): Promise<st
 export async function startLocalSquirrelFeed(
   native: Pick<AutoUpdater, 'setFeedURL'>,
   zipPath: string,
-  expectedSize: number
+  assets: MacAssets,
+  expectedSha512: string
 ): Promise<LocalSquirrelFeedHandle> {
+  const snapshot = await openVerifiedMacZipSnapshot(zipPath, assets, expectedSha512)
   const pass = randomBytes(48).toString('base64url')
   const authHeader = `Basic ${Buffer.from(`autoupdater:${pass}`, 'ascii').toString('base64')}`
   const assetPath = `/${randomBytes(32).toString('hex')}.zip`
@@ -195,62 +198,58 @@ export async function startLocalSquirrelFeed(
       response.end(body)
       return
     }
-    if (!requestUrl.startsWith(assetPath)) {
+    if (requestUrl !== assetPath) {
       response.writeHead(404)
       response.end()
       return
     }
-    let failed = false
-    const stream = createReadStream(zipPath)
-    response.on('finish', () => {
-      if (!failed && response.writableEnded) {
+    void streamZipSnapshot(snapshot, response, (servedBytes, failed) => {
+      if (!failed && response.writableEnded && servedBytes === snapshot.size) {
         served = true
       }
     })
-    stream.on('error', () => {
-      failed = true
-      response.destroy()
-    })
-    response.writeHead(200, {
-      'Content-Type': 'application/zip',
-      'Content-Length': expectedSize
-    })
-    stream.pipe(response)
   })
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      server.removeListener('error', reject)
-      resolve()
-    })
-  })
-  const address = server.address()
-  if (!address || typeof address === 'string') {
+  const close = (): void => {
+    if (closed) {
+      return
+    }
+    closed = true
+    server.closeAllConnections?.()
     server.close()
-    throw new Error('Could not start local Squirrel feed')
+    void snapshot.close()
   }
-  const feedUrl = `http://127.0.0.1:${address.port}`
-  const assetUrl = `${feedUrl}${assetPath}`
-  native.setFeedURL({
-    url: feedUrl,
-    headers: {
-      'Cache-Control': 'no-cache',
-      Authorization: authHeader
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        server.removeListener('error', reject)
+        resolve()
+      })
+    })
+    const address = server.address()
+    if (!address || typeof address === 'string') {
+      throw new Error('Could not start local Squirrel feed')
     }
-  })
-  return {
-    feedUrl,
-    assetUrl,
-    isServed: () => served,
-    close: () => {
-      if (closed) {
-        return
+    const feedUrl = `http://127.0.0.1:${address.port}`
+    const assetUrl = `${feedUrl}${assetPath}`
+    native.setFeedURL({
+      url: feedUrl,
+      headers: {
+        'Cache-Control': 'no-cache',
+        Authorization: authHeader
       }
-      closed = true
-      server.closeAllConnections?.()
-      server.close()
+    })
+    return {
+      feedUrl,
+      assetUrl,
+      isServed: () => served,
+      close
     }
+  } catch (error) {
+    close()
+    throw error
   }
 }
 
@@ -270,7 +269,7 @@ export function createMacDownloadedUpdate(params: {
       version,
       digest: assets.sha256,
       manifestSha256: assets.manifestSha256,
-      prepareFeed: () => startLocalSquirrelFeed(native, zipPath, assets.size)
+      prepareFeed: () => startLocalSquirrelFeed(native, zipPath, assets, sha512)
     }
   )
 }

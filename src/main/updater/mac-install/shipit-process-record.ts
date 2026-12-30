@@ -94,20 +94,40 @@ export async function readBoundedRecordText(path: string): Promise<string | null
   }
 }
 
-export async function readInstallLockSnapshot(
-  path: string
-): Promise<{ raw: string | null; mtimeMs: number | null }> {
+export type InstallLockSnapshot = {
+  raw: string | null
+  mtimeMs: number | null
+  dev?: number
+  ino?: number
+  unreadable: boolean
+  missing: boolean
+}
+
+export async function readInstallLockSnapshot(path: string): Promise<InstallLockSnapshot> {
+  let mtimeMs: number | null = null
+  let dev: number | undefined
+  let ino: number | undefined
   try {
     const stat = await lstat(path)
+    mtimeMs = stat.mtimeMs
+    dev = stat.dev
+    ino = stat.ino
     if (!stat.isFile() || stat.size > MAX_RECORD_BYTES) {
-      return { raw: null, mtimeMs: stat.mtimeMs }
+      return { raw: null, mtimeMs, dev, ino, unreadable: true, missing: false }
     }
-    return { raw: await readFile(path, 'utf8'), mtimeMs: stat.mtimeMs }
+    return {
+      raw: await readFile(path, 'utf8'),
+      mtimeMs,
+      dev,
+      ino,
+      unreadable: false,
+      missing: false
+    }
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return { raw: '', mtimeMs: null }
+      return { raw: '', mtimeMs: null, unreadable: false, missing: true }
     }
-    return { raw: null, mtimeMs: null }
+    return { raw: null, mtimeMs, dev, ino, unreadable: true, missing: false }
   }
 }
 

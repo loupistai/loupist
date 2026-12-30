@@ -1,5 +1,4 @@
 import { readdirSync } from 'node:fs'
-import { readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { win32 } from 'node:path'
 
@@ -106,45 +105,6 @@ export function resolveWindowsUpdateInstallDirectory(
     /\s/.test(installDirectory) ||
     isUninstallerStagingDirectory(installDirectory, tempRoots) ||
     !isDedicatedOrcaInstallDirectory(installDirectory)
-  ) {
-    return undefined
-  }
-  return installDirectory
-}
-
-async function isDedicatedOrcaInstallDirectoryAsync(directory: string): Promise<boolean> {
-  if (win32.parse(directory).root === directory) {
-    return false
-  }
-  try {
-    const entries = await readdir(directory, { withFileTypes: true })
-    if (!entries.some((entry) => entry.isFile() && entry.name === UNINSTALLER_NAME)) {
-      return false
-    }
-    return entries.every((entry) =>
-      entry.isDirectory()
-        ? INSTALL_DIRECTORIES.has(entry.name.toLowerCase())
-        : entry.isFile() &&
-          (INSTALL_FILES.has(entry.name.toLowerCase()) || INSTALL_RUNTIME_BINARY.test(entry.name))
-    )
-  } catch {
-    return false
-  }
-}
-
-export async function resolveWindowsUpdateInstallDirectoryAsync(
-  platform: NodeJS.Platform,
-  exePath: string,
-  tempRoots: readonly string[] = defaultWindowsTempRoots()
-): Promise<string | undefined> {
-  if (platform !== 'win32') {
-    return undefined
-  }
-  const installDirectory = win32.dirname(exePath)
-  if (
-    /\s/.test(installDirectory) ||
-    isUninstallerStagingDirectory(installDirectory, tempRoots) ||
-    !(await isDedicatedOrcaInstallDirectoryAsync(installDirectory))
   ) {
     return undefined
   }

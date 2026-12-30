@@ -1,4 +1,5 @@
 import { LifecycleError } from '../../core-desktop/lifecycle-coordinator'
+import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
 
 export type NativeUpdater = NodeJS.EventEmitter & {
   checkForUpdates(): void
@@ -23,6 +24,7 @@ export type DownloadedUpdate = {
   version?: string
   digest?: string
   manifestSha256?: string
+  native?: NativeUpdater
   verify?(): Promise<void>
   stage(
     beforeSubmit?: () => Promise<void>,
@@ -36,6 +38,63 @@ export type DownloadedUpdate = {
 const LOOPBACK_FEED = /^http:\/\/127\.0\.0\.1:\d+\/?$/
 const normalizeFeed = (url: string): string => (url.endsWith('/') ? url.slice(0, -1) : url)
 
+const protectedNativeEmitters = new WeakSet<NativeUpdater>()
+const unsettledNativeAttempts = new WeakMap<NativeUpdater, Set<() => Promise<void>>>()
+
+/** Retain a persistent error listener so late native failures never crash the main process. */
+export function ensurePersistentNativeErrorHandler(native: NativeUpdater): void {
+  if (protectedNativeEmitters.has(native)) {
+    return
+  }
+  protectedNativeEmitters.add(native)
+  native.on('error', (error: unknown) => {
+    recordUpdaterLifecycle(
+      'native_updater_error',
+      { errorType: error instanceof Error ? error.name : typeof error },
+      { level: 'warn', message: 'Native macOS updater emitted an error event' }
+    )
+  })
+}
+
+export function hasUnsettledNativeAttempt(native: NativeUpdater): boolean {
+  return unsettledNativeAttempts.has(native)
+}
+
+export function attachOwnerToUnsettledAttempt(
+  native: NativeUpdater,
+  releaseOwner: () => Promise<void>
+): boolean {
+  const owners = unsettledNativeAttempts.get(native)
+  if (!owners) {
+    return false
+  }
+  owners.add(releaseOwner)
+  return true
+}
+
+function registerUnsettledNativeAttempt(native: NativeUpdater): void {
+  if (unsettledNativeAttempts.has(native)) {
+    return
+  }
+  const owners = new Set<() => Promise<void>>()
+  unsettledNativeAttempts.set(native, owners)
+  const settle = (): void => {
+    if (unsettledNativeAttempts.get(native) !== owners) {
+      return
+    }
+    unsettledNativeAttempts.delete(native)
+    native.removeListener('update-downloaded', settle)
+    native.removeListener('update-not-available', settle)
+    native.removeListener('error', settle)
+    for (const release of owners) {
+      void release().catch(() => undefined)
+    }
+  }
+  native.on('update-downloaded', settle)
+  native.on('update-not-available', settle)
+  native.on('error', settle)
+}
+
 // Calling MacUpdater.quitAndInstall before Squirrel is ready arms an uncancellable late quit.
 export function consentStaging(
   native: NativeUpdater,
@@ -43,9 +102,17 @@ export function consentStaging(
   install: () => void,
   meta?: ConsentStagingMeta
 ): DownloadedUpdate {
+  ensurePersistentNativeErrorHandler(native)
   let activeFeed: LocalSquirrelFeedHandle | undefined
   let expectedFeed = meta?.prepareFeed ? '' : native.getFeedURL()
-  let phase: 'downloaded' | 'checking' | 'staging' | 'ready' | 'finished' | 'failed' = 'downloaded'
+  let phase:
+    | 'downloaded'
+    | 'checking'
+    | 'staging'
+    | 'ready'
+    | 'indeterminate'
+    | 'disposed'
+    | 'finished' = 'downloaded'
 
   const closeFeed = (): void => {
     const feed = activeFeed
@@ -66,14 +133,19 @@ export function consentStaging(
     version: meta?.version,
     digest: meta?.digest,
     manifestSha256: meta?.manifestSha256,
+    native,
     verify,
     async stage(beforeSubmit, onSubmit, options) {
+      if (phase === 'indeterminate' || hasUnsettledNativeAttempt(native)) {
+        throw new LifecycleError('uncertain')
+      }
       if (phase !== 'downloaded') {
         throw new Error('Loupist update cannot be staged')
       }
       phase = 'checking'
       let timer: NodeJS.Timeout | undefined
       let submitted = false
+      let timedOut = false
       let settled = false
       let onDownloaded:
         | ((
@@ -127,17 +199,13 @@ export function consentStaging(
             if (normalizeFeed(native.getFeedURL()) !== normalizeFeed(expectedFeed)) {
               return
             }
-            if (activeFeed) {
-              if (!activeFeed.isServed()) {
-                return
-              }
-              if (
-                typeof updateUrl === 'string' &&
-                updateUrl.length > 0 &&
-                updateUrl !== activeFeed.assetUrl
-              ) {
-                return
-              }
+            if (
+              activeFeed &&
+              (!activeFeed.isServed() ||
+                typeof updateUrl !== 'string' ||
+                updateUrl !== activeFeed.assetUrl)
+            ) {
+              return
             }
             settled = true
             cleanupListeners()
@@ -149,21 +217,31 @@ export function consentStaging(
           native.on('update-downloaded', onDownloaded)
           native.once('error', onError)
           native.once('update-not-available', onNotAvailable)
-          timer = setTimeout(
-            () => fail(new Error('Squirrel staging timed out')),
-            options?.timeoutMs ?? 120_000
-          )
+          timer = setTimeout(() => {
+            timedOut = true
+            fail(new LifecycleError('uncertain'))
+          }, options?.timeoutMs ?? 120_000)
         })
+        // Mark submitted only after all pre-submit async and synchronous validations succeed.
+        onSubmit?.()
         submitted = true
         phase = 'staging'
-        onSubmit?.()
         native.checkForUpdates()
         await ready
         phase = 'ready'
       } catch (error) {
         cleanupListeners()
         closeFeed()
-        phase = submitted ? 'failed' : 'downloaded'
+        if (timedOut) {
+          phase = 'indeterminate'
+          registerUnsettledNativeAttempt(native)
+          throw new LifecycleError('uncertain', error)
+        }
+        // Pre-submit failures and conclusive native rejections reset cleanly for retry.
+        phase = 'downloaded'
+        if (!submitted) {
+          throw error
+        }
         throw error
       }
     },
@@ -178,7 +256,7 @@ export function consentStaging(
     dispose() {
       closeFeed()
       if (phase === 'ready' || phase === 'checking') {
-        phase = 'failed'
+        phase = 'disposed'
       }
     }
   }
