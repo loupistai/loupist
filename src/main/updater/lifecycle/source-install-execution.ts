@@ -18,7 +18,7 @@ import {
   parkOrRefuseMacInstallBlockers,
   verifyMacFastPreflight,
   verifyMacInstallHost
-} from './mac-install-preflight-helpers'
+} from './mac-install-preflight-park'
 import { ReleaseSession } from './release-session'
 import { updateStatus } from '../../../shared/loupist/updates'
 import type {

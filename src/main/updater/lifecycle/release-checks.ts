@@ -75,7 +75,8 @@ export abstract class ReleaseChecks {
         this.sessionRevision++
       },
       isManual: () => this.manual,
-      isSnoozed: (v) => Boolean(this.snooze?.version === v && (this.snooze?.until ?? 0) > Date.now()),
+      isSnoozed: (v) =>
+        Boolean(this.snooze?.version === v && (this.snooze?.until ?? 0) > Date.now()),
       remindLater: () => this.remindLater(),
       setRateLimitedUntil: (u) => (this.rateLimitedUntil = u),
       getRateLimitedUntil: () => this.rateLimitedUntil,
