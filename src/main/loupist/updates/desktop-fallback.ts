@@ -1,4 +1,4 @@
-import { app, clipboard, powerMonitor, shell } from 'electron'
+import { app, autoUpdater, clipboard, powerMonitor, shell } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LoupistUpdateState } from '../../../shared/loupist/updates'
@@ -8,8 +8,13 @@ import {
 } from '../../../shared/loupist/update-details'
 import type { ReleaseSession } from '../../updater/lifecycle/release-session'
 import { flushLifecycleTrace } from '../../updater/lifecycle/update-trace'
-import { releaseThisProcessShipItOwners } from '../../updater/mac-install/shipit-leftover-recovery'
+import { hasUnsettledNativeAttempt } from '../../updater/mac-install/consent-staging'
+import {
+  prepareLoupistShipItStaging,
+  releaseThisProcessShipItOwners
+} from '../../updater/mac-install/shipit-leftover-recovery'
 import { isQuittingForUpdate } from '../../updater/updater-service-slot'
+import { reconcileUpdate } from './handoff'
 import { macDmgUrl, releasePage, releasesHomePage, windowsInstallerUrl } from './release'
 import { MICROSOFT_STORE_PRODUCT_ID } from './store'
 
@@ -136,6 +141,26 @@ export async function copyRedactedUpdateDiagnostics(
     clipboard.writeText(formatRedactedUpdateDiagnostics(summary, events))
   }
   return updates?.snapshot() ?? fallback
+}
+
+export function createMacReconciler(
+  profile: string,
+  current: string,
+  shouldSweep: boolean
+): () => Promise<'installed' | 'interrupted' | 'uncertain' | 'handoff' | undefined> {
+  return async () => {
+    if (hasUnsettledNativeAttempt(autoUpdater)) {
+      return 'uncertain'
+    }
+    const next = await reconcileUpdate(profile, current)
+    if (hasUnsettledNativeAttempt(autoUpdater)) {
+      return 'uncertain'
+    }
+    if (next === 'interrupted' && shouldSweep) {
+      void prepareLoupistShipItStaging({ registerOwner: false })
+    }
+    return next
+  }
 }
 
 export function attachUpdateQuitCleanup(cleanupResume: () => void, stopSession?: () => void): void {

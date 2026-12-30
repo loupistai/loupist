@@ -87,12 +87,16 @@ export async function runUncertainReconcile(
     dismissed?: boolean,
     failure?: LoupistUpdateState['failure']
   ) => LoupistUpdateState,
-  getLatest: () => LoupistUpdateState
+  getLatest: () => LoupistUpdateState,
+  isCurrent: () => boolean = () => true
 ): Promise<LoupistUpdateState> {
   if (status !== 'uncertain' || !reconcile) {
     return getLatest()
   }
   const outcome = await reconcile()
+  if (!isCurrent() || getLatest().status !== 'uncertain') {
+    return getLatest()
+  }
   if (outcome === 'installed') {
     return setStatus('idle')
   }

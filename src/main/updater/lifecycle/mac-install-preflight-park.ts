@@ -84,5 +84,9 @@ export function resolveMacStageTimeoutMs(
   if (remainingMs < MIN_PRE_STAGE_PARK_BUDGET_MS) {
     throw new LifecycleError('instance')
   }
-  return Math.min(baseTimeoutMs, Math.max(10_000, remainingMs - POST_STAGE_PARK_HEADROOM_MS))
+  const availableForStageMs = remainingMs - POST_STAGE_PARK_HEADROOM_MS
+  if (availableForStageMs <= 0) {
+    throw new LifecycleError('instance')
+  }
+  return Math.min(baseTimeoutMs, availableForStageMs)
 }

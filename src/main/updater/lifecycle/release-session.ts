@@ -53,6 +53,7 @@ export class ReleaseSession extends ReleaseChecks {
       setStatus: (status, dismissed, failure, extra) => this.set(status, dismissed, failure, extra),
       abortActiveCheck: () => this.abortActiveCheck(),
       checkNow: (channel) => this.checkNow(channel),
+      reconcileIfUncertain: () => this.reconcileIfUncertain(),
       nextDownloadGeneration: () => ++this.downloadGeneration,
       getDownloadGeneration: () => this.downloadGeneration,
       setDownloadAbort: (controller) => {

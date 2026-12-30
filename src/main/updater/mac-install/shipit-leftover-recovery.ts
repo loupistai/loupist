@@ -13,6 +13,7 @@ import {
 } from '../../../shared/desktop-distribution/macos/shipit-process-listing'
 import { LOCAL_BUILD_COMPATIBILITY_CONTRACT } from '../../../shared/remote-runtime/orcad-distribution/local-build-compatibility-contract'
 import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
+import { hasAnyUnsettledNativeAttempt } from './consent-staging'
 import {
   acquireShipItInstallLock,
   inspectMacProcess,
@@ -182,6 +183,9 @@ export function prepareLoupistShipItStaging(
   const overrides = options?.overrides
   if (!overrides && !isPackagedMacProductionBundle()) {
     return null
+  }
+  if (!overrides && hasAnyUnsettledNativeAttempt()) {
+    return Promise.resolve({ outcome: 'skipped', reason: 'owner-live' })
   }
   const home = homedir()
   const bundleId = overrides?.bundleId ?? LOCAL_BUILD_COMPATIBILITY_CONTRACT.appId

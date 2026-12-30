@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, unlink } from 'node:fs/promises'
+import { lstat, mkdir, readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gt } from 'semver'
 import { z } from 'zod'
@@ -31,8 +31,6 @@ const cachedRecordSchema = lazyZodSchema(() => {
       .optional()
   })
 })
-
-const VERSIONED_MAC_ZIP_RE = /^Loupist-\d+\.\d+\.\d+-macOS-arm64\.zip$/
 
 const receiptPath = (userData: string): string =>
   join(userData, upgradeDirectory, 'cached-download.json')
@@ -88,41 +86,10 @@ export async function clearCachedDownloadReceipt(userData: string): Promise<void
 
 export async function pruneSupersededCachedZips(
   cacheDir: string,
-  keepFileName: string
+  _keepFileName: string
 ): Promise<void> {
-  try {
-    await verifyMacCache(cacheDir)
-  } catch {
-    return
-  }
-  const pendingDir = join(cacheDir, 'pending')
-  const entries = await readdir(pendingDir, { withFileTypes: true }).catch(() => null)
-  if (!entries) {
-    return
-  }
-  const expectedUid = process.getuid?.()
-  for (const entry of entries) {
-    if (
-      entry.isSymbolicLink() ||
-      !entry.isFile() ||
-      !VERSIONED_MAC_ZIP_RE.test(entry.name) ||
-      entry.name === keepFileName
-    ) {
-      continue
-    }
-    const candidate = join(pendingDir, entry.name)
-    try {
-      const stat = await lstat(candidate)
-      if (
-        stat.isFile() &&
-        (process.platform === 'win32' || expectedUid === undefined || stat.uid === expectedUid)
-      ) {
-        await unlink(candidate)
-      }
-    } catch {
-      // Ignore transient races while pruning superseded cache archives.
-    }
-  }
+  await verifyMacCache(cacheDir).catch(() => undefined)
+  // Skip pathname unlink: Node lacks unlinkat(dirfd) to guard against a concurrent parent swap.
 }
 
 export async function loadVerifiedCachedDownload(
@@ -175,16 +142,8 @@ export async function loadVerifiedCachedDownload(
       record.sha512
     )
   } catch {
+    // Clear only the private receipt; skip pathname unlink of zipPath to avoid parent-swap races.
     await safeClearReceipt(userData)
-    try {
-      await verifyMacCache(cacheDir)
-      const stat = await lstat(zipPath)
-      if (stat.isFile() && (process.platform === 'win32' || stat.uid === process.getuid?.())) {
-        await unlink(zipPath)
-      }
-    } catch {
-      // Leave path untouched if confinement or file type changed.
-    }
     return null
   }
   return {

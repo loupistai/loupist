@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { DownloadedUpdate } from '../mac-install/consent-staging'
+import {
+  onUnsettledNativeAttemptSettled,
+  type DownloadedUpdate
+} from '../mac-install/consent-staging'
 import { LifecycleError } from '../../core-desktop/lifecycle-coordinator'
 import type {
   InterruptItem,
@@ -29,6 +32,7 @@ export type SessionActionContext = {
   ) => LoupistUpdateState
   abortActiveCheck: () => void
   checkNow: (channel: 'mac' | 'nsis') => Promise<LoupistUpdateState>
+  reconcileIfUncertain: () => Promise<LoupistUpdateState>
   nextDownloadGeneration: () => number
   getDownloadGeneration: () => number
   setDownloadAbort: (controller: AbortController | undefined) => void
@@ -75,11 +79,18 @@ export function handleSessionInstallError(
 ): LoupistUpdateState {
   const code = error instanceof LifecycleError ? error.code : 'unexpected'
   if (code === 'uncertain' || code === 'artifact') {
-    ctx.getDownloaded()?.dispose?.()
+    const previous = ctx.getDownloaded()
+    previous?.dispose?.()
     ctx.setDownloaded(null)
     ctx.clearArmed()
     void ctx.options.source?.clearCachedMacUpdate?.().catch(() => undefined)
-    return ctx.setStatus(code === 'uncertain' ? 'uncertain' : 'available', false, code)
+    const next = ctx.setStatus(code === 'uncertain' ? 'uncertain' : 'available', false, code)
+    if (code === 'uncertain' && previous?.native) {
+      onUnsettledNativeAttemptSettled(previous.native, () => {
+        void ctx.reconcileIfUncertain()
+      })
+    }
+    return next
   }
   return ctx.setStatus('ready', false, code)
 }

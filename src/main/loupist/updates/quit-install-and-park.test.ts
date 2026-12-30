@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type * as MacInstallPreflightPark from '../../updater/lifecycle/mac-install-preflight-park'
 
 const sha = (char: string) => char.repeat(64)
 let tempRoot: string
@@ -318,25 +317,18 @@ it('parks serve supervisors after consent review and enforces remaining park bud
     })
   }))
 
-  const realPreflight = await vi.importActual<typeof MacInstallPreflightPark>(
-    '../../updater/lifecycle/mac-install-preflight-park'
-  )
   vi.doMock('../../updater/lifecycle/mac-install-preflight-park', () => ({
-    ...realPreflight,
     verifyMacInstallHost: async () => {},
     parkOrRefuseMacInstallBlockers: async () => {
       callOrder.push('park')
       return false
     },
-    verifyMacFastPreflight: async () => {}
+    verifyMacFastPreflight: async () => {},
+    resolveMacStageTimeoutMs: () => 1_000
   }))
 
   const { SourceInstallExecution } =
     await import('../../updater/lifecycle/source-install-execution')
-  const { parkServeSupervisorsForInstall, releaseServeSupervisorPark } =
-    await import('../../updater/lifecycle/serve-supervisor-install-park')
-  const { resolveMacStageTimeoutMs } =
-    await import('../../updater/lifecycle/mac-install-preflight-park')
 
   class TestExecutor extends SourceInstallExecution {
     committed = false
@@ -397,6 +389,12 @@ it('parks serve supervisors after consent review and enforces remaining park bud
   expect(executor.committed).toBe(true)
 
   // Real park deadline budget check with synthetic fixed clock and disposable .app directory.
+  vi.doUnmock('../../updater/lifecycle/mac-install-preflight-park')
+  vi.resetModules()
+  const { parkServeSupervisorsForInstall, releaseServeSupervisorPark } =
+    await import('../../updater/lifecycle/serve-supervisor-install-park')
+  const { resolveMacStageTimeoutMs } =
+    await import('../../updater/lifecycle/mac-install-preflight-park')
   const bundleDir = join(tempRoot, 'Loupist.app')
   const exePath = join(bundleDir, 'Contents', 'MacOS', 'Loupist')
   const infoPlist = join(bundleDir, 'Contents', 'Info.plist')
@@ -414,9 +412,42 @@ it('parks serve supervisors after consent review and enforces remaining park bud
     })
     expect(parked).toEqual({ kind: 'parked' })
     expect(resolveMacStageTimeoutMs(true, false, () => T0 + 1_000)).toBe(79_000)
+    // No 10s floor cutting into the 40s post-stage reserve: 46s remaining yields 6s.
+    expect(resolveMacStageTimeoutMs(true, false, () => T0 + 74_000)).toBe(6_000)
     expect(() => resolveMacStageTimeoutMs(true, false, () => T0 + 80_000)).toThrow(
       'Loupist restart failed (instance)'
     )
+    const { consentStaging } = await import('../../updater/mac-install/consent-staging')
+    const order: string[] = []
+    const native = Object.assign(new EventEmitter(), {
+      getFeedURL: () => 'http://127.0.0.1:8282',
+      checkForUpdates: () => {
+        order.push('check')
+        native.emit('update-downloaded')
+      }
+    })
+    const staged = consentStaging(
+      native,
+      async () => {
+        order.push('verify')
+      },
+      () => {}
+    )
+    await staged.stage(
+      async () => {
+        order.push('beforeSubmit')
+      },
+      () => {
+        order.push('onSubmit')
+      },
+      {
+        resolveTimeoutMs: () => {
+          order.push('resolveTimeoutMs')
+          return 1_000
+        }
+      }
+    )
+    expect(order).toEqual(['verify', 'beforeSubmit', 'resolveTimeoutMs', 'onSubmit', 'check'])
   } finally {
     await releaseServeSupervisorPark()
   }

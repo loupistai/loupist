@@ -3,7 +3,7 @@ import { verifiedDownload } from './verified-download'
 import { createHash } from 'node:crypto'
 import { reconcileUpdate, updateHandoff } from './handoff'
 import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -51,6 +51,8 @@ const current = '0.3.2'
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'loupist-update-test-'))
+  await mkdir(home, { recursive: true, mode: 0o700 })
+  await chmod(home, 0o700)
   vi.stubEnv('HOME', home)
   vi.stubEnv('GH_TOKEN', 'unused-test-value')
   respond = () => Response.json(release, { headers: { etag: 'W/"abcdef"' } })

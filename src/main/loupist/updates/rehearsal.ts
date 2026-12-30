@@ -6,6 +6,8 @@ import { traceLifecycle } from '../../updater/lifecycle/update-trace'
 import type { ReleaseSource } from '../../updater/lifecycle/release-source'
 import { rehearsalEnabled } from './rehearsal-policy'
 
+const REHEARSAL_DIGEST = '0'.repeat(64)
+
 // Exercise the desktop to the native boundary. Unpackaged Electron must never submit to ShipIt.
 export function rehearsalSource(): ReleaseSource & {
   verifyHost(): Promise<void>
@@ -24,7 +26,10 @@ export function rehearsalSource(): ReleaseSource & {
     verifyHost,
     verifyHostFast: verifyHost,
     check: async () => ({
-      release: { version: '0.0.0', mac: { sha256: '', manifestSha256: '', size: 0 } }
+      release: {
+        version: '0.0.0',
+        mac: { sha256: REHEARSAL_DIGEST, manifestSha256: REHEARSAL_DIGEST, size: 1 }
+      }
     }),
     open: async () => {
       throw new LifecycleError('signature')
@@ -36,6 +41,8 @@ export function rehearsalSource(): ReleaseSource & {
       await mkdir(bundle, { recursive: true })
       return {
         version,
+        digest: REHEARSAL_DIGEST,
+        manifestSha256: REHEARSAL_DIGEST,
         async stage(prepare, submit) {
           await verifyHost()
           await prepare?.()

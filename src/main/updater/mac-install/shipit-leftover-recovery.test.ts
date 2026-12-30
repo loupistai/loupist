@@ -148,8 +148,12 @@ it('fails closed on unreadable oversized install.lock and serializes stale lock 
   const acquired = [lockA, lockB].filter((fn): fn is () => Promise<void> => fn !== null)
   expect(acquired).toHaveLength(1)
   expect(existsSync(lockPath)).toBe(true)
+  expect(existsSync(join(coordinationDir, 'install.reclaim.lock'))).toBe(true)
+  expect(existsSync(join(coordinationDir, 'install.lock.reclaim'))).toBe(false)
   await acquired[0]()
   expect(existsSync(lockPath)).toBe(false)
+  // Never-unlinked reclaim lock remains in place safely after release.
+  expect(existsSync(join(coordinationDir, 'install.reclaim.lock'))).toBe(true)
 })
 
 it('reclaims recycled PID owners, skips live/active ShipIt, and blocks non-production sweeps', async () => {

@@ -6,6 +6,7 @@ import { preparePublicUpdateSession } from '../../updater/lifecycle/electron-upd
 import { prepareLoupistShipItStaging } from '../../updater/mac-install/shipit-leftover-recovery'
 import type { DownloadedUpdate } from '../../updater/mac-install/consent-staging'
 import type { UpdateProgress } from '../../../shared/loupist/updates'
+import { ensurePrivateMacCacheDir } from './mac-release'
 import { downloadVerifiedZip, startLocalSquirrelFeed } from './mac-squirrel-feed'
 import type { MacAssets } from './release'
 import { verifiedDownload, type VerifiedMacDownloadRecord } from './verified-download'
@@ -30,11 +31,13 @@ export async function downloadMacUpdate(
   }
   downloading = true
   try {
+    const cache = macUpdaterCacheDir()
+    await ensurePrivateMacCacheDir(cache)
     return await verifiedDownload(version, assets, {
       current: app.getVersion(),
       darwin: release(),
       resources: process.resourcesPath,
-      cache: macUpdaterCacheDir(),
+      cache,
       native: autoUpdater,
       signal: options?.signal,
       prepareShipIt: async () => {

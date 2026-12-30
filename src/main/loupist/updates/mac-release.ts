@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises'
+import { chmod, lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { UpdateInfo } from 'electron-updater'
 import { gt, lt } from 'semver'
@@ -99,6 +99,10 @@ function hasExpectedUid(uid: number): boolean {
   return process.platform === 'win32' || uid === process.getuid?.()
 }
 
+function hasPrivateDirMode(mode: number): boolean {
+  return process.platform === 'win32' || (mode & 0o077) === 0
+}
+
 // electron-updater may empty its pending directory on a checksum failure.
 export async function verifyMacCache(cache: string): Promise<void> {
   let cacheReal: string | undefined
@@ -108,6 +112,7 @@ export async function verifyMacCache(cache: string): Promise<void> {
       if (
         !info.isDirectory() ||
         !hasExpectedUid(info.uid) ||
+        !hasPrivateDirMode(info.mode) ||
         (await readdir(dir, { withFileTypes: true })).some((entry) => entry.isSymbolicLink())
       ) {
         throw new Error('Unsafe Loupist update cache')
@@ -125,6 +130,20 @@ export async function verifyMacCache(cache: string): Promise<void> {
       throw error
     }
   }
+}
+
+export async function ensurePrivateMacCacheDir(cache: string): Promise<void> {
+  for (const dir of [cache, join(cache, 'pending')]) {
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const info = await lstat(dir)
+    if (!info.isDirectory() || !hasExpectedUid(info.uid)) {
+      throw new Error('Unsafe Loupist update cache')
+    }
+    if (!hasPrivateDirMode(info.mode)) {
+      await chmod(dir, 0o700)
+    }
+  }
+  await verifyMacCache(cache)
 }
 
 export async function verifyMacZip(

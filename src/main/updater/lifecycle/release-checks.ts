@@ -43,6 +43,7 @@ export abstract class ReleaseChecks {
   protected armedInstallOnQuit: { version: string; digest: string } | null = null
   protected diagnostic: DiagnosticRecord = { attempt: 0 }
   private checkGeneration = 0
+  private reconcileGeneration = 0
   private checking: Promise<LoupistUpdateState> | null = null
   private localCooldownUntil = 0
   private rateLimitedUntil = 0
@@ -105,11 +106,14 @@ export abstract class ReleaseChecks {
   }
 
   reconcileIfUncertain(): Promise<LoupistUpdateState> {
+    const generation = ++this.reconcileGeneration
+    const revision = this.sessionRevision
     return runUncertainReconcile(
       this.state.status,
       this.options.reconcile,
       (s, d, f) => this.set(s, d, f),
-      () => this.state
+      () => this.state,
+      () => generation === this.reconcileGeneration && revision === this.sessionRevision
     )
   }
 

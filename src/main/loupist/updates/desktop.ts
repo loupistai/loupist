@@ -18,6 +18,7 @@ import {
   attachUpdateQuitCleanup,
   canOpenExternalManualFallback,
   copyRedactedUpdateDiagnostics,
+  createMacReconciler,
   createPowerResumeWatcher,
   detectStartupChannelHint,
   isStoreRuntime,
@@ -84,13 +85,7 @@ async function connect(hooks: Hooks): Promise<ReleaseSession | undefined> {
     void prepareLoupistShipItStaging({ registerOwner: false })
   }
   const reconcile = shouldReconcileMac
-    ? async () => {
-        const next = await reconcileUpdate(profile, current)
-        if (next === 'interrupted' && shouldSweepMac) {
-          void prepareLoupistShipItStaging({ registerOwner: false })
-        }
-        return next
-      }
+    ? createMacReconciler(profile, current, shouldSweepMac)
     : undefined
   const preferences =
     policy.channel === 'disabled'
@@ -273,7 +268,11 @@ export function registerLoupistUpdateHandlers(): void {
     if (!trusted(event)) {
       return unavailableUpdateState(undefined, startupChannelHint)
     }
-    if (action === 'open-store' && !updates && isStoreRuntime()) {
+    if (
+      action === 'open-store' &&
+      !updates &&
+      (isStoreRuntime() || startupChannelHint === 'store')
+    ) {
       await microsoftStore.open().catch(() => undefined)
       return unavailableUpdateState(startupFailure, 'store')
     }

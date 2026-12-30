@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -115,8 +115,11 @@ it('detects a replaced or truncated ZIP and refuses caches redirected to another
     await expect(verifyMacZip(path, assets, sha512)).rejects.toThrow()
     const cache = join(root, 'loupist-updater')
     const other = join(root, 'com.stablyai.orca.ShipIt')
-    await mkdir(cache)
-    await mkdir(other)
+    await mkdir(cache, { mode: 0o700 })
+    await mkdir(other, { mode: 0o700 })
+    await chmod(cache, 0o755)
+    await expect(verifyMacCache(cache)).rejects.toThrow()
+    await chmod(cache, 0o700)
     await verifyMacCache(cache)
     await writeFile(join(other, 'ShipItState.plist'), 'preserve')
     await symlink(other, join(cache, 'pending'), 'junction')

@@ -11,6 +11,7 @@ import {
   type InstallLockSnapshot,
   type LockOwnerRecord
 } from './shipit-process-record'
+import { acquireShipItReclaimLock } from './shipit-reclaim-lock'
 
 export { inspectMacProcess, type InspectedProcess }
 
@@ -83,33 +84,6 @@ async function tryAtomicLinkLock(path: string, payload: string, nonce: string): 
   }
 }
 
-async function acquireReclaimMutex(
-  reclaimPath: string,
-  payload: string,
-  nonce: string,
-  deps: ShipItOwnerLockDeps
-): Promise<(() => Promise<void>) | null> {
-  const now = deps.now ?? Date.now
-  if (await tryAtomicLinkLock(reclaimPath, payload, nonce)) {
-    return () => unlinkIfSameNonce(reclaimPath, nonce)
-  }
-  const snap = await readInstallLockSnapshot(reclaimPath)
-  if (snap.missing || snap.unreadable) {
-    return null
-  }
-  const holder = snap.raw !== null ? parseLockOwnerRecord(snap.raw) : null
-  if (holder && (await isLockOwnerStillLive(holder, deps.isProcessAlive, deps.inspectProcess))) {
-    return null
-  }
-  if (!holder && (snap.mtimeMs === null || now() - snap.mtimeMs < CORRUPT_LOCK_GRACE_MS)) {
-    return null
-  }
-  await unlink(reclaimPath).catch(() => undefined)
-  return (await tryAtomicLinkLock(reclaimPath, payload, nonce))
-    ? () => unlinkIfSameNonce(reclaimPath, nonce)
-    : null
-}
-
 async function waitThroughEmptyLockGrace(
   path: string,
   initial: InstallLockSnapshot,
@@ -138,7 +112,6 @@ export async function acquireShipItInstallLock(
   deps: ShipItOwnerLockDeps
 ): Promise<(() => Promise<void>) | null> {
   const path = shipItInstallLockPath(deps.coordinationDir)
-  const reclaimPath = `${path}.reclaim`
   const now = deps.now ?? Date.now
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
   await mkdir(deps.coordinationDir, { recursive: true, mode: 0o700 })
@@ -174,13 +147,18 @@ export async function acquireShipItInstallLock(
     ) {
       return null
     }
-    const releaseReclaim = await acquireReclaimMutex(reclaimPath, payload, nonce, deps)
+    const releaseReclaim = await acquireShipItReclaimLock(deps.coordinationDir, sleep).catch(
+      () => null
+    )
     if (!releaseReclaim) {
-      continue
+      return null
     }
     try {
       const current = await readInstallLockSnapshot(path)
-      if (!current.missing && !current.unreadable && sameFileIdentity(snapshot, current)) {
+      if (current.unreadable) {
+        return null
+      }
+      if (!current.missing) {
         const currentHolder = current.raw !== null ? parseLockOwnerRecord(current.raw) : null
         const stillLive =
           currentHolder !== null &&
@@ -189,8 +167,18 @@ export async function acquireShipItInstallLock(
           currentHolder === null &&
           current.mtimeMs !== null &&
           now() - current.mtimeMs >= CORRUPT_LOCK_GRACE_MS
-        if (!stillLive && (currentHolder !== null || stillCorruptPastGrace)) {
+        if (stillLive || (currentHolder === null && !stillCorruptPastGrace)) {
+          return null
+        }
+        if (sameFileIdentity(snapshot, current)) {
           await unlink(path).catch(() => undefined)
+        } else {
+          continue
+        }
+      }
+      if (await tryAtomicLinkLock(path, payload, nonce)) {
+        return async () => {
+          await unlinkIfSameNonce(path, nonce)
         }
       }
     } finally {

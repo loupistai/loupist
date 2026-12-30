@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({
-  app: { getVersion: () => '0.3.15', once: () => {} },
+  app: { getVersion: () => '0.3.15', getPath: () => home, once: () => {} },
   clipboard: { writeText: () => {} },
   powerMonitor: { on: () => {}, off: () => {} },
   shell: { openExternal: async () => {} }
@@ -315,11 +315,24 @@ it('retains Windows EXE SHA-256, accepts relocated dedicated install dirs, and d
     join(process.cwd(), 'config/nsis/loupist-installer-hooks.nsh'),
     'utf8'
   )
-  expect(nsisHooks).toContain('StrCpy $INSTDIR "${LOUPIST_DIR}"')
-  expect(nsisHooks).toContain('LOUPIST_ACQUIRE_OWNED_INSTALL_LOCK')
-  expect(nsisHooks).toContain('LOUPIST_RELEASE_OWNED_INSTALL_LOCK')
+  expect(nsisHooks).toContain('!include "LogicLib.nsh"')
+  expect(nsisHooks).toContain('!define MUI_CUSTOMFUNCTION_ABORT LoupistAbort')
+  expect(nsisHooks).toContain('!define MUI_CUSTOMFUNCTION_UNABORT un.LoupistAbort')
+  expect(nsisHooks).not.toMatch(/^\s*Function\s+\.onUserAbort\b/m)
+  expect(nsisHooks).not.toMatch(/^\s*Function\s+un\.onUserAbort\b/m)
   expect(nsisHooks).toContain('Function .onInstFailed')
   expect(nsisHooks).toContain('Function un.onUninstFailed')
+  expect(nsisHooks).toContain('GetFinalPathNameByHandleW')
+  expect(nsisHooks).toContain('LOUPIST_FILE_ATTRIBUTE_REPARSE_POINT')
+  expect(nsisHooks).toContain('!macro customRemoveFiles')
+  expect(nsisHooks).toContain('Function un.LoupistSafeRmTree')
+  expect(nsisHooks).toContain('loupistLockOwned')
+  expect(nsisHooks).toContain('loupistLockPid')
+  const customUnInstallBody = nsisHooks.split('!macro customUnInstall')[1] ?? ''
+  expect(customUnInstallBody).not.toContain('LOUPIST_RELEASE_OWNED_INSTALL_LOCK')
+  expect(nsisHooks.split('!macro customRemoveFiles')[1] ?? '').toContain(
+    'LOUPIST_RELEASE_OWNED_INSTALL_LOCK'
+  )
   // P2.2: Store identity stays retained on startup failure; unknown Windows installs block GitHub fallback.
   expect(unavailableUpdateState('unexpected', 'store')).toMatchObject({
     channel: 'store',
@@ -389,4 +402,14 @@ it('accepts chunked/identity public update responses, cancels unsupported proxy 
   expect(text).not.toContain('/Users/secret')
   expect(text).not.toContain('private.test')
   expect(text).not.toContain('pid=9999')
+})
+
+it('supplies matching synthetic SHA-256 digests in rehearsalSource', async () => {
+  const { rehearsalSource } = await import('./rehearsal')
+  const source = rehearsalSource()
+  const snapshot = await source.check('0.0.0', 'mac', async () => {}, new AbortController().signal)
+  expect(snapshot.release?.mac?.sha256).toMatch(/^[0-9a-f]{64}$/)
+  expect(snapshot.release?.mac?.manifestSha256).toBe(snapshot.release?.mac?.sha256)
+  const downloaded = await source.download?.('0.0.0', snapshot.release!.mac!, () => {})
+  expect(downloaded?.digest).toBe(snapshot.release?.mac?.sha256)
 })

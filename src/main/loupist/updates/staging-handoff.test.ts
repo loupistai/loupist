@@ -1,15 +1,17 @@
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   attachOwnerToUnsettledAttempt,
   consentStaging,
-  hasUnsettledNativeAttempt
+  hasUnsettledNativeAttempt,
+  onUnsettledNativeAttemptSettled
 } from '../../updater/mac-install/consent-staging'
+import { openVerifiedMacZipSnapshot, streamZipSnapshot } from './mac-zip-snapshot'
 import { ReleaseSession } from '../../updater/lifecycle/release-session'
 import {
   loadVerifiedCachedDownload,
@@ -308,18 +310,26 @@ it('refuses to delete outside cache on symlinked pending parent, prunes only con
   await pruneSupersededCachedZips(cacheDir, 'Loupist-0.3.18-macOS-arm64.zip')
   expect(existsSync(externalZip)).toBe(true)
 
-  // Confined cache prunes older versioned ZIPs and keeps current target.
+  // Private confined cache skips raw pathname unlink during prune and failed-verification recovery.
   const realCache = join(home, 'real-cache')
   const realPending = join(realCache, 'pending')
-  await mkdir(realPending, { recursive: true })
+  await mkdir(realPending, { recursive: true, mode: 0o700 })
+  await chmod(realCache, 0o700)
+  await chmod(realPending, 0o700)
   await chmod(join(home, '.loupist-upgrades'), 0o700)
   const oldZip = join(realPending, 'Loupist-0.3.16-macOS-arm64.zip')
   const keepZip = join(realPending, 'Loupist-0.3.17-macOS-arm64.zip')
   await writeFile(oldZip, 'old')
   await writeFile(keepZip, bytes)
   await pruneSupersededCachedZips(realCache, 'Loupist-0.3.17-macOS-arm64.zip')
-  expect(existsSync(oldZip)).toBe(false)
+  expect(existsSync(oldZip)).toBe(true)
   expect(existsSync(keepZip)).toBe(true)
+
+  // Failed verification clears receipt only and leaves zipPath intact (no pathname unlink race).
+  await writeFile(keepZip, Buffer.from('corrupt-bytes-here'))
+  expect(await loadVerifiedCachedDownload(home, realCache, '0.3.15')).toBeNull()
+  expect(existsSync(keepZip)).toBe(true)
+  expect(existsSync(join(home, '.loupist-upgrades', 'cached-download.json'))).toBe(false)
 
   // Follow-up reconciliation transitions uncertain -> installed cleanly via ReleaseSession.
   const handoff = updateHandoff(home, '0.3.15', '0.3.17', sha('e'))
@@ -357,4 +367,171 @@ it('seals admitWork while draining or when lifecycle is sealed', async () => {
   freshLifecycle.commit()
   await expect(freshAdmitWork(async () => 'blocked')).rejects.toThrow('preparing to restart')
   vi.resetModules()
+})
+
+it('unlinks snapshot before copying on POSIX and fails streamZipSnapshot on premature close (Blocker 3)', async () => {
+  const zipPath = join(home, 'Loupist-0.3.17-macOS-arm64.zip')
+  const payload = Buffer.from('snapshot-unlink-before-copy-payload')
+  await writeFile(zipPath, payload)
+  const { assets, sha512 } = makeAssets(payload)
+  const beforeSnaps = (await readdir(tmpdir())).filter((n) => n.startsWith('loupist-zip-snap-'))
+  const snap = await openVerifiedMacZipSnapshot(zipPath, assets, sha512)
+  try {
+    if (process.platform !== 'win32') {
+      const duringSnaps = (await readdir(tmpdir())).filter((n) => n.startsWith('loupist-zip-snap-'))
+      expect(duringSnaps).toEqual(beforeSnaps)
+    }
+    const fakeResponse = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      writeHead: () => {},
+      write: (): boolean => {
+        queueMicrotask(() => fakeResponse.emit('close'))
+        return false
+      },
+      end: () => {},
+      destroy() {
+        this.destroyed = true
+      }
+    })
+    let completion: { servedBytes: number; failed: boolean } | undefined
+    await streamZipSnapshot(snap, fakeResponse, (servedBytes, failed) => {
+      completion = { servedBytes, failed }
+    })
+    expect(completion?.failed).toBe(true)
+    expect(fakeResponse.listenerCount('drain')).toBe(0)
+    expect(fakeResponse.listenerCount('close')).toBe(0)
+    expect(fakeResponse.listenerCount('error')).toBe(0)
+  } finally {
+    await snap.close()
+  }
+})
+
+it('correlates late unsettled settlement to exact asset URL and discards stale reconciles (Blocker 5)', async () => {
+  vi.useFakeTimers()
+  const native = Object.assign(new EventEmitter(), {
+    getFeedURL: () => 'http://127.0.0.1:8282',
+    checkForUpdates: () => {}
+  })
+  const expectedAssetUrl = 'http://127.0.0.1:8282/expected.zip'
+  const update = consentStaging(
+    native,
+    async () => {},
+    () => {},
+    {
+      version: '0.3.17',
+      prepareFeed: async () => ({
+        feedUrl: 'http://127.0.0.1:8282',
+        assetUrl: expectedAssetUrl,
+        isServed: () => true,
+        close: () => {}
+      })
+    }
+  )
+  const stagePromise = update.stage(undefined, undefined, { timeoutMs: 200 })
+  const timeoutExpectation = expect(stagePromise).rejects.toMatchObject({ code: 'uncertain' })
+  await vi.advanceTimersByTimeAsync(200)
+  await timeoutExpectation
+
+  let ownerReleased = 0
+  let settledCount = 0
+  const settledDone = Promise.withResolvers<void>()
+  attachOwnerToUnsettledAttempt(native, async () => {
+    ownerReleased++
+  })
+  onUnsettledNativeAttemptSettled(native, () => {
+    settledCount++
+    settledDone.resolve()
+  })
+
+  // Mismatched asset URL MUST NOT release owner or settle the attempt.
+  native.emit('update-downloaded', {}, '', '', new Date(0), 'http://127.0.0.1:8282/other.zip')
+  await Promise.resolve()
+  expect(hasUnsettledNativeAttempt(native)).toBe(true)
+  expect(ownerReleased).toBe(0)
+  expect(settledCount).toBe(0)
+
+  // Matching asset URL settles once and releases owner.
+  native.emit('update-downloaded', {}, '', '', new Date(0), expectedAssetUrl)
+  await settledDone.promise
+  expect(settledCount).toBe(1)
+  expect(ownerReleased).toBe(1)
+  expect(hasUnsettledNativeAttempt(native)).toBe(false)
+
+  // Stale concurrent reconcile completion must not override a newer reconcile result.
+  const first = Promise.withResolvers<'interrupted' | 'uncertain'>()
+  const second = Promise.withResolvers<'interrupted' | 'uncertain'>()
+  let calls = 0
+  const session = new ReleaseSession({
+    channel: 'mac',
+    current: '0.3.15',
+    initialStatus: 'uncertain',
+    canInstall: true,
+    publish: () => {},
+    trace: () => {},
+    source: null,
+    reconcile: () => (calls++ === 0 ? first.promise : second.promise)
+  })
+  const p1 = session.reconcileIfUncertain()
+  const p2 = session.reconcileIfUncertain()
+  second.resolve('uncertain')
+  await p2
+  first.resolve('interrupted')
+  await p1
+  expect(session.snapshot().status).toBe('uncertain')
+})
+
+it('blocks createMacReconciler from consuming handoff.json while native attempt is unsettled (Blocker 5)', async () => {
+  vi.useFakeTimers()
+  vi.resetModules()
+  const mockAutoUpdater = Object.assign(new EventEmitter(), {
+    getFeedURL: () => 'http://127.0.0.1:8282',
+    checkForUpdates: () => {}
+  })
+  const sweepCalls = { count: 0 }
+  vi.doMock('electron', () => ({
+    app: { getVersion: () => '0.3.15', getPath: () => home, once: () => {} },
+    autoUpdater: mockAutoUpdater,
+    clipboard: { writeText: () => {} },
+    powerMonitor: { on: () => {}, off: () => {} },
+    shell: { openExternal: async () => {} }
+  }))
+  vi.doMock('../../updater/mac-install/shipit-leftover-recovery', () => ({
+    prepareLoupistShipItStaging: () => {
+      sweepCalls.count++
+      return null
+    },
+    releaseThisProcessShipItOwners: async () => {},
+    shipItRequestPath: () => join(home, 'nonexistent-ShipItState.plist')
+  }))
+  try {
+    const handoffMod = await import('./handoff')
+    await handoffMod.updateHandoff(home, '0.3.15', '0.3.17', sha('e'))('uncertain')
+    const stagingMod = await import('../../updater/mac-install/consent-staging')
+    const fallbackMod = await import('./desktop-fallback')
+    const update = stagingMod.consentStaging(
+      mockAutoUpdater,
+      async () => {},
+      () => {},
+      {
+        version: '0.3.17'
+      }
+    )
+    const stagePromise = update.stage(undefined, undefined, { timeoutMs: 200 })
+    const timeoutExpectation = expect(stagePromise).rejects.toMatchObject({ code: 'uncertain' })
+    await vi.advanceTimersByTimeAsync(200)
+    await timeoutExpectation
+
+    const reconciler = fallbackMod.createMacReconciler(home, '0.3.15', true)
+    expect(await reconciler()).toBe('uncertain')
+    expect(existsSync(join(home, '.loupist-upgrades', 'handoff.json'))).toBe(true)
+    expect(sweepCalls.count).toBe(0)
+
+    mockAutoUpdater.emit('error', new Error('settled-late'))
+    await Promise.resolve()
+    expect(stagingMod.hasUnsettledNativeAttempt(mockAutoUpdater)).toBe(false)
+  } finally {
+    vi.doUnmock('electron')
+    vi.doUnmock('../../updater/mac-install/shipit-leftover-recovery')
+    vi.resetModules()
+  }
 })

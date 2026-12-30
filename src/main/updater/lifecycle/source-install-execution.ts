@@ -121,7 +121,6 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
       lifecycle.assertSafe('manual-update')
       consent.validate()
       await consent.recheck()
-      const stageTimeoutMs = resolveMacStageTimeoutMs(parkedServe, diagnostics?.installOnQuit)
       await update.stage(
         async () => {
           consent?.validate()
@@ -140,7 +139,9 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
           diagnostics?.onStage?.({ stage: 'stage', submitted: true })
           traceLifecycle('submitted')
         },
-        { timeoutMs: stageTimeoutMs }
+        {
+          resolveTimeoutMs: () => resolveMacStageTimeoutMs(parkedServe, diagnostics?.installOnQuit)
+        }
       )
       nativeAccepted = true
       // Brief final checkpoint only after Squirrel verified readiness.

@@ -33,7 +33,7 @@ export async function downloadVerifiedZip(options: StreamZipOptions): Promise<st
   const combinedSignal = options.signal
     ? AbortSignal.any([options.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
     : AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
-  await mkdir(dirname(destination), { recursive: true })
+  await mkdir(dirname(destination), { recursive: true, mode: 0o700 })
   const tempPath = `${destination}.download-${randomUUID()}`
 
   const runRequest = (targetUrl: string, redirects: number): Promise<void> =>
@@ -204,7 +204,7 @@ export async function startLocalSquirrelFeed(
       return
     }
     void streamZipSnapshot(snapshot, response, (servedBytes, failed) => {
-      if (!failed && response.writableEnded && servedBytes === snapshot.size) {
+      if (!failed && response.writableFinished && servedBytes === snapshot.size) {
         served = true
       }
     })

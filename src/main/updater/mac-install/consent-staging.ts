@@ -1,9 +1,22 @@
 import { LifecycleError } from '../../core-desktop/lifecycle-coordinator'
-import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
+import {
+  attachOwnerToUnsettledAttempt,
+  ensurePersistentNativeErrorHandler,
+  hasAnyUnsettledNativeAttempt,
+  hasUnsettledNativeAttempt,
+  normalizeLoopbackFeed,
+  onUnsettledNativeAttemptSettled,
+  registerUnsettledNativeAttempt,
+  type NativeUpdater
+} from './unsettled-native-attempt'
 
-export type NativeUpdater = NodeJS.EventEmitter & {
-  checkForUpdates(): void
-  getFeedURL(): string
+export {
+  attachOwnerToUnsettledAttempt,
+  ensurePersistentNativeErrorHandler,
+  hasAnyUnsettledNativeAttempt,
+  hasUnsettledNativeAttempt,
+  onUnsettledNativeAttemptSettled,
+  type NativeUpdater
 }
 
 export type LocalSquirrelFeedHandle = {
@@ -20,6 +33,11 @@ export type ConsentStagingMeta = {
   prepareFeed?: () => Promise<LocalSquirrelFeedHandle>
 }
 
+export type StageOptions = {
+  timeoutMs?: number
+  resolveTimeoutMs?: () => number
+}
+
 export type DownloadedUpdate = {
   version?: string
   digest?: string
@@ -29,71 +47,13 @@ export type DownloadedUpdate = {
   stage(
     beforeSubmit?: () => Promise<void>,
     onSubmit?: () => void,
-    options?: { timeoutMs?: number }
+    options?: StageOptions
   ): Promise<void>
   quitAndInstall(): void
   dispose?(): void
 }
 
 const LOOPBACK_FEED = /^http:\/\/127\.0\.0\.1:\d+\/?$/
-const normalizeFeed = (url: string): string => (url.endsWith('/') ? url.slice(0, -1) : url)
-
-const protectedNativeEmitters = new WeakSet<NativeUpdater>()
-const unsettledNativeAttempts = new WeakMap<NativeUpdater, Set<() => Promise<void>>>()
-
-/** Retain a persistent error listener so late native failures never crash the main process. */
-export function ensurePersistentNativeErrorHandler(native: NativeUpdater): void {
-  if (protectedNativeEmitters.has(native)) {
-    return
-  }
-  protectedNativeEmitters.add(native)
-  native.on('error', (error: unknown) => {
-    recordUpdaterLifecycle(
-      'native_updater_error',
-      { errorType: error instanceof Error ? error.name : typeof error },
-      { level: 'warn', message: 'Native macOS updater emitted an error event' }
-    )
-  })
-}
-
-export function hasUnsettledNativeAttempt(native: NativeUpdater): boolean {
-  return unsettledNativeAttempts.has(native)
-}
-
-export function attachOwnerToUnsettledAttempt(
-  native: NativeUpdater,
-  releaseOwner: () => Promise<void>
-): boolean {
-  const owners = unsettledNativeAttempts.get(native)
-  if (!owners) {
-    return false
-  }
-  owners.add(releaseOwner)
-  return true
-}
-
-function registerUnsettledNativeAttempt(native: NativeUpdater): void {
-  if (unsettledNativeAttempts.has(native)) {
-    return
-  }
-  const owners = new Set<() => Promise<void>>()
-  unsettledNativeAttempts.set(native, owners)
-  const settle = (): void => {
-    if (unsettledNativeAttempts.get(native) !== owners) {
-      return
-    }
-    unsettledNativeAttempts.delete(native)
-    native.removeListener('update-downloaded', settle)
-    native.removeListener('update-not-available', settle)
-    native.removeListener('error', settle)
-    for (const release of owners) {
-      void release().catch(() => undefined)
-    }
-  }
-  native.on('update-downloaded', settle)
-  native.on('update-not-available', settle)
-  native.on('error', settle)
-}
 
 // Calling MacUpdater.quitAndInstall before Squirrel is ready arms an uncancellable late quit.
 export function consentStaging(
@@ -123,7 +83,7 @@ export function consentStaging(
   const assertFeed = (): void => {
     if (
       !LOOPBACK_FEED.test(expectedFeed) ||
-      normalizeFeed(native.getFeedURL()) !== normalizeFeed(expectedFeed)
+      normalizeLoopbackFeed(native.getFeedURL()) !== normalizeLoopbackFeed(expectedFeed)
     ) {
       throw new LifecycleError('artifact')
     }
@@ -147,6 +107,7 @@ export function consentStaging(
       let submitted = false
       let timedOut = false
       let settled = false
+      let lastAssetUrl: string | undefined
       let onDownloaded:
         | ((
             event: unknown,
@@ -179,10 +140,15 @@ export function consentStaging(
         if (meta?.prepareFeed) {
           activeFeed = await meta.prepareFeed()
           expectedFeed = activeFeed.feedUrl
+          lastAssetUrl = activeFeed.assetUrl
         }
         assertFeed()
         await beforeSubmit?.()
         assertFeed()
+        // Recompute stage timeout right before native submission so hashing/handoff time is deducted.
+        const timeoutMs = options?.resolveTimeoutMs
+          ? options.resolveTimeoutMs()
+          : (options?.timeoutMs ?? 120_000)
         const ready = new Promise<void>((resolve, reject) => {
           const fail = (error: unknown): void => {
             if (settled) {
@@ -196,7 +162,9 @@ export function consentStaging(
             if (settled || !submitted) {
               return
             }
-            if (normalizeFeed(native.getFeedURL()) !== normalizeFeed(expectedFeed)) {
+            if (
+              normalizeLoopbackFeed(native.getFeedURL()) !== normalizeLoopbackFeed(expectedFeed)
+            ) {
               return
             }
             if (
@@ -220,7 +188,7 @@ export function consentStaging(
           timer = setTimeout(() => {
             timedOut = true
             fail(new LifecycleError('uncertain'))
-          }, options?.timeoutMs ?? 120_000)
+          }, timeoutMs)
         })
         // Mark submitted only after all pre-submit async and synchronous validations succeed.
         onSubmit?.()
@@ -234,19 +202,19 @@ export function consentStaging(
         closeFeed()
         if (timedOut) {
           phase = 'indeterminate'
-          registerUnsettledNativeAttempt(native)
+          registerUnsettledNativeAttempt(native, expectedFeed, lastAssetUrl)
           throw new LifecycleError('uncertain', error)
         }
         // Pre-submit failures and conclusive native rejections reset cleanly for retry.
         phase = 'downloaded'
-        if (!submitted) {
-          throw error
-        }
         throw error
       }
     },
     quitAndInstall() {
-      if (phase !== 'ready' || normalizeFeed(native.getFeedURL()) !== normalizeFeed(expectedFeed)) {
+      if (
+        phase !== 'ready' ||
+        normalizeLoopbackFeed(native.getFeedURL()) !== normalizeLoopbackFeed(expectedFeed)
+      ) {
         throw new Error('Loupist update is not ready')
       }
       phase = 'finished'

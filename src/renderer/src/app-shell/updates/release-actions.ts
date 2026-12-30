@@ -57,6 +57,7 @@ export function updateAction(
     label:
       failure &&
       command !== 'copy' &&
+      command !== 'restart' &&
       command !== 'relaunch' &&
       command !== 'open-store' &&
       command !== 'download-manual' &&
@@ -105,6 +106,9 @@ export function updateAction(
     return action('download-manual', t('loupist.updates.downloadDmg', 'Download official DMG'))
   }
   if (status === 'ready' && canInstall) {
+    if (failure === 'check' && !options?.inSettings) {
+      return action('check', t('common.retry', 'Retry'))
+    }
     return action('restart', t('loupist.updates.restart', 'Restart & install'))
   }
   if (status === 'error' || failure === 'check' || (status === 'idle' && failure)) {
@@ -125,7 +129,13 @@ export function updateHint(
   { status, channel, canInstall, failure, installOnQuit, storeProductId }: LoupistUpdateState,
   t: Translate
 ): string | undefined {
-  if (channel === 'store' && (failure === 'store-check' || failure === 'store-open')) {
+  if (
+    channel === 'store' &&
+    (failure === 'store-check' ||
+      failure === 'store-open' ||
+      failure === 'unexpected' ||
+      status === 'error')
+  ) {
     const productHint = t(
       'loupist.updates.storeProductIdHint',
       'Search for product ID {{productId}} in Microsoft Store.',
