@@ -24,6 +24,7 @@ export type ConsentHooks = {
   sealWrites(): Promise<() => void>
   preserveState(): Promise<void>
   verifyHost(): Promise<void>
+  verifyHostFast?: () => Promise<void>
   handoff: (
     version: string,
     digest?: string
@@ -33,13 +34,34 @@ export type ConsentHooks = {
 type Interrupt = Extract<LifecycleImpact, { severity: 'confirm-interrupt' }>
 const manual = 'manual-update'
 
-function sessions(hooks: ConsentHooks) {
+function sessions(hooks: ConsentHooks, intent: 'manual-update' | 'unattended-auto') {
   const impact = readUpdateRestartImpact()
   const turns = activeLocalTurns(hooks.agents())
   const runs = mainProcessState.store?.listAutomationRuns() ?? []
   const items: LifecycleImpact[] = []
-  if (impact.terminalPtyIds.length || impact.plainSshTerminals?.length) {
-    items.push({ severity: 'auto-only', code: 'terminal' })
+  const localTerminalCount = impact.terminalPtyIds.length
+  const sshTerminalCount = impact.plainSshTerminals?.length ?? 0
+  if (intent === 'unattended-auto') {
+    if (localTerminalCount || sshTerminalCount) {
+      items.push({ severity: 'auto-only', code: 'terminal' })
+    }
+  } else {
+    if (localTerminalCount > 0) {
+      items.push({
+        severity: 'confirm-interrupt',
+        code: 'terminal',
+        label: String(localTerminalCount),
+        id: `local:${localTerminalCount}`
+      })
+    }
+    if (sshTerminalCount > 0) {
+      items.push({
+        severity: 'confirm-interrupt',
+        code: 'ssh',
+        label: String(sshTerminalCount),
+        id: `ssh:${sshTerminalCount}`
+      })
+    }
   }
   if (impact.chats.length) {
     items.push({ severity: 'auto-only', code: 'warm-chat' })
@@ -220,6 +242,6 @@ export function captureUpdateConsent() {
 export function registerSessionImpacts(hooks: ConsentHooks) {
   return lifecycle.register({
     inspect: (intent) =>
-      intent === 'manual-update' || intent === 'unattended-auto' ? sessions(hooks) : []
+      intent === 'manual-update' || intent === 'unattended-auto' ? sessions(hooks, intent) : []
   })
 }

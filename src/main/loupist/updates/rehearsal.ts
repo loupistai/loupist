@@ -7,7 +7,10 @@ import type { ReleaseSource } from '../../updater/lifecycle/release-source'
 import { rehearsalEnabled } from './rehearsal-policy'
 
 // Exercise the desktop to the native boundary. Unpackaged Electron must never submit to ShipIt.
-export function rehearsalSource(): ReleaseSource & { verifyHost(): Promise<void> } {
+export function rehearsalSource(): ReleaseSource & {
+  verifyHost(): Promise<void>
+  verifyHostFast(): Promise<void>
+} {
   const bundle = join(app.getPath('home'), 'Applications', 'Loupist.app')
   const verifyHost = async () => {
     if (!(await rehearsalEnabled())) {
@@ -19,10 +22,14 @@ export function rehearsalSource(): ReleaseSource & { verifyHost(): Promise<void>
   }
   return {
     verifyHost,
+    verifyHostFast: verifyHost,
     check: async () => ({
       release: { version: '0.0.0', mac: { sha256: '', manifestSha256: '', size: 0 } }
     }),
     open: async () => {
+      throw new LifecycleError('signature')
+    },
+    openManualDownload: async () => {
       throw new LifecycleError('signature')
     },
     download: async (version) => {

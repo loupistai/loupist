@@ -5,6 +5,7 @@ import {
   type MessageBoxOptions,
   type MessageBoxReturnValue
 } from 'electron'
+import product from '../../../shared/app-lifecycle/identity/loupist-product.json'
 import type { UpdateCheckOptions } from '../../../shared/updater/update-status-types'
 import type { AppMenuQuitHandlers } from '../../menu/app-menu-quit-item'
 import { recordCrashBreadcrumb } from '../../crash-reporting/breadcrumbs/crash-breadcrumb-store'
@@ -250,13 +251,14 @@ export async function quitAfterRendererStoppedAllSessions(
 }
 
 export function runUserInitiatedUpdateCheck(options?: UpdateCheckOptions): void {
-  void import('../../updater/lifecycle/main-window-updater')
-    .then(({ ensureAutoUpdaterConfigured }) => ensureAutoUpdaterConfigured())
-    .then(() => loadUpdaterService())
-    .then((updaterService) => updaterService.checkForUpdatesFromMenu(options))
-    .catch((error: unknown) => {
-      console.warn('[updater] menu update check failed:', error)
-    })
+  const run =
+    !product.orcaReleaseServicesEnabled && product.updateEngineEnabled
+      ? import('../../loupist/updates/desktop').then((m) => m.checkForLoupistUpdatesFromMenu())
+      : import('../../updater/lifecycle/main-window-updater')
+          .then((m) => m.ensureAutoUpdaterConfigured())
+          .then(() => loadUpdaterService())
+          .then((s) => s.checkForUpdatesFromMenu(options))
+  void run.catch((error: unknown) => console.warn('[updater] menu update check failed:', error))
 }
 
 export function getSystemTrayOptions(): SystemTrayOptions | null {

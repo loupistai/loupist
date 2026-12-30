@@ -228,9 +228,8 @@ it('keeps live transfer data only during download and requires re-entry after di
   })
   expect(session.snapshot().progress).toBeUndefined()
   await session.command('dismiss', '0.3.3')
-  await session.command('restart', '0.3.3')
   expect(session.snapshot()).toMatchObject({ status: 'ready', dismissed: true })
-  await session.command('show', '0.3.3')
+  // Settings stays actionable after "Later" dismisses the sidebar notice.
   await session.command('restart', '0.3.3')
   expect(session.snapshot().status).toBe('restarting')
   expect(updateStatus(session.snapshot())).toMatchObject({ state: 'downloaded', installing: true })
@@ -248,7 +247,7 @@ it('coalesces metadata requests and opens only the pending stable tag on direct 
     expect(updates.snapshot()).toMatchObject({ channel, status: 'available', canInstall: false })
     await updates.command('view', '0.3.3')
   }
-  expect(opened).toEqual(Array(2).fill('https://github.com/loupistai/loupist/releases/tag/v0.3.3'))
+  expect(opened).toEqual(Array(4).fill('https://github.com/loupistai/loupist/releases/tag/v0.3.3'))
   expect(requests).toHaveLength(2)
   for (const request of requests) {
     expect(request.url).toBe('https://api.github.com/repos/loupistai/loupist/releases/latest')
@@ -322,7 +321,8 @@ it('keeps two consent decisions independent and never prepares an install in the
   await updates.command('view', '0.3.3')
   await updates.command('restart', '0.3.3')
   await updates.command('download', '0.3.2')
-  expect(opened).toEqual([])
+  // Manual release link stays reachable on macOS offers as a non-dead-end fallback.
+  expect(opened).toEqual(['https://github.com/loupistai/loupist/releases/tag/v0.3.3'])
   expect(operations).toEqual([])
   await Promise.all([updates.command('download', '0.3.3'), updates.command('download', '0.3.3')])
   expect(updates.snapshot()).toMatchObject({ status: 'ready', version: '0.3.3' })

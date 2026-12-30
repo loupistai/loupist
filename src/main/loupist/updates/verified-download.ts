@@ -42,6 +42,13 @@ type Transfer = {
   onVerified?: (record: VerifiedMacDownloadRecord) => Promise<void>
   native: Parameters<typeof consentStaging>[0]
   session: (policy: AssetPolicy) => Pick<Electron.Session, 'fetch'>
+  reuse?: (
+    path: string,
+    size: number
+  ) => Promise<{
+    install: () => void
+    prepareFeed?: () => Promise<LocalSquirrelFeedHandle>
+  }>
   zip: (
     info: UpdateInfo,
     url: string,
@@ -97,19 +104,39 @@ export async function verifiedDownload(
     const expectedPath = join(cache, 'pending', files.name)
     const expectedSha512 = info.files[0].sha512
     const verify = (): Promise<void> => verifyMacZip(expectedPath, assets, expectedSha512)
-    asset = files.zip
-    const { path, install, prepareFeed } = await transfer.zip(info, files.zip, policy)
-    asset = null
-    if (path !== expectedPath) {
-      throw new LifecycleError('artifact')
+    let reused = false
+    try {
+      await verify()
+      reused = true
+    } catch {
+      reused = false
     }
-    await verifyArtifact(verify)
+    let install: () => void
+    let prepareFeed: (() => Promise<LocalSquirrelFeedHandle>) | undefined
+    if (reused) {
+      asset = null
+      const prepared = transfer.reuse ? await transfer.reuse(expectedPath, assets.size) : undefined
+      install = prepared?.install ?? (() => {})
+      prepareFeed = prepared?.prepareFeed
+    } else {
+      asset = files.zip
+      const downloaded = await transfer.zip(info, files.zip, policy)
+      asset = null
+      if (downloaded.path !== expectedPath) {
+        throw new LifecycleError('artifact')
+      }
+      install = downloaded.install
+      prepareFeed = downloaded.prepareFeed
+      await verifyArtifact(verify)
+    }
     await transfer.onVerified?.({
       version,
       sha256: assets.sha256,
       sha512: expectedSha512,
       size: assets.size,
-      manifestSha256: assets.manifestSha256
+      manifestSha256: assets.manifestSha256,
+      ...(assets.dmgSha256 ? { dmgSha256: assets.dmgSha256 } : {}),
+      ...(assets.dmgSize ? { dmgSize: assets.dmgSize } : {})
     })
     return consentStaging(transfer.native, verify, install, {
       version,

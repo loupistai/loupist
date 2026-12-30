@@ -1,40 +1,100 @@
-import { randomUUID } from 'node:crypto'
 import { LifecycleError } from '../../core-desktop/lifecycle-coordinator'
-import type { InterruptItem, LoupistUpdateState } from '../../../shared/loupist/updates'
+import type {
+  LifecycleFailure,
+  LoupistUpdateMode,
+  LoupistUpdateState
+} from '../../../shared/loupist/updates'
 import { ReleaseChecks } from './release-checks'
+import { HOUR_MS } from './release-check-policy'
+import {
+  runSessionDownload,
+  runSessionRestart,
+  type SessionActionContext
+} from './release-session-actions'
 
-const hour = 60 * 60_000
+const isMode = (value: unknown): value is LoupistUpdateMode =>
+  value === 'manual' || value === 'notify' || value === 'auto-download'
+
+const HARD_SAFETY_BLOCKERS = new Set<LifecycleFailure>([
+  'order-review',
+  'order-submit',
+  'draft-commit',
+  'mcp-review'
+])
+
+export type ArmedInstallResult =
+  | 'committed'
+  | 'fallback-quit'
+  | { kind: 'hard-blocked'; code: LifecycleFailure }
 
 export class ReleaseSession extends ReleaseChecks {
   private answer?: (approved: boolean) => void
+  private downloadAbort?: AbortController
+
+  private actionContext(): SessionActionContext {
+    return {
+      options: this.options,
+      diagnostic: this.diagnostic,
+      getState: () => this.state,
+      setState: (state) => {
+        this.state = state
+      },
+      getPending: () => this.pending,
+      getDownloaded: () => this.downloaded,
+      setDownloaded: (artifact) => {
+        this.downloaded = artifact
+      },
+      clearArmed: () => {
+        this.armedInstallOnQuit = null
+      },
+      setStatus: (status, dismissed, failure, extra) => this.set(status, dismissed, failure, extra),
+      abortActiveCheck: () => this.abortActiveCheck(),
+      checkNow: (channel) => this.checkNow(channel),
+      nextDownloadGeneration: () => ++this.downloadGeneration,
+      getDownloadGeneration: () => this.downloadGeneration,
+      setDownloadAbort: (controller) => {
+        this.downloadAbort = controller
+      },
+      setAnswer: (answer) => {
+        this.answer = answer
+      }
+    }
+  }
 
   override stop(): void {
     this.answer?.(false)
+    this.downloadAbort?.abort()
     super.stop()
   }
 
-  private async review(items: InterruptItem[]) {
-    const answer = Promise.withResolvers<boolean>()
-    this.answer = answer.resolve
-    this.state = {
-      ...this.state,
-      review: { items: items.map((item) => ({ ...item, id: randomUUID() })), token: randomUUID() }
+  hasArmedInstallOnQuit(): boolean {
+    return (
+      this.state.channel === 'mac' &&
+      this.state.canInstall === true &&
+      this.state.status === 'ready' &&
+      this.armedInstallOnQuit !== null &&
+      this.downloaded !== null &&
+      this.pending?.version === this.armedInstallOnQuit.version
+    )
+  }
+
+  async runArmedInstallOnQuit(): Promise<ArmedInstallResult> {
+    if (!this.hasArmedInstallOnQuit()) {
+      return 'fallback-quit'
     }
-    this.options.publish(this.state)
-    const timer = setTimeout(() => answer.resolve(false), 5 * 60_000)
-    let approved = false
-    try {
-      approved = await answer.promise
-      return approved
-    } finally {
-      clearTimeout(timer)
-      this.answer = undefined
-      this.state = { ...this.state, review: undefined }
-      if (approved) {
-        this.options.publish(this.state)
-      } else {
-        this.set('ready')
-      }
+    const next = await runSessionRestart(this.actionContext(), true)
+    if (next.status === 'restarting') {
+      return 'committed'
+    }
+    if (next.failure && HARD_SAFETY_BLOCKERS.has(next.failure)) {
+      return { kind: 'hard-blocked', code: next.failure }
+    }
+    return 'fallback-quit'
+  }
+
+  protected override onAutoDownloadAvailable(): void {
+    if (this.pending?.version && this.state.status === 'available' && this.state.canInstall) {
+      void runSessionDownload(this.actionContext(), this.pending.version)
     }
   }
 
@@ -46,41 +106,74 @@ export class ReleaseSession extends ReleaseChecks {
       throw new LifecycleError('preferences', error)
     }
   }
+
+  private async executeStore(action: unknown, argsLength: number): Promise<LoupistUpdateState> {
+    if (!this.options.store || argsLength !== 1) {
+      return this.state
+    }
+    const { status } = this.state
+    if (action === 'check') {
+      return this.checkStore(true)
+    }
+    if (action === 'show' && this.state.dismissed) {
+      await this.options.preferences?.save({ storeSnooze: undefined })
+      this.storeSnooze = undefined
+      clearTimeout(this.reminder)
+      return this.set(status)
+    }
+    if (action === 'dismiss' && status === 'available') {
+      const storeSnooze = { until: Date.now() + 24 * HOUR_MS }
+      await this.options.preferences?.save({ storeSnooze })
+      this.storeSnooze = storeSnooze
+      this.remindLater()
+      return this.set(status, true)
+    }
+    if (action === 'open-store') {
+      try {
+        await this.options.store.open()
+        if (this.state.failure === 'store-open') {
+          return this.set(status === 'error' ? 'idle' : status)
+        }
+      } catch {
+        return this.set(status, false, 'store-open')
+      }
+    }
+    return this.state
+  }
+
   private async execute(args: unknown[]): Promise<LoupistUpdateState> {
-    const [action, version] = args
+    const [action, arg] = args
     if (action === 'confirm' || action === 'cancel') {
-      if (args.length === 2 && this.state.review && version === this.state.review.token) {
+      if (args.length === 2 && this.state.review && arg === this.state.review.token) {
         this.answer?.(action === 'confirm')
+        return this.state
+      }
+      if (action === 'cancel' && this.state.status === 'downloading') {
+        return this.cancelActiveDownload()
       }
       return this.state
     }
+    if (action === 'cancel-download') {
+      return this.cancelActiveDownload()
+    }
     const { channel, status } = this.state
-    if (channel === 'store' && this.options.store && args.length === 1) {
-      if (action === 'check') {
-        return this.checkStore(true)
-      }
-      if (status === 'available') {
-        if (action === 'show' || action === 'dismiss') {
-          return this.set(status, action === 'dismiss')
-        }
-        if (action === 'open-store') {
-          try {
-            await this.options.store.open()
-            if (this.state.failure === 'store-open') {
-              return this.set('available')
-            }
-          } catch {
-            if (this.state.status === 'available') {
-              return this.set(status, false, 'store-open')
-            }
-          }
-        }
-      }
-      return this.state
+    if (channel === 'store') {
+      return this.executeStore(action, args.length)
     }
     const source = this.options.source
     if (!source || (channel !== 'mac' && channel !== 'nsis')) {
       return this.state
+    }
+    if ((action === 'view' || action === 'download-manual') && args.length <= 2) {
+      const target =
+        typeof arg === 'string' && this.pending?.version === arg ? arg : this.pending?.version
+      await (action === 'download-manual' && source.openManualDownload
+        ? source.openManualDownload(target)
+        : source.open(target))
+      return this.state
+    }
+    if (action === 'set-mode' && args.length === 2 && isMode(arg)) {
+      return this.setMode(arg)
     }
     if ((action === 'enable' || action === 'disable') && args.length === 1) {
       return this.setAutomatic(action === 'enable')
@@ -89,9 +182,24 @@ export class ReleaseSession extends ReleaseChecks {
       return this.checkNow(channel)
     }
     if (
+      action === 'dismiss' &&
+      args.length <= 2 &&
+      this.state.failure !== 'signature' &&
+      status !== 'uncertain'
+    ) {
+      const target = typeof arg === 'string' ? arg : this.pending?.version
+      if (target && this.pending?.version === target) {
+        const snooze = { version: target, until: Date.now() + 24 * HOUR_MS }
+        await this.options.preferences?.save({ snooze })
+        this.snooze = snooze
+        this.remindLater()
+      }
+      return this.set(status, true, this.state.failure)
+    }
+    if (
       args.length !== 2 ||
       !this.pending ||
-      version !== this.pending.version ||
+      arg !== this.pending.version ||
       (status !== 'available' && status !== 'ready')
     ) {
       return this.state
@@ -100,115 +208,47 @@ export class ReleaseSession extends ReleaseChecks {
       await this.options.preferences?.save({ snooze: undefined })
       this.snooze = undefined
       clearTimeout(this.reminder)
-      return this.pending?.version === version && this.state.status === status
+      return this.pending?.version === arg && this.state.status === status
         ? this.set(status)
         : this.state
     }
-    if (action === 'dismiss') {
-      const snooze = { version, until: Date.now() + 24 * hour }
-
-      await this.options.preferences?.save({ snooze })
-      if (this.pending?.version !== version || this.state.status !== status) {
-        return this.state
-      }
-      this.snooze = snooze
-      this.remindLater()
-      return this.set(status, true)
+    if (
+      action === 'install-on-quit' &&
+      channel === 'mac' &&
+      status === 'ready' &&
+      this.state.canInstall &&
+      this.downloaded
+    ) {
+      this.armedInstallOnQuit = { version: this.pending.version, digest: this.pending.mac?.sha256 }
+      return this.set('ready', this.state.dismissed)
     }
-    if (this.state.dismissed) {
-      return this.state
+    if (action === 'cancel-install-on-quit') {
+      this.armedInstallOnQuit = null
+      return this.set(status, this.state.dismissed)
     }
-    try {
-      if (action === 'view' && status === 'available' && !this.state.canInstall) {
-        await source.open(this.pending.version)
-      } else if (channel === 'mac' && this.pending.mac && source.download && this.options.restart) {
-        if (action === 'download' && status === 'available') {
-          this.abortActiveCheck()
-          const targetVersion = this.pending.version
-          const targetDigest = this.pending.mac.sha256
-          const targetAssets = { ...this.pending.mac }
-          const generation = ++this.downloadGeneration
-          this.set('downloading')
-          const artifact = await source.download(
-            targetVersion,
-            targetAssets,
-            ({ percent, transferred, total, bytesPerSecond }) => {
-              if (
-                generation !== this.downloadGeneration ||
-                this.state.status !== 'downloading' ||
-                this.state.version !== targetVersion ||
-                !Number.isFinite(percent)
-              ) {
-                return
-              }
-              this.state = {
-                ...this.state,
-                progress: {
-                  percent: Math.min(100, Math.max(0, percent)),
-                  transferred,
-                  total,
-                  bytesPerSecond
-                }
-              }
-              this.options.publish(this.state)
-            }
-          )
-          const versionMismatch =
-            artifact.version !== undefined && artifact.version !== targetVersion
-          const digestMismatch = artifact.digest !== undefined && artifact.digest !== targetDigest
-          if (
-            generation !== this.downloadGeneration ||
-            this.state.status !== 'downloading' ||
-            this.pending?.version !== targetVersion ||
-            this.pending.mac?.sha256 !== targetDigest ||
-            versionMismatch ||
-            digestMismatch
-          ) {
-            artifact.dispose?.()
-            this.downloaded = null
-            return this.set('available', false, 'artifact')
-          }
-          this.downloaded = artifact
-          return this.set('ready')
-        }
-        if (action === 'restart' && status === 'ready' && this.downloaded) {
-          const expectedVersion = this.pending.version
-          const expectedDigest = this.pending.mac.sha256
-          if (
-            version !== expectedVersion ||
-            (this.downloaded.version !== undefined &&
-              this.downloaded.version !== expectedVersion) ||
-            (this.downloaded.digest !== undefined && this.downloaded.digest !== expectedDigest)
-          ) {
-            this.downloaded.dispose?.()
-            this.downloaded = null
-            this.set('available', false, 'artifact')
-            void this.checkNow(channel)
-            return this.state
-          }
-          this.set('restarting')
-          await this.options.restart(this.downloaded, (items) => this.review(items), {
-            version: expectedVersion,
-            digest: expectedDigest
-          })
-        }
-      }
-    } catch (error) {
-      const code =
-        error instanceof LifecycleError
-          ? error.code
-          : action === 'download'
-            ? 'download'
-            : 'unexpected'
-      if (action === 'restart') {
-        if (code === 'uncertain' || code === 'artifact') {
-          this.downloaded = null
-          return this.set(code === 'uncertain' ? 'uncertain' : 'available', false, code)
-        }
-        return this.set('ready', false, code)
-      }
-      return this.set('available', false, code)
+    if (action === 'download') {
+      return runSessionDownload(this.actionContext(), arg)
+    }
+    if (
+      action === 'restart' &&
+      channel === 'mac' &&
+      this.pending.mac &&
+      this.options.restart &&
+      status === 'ready' &&
+      this.downloaded
+    ) {
+      return runSessionRestart(this.actionContext(), false)
     }
     return this.state
+  }
+
+  private cancelActiveDownload(): LoupistUpdateState {
+    if (this.state.status !== 'downloading') {
+      return this.state
+    }
+    this.downloadGeneration++
+    this.downloadAbort?.abort()
+    this.downloadAbort = undefined
+    return this.set('available')
   }
 }

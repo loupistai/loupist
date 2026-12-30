@@ -18,11 +18,42 @@ type PublicAssetPolicy = {
 }
 let publicAsset: PublicAssetPolicy | undefined
 
+export function shouldAcceptPublicUpdateResponse(
+  statusCode: number,
+  responseHeaders: Record<string, string[]> | undefined,
+  policy: PublicAssetPolicy
+): boolean {
+  const headers = new Map(
+    Object.entries(responseHeaders ?? {}).map(([key, values]) => [
+      key.toLowerCase(),
+      values.join(',')
+    ])
+  )
+  if ([301, 302, 303, 307, 308].includes(statusCode)) {
+    return policy.allow(headers.get('location') ?? '')
+  }
+  if (statusCode !== 200) {
+    return false
+  }
+  const size = policy.expectedSize()
+  if (size === undefined) {
+    return true
+  }
+  const contentLength = headers.get('content-length')
+  if (contentLength !== undefined && contentLength.trim() !== String(size)) {
+    return false
+  }
+  const contentEncoding = headers.get('content-encoding')?.trim().toLowerCase()
+  return !contentEncoding || contentEncoding === 'identity'
+}
+
 export function preparePublicUpdateSession(
   settings: NetworkProxySettings | undefined,
   policy: PublicAssetPolicy
 ): Session {
-  const updaterSession = prepareElectronUpdaterProxySession(settings)
+  const updaterSession = prepareElectronUpdaterProxySession(
+    settings ?? { httpProxyUrl: '', httpProxyBypassRules: '' }
+  )
   if (!publicAsset) {
     updaterSession.webRequest.onBeforeSendHeaders(({ method, url }, callback) => {
       if (method !== 'GET' || !publicAsset?.allow(url)) {
@@ -33,22 +64,10 @@ export function preparePublicUpdateSession(
       callback({ requestHeaders: { 'User-Agent': 'Loupist', Accept: 'application/octet-stream' } })
     })
     updaterSession.webRequest.onHeadersReceived(({ statusCode, responseHeaders }, callback) => {
-      const headers = new Map(
-        Object.entries(responseHeaders ?? {}).map(([key, values]) => [
-          key.toLowerCase(),
-          values.join(',')
-        ])
-      )
-      if ([301, 302, 303, 307, 308].includes(statusCode)) {
-        callback({ cancel: !publicAsset?.allow(headers.get('location') ?? '') })
-        return
-      }
-      const size = publicAsset?.expectedSize()
       callback({
         cancel:
-          statusCode !== 200 ||
-          (size !== undefined &&
-            (headers.get('content-length') !== String(size) || headers.has('content-encoding')))
+          !publicAsset ||
+          !shouldAcceptPublicUpdateResponse(statusCode, responseHeaders, publicAsset)
       })
     })
   }
@@ -97,11 +116,17 @@ export function handleElectronUpdaterProxyLogin(
   authInfo: AuthInfo,
   callback: (username: string, password: string) => void
 ): void {
-  if (!guardedSession || publicAsset) {
+  const cancel = (): void => {
+    ;(callback as () => void)()
+  }
+  if (!guardedSession) {
+    cancel()
     return
   }
   const credentials = getElectronProxyCredentialsForChallenge(guardedSession, authInfo)
   if (credentials) {
     callback(credentials.username, credentials.password)
+    return
   }
+  cancel()
 }

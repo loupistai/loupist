@@ -10,7 +10,7 @@ import {
   type DownloadedUpdate,
   type LocalSquirrelFeedHandle
 } from '../../updater/mac-install/consent-staging'
-import { handleElectronUpdaterProxyLogin } from '../../updater/lifecycle/electron-updater-proxy-session'
+import { answerProxyLoginOnce } from '../../network/electron-proxy-credentials'
 import { allowMacAssetRequest, verifyMacZip } from './mac-release'
 import type { MacAssets } from './release'
 
@@ -66,9 +66,7 @@ export async function downloadVerifiedZip(options: StreamZipOptions): Promise<st
         finish(combinedSignal.reason ?? new Error('Download cancelled'))
       }
       combinedSignal.addEventListener('abort', onAbort, { once: true })
-      request.on('login', (authInfo, callback) => {
-        handleElectronUpdaterProxyLogin(authInfo, callback)
-      })
+      answerProxyLoginOnce(request, session)
       request.on('error', (error) => finish(error))
       request.on('redirect', (statusCode, _method, redirectUrl) => {
         if (![301, 302, 303, 307, 308].includes(statusCode) || redirects >= MAX_REDIRECTS) {

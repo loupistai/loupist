@@ -43,6 +43,10 @@ export async function downloadMacUpdate(
       onVerified: options?.onVerified,
       session: (policy) =>
         preparePublicUpdateSession(mainProcessState.nativeSettings?.getSettings(), policy),
+      reuse: async (path) => ({
+        prepareFeed: () => startLocalSquirrelFeed(autoUpdater, path, assets.size),
+        install: () => autoUpdater.quitAndInstall()
+      }),
       zip: async (info, url, policy) => {
         const destination = join(macUpdaterCacheDir(), 'pending', info.files[0].url)
         const session = preparePublicUpdateSession(

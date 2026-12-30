@@ -21,6 +21,8 @@ if (!$task.Wait(12000) -or $null -eq $task.Result) { exit 1 }
 if ($task.Result.Count -gt 0) { 'available' } else { 'current' }
 `
 
+export const MICROSOFT_STORE_PRODUCT_ID = '9PNDL3CWJSB4'
+
 export const microsoftStore = {
   async check(signal: AbortSignal): Promise<boolean> {
     if (process.platform !== 'win32' || !process.windowsStore) {
@@ -45,5 +47,5 @@ export const microsoftStore = {
     }
     return status === 'available'
   },
-  open: () => shell.openExternal('ms-windows-store://pdp/?productid=9PNDL3CWJSB4')
+  open: () => shell.openExternal(`ms-windows-store://pdp/?productid=${MICROSOFT_STORE_PRODUCT_ID}`)
 }

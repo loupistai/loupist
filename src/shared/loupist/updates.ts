@@ -1,5 +1,12 @@
 import type { UpdateStatus } from '../updater/update-status-types'
 
+export type LoupistUpdateMode = 'manual' | 'notify' | 'auto-download'
+
+export type LoupistUpdateBlocker = {
+  pid: number
+  kind: 'window' | 'server' | 'browser' | 'unknown'
+}
+
 export type UpdateProgress = {
   percent: number
   transferred: number
@@ -23,20 +30,33 @@ export type LoupistUpdateState = {
   currentVersion?: string
   progress?: UpdateProgress
   automatic?: boolean
+  mode?: LoupistUpdateMode
+  installOnQuit?: boolean
+  retryAfterAt?: number
+  lastCheckFromCache?: boolean
+  manualSha256?: string
+  blockers?: readonly LoupistUpdateBlocker[]
+  storeProductId?: string
   canCheck?: boolean
   canInstall?: boolean
   dismissed?: boolean
   failure?: LifecycleFailure
-  review?: { token: string; items: (InterruptItem & { id: string })[] }
+  review?: { token: string; version?: string; items: (InterruptItem & { id: string })[] }
 }
 
 export type LoupistUpdateCommand =
   | 'check'
   | 'enable'
   | 'disable'
+  | 'set-mode'
   | 'view'
   | 'download'
+  | 'download-manual'
+  | 'cancel-download'
   | 'restart'
+  | 'install-on-quit'
+  | 'cancel-install-on-quit'
+  | 'relaunch'
   | 'dismiss'
   | 'show'
   | 'open-store'
@@ -46,7 +66,7 @@ export type LoupistUpdateCommand =
 
 export type LoupistUpdatesApi = {
   getState: () => Promise<LoupistUpdateState>
-  command: (command: LoupistUpdateCommand, version?: string) => Promise<LoupistUpdateState>
+  command: (command: LoupistUpdateCommand, arg?: string) => Promise<LoupistUpdateState>
   onRefused?: (callback: (code: LifecycleFailure) => void) => () => void
   onChanged: (callback: (state: LoupistUpdateState) => void) => () => void
 }
@@ -60,6 +80,8 @@ export type InterruptCode =
   | 'approval'
   | 'settings'
   | 'chart'
+  | 'terminal'
+  | 'ssh'
 export type InterruptItem = { code: InterruptCode; label: string }
 export type SafetyCode =
   | 'order-review'

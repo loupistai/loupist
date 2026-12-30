@@ -204,7 +204,7 @@ export async function attachMainWindowServices(
   })
   registerTccPromptNoticeHandlers(mainWindow)
   attachLoupistUpdates({
-    serve: options?.isServeMode !== false,
+    serve: options?.isServeMode === true,
     preserveState: async () => {
       await options?.onBeforeUpdateQuit?.()
       await nativeSettings.requestCoreWrite({ kind: 'flush-pending' })

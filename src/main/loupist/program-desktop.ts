@@ -13,11 +13,13 @@ import { appWindows, mainWindow, onAppWindowsChanged } from '../window/app-windo
 import { markUserQuitWindowClose } from '../window/main-window/user-quit-window-close'
 import { lifecycle, LifecycleError } from '../core-desktop/lifecycle-coordinator'
 import { traceLifecycle } from '../updater/lifecycle/update-trace'
+import { isArmedInstallInProgress, tryStartArmedInstallOnQuit } from './updates/desktop'
 import { programMode } from './program-mode'
 import { monitorIdle } from './write-barrier'
 
 export function installProgramDesktopLifetime(): void {
   let detaching = false
+  let systemShutdown = false
 
   function detachWhenClosed() {
     if (!detaching || appWindows().length > 0 || state.isQuitting) {
@@ -38,8 +40,12 @@ export function installProgramDesktopLifetime(): void {
       detachWhenClosed()
     }
   })
+  const onSystemShutdown = () => {
+    systemShutdown = true
+    markProcessQuitRequested()
+  }
   if (process.platform === 'darwin') {
-    powerMonitor.on('shutdown', markProcessQuitRequested)
+    powerMonitor.on('shutdown', onSystemShutdown)
   }
   function closeDesktop(event: Event) {
     const complete = state.stopBackgroundOnQuit
@@ -50,16 +56,22 @@ export function installProgramDesktopLifetime(): void {
     if (isSystemSessionEnding()) {
       return
     }
-    if (lifecycle.installing) {
+    if (lifecycle.installing || isArmedInstallInProgress()) {
       event.preventDefault()
       traceLifecycle('busy')
       mainWindow()?.webContents.send('loupist-updates:refused', 'busy')
       return
     }
+    const isFullQuit = complete || isProcessQuitRequested() || !programMode.hasBackground()
     if (!lifecycle.sealed) {
       try {
         const intent = complete ? 'user-quit-completely' : 'user-quit'
-        if (complete || isProcessQuitRequested() || !programMode.hasBackground()) {
+        if (isFullQuit) {
+          lifecycle.assertSafe(intent)
+          if (!systemShutdown && tryStartArmedInstallOnQuit()) {
+            event.preventDefault()
+            return
+          }
           lifecycle.reserve(intent)
         } else {
           lifecycle.assertSafe(intent)
@@ -125,7 +137,7 @@ export function installProgramDesktopLifetime(): void {
     unsubscribe()
     app.off('before-quit', closeDesktop)
     if (process.platform === 'darwin') {
-      powerMonitor.off('shutdown', markProcessQuitRequested)
+      powerMonitor.off('shutdown', onSystemShutdown)
     }
   })
 }
