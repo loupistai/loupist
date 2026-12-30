@@ -8,7 +8,7 @@ import { desktopProfileCandidate } from '../../../shared/app-lifecycle/identity/
 import { macLocalBuild } from '../../startup/mac-local-build'
 import { isOrcadSidecarLaunch } from '../../window/activation/foreground-activation-policy'
 import { resolveOrcaInstallIdentity } from '../../uninstall/orca-install-identity'
-import { resolveWindowsUpdateInstallDirectory } from '../../updater/lifecycle/windows-update-install-directory'
+import { resolveWindowsUpdateInstallDirectoryAsync } from '../../updater/lifecycle/windows-update-install-directory'
 
 declare const LOUPIST_RELEASE_TAG: string | null
 
@@ -172,7 +172,7 @@ export async function verifyWindowsInstallerPath(
   if (win32.relative(defaultExe, exe) === '') {
     return true
   }
-  return resolveWindowsUpdateInstallDirectory('win32', exe, tempRoots) !== undefined
+  return (await resolveWindowsUpdateInstallDirectoryAsync('win32', exe, tempRoots)) !== undefined
 }
 
 async function verifyWindowsInstaller(exe: string): Promise<boolean> {

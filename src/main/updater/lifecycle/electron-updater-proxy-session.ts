@@ -117,6 +117,7 @@ export function handleElectronUpdaterProxyLogin(
   callback: (username: string, password: string) => void
 ): void {
   const cancel = (): void => {
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: Electron's runtime login callback cancels auth when called with no args, though electron-updater types both params as strings.
     ;(callback as () => void)()
   }
   if (!guardedSession) {

@@ -52,7 +52,7 @@ it('reclaims a stale corrupt 0-byte install.lock after the grace window', async 
   await mkdir(coordinationDir, { recursive: true })
   const lockPath = shipItInstallLockPath(coordinationDir)
   await writeFile(lockPath, '')
-  const past = new Date(Date.now() - 10_000)
+  const past = new Date('2020-01-01T00:00:00.000Z')
   await utimes(lockPath, past, past)
   await writeFile(join(cacheDir, 'ShipItState.plist'), 'state')
   await mkdir(join(cacheDir, 'update.LEGACY'), { recursive: true })
@@ -185,7 +185,7 @@ it('treats legacy empty owner files conservatively when the PID is alive and ver
     isProcessAlive: () => true
   })
   const ownPath = join(ownersDir, String(process.pid))
-  const saved = JSON.parse(await readFile(ownPath, 'utf8')) as { nonce: string }
+  const saved: { nonce: string } = JSON.parse(await readFile(ownPath, 'utf8'))
   await releaseOwnShipItOwner(coordinationDir, process.pid, '00000000-0000-4000-8000-000000000000')
   expect(existsSync(ownPath)).toBe(true)
   await releaseOwnShipItOwner(coordinationDir, process.pid, saved.nonce)

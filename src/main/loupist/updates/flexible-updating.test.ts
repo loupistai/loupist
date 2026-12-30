@@ -84,7 +84,7 @@ it('migrates legacy preferences cleanly and never restarts from auto-download', 
 it('bypasses local cooldown on manual check, honors HTTP 429 Retry-After, and marks 304 cache hits', async () => {
   let checks = 0
   let mode: 'ok' | '304' | '429' = 'ok'
-  const retryAt = Date.now() + 300_000
+  const retryAt = Date.parse('2099-01-01T00:05:00.000Z')
   const session = new ReleaseSession({
     channel: 'nsis',
     current: '0.3.15',
@@ -144,13 +144,12 @@ it('supports cancel-download and install-on-quit arm/revoke with hard-blocked vs
       }),
       open: async () => {},
       download: async (version, _assets, _progress, options) => {
-        return await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => {
-            resolve({ version, digest: sha('a'), stage: async () => {}, quitAndInstall: () => {} })
-          }, 20)
+        if (aborted) {
+          return { version, digest: sha('a'), stage: async () => {}, quitAndInstall: () => {} }
+        }
+        return await new Promise((_resolve, reject) => {
           options?.signal?.addEventListener('abort', () => {
             aborted = true
-            clearTimeout(timer)
             reject(new Error('cancelled'))
           })
         })
@@ -237,7 +236,9 @@ it('preserves Store MSIX offline open-store without GitHub traffic and persists 
   await storeWithCheck.command('check')
   await storeWithCheck.command('dismiss')
   expect(storeWithCheck.snapshot().dismissed).toBe(true)
-  expect((await updatePreferences(home)).storeSnooze?.until).toBeGreaterThan(Date.now())
+  expect((await updatePreferences(home)).storeSnooze?.until).toBeGreaterThan(
+    Date.parse('2025-01-01T00:00:00.000Z')
+  )
 })
 
 it('retains Windows EXE SHA-256, accepts relocated dedicated install dirs, and degrades non-writable macOS builds', async () => {

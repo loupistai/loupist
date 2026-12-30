@@ -115,6 +115,7 @@ it('runs a single native checkForUpdates and quitAndInstall, ignores uncorrelate
   const payload = Buffer.from('verified-zip-content')
   await writeFile(zipPath, payload)
 
+  let feedHandle: Awaited<ReturnType<typeof startLocalSquirrelFeed>> | undefined
   let feedUrl = ''
   let feedHeaders: Record<string, string> | undefined
   let checks = 0
@@ -128,14 +129,15 @@ it('runs a single native checkForUpdates and quitAndInstall, ignores uncorrelate
     checkForUpdates: () => {
       checks++
       void (async () => {
+        const fixedDate = new Date('2026-01-01T00:00:00.000Z')
         // Emit an uncorrelated event before the local ZIP is fetched; it must be ignored.
-        native.emit('update-downloaded', {}, '', '', new Date(), 'http://127.0.0.1:1/wrong.zip')
+        native.emit('update-downloaded', {}, '', '', fixedDate, 'http://127.0.0.1:1/wrong.zip')
         const feedRes = await fetch(`${feedUrl}/`, { headers: feedHeaders })
-        const feedJson = (await feedRes.json()) as { url: string }
+        const feedJson: { url: string } = await feedRes.json()
         const assetRes = await fetch(feedJson.url)
         await assetRes.arrayBuffer()
-        await new Promise((resolve) => setTimeout(resolve, 20))
-        native.emit('update-downloaded', {}, '', '', new Date(), feedJson.url)
+        await vi.waitFor(() => expect(feedHandle?.isServed()).toBe(true))
+        native.emit('update-downloaded', {}, '', '', fixedDate, feedJson.url)
       })()
     },
     quitAndInstall: () => {
@@ -149,7 +151,10 @@ it('runs a single native checkForUpdates and quitAndInstall, ignores uncorrelate
     () => native.quitAndInstall(),
     {
       version: '0.3.16',
-      prepareFeed: () => startLocalSquirrelFeed(native, zipPath, payload.length)
+      prepareFeed: async () => {
+        feedHandle = await startLocalSquirrelFeed(native, zipPath, payload.length)
+        return feedHandle
+      }
     }
   )
   await update.stage()

@@ -113,7 +113,11 @@ export abstract class ReleaseChecks {
     ) {
       return
     }
-    this.checking = this.check(this.state.channel as 'mac' | 'nsis', false)
+    const channel = this.state.channel
+    if (channel !== 'mac' && channel !== 'nsis') {
+      return
+    }
+    this.checking = this.check(channel, false)
     await this.checking
   }
 

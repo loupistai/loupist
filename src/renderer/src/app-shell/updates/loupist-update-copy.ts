@@ -6,13 +6,14 @@ import type {
   LoupistUpdateMode,
   LoupistUpdateState
 } from '../../../../shared/loupist/updates'
+import { getIntlLocale } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
 
 export function formatRetryAfterTime(retryAfterAt?: number): string | undefined {
   if (!retryAfterAt || !Number.isFinite(retryAfterAt) || retryAfterAt <= Date.now()) {
     return undefined
   }
-  return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(
+  return new Intl.DateTimeFormat(getIntlLocale(), { hour: '2-digit', minute: '2-digit' }).format(
     new Date(retryAfterAt)
   )
 }

@@ -4,10 +4,11 @@ import type {
   LoupistUpdateMode,
   LoupistUpdateState
 } from '../../../shared/loupist/updates'
-import type {
-  RedactedUpdateDiagnosticSummary,
-  UpdateDiagnosticReason,
-  UpdateDiagnosticStage
+import {
+  isUpdateDiagnosticReason,
+  type RedactedUpdateDiagnosticSummary,
+  type UpdateDiagnosticReason,
+  type UpdateDiagnosticStage
 } from '../../../shared/loupist/update-details'
 import type { Release } from '../../loupist/updates/release'
 import type { Snooze, StoreSnooze } from '../../loupist/updates/preferences'
@@ -112,8 +113,8 @@ export function applyStageDiagnostic(
   if (info.blockerKinds) {
     diagnostic.blockerKinds = info.blockerKinds
   }
-  if (info.reason) {
-    diagnostic.reason = info.reason as UpdateDiagnosticReason
+  if (info.reason && isUpdateDiagnosticReason(info.reason)) {
+    diagnostic.reason = info.reason
   }
 }
 

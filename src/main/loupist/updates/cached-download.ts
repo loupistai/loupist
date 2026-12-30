@@ -11,11 +11,10 @@ import { verifyMacCache, verifyMacZip } from './mac-release'
 import type { Release } from './release'
 import type { VerifiedMacDownloadRecord } from './verified-download'
 
-const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/)
-const sha512Base64 = z.string().regex(/^[A-Za-z0-9+/]{85}[AQgw]==$/)
-
-const cachedRecordSchema = lazyZodSchema(() =>
-  z.strictObject({
+const cachedRecordSchema = lazyZodSchema(() => {
+  const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/)
+  const sha512Base64 = z.string().regex(/^[A-Za-z0-9+/]{85}[AQgw]==$/)
+  return z.strictObject({
     version: z.string().regex(stableVersion),
     sha256: sha256Hex,
     sha512: sha512Base64,
@@ -31,7 +30,7 @@ const cachedRecordSchema = lazyZodSchema(() =>
       .max(2 ** 31)
       .optional()
   })
-)
+})
 
 const receiptPath = (userData: string): string =>
   join(userData, upgradeDirectory, 'cached-download.json')

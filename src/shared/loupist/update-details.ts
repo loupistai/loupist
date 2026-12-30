@@ -105,6 +105,10 @@ const ALLOWED_REASONS = new Set([
 const ALLOWED_BLOCKER_KINDS = new Set(['window', 'server', 'browser', 'unknown'])
 const EVENT_LINE_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z [a-z-]{2,48}( \d{1,9})?$/
 
+export function isUpdateDiagnosticReason(value: string): value is UpdateDiagnosticReason {
+  return ALLOWED_REASONS.has(value)
+}
+
 export function formatRedactedUpdateDiagnostics(
   summary: RedactedUpdateDiagnosticSummary,
   events: readonly string[]
