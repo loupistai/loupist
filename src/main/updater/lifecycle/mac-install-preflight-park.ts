@@ -7,6 +7,7 @@ import { describeMacUpdateBlockers } from '../mac-install/mac-browser-sidecar-re
 import { macCoordinationRoot } from '../../../shared/remote-runtime/serve-supervisor/serve-bundle-coordination'
 import {
   commitServeSupervisorPark,
+  getServeSupervisorParkRemainingMs,
   parkServeSupervisorsForInstall
 } from './serve-supervisor-install-park'
 import { traceLifecycle } from './update-trace'
@@ -62,4 +63,26 @@ export async function verifyMacFastPreflight(parkedServe: boolean): Promise<void
   if (pids.length > 0) {
     throw new LifecycleError('instance')
   }
+}
+
+const MIN_PRE_STAGE_PARK_BUDGET_MS = 45_000
+const POST_STAGE_PARK_HEADROOM_MS = 40_000
+
+export function resolveMacStageTimeoutMs(
+  parkedServe: boolean,
+  installOnQuit?: boolean,
+  now: () => number = Date.now
+): number {
+  const baseTimeoutMs = installOnQuit ? 15_000 : 95_000
+  if (!parkedServe) {
+    return baseTimeoutMs
+  }
+  const remainingMs = getServeSupervisorParkRemainingMs(now)
+  if (remainingMs === null) {
+    return baseTimeoutMs
+  }
+  if (remainingMs < MIN_PRE_STAGE_PARK_BUDGET_MS) {
+    throw new LifecycleError('instance')
+  }
+  return Math.min(baseTimeoutMs, Math.max(10_000, remainingMs - POST_STAGE_PARK_HEADROOM_MS))
 }

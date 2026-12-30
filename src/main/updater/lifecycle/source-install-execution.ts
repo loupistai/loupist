@@ -16,6 +16,7 @@ import { runWithLaunchPath } from '../../startup/shell-environment/hydrate-shell
 import { prepareLoupistShipItStaging } from '../mac-install/shipit-leftover-recovery'
 import {
   parkOrRefuseMacInstallBlockers,
+  resolveMacStageTimeoutMs,
   verifyMacFastPreflight,
   verifyMacInstallHost
 } from './mac-install-preflight-park'
@@ -120,6 +121,7 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
       lifecycle.assertSafe('manual-update')
       consent.validate()
       await consent.recheck()
+      const stageTimeoutMs = resolveMacStageTimeoutMs(parkedServe, diagnostics?.installOnQuit)
       await update.stage(
         async () => {
           consent?.validate()
@@ -138,7 +140,7 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
           diagnostics?.onStage?.({ stage: 'stage', submitted: true })
           traceLifecycle('submitted')
         },
-        { timeoutMs: diagnostics?.installOnQuit ? 15_000 : 95_000 }
+        { timeoutMs: stageTimeoutMs }
       )
       nativeAccepted = true
       // Brief final checkpoint only after Squirrel verified readiness.

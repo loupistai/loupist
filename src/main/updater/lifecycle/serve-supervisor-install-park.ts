@@ -207,6 +207,10 @@ export async function commitServeSupervisorPark(
   activePark = { ...activePark, record }
 }
 
+export function getServeSupervisorParkRemainingMs(now: () => number = Date.now): number | null {
+  return activePark ? activePark.record.parkDeadlineAt - now() : null
+}
+
 /** One install-on-quit commit per process; repeated will-quit passes share it. */
 let quitCommit: Promise<void> | null = null
 
