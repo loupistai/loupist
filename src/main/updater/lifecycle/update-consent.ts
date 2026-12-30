@@ -25,7 +25,8 @@ export type ConsentHooks = {
   preserveState(): Promise<void>
   verifyHost(): Promise<void>
   handoff: (
-    version: string
+    version: string,
+    digest?: string
   ) => (phase: 'requested' | 'ready' | 'uncertain' | 'rollback') => Promise<void>
 }
 

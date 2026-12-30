@@ -11,6 +11,8 @@ export abstract class ReleaseChecks {
   protected snooze?: Snooze
   protected reminder?: NodeJS.Timeout
   protected downloaded: DownloadedUpdate | null = null
+  protected downloadGeneration = 0
+  private checkGeneration = 0
   private checking: Promise<LoupistUpdateState> | null = null
   private nextCheck = 0
   private timer?: NodeJS.Timeout
@@ -19,7 +21,7 @@ export abstract class ReleaseChecks {
   constructor(protected readonly options: ReleaseSessionOptions) {
     this.state = {
       channel: options.channel,
-      status: 'idle',
+      status: options.initialStatus ?? 'idle',
       currentVersion: options.current,
       canCheck: options.channel === 'store' ? !!options.store : options.channel !== 'disabled',
       canInstall: options.channel === 'mac' && !!options.source?.download && !!options.restart,
@@ -33,6 +35,12 @@ export abstract class ReleaseChecks {
       this.state.automatic = options.preferences.automatic
       this.schedule()
     }
+  }
+
+  protected abortActiveCheck(): void {
+    this.checkGeneration++
+    this.request?.abort()
+    this.request = undefined
   }
 
   stop(): void {
@@ -156,14 +164,16 @@ export abstract class ReleaseChecks {
     if (!source) {
       return this.state
     }
+    const generation = ++this.checkGeneration
     this.manual = manual
-    this.request = new AbortController()
+    const request = new AbortController()
+    this.request = request
     if (manual) {
       this.set('checking')
     }
     this.nextCheck = 0
     try {
-      this.latest = await source.check(
+      const snapshot = await source.check(
         this.options.current,
         channel,
         async (time) => {
@@ -172,21 +182,30 @@ export abstract class ReleaseChecks {
             ?.save({ retryAt: time })
             .catch(() => this.options.trace('preferences'))
         },
-        this.request.signal,
+        request.signal,
         this.latest
       )
+      if (generation !== this.checkGeneration || request.signal.aborted) {
+        return this.state
+      }
+      this.latest = snapshot
       this.nextCheck = Math.max(this.nextCheck, Date.now() + 60_000)
       const { release } = this.latest
+      // Never mutate pending release metadata while a download, restart, or uncertain install owns it.
       if (
-        this.request.signal.aborted ||
+        this.state.status === 'downloading' ||
+        this.state.status === 'restarting' ||
+        this.state.status === 'uncertain' ||
         (!this.manual &&
-          ((this.pending && release?.version === this.pending.version) ||
-            this.downloaded ||
-            this.state.status === 'downloading'))
+          ((this.pending && release?.version === this.pending.version) || this.downloaded))
       ) {
         return this.state
       }
 
+      if (this.downloaded && this.downloaded.version !== release?.version) {
+        this.downloaded.dispose?.()
+        this.downloaded = null
+      }
       this.pending = release
       const dismissed =
         !this.manual &&
@@ -198,15 +217,19 @@ export abstract class ReleaseChecks {
       }
       return this.set(this.pending ? 'available' : 'current', dismissed)
     } catch {
+      if (generation !== this.checkGeneration || request.signal.aborted) {
+        return this.state
+      }
       this.options.trace('check')
       if (this.manual && this.pending) {
-        this.set('available', false, 'check')
-        return { ...this.state, status: 'error', failure: 'check' }
+        return this.set('available', false, 'check')
       }
       return this.manual ? this.set('error', false, 'check') : this.state
     } finally {
-      this.checking = null
-      this.request = undefined
+      if (generation === this.checkGeneration) {
+        this.checking = null
+        this.request = undefined
+      }
     }
   }
 
@@ -230,6 +253,9 @@ export abstract class ReleaseChecks {
     }
     if (this.checking) {
       this.manual = true
+      if (status !== 'downloading' && status !== 'restarting' && status !== 'uncertain') {
+        this.set('checking')
+      }
       return this.checking
     }
     if (status === 'uncertain' || status === 'restarting' || status === 'downloading') {

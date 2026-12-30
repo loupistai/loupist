@@ -13,10 +13,14 @@ import type { DownloadedUpdate } from '../mac-install/consent-staging'
 import * as installerSessionRelease from './updater-installer-session-release'
 import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
 import { runWithLaunchPath } from '../../startup/shell-environment/hydrate-shell-path'
-import { prepareThisProcessShipItStaging } from '../mac-install/shipit-leftover-recovery'
+import { prepareLoupistShipItStaging } from '../mac-install/shipit-leftover-recovery'
 import { ReleaseSession } from './release-session'
 import { updateStatus } from '../../../shared/loupist/updates'
-import type { ReleaseSessionOptions, ReviewInterruptions } from './release-source'
+import type {
+  ExpectedInstallArtifact,
+  ReleaseSessionOptions,
+  ReviewInterruptions
+} from './release-source'
 
 export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight {
   useReleaseSource(options: Omit<ReleaseSessionOptions, 'restart'>, hooks: ConsentHooks) {
@@ -30,7 +34,8 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
       },
       restart:
         options.channel === 'mac'
-          ? (update, review) => this.installVerifiedRelease(update, hooks, review)
+          ? (update, review, expected) =>
+              this.installVerifiedRelease(update, hooks, review, expected)
           : undefined
     })
     app.once('will-quit', () => {
@@ -42,7 +47,8 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
   private async installVerifiedRelease(
     update: DownloadedUpdate,
     hooks: ConsentHooks,
-    review: ReviewInterruptions
+    review: ReviewInterruptions,
+    expected?: ExpectedInstallArtifact
   ): Promise<void> {
     if (!this.consentOnly || this.quitAndInstallInProgress || this.updateInstallCommitted) {
       throw new LifecycleError('busy')
@@ -50,13 +56,24 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
     if (!update.version) {
       throw new LifecycleError('artifact')
     }
-    const handoff = hooks.handoff(update.version)
+    if (
+      expected &&
+      (update.version !== expected.version ||
+        (expected.digest !== undefined &&
+          update.digest !== undefined &&
+          update.digest !== expected.digest))
+    ) {
+      throw new LifecycleError('artifact')
+    }
+    const handoff = hooks.handoff(update.version, update.digest ?? expected?.digest)
     this.quitAndInstallInProgress = true
     let consent: ReturnType<typeof captureUpdateConsent> | undefined
     let parks: ReturnType<typeof lifecycle.prepare> = []
     let reopen: (() => void) | undefined
+    let releaseShipItOwner: (() => Promise<void>) | undefined
     let requested = false
     let submitted = false
+    let nativeQuitInvoked = false
     let failed: LifecycleError | undefined
     let reserved = false
     const preflight = async () => {
@@ -93,11 +110,14 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
         throw new LifecycleError('saving', cause)
       })
       configureMacShipItScheduling()
-      try {
-        await prepareThisProcessShipItStaging(true)
-      } catch (cause) {
-        throw new LifecycleError('shipit', cause)
+      const shipItPrep = await prepareLoupistShipItStaging({ registerOwner: true })
+      if (shipItPrep?.outcome === 'skipped' && shipItPrep.reason === 'installer-running') {
+        throw new LifecycleError('shipit')
       }
+      if (shipItPrep?.outcome === 'skipped' && shipItPrep.reason === 'owner-live') {
+        throw new LifecycleError('shipit')
+      }
+      releaseShipItOwner = shipItPrep?.releaseOwner
       await update.stage(
         async () => {
           consent?.validate()
@@ -128,7 +148,6 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
       this.quitAndInstallNativeInvoked = true
       this.commitInFlightInstall()
       lifecycle.commit()
-      reopen?.()
       await bounded(handoff('ready'), 500, 'handoff').catch(() => traceLifecycle('handoff'))
       traceLifecycle('committed')
       try {
@@ -147,11 +166,22 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
         }
       }
       await new Promise<void>((resolve) => setImmediate(resolve))
+      nativeQuitInvoked = true
       runWithLaunchPath(() => update.quitAndInstall())
     } catch (error) {
       if (this.updateInstallCommitted) {
         this.recordPostCommitCleanupFailure(error)
+        await bounded(handoff('uncertain'), 500, 'handoff').catch(() => traceLifecycle('handoff'))
         traceLifecycle('uncertain')
+        if (!nativeQuitInvoked) {
+          try {
+            nativeQuitInvoked = true
+            runWithLaunchPath(() => update.quitAndInstall())
+            return
+          } catch (quitError) {
+            this.recordPostCommitCleanupFailure(quitError)
+          }
+        }
         app.quit()
         return
       }
@@ -167,6 +197,7 @@ export abstract class SourceInstallExecution extends UpdaterMacInstallPreflight 
     } finally {
       if (!this.updateInstallCommitted) {
         reopen?.()
+        await releaseShipItOwner?.().catch(() => undefined)
         if (reserved) {
           installerSessionRelease.resumeWindowListAfterInstallerAbort()
           lifecycle.release()

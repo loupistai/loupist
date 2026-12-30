@@ -8,6 +8,11 @@ import type {
 import type { MacAssets, checkLatestRelease } from '../../loupist/updates/release'
 import type { updatePreferences } from '../../loupist/updates/preferences'
 
+export type ExpectedInstallArtifact = {
+  version: string
+  digest?: string
+}
+
 export type ReleaseSource = {
   check: typeof checkLatestRelease
   open: (version: string) => Promise<void>
@@ -23,6 +28,7 @@ export type ReviewInterruptions = (items: InterruptItem[]) => Promise<boolean>
 export type ReleaseSessionOptions = {
   channel: LoupistUpdateState['channel']
   current: string
+  initialStatus?: LoupistUpdateState['status']
   preferences?: Awaited<ReturnType<typeof updatePreferences>>
   publish: (state: LoupistUpdateState) => void
   source: ReleaseSource | null
@@ -32,5 +38,9 @@ export type ReleaseSessionOptions = {
   }
   failure?: LifecycleFailure
   trace: (code: LifecycleFailure | LoupistUpdateState['status']) => void
-  restart?: (update: DownloadedUpdate, review: ReviewInterruptions) => Promise<void>
+  restart?: (
+    update: DownloadedUpdate,
+    review: ReviewInterruptions,
+    expected?: ExpectedInstallArtifact
+  ) => Promise<void>
 }

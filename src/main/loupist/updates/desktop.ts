@@ -42,22 +42,26 @@ async function connect(hooks: Hooks) {
   const profile = app.getPath('userData')
   const current = app.getVersion()
   const publish = (state: LoupistUpdateState) => sendToMainWindow('loupist-updates:changed', state)
+  const recovery =
+    process.platform === 'darwin' && channel !== 'store'
+      ? await reconcileUpdate(profile, current)
+      : undefined
+  if (recovery) {
+    traceLifecycle(recovery)
+  }
   if (channel === 'store' || channel === 'disabled') {
     const session = new ReleaseSession({
       channel,
       current,
+      initialStatus: recovery === 'uncertain' ? 'uncertain' : 'idle',
       publish,
-      failure: refused,
+      failure: refused ?? (recovery === 'installed' ? undefined : recovery),
       trace: traceLifecycle,
       source: null,
       store: channel === 'store' && process.windowsStore ? microsoftStore : undefined
     })
     app.once('will-quit', () => session.stop())
     return session
-  }
-  const recovery = channel === 'mac' ? await reconcileUpdate(profile, current) : undefined
-  if (recovery) {
-    traceLifecycle(recovery)
   }
   const source = qa
     ? (await import('./rehearsal')).rehearsalSource()
@@ -66,6 +70,7 @@ async function connect(hooks: Hooks) {
   const options: ReleaseSessionOptions = {
     channel,
     current,
+    initialStatus: recovery === 'uncertain' ? 'uncertain' : 'idle',
     source,
     trace: traceLifecycle,
     failure: refused ?? (recovery === 'installed' ? undefined : recovery),
@@ -77,7 +82,7 @@ async function connect(hooks: Hooks) {
     settled: programMode.settled,
     sealWrites,
     verifyHost: () => source.verifyHost(),
-    handoff: (version) => updateHandoff(profile, current, version)
+    handoff: (version, digest) => updateHandoff(profile, current, version, digest)
   })
 }
 

@@ -123,14 +123,20 @@ export class ReleaseSession extends ReleaseChecks {
         await source.open(this.pending.version)
       } else if (channel === 'mac' && this.pending.mac && source.download && this.options.restart) {
         if (action === 'download' && status === 'available') {
+          this.abortActiveCheck()
+          const targetVersion = this.pending.version
+          const targetDigest = this.pending.mac.sha256
+          const targetAssets = { ...this.pending.mac }
+          const generation = ++this.downloadGeneration
           this.set('downloading')
-          this.downloaded = await source.download(
-            version,
-            this.pending.mac,
+          const artifact = await source.download(
+            targetVersion,
+            targetAssets,
             ({ percent, transferred, total, bytesPerSecond }) => {
               if (
+                generation !== this.downloadGeneration ||
                 this.state.status !== 'downloading' ||
-                this.state.version !== version ||
+                this.state.version !== targetVersion ||
                 !Number.isFinite(percent)
               ) {
                 return
@@ -147,11 +153,44 @@ export class ReleaseSession extends ReleaseChecks {
               this.options.publish(this.state)
             }
           )
+          const versionMismatch =
+            artifact.version !== undefined && artifact.version !== targetVersion
+          const digestMismatch = artifact.digest !== undefined && artifact.digest !== targetDigest
+          if (
+            generation !== this.downloadGeneration ||
+            this.state.status !== 'downloading' ||
+            this.pending?.version !== targetVersion ||
+            this.pending.mac?.sha256 !== targetDigest ||
+            versionMismatch ||
+            digestMismatch
+          ) {
+            artifact.dispose?.()
+            this.downloaded = null
+            return this.set('available', false, 'artifact')
+          }
+          this.downloaded = artifact
           return this.set('ready')
         }
         if (action === 'restart' && status === 'ready' && this.downloaded) {
+          const expectedVersion = this.pending.version
+          const expectedDigest = this.pending.mac.sha256
+          if (
+            version !== expectedVersion ||
+            (this.downloaded.version !== undefined &&
+              this.downloaded.version !== expectedVersion) ||
+            (this.downloaded.digest !== undefined && this.downloaded.digest !== expectedDigest)
+          ) {
+            this.downloaded.dispose?.()
+            this.downloaded = null
+            this.set('available', false, 'artifact')
+            void this.checkNow(channel)
+            return this.state
+          }
           this.set('restarting')
-          await this.options.restart(this.downloaded, (items) => this.review(items))
+          await this.options.restart(this.downloaded, (items) => this.review(items), {
+            version: expectedVersion,
+            digest: expectedDigest
+          })
         }
       }
     } catch (error) {

@@ -15,7 +15,7 @@ export function workInFlight() {
 }
 
 export async function admitWork<T>(work: () => Promise<T>) {
-  if (drain && !turn.getStore()?.active) {
+  if (draining() && !turn.getStore()?.active) {
     throw new Error('Loupist is preparing to restart.')
   }
   return runWork(work)

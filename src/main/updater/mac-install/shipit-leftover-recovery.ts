@@ -1,7 +1,8 @@
 /** Cancelled ShipIt requests block later staging (#14732). Clear shared bundle-cache leftovers only under the install lock, with no other live staging owner or running ShipIt. */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { mkdir, open, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { lstat, readdir } from 'node:fs/promises'
+import { rm as rmAsarTransparent } from '../../filesystem/asar-transparent-fs'
 import {
   isProcessAlive,
   macCoordinationRoot
@@ -12,36 +13,83 @@ import {
 } from '../../../shared/desktop-distribution/macos/shipit-process-listing'
 import { LOCAL_BUILD_COMPATIBILITY_CONTRACT } from '../../../shared/remote-runtime/orcad-distribution/local-build-compatibility-contract'
 import { recordUpdaterLifecycle } from '../updater-lifecycle-diagnostics'
+import {
+  acquireShipItInstallLock,
+  inspectMacProcess,
+  otherLiveShipItOwners,
+  registerShipItOwner,
+  releaseOwnShipItOwner,
+  releaseThisProcessShipItOwners,
+  shipItInstallLockPath,
+  shipItStagingOwnersDir,
+  type InspectedProcess
+} from './shipit-owner-lock'
+
+export {
+  releaseOwnShipItOwner,
+  releaseThisProcessShipItOwners,
+  shipItInstallLockPath,
+  shipItStagingOwnersDir
+}
 
 export type ShipItStagingDeps = {
   bundleId: string
   cacheDir: string
   coordinationDir: string
   pid: number
+  uid?: number
+  execPath?: string
+  registerOwner?: boolean
   isProcessAlive: (pid: number) => boolean
   listProcesses: () => Promise<string | null>
+  inspectProcess?: (pid: number) => Promise<InspectedProcess | null>
+  now?: () => number
+  sleep?: (ms: number) => Promise<void>
 }
 
+export type ShipItSkipReason = 'locked' | 'owner-live' | 'installer-running' | 'installer-unknown'
+
 export type ShipItStagingResult =
-  | { kind: 'clean' }
-  | { kind: 'recovered'; removed: string[] }
-  | {
-      kind: 'skipped'
-      reason: 'locked' | 'owner-live' | 'installer-running' | 'installer-unknown'
-    }
+  | { kind: 'clean'; releaseOwner?: () => Promise<void> }
+  | { kind: 'recovered'; removed: string[]; releaseOwner?: () => Promise<void> }
+  | { kind: 'skipped'; reason: ShipItSkipReason }
+
+export type LoupistShipItPrepOutcome = {
+  outcome: 'clean' | 'recovered' | 'skipped' | 'failed'
+  reason?: ShipItSkipReason
+  removed?: string[]
+  errno?: string
+  releaseOwner?: () => Promise<void>
+}
 
 const SHIPIT_STATE_FILE = 'ShipItState.plist'
 const STAGED_UPDATE_PATTERN = /^update\.[A-Za-z0-9]+$/
 
-export const shipItInstallLockPath = (coordinationDir: string): string =>
-  join(coordinationDir, 'install.lock')
-/** One empty file per process that staged (or is about to stage) an update in the shared cache. */
-export const shipItStagingOwnersDir = (coordinationDir: string): string =>
-  join(coordinationDir, 'shipit-staging-owners')
+async function verifyPrivateCacheDir(
+  cacheDir: string,
+  expectedUid: number | undefined
+): Promise<boolean> {
+  try {
+    const info = await lstat(cacheDir)
+    if (!info.isDirectory()) {
+      throw new Error('Unsafe ShipIt cache directory')
+    }
+    if (process.platform !== 'win32' && expectedUid !== undefined && info.uid !== expectedUid) {
+      throw new Error('ShipIt cache directory owner mismatch')
+    }
+    return true
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return false
+    }
+    throw error
+  }
+}
 
-const isPidName = (name: string): boolean => /^[1-9]\d*$/.test(name)
-
-async function leftoverNames(cacheDir: string): Promise<string[]> {
+async function leftoverNames(cacheDir: string, expectedUid: number | undefined): Promise<string[]> {
+  if (!(await verifyPrivateCacheDir(cacheDir, expectedUid))) {
+    return []
+  }
   const names = await readdir(cacheDir).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') {
       return []
@@ -51,118 +99,70 @@ async function leftoverNames(cacheDir: string): Promise<string[]> {
   return names.filter((name) => name === SHIPIT_STATE_FILE || STAGED_UPDATE_PATTERN.test(name))
 }
 
-/** O_EXCL lock; a holder that died is reclaimed once. Returns null while a live holder has it. */
-async function acquireInstallLock(deps: ShipItStagingDeps): Promise<(() => Promise<void>) | null> {
-  const path = shipItInstallLockPath(deps.coordinationDir)
-  await mkdir(deps.coordinationDir, { recursive: true, mode: 0o700 })
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const handle = await open(path, 'wx', 0o600)
-      try {
-        await handle.writeFile(JSON.stringify({ pid: deps.pid }))
-      } finally {
-        await handle.close()
-      }
-      return async () => {
-        await unlink(path).catch(() => undefined)
-      }
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
-        throw error
-      }
-    }
-    let holder: unknown = null
-    try {
-      holder = JSON.parse(await readFile(path, 'utf8'))
-    } catch {
-      return null
-    }
-    const holderPid =
-      typeof holder === 'object' && holder !== null && 'pid' in holder
-        ? Number(holder.pid)
-        : Number.NaN
-    if (!Number.isSafeInteger(holderPid) || holderPid <= 0 || deps.isProcessAlive(holderPid)) {
-      return null
-    }
-    await unlink(path).catch(() => undefined)
-  }
-  return null
-}
-
-async function registerOwner(deps: ShipItStagingDeps): Promise<void> {
-  const dir = shipItStagingOwnersDir(deps.coordinationDir)
-  await mkdir(dir, { recursive: true, mode: 0o700 })
-  await writeFile(join(dir, String(deps.pid)), '')
-}
-
-/** Live owners other than this process; records of dead ones are removed on the way. */
-async function otherLiveOwners(deps: ShipItStagingDeps): Promise<number[]> {
-  const dir = shipItStagingOwnersDir(deps.coordinationDir)
-  const live: number[] = []
-  for (const name of await readdir(dir).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') {
-      return []
-    }
-    throw error
-  })) {
-    const pid = Number(name)
-    if (!isPidName(name) || pid === deps.pid) {
-      continue
-    }
-    if (deps.isProcessAlive(pid)) {
-      live.push(pid)
-    } else {
-      await rm(join(dir, name), { force: true })
-    }
-  }
-  return live
-}
-
-/** Register this staging owner even when cleanup is skipped, so other Orca processes cannot clear its update. */
+/** Always coordinate under install.lock; never register an owner when skipped or sweeping only. */
 export async function prepareShipItStaging(deps: ShipItStagingDeps): Promise<ShipItStagingResult> {
-  if ((await leftoverNames(deps.cacheDir)).length === 0) {
-    await registerOwner(deps)
-    return { kind: 'clean' }
-  }
-  const release = await acquireInstallLock(deps)
+  const release = await acquireShipItInstallLock(deps)
   if (!release) {
-    await registerOwner(deps)
     return { kind: 'skipped', reason: 'locked' }
   }
   try {
     const result = await recoverUnderLock(deps)
-    await registerOwner(deps)
-    return result
+    if (result.kind === 'skipped' || deps.registerOwner === false) {
+      return result
+    }
+    const releaseOwner = await registerShipItOwner(deps)
+    return { ...result, releaseOwner }
   } finally {
     await release()
   }
 }
 
 async function recoverUnderLock(deps: ShipItStagingDeps): Promise<ShipItStagingResult> {
-  if ((await otherLiveOwners(deps)).length > 0) {
+  const expectedUid = deps.uid ?? process.getuid?.()
+  const names = await leftoverNames(deps.cacheDir, expectedUid)
+  if (names.length === 0) {
+    return { kind: 'clean' }
+  }
+  if ((await otherLiveShipItOwners(deps)).length > 0) {
     return { kind: 'skipped', reason: 'owner-live' }
   }
   const listing = await deps.listProcesses()
   if (listing === null) {
     return { kind: 'skipped', reason: 'installer-unknown' }
   }
-  // All Orca copies share the bundle cache; other apps' ShipIt processes do not block it.
   if (isShipItRunningForBundleId(listing, deps.bundleId)) {
     return { kind: 'skipped', reason: 'installer-running' }
   }
-  // An owner may have registered during the process-list read; recheck.
-  if ((await otherLiveOwners(deps)).length > 0) {
+  if ((await otherLiveShipItOwners(deps)).length > 0) {
     return { kind: 'skipped', reason: 'owner-live' }
   }
-  const removed = (await leftoverNames(deps.cacheDir)).sort()
+  const removed = (await leftoverNames(deps.cacheDir, expectedUid)).sort()
+  if (removed.length === 0) {
+    return { kind: 'clean' }
+  }
   for (const name of removed) {
-    await rm(join(deps.cacheDir, name), { recursive: true, force: true })
+    await rmAsarTransparent(join(deps.cacheDir, name), { recursive: true, force: true })
   }
   return { kind: 'recovered', removed }
 }
 
-/** Packaged macOS only. Recovery failure leaves staging unchanged and never escapes to the caller. */
-export function prepareThisProcessShipItStaging(strict = false): Promise<boolean> | null {
+function readErrno(error: unknown): string | undefined {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    /^[A-Z][A-Z0-9_]{1,24}$/.test(error.code)
+  ) {
+    return error.code
+  }
+  return undefined
+}
+
+/** Packaged macOS only. Inactive cleanup failures warn and self-heal without escaping. */
+export function prepareLoupistShipItStaging(options?: {
+  registerOwner?: boolean
+}): Promise<LoupistShipItPrepOutcome> | null {
   if (process.platform !== 'darwin' || !process.execPath.includes('.app/Contents/MacOS/')) {
     return null
   }
@@ -173,33 +173,48 @@ export function prepareThisProcessShipItStaging(strict = false): Promise<boolean
     cacheDir: join(home, 'Library', 'Caches', `${bundleId}.ShipIt`),
     coordinationDir: join(macCoordinationRoot(home), 'bundle-coordination'),
     pid: process.pid,
+    registerOwner: options?.registerOwner ?? true,
     isProcessAlive,
-    listProcesses: listProcessCommands
+    listProcesses: listProcessCommands,
+    inspectProcess: inspectMacProcess
   }).then(
-    (result) => {
-      if (strict && result.kind === 'skipped') {
-        throw new Error(result.reason)
-      }
+    (result): LoupistShipItPrepOutcome => {
       if (result.kind !== 'clean') {
         recordUpdaterLifecycle('macos_shipit_leftovers', {
           outcome: result.kind,
           detail: result.kind === 'recovered' ? result.removed.join(', ') : result.reason
         })
       }
-      return result.kind === 'skipped' && result.reason === 'installer-running'
-    },
-    (error: unknown) => {
-      if (strict) {
-        throw error
+      if (result.kind === 'skipped') {
+        return { outcome: 'skipped', reason: result.reason }
       }
+      if (result.kind === 'recovered') {
+        return { outcome: 'recovered', removed: result.removed, releaseOwner: result.releaseOwner }
+      }
+      return { outcome: 'clean', releaseOwner: result.releaseOwner }
+    },
+    (error: unknown): LoupistShipItPrepOutcome => {
+      const errno = readErrno(error)
       recordUpdaterLifecycle(
         'macos_shipit_leftovers',
-        { outcome: 'failed', detail: error instanceof Error ? error.name : typeof error },
+        {
+          outcome: 'failed',
+          detail: error instanceof Error ? error.name : typeof error,
+          ...(errno ? { errno } : {})
+        },
         { level: 'warn', message: 'Could not check leftover macOS update state' }
       )
-      return false
+      return { outcome: 'failed', ...(errno ? { errno } : {}) }
     }
   )
+}
+
+/** Packaged macOS only. Recovery failure leaves staging unchanged and never escapes to the caller. */
+export function prepareThisProcessShipItStaging(): Promise<boolean> | null {
+  const prep = prepareLoupistShipItStaging({ registerOwner: true })
+  return prep
+    ? prep.then((result) => result.outcome === 'skipped' && result.reason === 'installer-running')
+    : null
 }
 
 export function shipItRequestPath(): string {

@@ -441,8 +441,16 @@ it('keeps a verified offer offline and lets a manual refresh supersede it while 
     throw new Error('offline')
   }
   vi.setSystemTime(Date.now() + 3600000)
-  expect((await service.command('check')).status).toBe('error')
-  expect(service.snapshot()).toMatchObject({ status: 'available', version: '0.3.3' })
+  expect(await service.command('check')).toMatchObject({
+    status: 'available',
+    version: '0.3.3',
+    failure: 'check'
+  })
+  expect(service.snapshot()).toMatchObject({
+    status: 'available',
+    version: '0.3.3',
+    failure: 'check'
+  })
   vi.setSystemTime(Date.now() + 3600000)
   respond = () => Response.json({ ...release, tag_name: 'v0.3.4' })
   expect(await service.command('check')).toMatchObject({
